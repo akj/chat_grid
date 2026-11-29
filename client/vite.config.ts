@@ -13,11 +13,7 @@ export default defineConfig({
     },
   },
   test: {
-    poolOptions: {
-      forks: {
-        // Node 25+ defines its own localStorage global, which hides jsdom's in tests.
-        execArgv: ['--no-experimental-webstorage'],
-      },
-    },
+    // Node 25+ defines its own localStorage global, which hides jsdom's in tests.
+    execArgv: ['--no-experimental-webstorage'],
   },
 });
