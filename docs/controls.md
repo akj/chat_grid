@@ -39,6 +39,7 @@ For saved platforms and items, you can press adjustment keys again or move to an
 - `U`: Speak connected users
 - `N`: Edit nickname
 - `/`: Start chat
+- Each regular chat message plays a sound, including your own when it arrives.
 - In chat, commands are supported when `/` is the first character:
   - `/me <action>`: Send action text without `name:`
   - `/up`: Show server uptime (self only)

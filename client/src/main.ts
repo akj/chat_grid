@@ -326,6 +326,7 @@ const AUTH_SESSION_COOKIE_SET_URL = withBase('auth/session/set');
 const AUTH_SESSION_COOKIE_CLEAR_URL = withBase('auth/session/clear');
 const AUTH_SESSION_COOKIE_CLIENT_HEADER = 'X-Chgrid-Auth-Client';
 const ACTION_SOUND_URL = withBase('sounds/action.ogg');
+const CHAT_SOUND_URL = withBase('sounds/chat.ogg');
 let footstepSets: FootstepSet[] = [];
 const TELEPORT_START_SOUND_URL = withBase('sounds/teleport_start.ogg');
 const TELEPORT_START_GAIN = 0.1;
@@ -1942,6 +1943,7 @@ const onAppMessage = createOnMessageHandler({
   pushChatMessage,
   classifySystemMessageSound,
   ACTION_SOUND_URL,
+  CHAT_SOUND_URL,
   SYSTEM_SOUND_URLS,
   playSample: (url, gain = 1) => {
     void audio.playSample(url, gain);

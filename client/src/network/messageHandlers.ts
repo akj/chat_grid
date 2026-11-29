@@ -68,6 +68,7 @@ type MessageHandlerDeps = {
   pushChatMessage: (message: string) => void;
   classifySystemMessageSound: (message: string) => 'logon' | 'logout' | 'notify' | null;
   ACTION_SOUND_URL: string;
+  CHAT_SOUND_URL: string;
   SYSTEM_SOUND_URLS: { logon: string; logout: string; notify: string };
   playSample: (url: string, gain?: number) => void;
   updateStatus: (message: string) => void;
@@ -376,6 +377,7 @@ export function createOnMessageHandler(deps: MessageHandlerDeps): (message: Inco
         } else {
           const sender = message.senderNickname || 'Unknown';
           deps.pushChatMessage(`${sender}: ${message.message}`);
+          deps.playSample(deps.CHAT_SOUND_URL, 1);
         }
         break;
       }
