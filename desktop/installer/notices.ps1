@@ -8,6 +8,7 @@ if ($LASTEXITCODE) { throw 'Could not read locked dependency metadata' }
 $writer = [IO.StreamWriter]::new($Destination, $false, [Text.UTF8Encoding]::new($false))
 try {
     $writer.WriteLine('ChatGrid for Windows')
+    $writer.WriteLine([IO.File]::ReadAllText((Join-Path $PSScriptRoot '../assets/HRIR.md')))
     $writer.WriteLine('Bridge footsteps: wooden boardwalk recordings by Zapsplat (https://www.zapsplat.com), Zapsplat Standard License.')
     $writer.WriteLine()
     $writer.WriteLine('wxWidgets')

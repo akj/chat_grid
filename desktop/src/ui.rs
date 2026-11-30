@@ -397,6 +397,8 @@ impl App {
                 &self.state,
                 AudioSettings {
                     enabled: true,
+                    hrtf: self.preferences.hrtf,
+                    mono: self.preferences.mono,
                     world_enabled: self.preferences.world_enabled,
                     item_enabled: self.preferences.item_enabled,
                     voice_enabled: self.preferences.voice_enabled,
@@ -468,6 +470,32 @@ impl App {
             .to_ascii_lowercase();
         if code != WXK_ESCAPE {
             self.disconnect_armed = false;
+        }
+        if key.shift_down() && (code == i32::from(b'4') || matches!(letter, '$' | 'm')) {
+            if !self.pressed_audio_keys.insert(code) {
+                return;
+            }
+            let status = if letter == 'm' {
+                self.preferences.mono = !self.preferences.mono;
+                if self.preferences.mono {
+                    "Mono"
+                } else {
+                    "Stereo"
+                }
+            } else {
+                self.preferences.hrtf = !self.preferences.hrtf;
+                if self.preferences.hrtf {
+                    "HRTF on"
+                } else {
+                    "HRTF off"
+                }
+            };
+            self.update_audio_scene();
+            self.say(status, true);
+            if let Err(error) = self.preferences.save() {
+                self.say(&error, true);
+            }
+            return;
         }
         if !key.shift_down() && self.audio_key(letter, code) {
             return;
@@ -854,6 +882,8 @@ fn profile_path() -> PathBuf {
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 struct Preferences {
+    hrtf: bool,
+    mono: bool,
     speech_enabled: bool,
     sounds_enabled: bool,
     world_enabled: bool,
@@ -865,6 +895,8 @@ struct Preferences {
 impl Default for Preferences {
     fn default() -> Self {
         Self {
+            hrtf: false,
+            mono: false,
             speech_enabled: true,
             sounds_enabled: true,
             world_enabled: true,

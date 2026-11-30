@@ -123,7 +123,9 @@ impl SoundPlayer {
             gain,
             cue.layer,
         );
-        self.output.mixer().add(source);
+        self.output.mixer().add(
+            source.preserve_stereo_at_source(cue.source.is_none() || cue.preserve_stereo_at_source),
+        );
         Ok(())
     }
 }

@@ -43,7 +43,7 @@ impl App {
             return;
         }
         if let Some(session) = &self.session {
-            if let Err(error) = session.move_by(dx, dy, 0, &self.state) {
+            if let Err(error) = session.walk(dx, dy, 0, self.preferences.hrtf, &self.state) {
                 self.say(&error, true);
             }
             self.last_move_at = Some(Instant::now());

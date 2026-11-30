@@ -6,6 +6,7 @@ pub mod session;
 pub mod world_audio;
 
 pub mod audio_render;
+mod binaural;
 
 pub mod sound;
 pub mod teleport;
