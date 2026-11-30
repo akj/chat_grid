@@ -1,3 +1,4 @@
+import type { ItemPropertyChange } from '../itemPropertyEditor';
 import { type IncomingMessage, type OutgoingMessage } from '../../network/protocol';
 import { type GameMode, type WorldItem } from '../../state/gameState';
 import { type CommandDescriptor, type ModeInput } from '../../input/commandTypes';
@@ -26,6 +27,7 @@ export type ItemBehaviorDeps = {
     sfxUiCancel: () => void;
   };
   signalingSend: (message: OutgoingMessage) => void;
+  requestPropertyChange: (change: ItemPropertyChange) => void;
   updateStatus: (message: string) => void;
   openHelpViewer: (lines: string[], returnMode: GameMode) => void;
   withBase: (path: string) => string;

@@ -136,6 +136,10 @@ impl App {
     }
 
     pub(super) fn open_screen(&mut self, screen: Screen) {
+        self.open_screen_at(screen, Select::Start);
+    }
+
+    pub(super) fn open_screen_at(&mut self, screen: Screen, selection: Select<String>) {
         self.cancel_door_context();
         let rows = self.rows_for(&screen);
         if rows.is_empty() {
@@ -146,6 +150,7 @@ impl App {
         self.menu_rows = rows;
         self.menu_label.set_label(match self.screen {
             Screen::Builder => "World Builder",
+            Screen::Checkpoints(ref page) => page.title(),
             Screen::BuilderPlatforms => "Platforms",
             Screen::BuilderPlatform { .. } => "Platform properties",
             Screen::BuilderOptions { .. } => "Choose value",
@@ -169,7 +174,7 @@ impl App {
                 .iter()
                 .map(|row| (row.id.clone(), row.label.clone()))
                 .collect(),
-            Select::Start,
+            selection,
         );
         self.grid.show(false);
         self.update_floor_title();
@@ -246,6 +251,7 @@ impl App {
                     }
                     Screen::BuilderPlatform { .. } => self.open_screen(Screen::BuilderPlatforms),
                     Screen::BuilderPlatforms => self.open_screen(Screen::Builder),
+                    Screen::Checkpoints(page) => self.checkpoint_back(page),
                     Screen::Admin(page) => self.admin_back(page),
                     Screen::PropertyOptions { item_id, .. } => {
                         self.open_screen(Screen::Properties {
@@ -486,6 +492,7 @@ impl App {
             Screen::Grid
             | Screen::Builder
             | Screen::BuilderPlatforms
+            | Screen::Checkpoints(_)
             | Screen::BuilderPlatform { .. }
             | Screen::BuilderOptions { .. } => {}
         }

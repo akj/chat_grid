@@ -291,6 +291,7 @@ dependencies = [
 name = "chatgrid"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "embed-manifest",
  "futures-util",
  "livekit",

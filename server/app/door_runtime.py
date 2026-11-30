@@ -425,6 +425,10 @@ class DoorRuntime:
             ):
                 value = getattr(packet, name)
                 if value is not None:
+                    if name == "title":
+                        value = str(value).strip()
+                        if not value:
+                            raise StructureError("Enter a door name.")
                     setattr(door, name, value)
             if packet.pin is not None:
                 door.hasPin = bool(packet.pin)

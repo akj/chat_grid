@@ -228,6 +228,7 @@ Native Windows forms are dispatched after the initiating UI callback returns. Th
 
 Travelator transport uses a server task rather than the render loop. The task and packet-driven walking share platform validation, wall/door collision, canonical position delivery, saved position updates and carried-item synchronization. Automatic transport is separate from held-arrow timing, but both mutate the same confirmed player position. The world mutation gate prevents a belt tick from racing an exclusive checkpoint restore; shutdown and restore drain the task before replacing transient boarding state.
 
+Revision-bound World Builder projections adapt the existing wall, door and ambiance catalogs to live entities. Absolute geometry changes go through shared atomic service methods; legacy unit resize/slide intents delegate to those methods. Permission checks precede inspection, mutations consume their normal world-edit budget, and post-broadcast replies refresh from current canonical state. Door PIN writes continue through DoorRuntime, with hashing and final permission/parent checks before publication.
 
 Piano item use enters a dedicated keyboard mode in web and Windows clients. Shared
 presentation bindings map keys to final MIDI notes and command IDs. Native input
@@ -243,3 +244,11 @@ last opaque revision so concurrent turns cannot reinterpret an endpoint on a new
 axis. Only canonical upserts update the world's travelator collection. Editor
 responses update the active projection and value announcements, using the shared
 property controls and preserving rejected typed input.
+
+### Contextual item property changes
+
+Piano preset and octave shortcuts use the same correlated property-update queue as
+the item editor. Repeated adjustments start from each accepted canonical value.
+The client does not alter item parameters or preview a setting before acceptance;
+permission failures leave the shared item unchanged. Replies from an earlier use
+session cannot announce, preview, or consume a newer session's pending change.

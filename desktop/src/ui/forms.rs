@@ -351,27 +351,46 @@ pub(super) fn text(
     initial: &str,
     max_length: usize,
 ) -> Option<String> {
+    text_input(parent, title, label, initial, max_length, |_| {}, |_| true)
+}
+
+pub(super) fn text_input(
+    parent: &Frame,
+    title: &str,
+    label: &str,
+    initial: &str,
+    max_length: usize,
+    configure: impl FnOnce(TextCtrl),
+    validate: impl Fn(&str) -> bool + 'static,
+) -> Option<String> {
     let dialog = Dialog::builder(parent, title).with_size(520, 220).build();
     let layout = BoxSizer::builder(Orientation::Vertical).build();
     let field = input(&dialog, &layout, label, false);
     field.change_value(initial);
     field.set_max_length(max_length);
     let buttons = BoxSizer::builder(Orientation::Horizontal).build();
-    let save = Button::builder(&dialog)
-        .with_id(ID_OK)
-        .with_label("Save")
-        .build();
+    // A stock OK button can close the dialog through wx's default handler
+    // even when validation keeps the field active.
+    let save = Button::builder(&dialog).with_label("Save").build();
     let cancel = Button::builder(&dialog)
         .with_id(ID_CANCEL)
         .with_label("Cancel")
         .build();
-    save.on_click(move |_| dialog.end_modal(ID_OK));
+    save.on_click(move |_| {
+        if validate(&field.get_value()) {
+            dialog.end_modal(ID_OK);
+        } else {
+            field.set_focus();
+            field.set_selection(0, -1);
+        }
+    });
     cancel.on_click(move |_| dialog.end_modal(ID_CANCEL));
     buttons.add(&save, 0, SizerFlag::All, 8);
     buttons.add(&cancel, 0, SizerFlag::All, 8);
     layout.add_sizer(&buttons, 0, SizerFlag::All, 0);
     dialog.set_sizer_and_fit(layout, true);
     save.set_default();
+    configure(field);
     field.set_focus();
     field.set_selection(0, -1);
     let result = (dialog.show_modal() == ID_OK).then(|| field.get_value());
