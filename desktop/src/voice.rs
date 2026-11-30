@@ -65,6 +65,10 @@ impl Voice {
         self.microphone.send_modify(|enabled| *enabled = !*enabled);
     }
 
+    pub fn mute(&self) {
+        self.microphone.send_replace(false);
+    }
+
     pub fn disconnected(&self) -> bool {
         self.microphone.is_closed()
     }
