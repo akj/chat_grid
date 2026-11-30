@@ -23,7 +23,7 @@ Each travelator sets its own time per square, from 0.05 to 1.00 seconds in incre
 1. User clicks connect.
 2. Client validates auth form and sets up local media.
 3. Client connects signaling websocket from the configured app origin.
-4. Server accepts the socket only on the configured instance websocket path and when the browser `Origin` matches `CHGRID_HOST_ORIGIN`, then attempts cookie-based session resume from the instance-scoped websocket handshake cookie.
+4. The server checks the grid's websocket path and browser origin. When the user submits credentials, the browser opens the socket with `?auth=credentials`. Other connections can resume using the grid's cookie if the account has no live connection.
 5. If resume does not authenticate, server sends `auth_required`.
    - includes `gridName` and `welcomeMessage` for pre-login branding.
    - includes `serverVersion` and `expectedClientRevision` for stale-client detection before login.
@@ -31,7 +31,7 @@ Each travelator sets its own time per square, from 0.05 to 1.00 seconds in incre
 6. Client sends `auth_login` or `auth_register` (or explicit `auth_resume` if provided by caller).
 7. Server sends `auth_result`.
    - includes role + permissions for authenticated session.
-8. Client persists authenticated session into instance-scoped server-managed `HttpOnly` cookie helpers under the active app base path via `GET <base_path>auth/session/set` (`Authorization: Bearer <sessionToken>`, `X-Chgrid-Auth-Client: 1`), and clears it via `GET <base_path>auth/session/clear` on logout/session errors.
+8. The browser saves the grid's `HttpOnly` cookie via `GET <base_path>auth/session/set` (`Authorization: Bearer <sessionToken>`, `X-Chgrid-Auth-Client: 1`). Explicit logout clears it via `GET <base_path>auth/session/clear`. A displaced tab returns to Login and leaves the shared cookie available to the winning tab.
    - the optional PHP media proxy validates that same cookie through `GET <base_path>auth/session/check` before relaying media
 9. Server sends `welcome` with users, items, structures, and structure-preset snapshots, followed by a short-lived `livekit_token` when LiveKit is configured.
    - `livekit.room_name` is a deployment setting in `server/config.toml`.
