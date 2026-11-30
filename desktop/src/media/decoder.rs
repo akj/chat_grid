@@ -424,6 +424,43 @@ mod tests {
         }
     }
     #[test]
+    fn opus_chirp_seek_matches_linear_audio_without_periodic_tone_ambiguity() {
+        for bytes in [
+            include_bytes!("../../tests/fixtures/media/seek-opus.ogg").as_slice(),
+            include_bytes!("../../tests/fixtures/media/seek-opus.webm").as_slice(),
+        ] {
+            let open =
+                || Decoder::new(Cursor::new(bytes), Some(bytes.len() as u64), true, None).unwrap();
+            let expected: Vec<_> = open().collect();
+            assert!(
+                (191_500..=192_500).contains(&expected.len()),
+                "{}",
+                expected.len()
+            );
+            let mut source = open();
+            source.try_seek(Duration::from_millis(800)).unwrap();
+            let actual: Vec<_> = source.take(9600).collect();
+            let (lag, error) = (76608..=76992)
+                .step_by(2)
+                .map(|lag| {
+                    let error = (actual
+                        .iter()
+                        .zip(expected.iter().skip(lag))
+                        .map(|(a, b)| (a - b) * (a - b))
+                        .sum::<f32>()
+                        / actual.len() as f32)
+                        .sqrt();
+                    (lag, error)
+                })
+                .min_by(|a, b| a.1.total_cmp(&b.1))
+                .unwrap();
+            assert!(
+                error < 0.01,
+                "Chirp seek at800ms mismatch: offset {lag} RMS {error}"
+            );
+        }
+    }
+    #[test]
     fn live_webm_zero_duration_does_not_silence_its_opus_track() {
         // Streaming WebM may advertise Duration=0 before the producer finishes.
         let mut bytes = WEBM.to_vec();

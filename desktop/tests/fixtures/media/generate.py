@@ -58,3 +58,26 @@ for codec in ("aac", "alac"):
         ],
         check=True,
     )
+
+for suffix in ("ogg", "webm"):
+    subprocess.run(
+        [
+            ffmpeg,
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "aevalsrc=0.1*sin(2*PI*(300*t+200*t*t)):s=48000:d=2",
+            "-ac",
+            "2",
+            "-c:a",
+            "libopus",
+            "-b:a",
+            "64k",
+            str(ROOT / f"seek-opus.{suffix}"),
+        ],
+        check=True,
+    )
