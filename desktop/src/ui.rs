@@ -9,6 +9,7 @@ use browser::{ItemPurpose, Screen};
 use quiet_list::QuietList;
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
+mod reconnect;
 
 use chatgrid::chat::{ChatAcknowledgement, ChatComposer};
 use chatgrid::session::{SavedServers, Session, SessionEvent, SessionState};
@@ -51,6 +52,7 @@ struct App {
     history: TextCtrl,
     status: StaticText,
     session: Option<Session>,
+    reconnect: reconnect::Reconnect,
     disconnect_armed: bool,
     state: SessionState,
     world_audio: WorldAudioRuntime,
@@ -104,6 +106,7 @@ impl App {
         };
         match Session::connect(&url) {
             Ok(session) => {
+                self.reconnect = Default::default();
                 self.voice = None;
                 if let Some(previous) = self.session.take() {
                     previous.disconnect();
@@ -157,6 +160,7 @@ impl App {
     }
 
     fn disconnect(&mut self) {
+        self.reconnect = Default::default();
         self.voice = None;
         if let Some(session) = self.session.take() {
             session.disconnect();
@@ -179,6 +183,12 @@ impl App {
     }
 
     fn poll(&mut self) {
+        if self.reconnect.due(std::time::Instant::now()) {
+            match Session::connect(&self.reconnect.url) {
+                Ok(session) => self.session = Some(session),
+                Err(error) => self.connection_lost(&error),
+            }
+        }
         if let Some(voice) = &self.voice {
             for message in voice.messages() {
                 self.say(&message, false);
@@ -191,6 +201,12 @@ impl App {
         while let Some(event) = self.session.as_ref().and_then(Session::try_recv) {
             match event {
                 SessionEvent::Connected => {
+                    if self.reconnect.attempts > 0 {
+                        self.send(
+                            json!({"type":"auth_resume", "sessionToken": self.reconnect.token}),
+                        );
+                        continue;
+                    }
                     self.status.set_label("Connected. Log in or register.");
                     self.say("Connected. Choose Log in or Register.", true);
                 }
@@ -202,8 +218,15 @@ impl App {
                     self.chat_target = None;
                     self.session = None;
                     self.reset_door_context();
+                    self.walking_keys.clear();
+                    self.property_requests.clear();
+                    self.property_drafts.clear();
+                    self.board_requests.clear();
+                    self.board_drafts.clear();
+                    self.board_expected.clear();
+                    self.close_screen();
                     self.update_audio_scene();
-                    self.say(&format!("Disconnected. {reason}"), true);
+                    self.connection_lost(&reason);
                 }
                 SessionEvent::Packet(packet) => {
                     if packet["type"] == "world_restored" {
@@ -274,6 +297,22 @@ impl App {
                     }
                 }
             }
+        }
+    }
+
+    fn connection_lost(&mut self, reason: &str) {
+        if self.reconnect.schedule(std::time::Instant::now()) {
+            self.status.set_label("Reconnecting");
+            self.say(
+                &format!(
+                    "Connection lost. Reconnect attempt {} of 8.",
+                    self.reconnect.attempts
+                ),
+                true,
+            );
+        } else {
+            self.reconnect = Default::default();
+            self.say(&format!("Disconnected. {reason}"), true);
         }
     }
 
@@ -351,14 +390,34 @@ impl App {
                 }
             }
             "auth_result" => {
+                if let (Some(session), Some(token)) =
+                    (&self.session, packet["sessionToken"].as_str())
+                    && packet["ok"] == true
+                {
+                    self.reconnect.remember(&session.server_url, token);
+                } else {
+                    if self.reconnect.attempts > 0 {
+                        self.status.set_label("Connected. Log in again.");
+                    }
+                    self.reconnect = Default::default();
+                }
                 if let Some(message) = packet["message"].as_str() {
                     self.say(message, true);
                 }
             }
             "welcome" => {
+                let resumed = self.reconnect.attempts > 0;
+                self.reconnect.joined();
                 self.send(json!({ "type": "welcome_ready" }));
                 self.status.set_label("Logged in");
-                self.say("Logged in.", true);
+                self.say(
+                    if resumed {
+                        "Reconnected."
+                    } else {
+                        "Logged in."
+                    },
+                    true,
+                );
                 self.grid.set_focus();
             }
             _ => {
@@ -666,7 +725,9 @@ pub fn run() {
         let grid_label = StaticText::builder(&panel).with_label("ChatGrid").build();
         layout.add(&grid_label, 0, SizerFlag::All, 8);
         let grid = TextCtrl::builder(&panel)
-            .with_style(TextCtrlStyle::ReadOnly | TextCtrlStyle::ProcessTab | TextCtrlStyle::ProcessEnter)
+            .with_style(
+                TextCtrlStyle::ReadOnly | TextCtrlStyle::ProcessTab | TextCtrlStyle::ProcessEnter,
+            )
             .build();
         grid.set_name("ChatGrid");
         grid.change_value("Connect to a grid to begin.");
@@ -718,6 +779,7 @@ pub fn run() {
             history,
             status,
             session: None,
+            reconnect: Default::default(),
             disconnect_armed: false,
             state: SessionState::default(),
             world_audio: WorldAudioRuntime::default(),

@@ -54,11 +54,22 @@ class TurnPacket(BasePacket):
     direction: Literal["left", "right"]
 
 
-class TeleportCompletePacket(BasePacket):
-    type: Literal["teleport_complete"]
-    x: int
-    y: int
-    z: int
+class TeleportToPacket(BasePacket):
+    """Request a server-resolved snapshot of a listed user or ground item."""
+
+    type: Literal["teleport_to"]
+    targetKind: Literal["user", "item"]
+    targetId: str = Field(min_length=1, max_length=128)
+    requestId: str | None = Field(default=None, min_length=1, max_length=128)
+
+
+class TeleportTargetResultPacket(BasePacket):
+    """Report acceptance or an actionable target-validation error."""
+
+    type: Literal["teleport_target_result"] = "teleport_target_result"
+    ok: bool
+    message: str = ""
+    requestId: str | None = None
 
 
 class UpdateNicknamePacket(BasePacket):
@@ -579,7 +590,7 @@ ClientPacket = (
     | MovePacket
     | UpdateFacingPacket
     | TurnPacket
-    | TeleportCompletePacket
+    | TeleportToPacket
     | UpdateNicknamePacket
     | ChatMessagePacket
     | ChatSubmitPacket
@@ -731,6 +742,9 @@ class TeleportTransitionPacket(BasePacket):
     y: int
     z: int
     durationMs: int = Field(gt=0)
+    style: Literal["fade", "travel"] = "fade"
+    message: str | None = None
+    origin: dict[str, int] | None = None
 
 
 class BroadcastTeleportCompletePacket(BasePacket):
