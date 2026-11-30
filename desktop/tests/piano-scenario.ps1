@@ -79,6 +79,8 @@ Piano-Key $gridHandle 67
 Piano-WaitHistory '2, 0, 40'
 [void][ChatGridTestDesktop]::PostMessage($gridHandle, 0x007B, $gridHandle, [IntPtr](-1))
 $actions = Find-NamedElement $window 'Menu' -ControlType ([Windows.Automation.ControlType]::List)
+Invoke-Element (Find-NamedElement $actions 'Manage items: Z')
+$actions = Find-NamedElement $window 'Menu' -ControlType ([Windows.Automation.ControlType]::List)
 Find-NamedElement $actions 'Edit' | Out-Null
 Find-NamedElement $actions 'Pick up' | Out-Null
 

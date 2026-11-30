@@ -357,7 +357,25 @@ try {
         Invoke-Element (Find-NamedElement $login 'Log in' -ControlType ([Windows.Automation.ControlType]::Button))
         Wait-DialogClosed 'Log in'
         Find-NamedElement $window 'Logged in' -ControlType ([Windows.Automation.ControlType]::Text) | Out-Null
-        [void][ChatGridTestDesktop]::PostMessage($gridHandle,0x0100,[IntPtr]86,[IntPtr]::Zero)
+        # Native grid context uses the shared palette, not a square-only item menu.
+        [void][ChatGridTestDesktop]::PostMessage($gridHandle,0x007B,$gridHandle,[IntPtr](-1))
+        Find-NamedElement $window 'Grid commands' -ControlType ([Windows.Automation.ControlType]::Text) | Out-Null
+        $commands=Find-NamedElement $window 'Menu' -ControlType ([Windows.Automation.ControlType]::List)
+        Find-NamedElement $commands 'Speak coordinates: C' | Out-Null
+        Find-NamedElement $commands 'Set microphone gain: V' | Out-Null
+        [void][ChatGridTestDesktop]::PostMessage([IntPtr]$commands.Current.NativeWindowHandle,0x0102,[IntPtr]32,[IntPtr]::Zero)
+        $helpHistory=Find-NamedElement $window 'History' -ControlType ([Windows.Automation.ControlType]::Document)
+        $deadline=[DateTime]::UtcNow.AddSeconds(5)
+        while (-not $helpHistory.GetCurrentPattern([Windows.Automation.TextPattern]::Pattern).DocumentRange.GetText(-1).Contains('Edit your current nickname.')) {
+            if ([DateTime]::UtcNow -ge $deadline) {throw 'Space did not read the selected shared command tooltip.'}
+            Start-Sleep -Milliseconds 50
+        }
+        [void][ChatGridTestDesktop]::PostMessage([IntPtr]$commands.Current.NativeWindowHandle,0x0100,[IntPtr]27,[IntPtr]::Zero)
+        # Applications uses the same palette and the selected action's normal handler.
+        [void][ChatGridTestDesktop]::PostMessage($gridHandle,0x0100,[IntPtr]93,[IntPtr]::Zero)
+        $commands=Find-NamedElement $window 'Menu' -ControlType ([Windows.Automation.ControlType]::List)
+        Invoke-Element (Find-NamedElement $commands 'Set microphone gain: V')
+        Write-Output 'PASS: grid context and Applications open the shared palette; selecting microphone gain uses the normal native form.'
         $gainDialog = Find-NamedElement $root 'Microphone gain' -ControlType ([Windows.Automation.ControlType]::Window)
         $gainField = Find-NamedElement $gainDialog 'Gain' -ControlType ([Windows.Automation.ControlType]::Edit)
         $gainValue = Editable-Value $gainField

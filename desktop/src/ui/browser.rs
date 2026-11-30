@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 pub(super) enum Screen {
     Admin(super::admin::Page),
     Grid,
+    GridCommands,
     PianoCommands {
         item_id: String,
         recording_state: String,
@@ -412,7 +413,8 @@ pub(super) fn rows(screen: &Screen, state: &SessionState) -> Vec<Row> {
             })
             .collect()
         }
-        Screen::Grid
+        Screen::GridCommands
+        | Screen::Grid
         | Screen::Builder
         | Screen::BuilderPlatforms
         | Screen::Checkpoints(_)

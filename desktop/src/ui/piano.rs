@@ -120,7 +120,7 @@ impl App {
         if self.piano.is_some() {
             self.open_piano_commands();
         } else if self.screen == Screen::Grid {
-            self.select_here(ItemPurpose::Manage);
+            self.open_grid_commands();
         }
     }
 

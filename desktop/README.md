@@ -142,3 +142,5 @@ at most 8 shared URL decoders and 64 positional outputs. Out-of-range and depart
 sources release their playback slots. Failed radio starts in cooldown do not reserve
 a decoder choice. Relative asset caches are separated by grid connection and live
 login scope, even when two grids expose the same path.
+
+With the grid focused, Shift+K, Applications, Shift+F10 or right-click opens the shared grid command palette. Space reads help, Enter runs the selected action and Escape returns to the grid. The palette uses the same action handlers and current permissions as keyboard commands; user, item and piano context menus remain specific to their selection.

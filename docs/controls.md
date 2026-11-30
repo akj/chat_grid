@@ -276,6 +276,4 @@ In the Windows grid, Enter includes adjacent doors alongside usable items. Shift
 Moving sidewalks use the server's belt clock in web and Windows clients. The entrance waits for one walking step onto the path; other belt squares board automatically, including teleport arrivals. Arrows/WASD remain normal walking controls, so walking against the belt is possible and a sideways step leaves it. A wall or closed door keeps the belt running underneath the rider until passage opens.
 
 Door property labels, options, limits and Space help come from the shared server builder catalog. The private four-digit PIN entry and confirmation interaction remains separate from ordinary text properties; existing PINs are never displayed.
-In the native grid, right-click or the Applications menu opens the current-square
-item actions outside piano mode. Edit and pickup actions follow the same ownership,
-carrier and permission checks as the item list.
+In the native grid, `Shift+K`, `Applications`, `Shift+F10` or right-click opens the grid command palette outside piano mode. It uses the shared command labels, shortcuts and Space help, and shows actions available in the current context. Selecting a command runs the same action as its keyboard shortcut. Escape returns focus to the grid. User and item list context menus and the piano command list keep their own actions.
