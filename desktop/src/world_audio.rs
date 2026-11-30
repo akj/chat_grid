@@ -131,6 +131,8 @@ pub struct AudioScene {
     presentation_listener: Option<AudioPosition>,
     transition: Option<TransitionGain>,
     world_generation: u64,
+    item_generations: BTreeMap<String, u64>,
+    next_item_generation: u64,
     settings: AudioSettings,
     cabins: BTreeMap<String, Cabin>,
     users: BTreeMap<String, AudioPosition>,
@@ -154,6 +156,15 @@ impl AudioScene {
         self.heading = state.player.as_ref().map_or(0.0, |p| p.facing_deg as f32);
         self.listener = state.player.as_ref().map(AudioPosition::from);
         self.settings = settings;
+        self.item_generations
+            .retain(|id, _| state.items.contains_key(id));
+        for id in state.items.keys() {
+            if !self.item_generations.contains_key(id) {
+                self.next_item_generation = self.next_item_generation.wrapping_add(1);
+                self.item_generations
+                    .insert(id.clone(), self.next_item_generation);
+            }
+        }
         self.emitters = collect_emitters(state);
         self.users = state
             .users
@@ -291,6 +302,13 @@ impl AudioScene {
         self.voice_gains = gains;
     }
 
+    pub(crate) fn cue_mix(&self, cue: &WorldSoundCue) -> SpatialMix {
+        match &cue.source {
+            Some(source) => self.mix(source, cue.range, cue.gain, cue.layer),
+            None => self.local_mix(cue.gain, cue.layer),
+        }
+    }
+
     pub fn mix_user(&self, id: &str, range: f64, gain: f32, layer: AudioLayer) -> SpatialMix {
         let gain = if layer == AudioLayer::Voice {
             gain * self.voice_gains.get(id).copied().unwrap_or(1.0)
@@ -379,7 +397,12 @@ impl AudioScene {
         self.world_generation
     }
 
+    pub(crate) fn item_generation(&self, id: &str) -> Option<u64> {
+        self.item_generations.get(id).copied()
+    }
+
     pub fn reset_world(&mut self) {
+        self.item_generations.clear();
         self.world_generation = self.world_generation.wrapping_add(1);
         self.reset_presentation();
     }
@@ -411,6 +434,8 @@ impl AudioScene {
 
 #[derive(Clone, Debug)]
 pub struct WorldSoundCue {
+    /// Only identified item-use events may wait briefly for a cold custom asset.
+    pub item_id: Option<String>,
     pub preserve_stereo_at_source: bool,
     pub sound: String,
     /// Local footsteps retain the web client's centered, unattenuated presentation.
@@ -471,6 +496,7 @@ impl WorldAudioRuntime {
                 .collect(),
             "teleport_complete" => AudioPosition::from_packet(packet)
                 .map(|source| WorldSoundCue {
+                    item_id: None,
                     preserve_stereo_at_source: false,
                     sound: "/sounds/teleport.ogg".into(),
                     source: Some(source),
@@ -511,6 +537,9 @@ impl WorldAudioRuntime {
                     return vec![];
                 };
                 vec![WorldSoundCue {
+                    item_id: (packet["type"] == "item_use_sound")
+                        .then(|| packet["itemId"].as_str().map(str::to_owned))
+                        .flatten(),
                     preserve_stereo_at_source: packet["type"] == "item_use_sound",
                     sound: sound.into(),
                     source: Some(source),
@@ -549,6 +578,7 @@ impl WorldAudioRuntime {
             self.footstep(state, &position)
         };
         Some(WorldSoundCue {
+            item_id: None,
             preserve_stereo_at_source: false,
             sound,
             source: (!local).then_some(position),
@@ -605,6 +635,7 @@ fn rider_start(state: &SessionState, packet: &Value) -> Option<WorldSoundCue> {
         .as_ref()
         .is_some_and(|player| Some(player.id.as_str()) == packet["id"].as_str());
     Some(WorldSoundCue {
+        item_id: None,
         sound: "/sounds/travelator_start.ogg".into(),
         source: (!local).then_some(position),
         preserve_stereo_at_source: false,
@@ -618,12 +649,22 @@ fn coordinate(value: &Value, key: &str) -> f64 {
     value[key].as_f64().unwrap_or(f64::NAN)
 }
 
+pub(crate) fn platform_distance(platform: &Value, position: &AudioPosition) -> f64 {
+    let x0 = coordinate(platform, "startX");
+    let x1 = coordinate(platform, "endX");
+    let y0 = coordinate(platform, "startY");
+    let y1 = coordinate(platform, "endY");
+    let z = coordinate(platform, "z");
+    if ![x0, x1, y0, y1, z].iter().all(|value| value.is_finite()) || x1 < x0 || y1 < y0 {
+        return f64::INFINITY;
+    }
+    (position.x - position.x.clamp(x0, x1))
+        .hypot(position.y - position.y.clamp(y0, y1))
+        .hypot(position.z - z)
+}
+
 fn platform_contains(platform: &Value, position: &AudioPosition) -> bool {
-    coordinate(platform, "z") == position.z
-        && position.x >= coordinate(platform, "startX")
-        && position.x <= coordinate(platform, "endX")
-        && position.y >= coordinate(platform, "startY")
-        && position.y <= coordinate(platform, "endY")
+    platform_distance(platform, position) == 0.0
 }
 
 fn on_travelator_entrance(state: &SessionState, position: &AudioPosition) -> bool {

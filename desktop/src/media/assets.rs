@@ -3,14 +3,18 @@
 use super::{MediaClient, MediaError};
 use crate::session::HttpContext;
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeMap,
     sync::{Arc, mpsc},
+    time::{Duration, Instant},
 };
 
 const MAX_CACHE_BYTES: usize = 64 * 1024 * 1024;
 const MAX_PENDING: usize = 4;
 const MAX_FAILED: usize = 256;
-type Download = mpsc::Receiver<Result<Arc<[u8]>, MediaError>>;
+struct Download {
+    receiver: mpsc::Receiver<Result<Arc<[u8]>, MediaError>>,
+    urgent: bool,
+}
 
 #[derive(Default)]
 pub(crate) struct AssetCache {
@@ -19,7 +23,7 @@ pub(crate) struct AssetCache {
     scope: Option<(u64, u64)>,
     pending: BTreeMap<String, Download>,
     ready: BTreeMap<String, (Arc<[u8]>, u64)>,
-    failed: BTreeSet<String>,
+    failed: BTreeMap<String, Instant>,
     clock: u64,
 }
 impl AssetCache {
@@ -58,7 +62,7 @@ impl AssetCache {
         let complete: Vec<_> = self
             .pending
             .iter()
-            .filter_map(|(name, receiver)| match receiver.try_recv() {
+            .filter_map(|(name, receiver)| match receiver.receiver.try_recv() {
                 Ok(result) => Some((name.clone(), result)),
                 Err(mpsc::TryRecvError::Disconnected) => {
                     Some((name.clone(), Err(MediaError::Request)))
@@ -73,9 +77,14 @@ impl AssetCache {
                     self.clock += 1;
                     self.ready.insert(name, (bytes, self.clock));
                 }
-                Err(_) => {
+                Err(error) => {
                     if self.failed.len() < MAX_FAILED {
-                        self.failed.insert(name);
+                        let delay = if error == MediaError::Busy {
+                            Duration::from_millis(50)
+                        } else {
+                            Duration::from_secs(5)
+                        };
+                        self.failed.insert(name, Instant::now() + delay);
                     }
                 }
             }
@@ -100,15 +109,31 @@ impl AssetCache {
         }
     }
     pub fn get_or_request(&mut self, name: &str) -> Option<Arc<[u8]>> {
+        self.get_with_priority(name, false)
+    }
+
+    // Reserve two event requests independently of the four loop/preload downloads.
+    pub fn get_with_priority(&mut self, name: &str, urgent: bool) -> Option<Arc<[u8]>> {
         self.poll();
         if let Some((bytes, last)) = self.ready.get_mut(name) {
             self.clock += 1;
             *last = self.clock;
             return Some(bytes.clone());
         }
-        if self.pending.len() >= MAX_PENDING
-            || self.failed.contains(name)
-            || self.pending.contains_key(name)
+        if self
+            .failed
+            .get(name)
+            .is_some_and(|retry| *retry <= Instant::now())
+        {
+            self.failed.remove(name);
+        }
+        let in_lane = self
+            .pending
+            .values()
+            .filter(|job| job.urgent == urgent)
+            .count();
+        let capacity = if urgent { 2 } else { MAX_PENDING };
+        if in_lane >= capacity || self.failed.contains_key(name) || self.pending.contains_key(name)
         {
             return None;
         }
@@ -124,7 +149,8 @@ impl AssetCache {
             })
             .is_ok()
         {
-            self.pending.insert(name.to_owned(), receiver);
+            self.pending
+                .insert(name.to_owned(), Download { receiver, urgent });
         }
         None
     }

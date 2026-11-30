@@ -26,6 +26,7 @@ pub enum MediaError {
     UnsupportedUrl,
     Redirect,
     Request,
+    Busy,
     TooLarge,
     Cancelled,
 }
@@ -37,6 +38,7 @@ impl fmt::Display for MediaError {
             Self::UnsupportedUrl => "This media URL is unsupported.",
             Self::Redirect => "The media request redirected outside its requested endpoint.",
             Self::Request => "Could not load the media.",
+            Self::Busy => "Media loading is busy. Try again shortly.",
             Self::TooLarge => "The media file exceeds the download limit.",
             Self::Cancelled => "The media request was cancelled.",
         })
@@ -267,7 +269,7 @@ impl MediaClient {
             .try_update(Ordering::AcqRel, Ordering::Acquire, |count| {
                 (count < 8).then_some(count + 1)
             })
-            .map_err(|_| MediaError::Request)?;
+            .map_err(|_| MediaError::Busy)?;
         let _slot = DownloadSlot;
         let response = self.open(&snapshot, reference, false)?;
         if response

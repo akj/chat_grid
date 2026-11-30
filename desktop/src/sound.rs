@@ -1,3 +1,4 @@
+mod events;
 mod loops;
 mod output;
 pub use output::OutputCandidate;
@@ -62,7 +63,7 @@ pub enum UiCue {
 pub struct SoundPlayer {
     output: RefCell<output::Output>,
     scene: SharedAudioScene,
-    clips: RefCell<BTreeMap<String, (SamplesBuffer, bool)>>,
+    events: RefCell<events::Events>,
     emitters: RefCell<loops::EmitterPlayback>,
     assets: RefCell<AssetCache>,
     auth_scope: Cell<Option<(u64, u64)>>,
@@ -111,7 +112,7 @@ impl SoundPlayer {
             auth_scope: Cell::new(None),
             output: RefCell::new(output),
             scene,
-            clips: RefCell::new(BTreeMap::new()),
+            events: RefCell::new(events::Events::default()),
             emitters,
         }
     }
@@ -193,7 +194,7 @@ impl SoundPlayer {
     fn sync_auth_scope(&self) {
         let scope = self.assets.borrow().live_scope();
         if self.auth_scope.replace(scope) != scope {
-            self.clips.borrow_mut().clear();
+            self.events.borrow_mut().bind_scope(scope);
             self.emitters.borrow_mut().reset();
         }
     }
@@ -209,28 +210,27 @@ impl SoundPlayer {
             scene.update(state, settings);
             scene.set_voice_gains(volumes);
         }
-        if let Some(sets) = state
-            .welcome
-            .as_ref()
-            .and_then(|welcome| welcome["worldConfig"]["footstepSets"].as_array())
-        {
-            let mut cache = self.assets.borrow_mut();
-            for sound in sets
-                .iter()
-                .filter_map(|set| set["urls"].as_array())
-                .flatten()
-                .filter_map(|sound| sound.as_str())
-            {
-                if asset(sound).is_none() {
-                    cache.get_or_request(sound);
-                }
-            }
-        }
+        self.events
+            .borrow_mut()
+            .update_warm(state, &self.assets.borrow());
         self.tick_world();
     }
 
     pub fn tick_world(&self) {
         self.sync_auth_scope();
+        let ready = self
+            .scene
+            .read()
+            .ok()
+            .map(|scene| {
+                self.events
+                    .borrow_mut()
+                    .ready_events(&scene, &mut self.assets.borrow_mut())
+            })
+            .unwrap_or_default();
+        for cue in ready {
+            let _ = self.play_world(&cue);
+        }
         self.emitters
             .borrow_mut()
             .sync(&mut self.assets.borrow_mut());
@@ -238,6 +238,7 @@ impl SoundPlayer {
     }
 
     pub fn reset_world(&self) {
+        self.events.borrow_mut().reset_world();
         self.emitters.borrow_mut().reset();
         self.radios.borrow_mut().reset();
         if let Ok(mut scene) = self.scene.write() {
@@ -250,49 +251,33 @@ impl SoundPlayer {
             return Ok(());
         }
         self.sync_auth_scope();
-        let mut clips = self.clips.borrow_mut();
-        if !clips.contains_key(&cue.sound) {
-            let Some(bytes) = load_asset(&cue.sound, &mut self.assets.borrow_mut()) else {
-                return Ok(());
-            };
-            let decoder = Decoder::new(Cursor::new(bytes)).map_err(|error| error.to_string())?;
-            let sample_rate = decoder.sample_rate();
-            let channels = decoder.channels().get();
-            if channels > 2 {
-                return Err("World recordings must be mono or stereo.".into());
-            }
-            let mut data = Vec::new();
-            if channels == 1 {
-                for sample in decoder.take(1_048_577) {
-                    data.extend([sample * std::f32::consts::FRAC_1_SQRT_2; 2]);
-                }
-            } else {
-                data.extend(decoder.take(2_097_153));
-            }
-            if data.len() > 2_097_152 {
-                return Err("This recording is too long for an event cue.".into());
-            }
-            while clips
-                .values()
-                .map(|(clip, _)| clip.len() * 4)
-                .sum::<usize>()
-                + data.len() * 4
-                > 64 * 1024 * 1024
-            {
-                clips.pop_first();
-            }
-            let buffer =
-                SamplesBuffer::new(std::num::NonZeroU16::new(2).unwrap(), sample_rate, data);
-            clips.insert(cue.sound.clone(), (buffer, channels == 1));
+        if asset(&cue.sound).is_none()
+            && self
+                .scene
+                .read()
+                .ok()
+                .is_none_or(|scene| scene.cue_mix(cue).gain <= 0.0)
+        {
+            return Ok(());
         }
-        let (clip, mono) = clips.get(&cue.sound).unwrap();
-        let gain = if *mono && cue.source.is_none() {
+        let clip = self.events.borrow_mut().prepare(
+            &cue.sound,
+            &mut self.assets.borrow_mut(),
+            cue.item_id.is_some(),
+        )?;
+        let Some((clip, mono)) = clip else {
+            if let Ok(scene) = self.scene.read() {
+                self.events.borrow_mut().defer(cue, &scene);
+            }
+            return Ok(());
+        };
+        let gain = if mono && cue.source.is_none() {
             cue.gain * std::f32::consts::SQRT_2
         } else {
             cue.gain
         };
         let source = StandardSource::new(
-            clip.clone(),
+            clip,
             self.scene(),
             cue.source.clone(),
             cue.range,
