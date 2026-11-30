@@ -676,7 +676,22 @@ export const whiteboardResultSchema = z.object({
   type: z.literal('whiteboard_result'), itemId: z.string(), requestId: z.string(), ok: z.boolean(), message: z.string(),
 });
 
+export const builderAuthoringResultSchema = z.object({
+  type: z.literal('builder_authoring_result'), requestId: z.string(),
+  kind: z.enum(['wall', 'door', 'ambiance']), action: z.enum(['inspect', 'set', 'create']),
+  ok: z.boolean(), message: z.string(), targetId: z.string().nullish(), parentId: z.string().nullish(),
+  entity: z.record(z.string(), z.unknown()).nullish(), revision: z.string().nullish(),
+  fields: z.array(builderFieldSchema.extend({ value: z.union([z.string(), z.number(), z.boolean()]).optional(), displayValue: z.string().optional() })).nullish(),
+  placement: builderFieldSchema.extend({ value: z.number(), displayValue: z.string() }).nullish(),
+});
+export type BuilderAuthoring = {
+  type: 'builder_authoring'; requestId: string; kind: 'wall' | 'door' | 'ambiance';
+  action: 'inspect' | 'set' | 'create'; targetId?: string; parentId?: string;
+  expectedRevision?: string; field?: string; value?: string | number | boolean; pin?: string;
+};
+
 export const incomingMessageSchema = z.discriminatedUnion('type', [
+  builderAuthoringResultSchema,
   whiteboardResultSchema,
   authRequiredSchema,
   authResultSchema,
@@ -741,6 +756,7 @@ export type DoorAction = {
   pinRequiredFor?: 'lock' | 'unlock' | 'both'; unlockTimeoutSeconds?: number;
 };
 export type OutgoingMessage =
+  | BuilderAuthoring
   | { type: 'whiteboard_action'; itemId: string; requestId: string; action: 'add' | 'replace' | 'remove'; text?: string; entryId?: string; expectedText?: string }
   | { type: 'elevator_select_floor'; itemId: string; z: number }
   | DoorAction

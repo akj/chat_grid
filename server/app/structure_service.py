@@ -108,30 +108,42 @@ class StructureService:
     ) -> WallStructure:
         """Move one wall endpoint by one edge and return the updated wall."""
 
+        if delta not in {-1, 1}:
+            raise StructureError("Wall resize delta must be -1 or 1.")
         wall = self.structures.get(structure_id)
         if wall is None:
             raise StructureError("Wall not found.")
+        start = wall.startX if wall.orientation == "horizontal" else wall.startY
+        coordinate = start if endpoint == "start" else start + wall.length - 1
+        return self.set_wall_endpoint(
+            structure_id, endpoint=endpoint, coordinate=coordinate + delta
+        )
+
+    def set_wall_endpoint(
+        self, structure_id: str, *, endpoint: str, coordinate: int
+    ) -> WallStructure:
+        """Atomically move an endpoint to an absolute edge and retain door positions."""
+        wall = self.structures.get(structure_id)
+        if wall is None:
+            raise StructureError("Wall not found.")
+        start = wall.startX if wall.orientation == "horizontal" else wall.startY
         values = wall.model_dump()
         if endpoint == "start":
+            delta = coordinate - start
+            values["startX" if wall.orientation == "horizontal" else "startY"] = (
+                coordinate
+            )
+            values["length"] -= delta
             for door in values["doors"]:
                 door["offset"] -= delta
-        if any(door["offset"] < 0 for door in values["doors"]):
-            raise StructureError("Remove the door before trimming that wall edge.")
-        if endpoint == "start":
-            if delta < 0:
-                values["startX" if wall.orientation == "horizontal" else "startY"] -= 1
-                values["length"] += 1
-            else:
-                if wall.length == 1:
-                    raise StructureError("A wall must remain at least one square long.")
-                values["startX" if wall.orientation == "horizontal" else "startY"] += 1
-                values["length"] -= 1
+            if any(door["offset"] < 0 for door in values["doors"]):
+                raise StructureError("Remove the door before trimming that wall edge.")
         elif endpoint == "end":
-            values["length"] += delta
-            if values["length"] < 1:
-                raise StructureError("A wall must remain at least one square long.")
+            values["length"] = coordinate - start + 1
         else:
             raise StructureError("Unknown wall endpoint.")
+        if values["length"] < 1:
+            raise StructureError("A wall must remain at least one square long.")
         resized = WallStructure.model_validate(values)
         self._validate_wall(resized, exclude_id=wall.id)
         self._remove_from_index(wall)
