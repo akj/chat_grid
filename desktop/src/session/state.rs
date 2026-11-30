@@ -136,6 +136,13 @@ impl SessionState {
                     }
                 }
             }
+            "nickname_result" => {
+                if let (Some(player), Some(name)) =
+                    (&mut self.player, packet["effectiveNickname"].as_str())
+                {
+                    name.clone_into(&mut player.nickname);
+                }
+            }
             "update_nickname" => {
                 let id = packet["id"].as_str().ok_or("Nickname has no player ID.")?;
                 if let Some(player) = &mut self.player

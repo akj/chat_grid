@@ -17,6 +17,7 @@ use std::{
 };
 
 struct ActiveLoop {
+    effect: super::effect_stream::Control,
     spec: PlaybackSpec,
     player: Player,
 }
@@ -118,6 +119,7 @@ impl EmitterPlayback {
                 && next.layer == active.spec.layer
                 && !active.player.empty()
             {
+                active.effect.set(next.effect);
                 active.spec = next.clone();
                 true
             } else {
@@ -221,6 +223,7 @@ impl EmitterPlayback {
                 }
                 Box::new(pcm.subscribe())
             };
+            let (source, effect) = super::effect_stream::Stream::new(source, spec.effect);
             let player = Player::connect_new(&self.mixer);
             player.append(StandardSource::for_emitter(
                 source,
@@ -228,7 +231,14 @@ impl EmitterPlayback {
                 id.clone(),
                 spec.layer,
             ));
-            self.active.insert(id, ActiveLoop { spec, player });
+            self.active.insert(
+                id,
+                ActiveLoop {
+                    spec,
+                    player,
+                    effect,
+                },
+            );
         }
         if let Ok(scene) = self.scene.read() {
             self.clocks.retain(|key, clock| match &clock.item {
