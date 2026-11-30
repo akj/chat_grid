@@ -148,10 +148,12 @@ describe('SignalingClient socket lifecycle', () => {
       'ws://grid.test/ws',
       (message) => statusMessages.push(message),
     );
-    const firstPending = client.connect(vi.fn(), onDisconnected);
+    const firstHandler = vi.fn();
+    const firstPending = client.connect(firstHandler, onDisconnected);
     const firstSocket = TestWebSocket.instances[0];
     const staleClose = firstSocket.onclose;
     const staleError = firstSocket.onerror;
+    const staleMessage = firstSocket.onmessage;
 
     client.disconnect();
     await expect(firstPending).rejects.toThrow('Disconnected');
@@ -162,11 +164,26 @@ describe('SignalingClient socket lifecycle', () => {
     await secondPending;
     staleClose?.(new Event('close') as CloseEvent);
     staleError?.(new Event('error'));
+    await staleMessage?.(new MessageEvent('message', { data: JSON.stringify({ type: 'session_replaced', message: 'Old session' }) }));
     await vi.advanceTimersByTimeAsync(10_000);
 
     expect(onDisconnected).not.toHaveBeenCalled();
     expect(statusMessages).toEqual(['Connected.']);
     expect(secondSocket.closeCalls).toBe(0);
+    expect(firstHandler).not.toHaveBeenCalled();
+  });
+
+  it('bypasses cookie resume only for deliberately submitted credentials while retaining the grid path', async () => {
+    const client = new SignalingClient('wss://grid.test/ttgrid/ws?existing=1', vi.fn());
+    const explicit = client.connect(vi.fn(), undefined, true);
+    expect(TestWebSocket.instances[0].url).toBe('wss://grid.test/ttgrid/ws?existing=1&auth=credentials');
+    TestWebSocket.instances[0].open();
+    await explicit;
+    client.disconnect();
+    const resume = client.connect(vi.fn());
+    expect(TestWebSocket.instances[1].url).toBe('wss://grid.test/ttgrid/ws?existing=1');
+    TestWebSocket.instances[1].open();
+    await resume;
   });
 
   it('times out and closes only the active socket', async () => {

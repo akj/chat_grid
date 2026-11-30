@@ -280,6 +280,7 @@ fn run(
                 if !packet.is_object() || packet.get("type").and_then(Value::as_str).is_none() {
                     return Err("Server sent an invalid message.".into());
                 }
+                let replaced = packet["type"] == "session_replaced";
                 http_context.capture(&packet);
                 match packet["type"].as_str() {
                     Some("welcome") => chat_submit_supported.store(
@@ -292,12 +293,18 @@ fn run(
                         ),
                         Ordering::Release,
                     ),
-                    Some("auth_required") => chat_submit_supported.store(false, Ordering::Release),
+                    Some("auth_required" | "session_replaced") => {
+                        chat_submit_supported.store(false, Ordering::Release)
+                    }
                     _ => {}
                 }
                 events
                     .send(SessionEvent::Packet(packet))
                     .map_err(|_| "Disconnected.")?;
+                if replaced {
+                    let _ = socket.close(None);
+                    return Ok(());
+                }
             }
             Ok(Message::Close(_)) => {
                 let _ = socket.flush();
@@ -466,6 +473,53 @@ mod tests {
             next_event(&session),
             SessionEvent::Disconnected(_)
         ));
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn replacement_is_terminal_revokes_credentials_and_drops_later_world_packets() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let mut socket = tungstenite::accept(stream).unwrap();
+            for packet in [
+                json!({"type":"auth_result","ok":true,"sessionToken":"old-token"}),
+                json!({"type":"welcome","serverInfo":{"capabilities":["chat_submit"]}}),
+                json!({"type":"session_replaced","message":"You were signed out because this account logged in elsewhere."}),
+                json!({"type":"item_upsert","item":{"id":"stale"}}),
+            ] {
+                let _ = socket.send(Message::Text(packet.to_string().into()));
+            }
+            assert!(matches!(socket.read(), Ok(Message::Close(_))));
+            let _ = socket.flush();
+        });
+        let session = Session::connect(&format!("http://{address}/grid/")).unwrap();
+        assert!(matches!(next_event(&session), SessionEvent::Connected));
+        assert!(
+            matches!(next_event(&session),SessionEvent::Packet(packet) if packet["type"]=="auth_result")
+        );
+        assert!(
+            matches!(next_event(&session),SessionEvent::Packet(packet) if packet["type"]=="welcome")
+        );
+        let SessionEvent::Packet(packet) = next_event(&session) else {
+            panic!("Missing replacement notice");
+        };
+        assert_eq!(packet["type"], "session_replaced");
+        assert_eq!(
+            packet["message"],
+            "You were signed out because this account logged in elsewhere."
+        );
+        assert!(session.http_context().snapshot().is_none());
+        assert!(session.chat("must not send").is_err());
+        assert!(matches!(
+            next_event(&session),
+            SessionEvent::Disconnected(_)
+        ));
+        assert!(session.try_recv().is_none());
         server.join().unwrap();
     }
 

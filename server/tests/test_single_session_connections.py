@@ -1,0 +1,230 @@
+"""Connection replacement, world handoff and passive-resume admission regressions."""
+
+import asyncio
+import json
+from pathlib import Path
+import threading
+from typing import cast
+
+import pytest
+from websockets.asyncio.server import ServerConnection
+
+from app.models import (
+    AuthRequiredPacket,
+    AuthResultPacket,
+    BroadcastChatMessagePacket,
+    SessionReplacedPacket,
+    UserLeftPacket,
+)
+from .conftest import World
+
+
+class Socket:
+    def __init__(self, *, hold_close=False):
+        self.remote_address = ("198.51.100.9", 12345)
+        self.closed = False
+        self.close_started = asyncio.Event()
+        self.release = asyncio.Event()
+        if not hold_close:
+            self.release.set()
+
+    async def close(self):
+        self.close_started.set()
+        await self.release.wait()
+        self.closed = True
+
+
+@pytest.fixture
+async def grid(make_world, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    world = make_world(
+        auth_db_path=tmp_path / "auth.db", state_file=tmp_path / "world.json"
+    )
+    monkeypatch.setattr(
+        world.server, "_sleep_auth_failure_jitter", lambda: asyncio.sleep(0)
+    )
+    yield world
+    for task in list(world.server._session_retirement_tasks):
+        task.cancel()
+    await asyncio.gather(
+        *world.server._session_retirement_tasks, return_exceptions=True
+    )
+    world.server._flush_state_save()
+    world.server.auth_service.close()
+
+
+async def packet(world, client, **body):
+    await world.server._handle_message(client, json.dumps(body))
+
+
+async def login(world, username, *, socket=None):
+    client = world.connect(
+        "visitor", websocket=cast(ServerConnection, socket or Socket())
+    )
+    await packet(
+        world, client, type="auth_login", username=username, password="password99"
+    )
+    return client
+
+
+@pytest.mark.asyncio
+async def test_replacement_drains_state_drops_inventory_and_does_not_wait_for_old_close(
+    grid: World,
+):
+    service = grid.server.auth_service
+    service.register("handoff", "password99")
+    old_socket = Socket(hold_close=True)
+    old = await login(grid, "handoff", socket=old_socket)
+    await packet(grid, old, type="welcome_ready")
+    old.x, old.y, old.z, old.facing_deg = 4, 5, 0, 90
+    item = grid.server.item_service.default_item(old, "dice")
+    item.carrierId = old.id
+    grid.server.item_service.add_item(item)
+    observer = grid.join("observer")
+    grid.transport.clear()
+    try:
+        winner = await asyncio.wait_for(login(grid, "handoff"), timeout=3)
+        await asyncio.wait_for(old_socket.close_started.wait(), timeout=1)
+        assert old.revoked and not old.authenticated
+        assert old.websocket not in grid.server.clients
+        assert old.websocket not in grid.server.authenticated_clients
+        assert (winner.x, winner.y, winner.z, winner.facing_deg) == (4, 5, 0, 90)
+        assert item.carrierId is None
+        assert (item.x, item.y, item.z) == (4, 5, 0)
+        assert len(grid.transport.packets_of_type(observer, UserLeftPacket)) == 1
+        terminal = grid.transport.packets_of_type(old, SessionReplacedPacket)
+        assert len(terminal) == 1
+        assert (
+            terminal[0].message
+            == "You were signed out because this account logged in elsewhere."
+        )
+        assert not old_socket.closed
+        grid.transport.clear()
+        await packet(grid, old, type="chat_message", message="late message")
+        await packet(grid, old, type="welcome_ready")
+        await packet(grid, old, type="auth_logout")
+        await grid.server.delivery.send(
+            old, AuthResultPacket(type="auth_result", ok=True, message="late")
+        )
+        assert not grid.transport.packets_to(old)
+        assert not grid.transport.packets_of_type(observer, BroadcastChatMessagePacket)
+        assert service.resume(winner.session_token).user.id == winner.user_id
+        winner.x = 9
+        grid.server._persist_client_position(winner, force=True)
+        await grid.server._disconnect_client(old)
+        saved = service.get_user_by_id(winner.user_id)
+        assert saved is not None and saved.last_x == 9
+        assert not grid.transport.packets_of_type(observer, UserLeftPacket)
+    finally:
+        old_socket.release.set()
+        await asyncio.gather(*grid.server._session_retirement_tasks)
+
+
+@pytest.mark.asyncio
+async def test_same_winning_token_cannot_displace_live_socket_but_password_can(
+    grid: World,
+):
+    service = grid.server.auth_service
+    initial = service.register("resume", "password99")
+    winner = await login(grid, "resume")
+    for token in [initial.token, winner.session_token]:
+        passive = grid.connect("visitor", websocket=cast(ServerConnection, Socket()))
+        await packet(grid, passive, type="auth_resume", sessionToken=token)
+        assert not passive.authenticated
+        assert grid.transport.last_packet_of_type(passive, AuthResultPacket).ok is False
+        assert grid.transport.packets_of_type(passive, AuthRequiredPacket)
+        assert not grid.transport.packets_of_type(winner, SessionReplacedPacket)
+        assert service.resume(winner.session_token).user.id == winner.user_id
+    await packet(
+        grid, passive, type="auth_login", username="resume", password="password99"
+    )
+    await asyncio.sleep(0)
+    assert passive.authenticated and winner.revoked
+    assert passive.session_token is not None
+    assert service.resume(passive.session_token).user.id == passive.user_id
+    service.register("neighbor", "password99")
+    neighbor = await login(grid, "neighbor")
+    assert neighbor.authenticated and not passive.revoked
+    assert neighbor.websocket.remote_address[0] == passive.websocket.remote_address[0]
+
+
+@pytest.mark.asyncio
+async def test_cancelled_password_hash_cannot_mint_or_replace_session(
+    grid: World, monkeypatch: pytest.MonkeyPatch
+):
+    service = grid.server.auth_service
+    service.register("cancelled", "password99")
+    winner = await login(grid, "cancelled")
+    entered, release, completed = (
+        threading.Event(),
+        threading.Event(),
+        threading.Event(),
+    )
+    verify = service.verify_login
+
+    def delayed(*args):
+        proof = verify(*args)
+        entered.set()
+        assert release.wait(timeout=5)
+        completed.set()
+        return proof
+
+    monkeypatch.setattr(service, "verify_login", delayed)
+    candidate = grid.connect("visitor", websocket=cast(ServerConnection, Socket()))
+    before = service._db_fetchone("SELECT COUNT(*) AS n FROM sessions")
+    assert before is not None
+    task = asyncio.create_task(
+        packet(
+            grid,
+            candidate,
+            type="auth_login",
+            username="cancelled",
+            password="password99",
+        )
+    )
+    try:
+        assert await asyncio.to_thread(entered.wait, 5)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    finally:
+        release.set()
+        assert await asyncio.to_thread(completed.wait, 5)
+    after = service._db_fetchone("SELECT COUNT(*) AS n FROM sessions")
+    assert after is not None and after["n"] == before["n"]
+    assert service.resume(winner.session_token).user.id == winner.user_id
+    assert not winner.revoked and not candidate.authenticated
+
+
+@pytest.mark.asyncio
+async def test_inflight_movement_finishes_before_password_handoff(
+    grid: World, monkeypatch: pytest.MonkeyPatch
+):
+    service = grid.server.auth_service
+    service.register("moving", "password99")
+    old = await login(grid, "moving")
+    await packet(grid, old, type="welcome_ready")
+    entered, release = asyncio.Event(), asyncio.Event()
+    apply = grid.server._apply_position
+
+    async def paused(*args, **kwargs):
+        entered.set()
+        await release.wait()
+        return await apply(*args, **kwargs)
+
+    monkeypatch.setattr(grid.server, "_apply_position", paused)
+    moving = asyncio.create_task(packet(grid, old, type="move", dx=1, dy=0))
+    await asyncio.wait_for(entered.wait(), 2)
+    replacing = asyncio.create_task(login(grid, "moving"))
+    try:
+        for _ in range(500):
+            if grid.server._world_gate._waiting_writers:
+                break
+            await asyncio.sleep(0.002)
+        assert grid.server._world_gate._waiting_writers
+        assert not old.revoked
+    finally:
+        release.set()
+    await moving
+    winner = await replacing
+    assert (winner.x, winner.y, winner.z) == (old.x, old.y, old.z)
+    assert old.revoked

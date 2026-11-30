@@ -73,6 +73,14 @@ function setupRemoteMovement() {
   };
 }
 
+it('dispatches a replaced session without treating it as ordinary chat or a reconnect status', async () => {
+  const handleSessionReplaced = vi.fn();
+  const handler = createOnMessageHandler({ handleSessionReplaced } as unknown as Parameters<typeof createOnMessageHandler>[0]);
+  const packet = incomingMessageSchema.parse({ type: 'session_replaced', message: 'You were signed out because this account logged in elsewhere.' });
+  await handler(packet);
+  expect(handleSessionReplaced).toHaveBeenCalledExactlyOnceWith(packet);
+});
+
 describe('other elevator passengers', () => {
   const position = { type: 'update_position' as const, id: 'peer-1', x: 4, y: 4, facingDeg: 0 as const };
   it('announces boarding and leaving once to a fellow passenger, including an exit over a gap', async () => {

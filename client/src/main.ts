@@ -1796,7 +1796,7 @@ function handleAdminActionResult(message: Extract<IncomingMessage, { type: 'admi
 }
 
 /** Builds dependencies shared by connect/disconnect flow helpers. */
-function getConnectionFlowDeps(): ConnectFlowDeps {
+function getConnectionFlowDeps(explicitCredentials = false): ConnectFlowDeps {
   return {
     state,
     dom,
@@ -1820,7 +1820,7 @@ function getConnectionFlowDeps(): ConnectFlowDeps {
     mediaIsConnecting: () => mediaSession.isConnecting(),
     mediaSetConnecting: (value) => mediaSession.setConnecting(value),
     mediaStopLocalMedia: () => stopLocalMedia(),
-    signalingConnect: (handler, onDisconnected) => signaling.connect(handler as (message: IncomingMessage) => Promise<void>, onDisconnected),
+    signalingConnect: (handler, onDisconnected) => signaling.connect(handler as (message: IncomingMessage) => Promise<void>, onDisconnected, explicitCredentials),
     signalingSendAuth: () => sendAuthRequest(),
     signalingDisconnect: () => signaling.disconnect(),
     onMessage: (message, onWelcome) => onSignalingMessage(message as IncomingMessage, onWelcome),
@@ -1853,14 +1853,15 @@ async function connect(): Promise<void> {
   doorControls.close();
   cancelReconnect();
   connectionAbort?.abort();
-  await connectAttempt(new AbortController());
+  await connectAttempt(new AbortController(), true);
 }
 
 /** Waits for one complete signaling/authentication attempt. */
-async function connectAttempt(controller: AbortController): Promise<boolean> {
+async function connectAttempt(controller: AbortController, deliberate = false): Promise<boolean> {
   connectionAbort = controller;
+  const explicitCredentials = authController.beginConnection(deliberate);
   setConnectionStatus('Connecting...');
-  return runConnectFlow(getConnectionFlowDeps(), controller.signal);
+  return runConnectFlow(getConnectionFlowDeps(explicitCredentials), controller.signal);
 }
 
 /** Cancels automatic retries, including any pending connection attempt. */
@@ -1996,6 +1997,7 @@ const onAppMessage = createOnMessageHandler({
   resolveIncomingSoundUrl,
   handleAuthRequired,
   handleAuthResult,
+  handleSessionReplaced: (message) => authController.handleSessionReplaced(message),
   handleAuthPermissions,
   handleAdminRolesList,
   handleAdminUsersList,

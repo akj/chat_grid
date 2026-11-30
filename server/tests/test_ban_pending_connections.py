@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 import json
 import uuid
 from typing import cast
@@ -119,14 +120,14 @@ async def test_login_that_finishes_after_a_ban_is_rejected(
 ) -> None:
     username = register_user(world)
     auth_service = world.server.auth_service
-    real_login = auth_service.login
+    real_login = auth_service.verify_login
 
     def login_then_ban(name: str, password: str):
         session = real_login(name, password)
         auth_service.set_user_status(name, "disabled")
         return session
 
-    monkeypatch.setattr(auth_service, "login", login_then_ban)
+    monkeypatch.setattr(auth_service, "verify_login", login_then_ban)
     monkeypatch.setattr(
         world.server, "_sleep_auth_failure_jitter", lambda: asyncio.sleep(0)
     )
@@ -151,7 +152,14 @@ async def test_ban_revokes_every_connection_before_waiting_on_any_close(
     joined = await log_in(world, username, held_socket)
     await world.server._handle_message(joined, json.dumps({"type": "welcome_ready"}))
     assert joined.websocket in world.server.clients
-    pending = await log_in(world, username)
+    # Seed a legacy duplicate directly: normal password login now replaces it.
+    pending = replace(
+        joined,
+        id=uuid.uuid4().hex,
+        websocket=cast(ServerConnection, ClosableSocket()),
+        world_ready=False,
+    )
+    world.server.authenticated_clients[pending.websocket] = pending
     world.transport.clear()
 
     ban = asyncio.create_task(

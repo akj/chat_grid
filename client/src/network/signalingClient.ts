@@ -18,7 +18,7 @@ export class SignalingClient {
 
   constructor(private readonly url: string, private readonly status: StatusHandler) {}
 
-  async connect(onMessage: MessageHandler, onDisconnected?: DisconnectHandler): Promise<void> {
+  async connect(onMessage: MessageHandler, onDisconnected?: DisconnectHandler, explicitCredentials = false): Promise<void> {
     if (this.ws?.readyState === WebSocket.OPEN) return;
     if (this.pendingConnect && this.ws === this.pendingConnect.socket) {
       return this.pendingConnect.promise;
@@ -26,7 +26,9 @@ export class SignalingClient {
 
     this.activeSocketCleanup?.();
 
-    const socket = new WebSocket(this.url);
+    const url = new URL(this.url);
+    if (explicitCredentials) url.searchParams.set('auth', 'credentials');
+    const socket = new WebSocket(url.toString());
     const generation = ++this.socketGeneration;
     this.ws = socket;
     let timeoutId: number | null = null;

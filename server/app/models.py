@@ -796,6 +796,13 @@ class AuthResultPacket(BasePacket):
     authPolicy: dict | None = None
 
 
+class SessionReplacedPacket(BasePacket):
+    """Terminal notification after another password login replaces this connection."""
+
+    type: Literal["session_replaced"] = "session_replaced"
+    message: str = "You were signed out because this account logged in elsewhere."
+
+
 class AuthPermissionsPacket(BasePacket):
     type: Literal["auth_permissions"]
     role: str

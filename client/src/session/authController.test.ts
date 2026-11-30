@@ -2,6 +2,10 @@
 
 import { describe, expect, it, vi } from 'vitest';
 import { createAuthController } from './authController';
+import { createInitialState } from '../state/gameState';
+import { runDisconnectFlow, type ConnectFlowDeps } from './connectionFlow';
+import { incomingMessageSchema } from '../network/protocol';
+import { SettingsStore } from '../settings/settingsStore';
 
 describe('microphone permission reapplication', () => {
   it.each([
@@ -40,6 +44,132 @@ describe('microphone permission reapplication', () => {
     expect(applyMuteToTrack).toHaveBeenCalledOnce();
     expect(applyMuteToTrack).toHaveBeenCalledWith(expectedMuted);
   });
+});
+
+it.each([false, true])('ends a replaced session once without clearing another tab cookie, connecting=%s', async (connecting) => {
+  const dom = Object.fromEntries([
+    'loginView', 'registerView', 'authUsername', 'authPassword', 'registerUsername',
+    'registerPassword', 'registerPasswordConfirm', 'registerEmail', 'authPolicyHintRegister',
+    'authSessionView', 'authSessionText', 'authModeSeparator', 'showRegisterButton',
+    'connectButton', 'logoutButton',
+  ].map((key) => [key, document.createElement('input')])) as unknown as Parameters<typeof createAuthController>[0]['dom'];
+  document.body.replaceChildren(...Object.values(dom));
+  const state = createInitialState();
+  state.running = !connecting;
+  state.peers.set('old-peer', { id: 'old-peer', nickname: 'Peer', x: 0, y: 0, z: 0, facingDeg: 0, acousticZoneId: 'floor:0' });
+  const retry = new AbortController();
+  const stopMedia = vi.fn();
+  const cleanupVoice = vi.fn();
+  const signalingDisconnect = vi.fn();
+  const connectionStatus = vi.fn();
+  const settings = new SettingsStore();
+  settings.saveAuthUsername('winning-user');
+  const saveAuthUsername = vi.fn((username: string) => settings.saveAuthUsername(username));
+  const fetch = vi.fn(async () => ({ ok: true }));
+  vi.stubGlobal('fetch', fetch);
+  try {
+    const disconnect = vi.fn(() => {
+      retry.abort();
+      runDisconnectFlow({
+        state,
+        dom: { ...dom, disconnectButton: document.createElement('button'), focusGridButton: document.createElement('button'), canvas: document.createElement('canvas'), instructions: document.createElement('div') },
+        signalingDisconnect,
+        mediaStopLocalMedia: stopMedia,
+        peerManagerCleanupAll: cleanupVoice,
+        radioCleanupAll: vi.fn(), emitCleanupAll: vi.fn(),
+        mediaSetConnecting: vi.fn(), updateConnectAvailability: vi.fn(),
+        updateStatus: vi.fn(), playLogoutSound: vi.fn(),
+      } as unknown as ConnectFlowDeps);
+    });
+    const signalingSend = vi.fn();
+    const auth = createAuthController({
+      dom, authPolicyStorageKey: 'test', authSessionCookieSetUrl: '/session/set',
+      authSessionCookieClearUrl: '/session/clear', authSessionCookieClientHeader: 'test',
+      initialAuthUsername: 'user', isRunning: () => state.running, isMuted: () => false,
+      isConnecting: () => connecting && !retry.signal.aborted, setConnecting: vi.fn(),
+      applyMuteToTrack: vi.fn(), signalingSend, disconnect, saveAuthUsername,
+      setConnectionStatus: connectionStatus, updateStatus: vi.fn(), pushChatMessage: vi.fn(),
+      clearChatHistory: vi.fn(), onServerAdminMenuActions: vi.fn(),
+    });
+    auth.initializeUi();
+    auth.applyWelcomeAuth({ authenticated: true, userId: 'account', permissions: ['voice.send'] }, []);
+    dom.authPassword.value = 'old password';
+    const message = incomingMessageSchema.parse({ type: 'session_replaced', message: 'You were signed out because this account logged in elsewhere.' });
+    if (message.type !== 'session_replaced') throw new Error('Wrong packet');
+    auth.handleSessionReplaced(message);
+    auth.handleSessionReplaced(message);
+    expect(disconnect).toHaveBeenCalledOnce();
+    expect(retry.signal.aborted).toBe(true);
+    expect(stopMedia).toHaveBeenCalledOnce();
+    expect(cleanupVoice).toHaveBeenCalledOnce();
+    expect(signalingDisconnect).toHaveBeenCalledOnce();
+    expect(state.running).toBe(false);
+    expect(state.peers.size).toBe(0);
+    expect(auth.getAuthUserId()).toBe('');
+    expect(auth.getVoiceSendAllowed()).toBe(false);
+    expect(dom.authPassword.value).toBe('');
+    expect(dom.loginView.classList.contains('hidden')).toBe(false);
+    expect(document.activeElement).toBe(dom.authUsername);
+    expect(saveAuthUsername).not.toHaveBeenCalled();
+    expect(settings.loadAuthUsername()).toBe('winning-user');
+    expect(connectionStatus).toHaveBeenCalledExactlyOnceWith(message.message);
+    expect(fetch).not.toHaveBeenCalled();
+    auth.logOutAccount();
+    expect(fetch).not.toHaveBeenCalled();
+    expect(settings.loadAuthUsername()).toBe('winning-user');
+    // A server auth prompt must not retransmit credentials left by the old session.
+    auth.handleAuthRequired({ type: 'auth_required', message: 'Authentication required.' });
+    expect(signalingSend).not.toHaveBeenCalled();
+    await auth.handleAuthResult({ type: 'auth_result', ok: false, message: 'Session expired.' });
+    expect(fetch).not.toHaveBeenCalled();
+    expect(settings.loadAuthUsername()).toBe('winning-user');
+    dom.authUsername.value = 'user';
+    dom.authPassword.value = 'new password';
+    expect(auth.beginConnection(false)).toBe(false);
+    auth.sendAuthRequest();
+    expect(signalingSend).not.toHaveBeenCalled();
+    expect(auth.beginConnection(true)).toBe(true);
+    auth.sendAuthRequest();
+    expect(signalingSend).toHaveBeenCalledExactlyOnceWith({ type: 'auth_login', username: 'user', password: 'new password' });
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it('reveals deliberate login after denied passive resume without changing the winning saved hint', () => {
+  const dom = Object.fromEntries([
+    'loginView', 'registerView', 'authUsername', 'authPassword', 'registerUsername',
+    'registerPassword', 'registerPasswordConfirm', 'registerEmail', 'authPolicyHintRegister',
+    'authSessionView', 'authSessionText', 'authModeSeparator', 'showRegisterButton',
+    'connectButton', 'logoutButton',
+  ].map((key) => [key, document.createElement('input')])) as unknown as Parameters<typeof createAuthController>[0]['dom'];
+  const settings = new SettingsStore();
+  settings.saveAuthUsername('winning-user');
+  const signalingSend = vi.fn();
+  const auth = createAuthController({
+    dom, authPolicyStorageKey: 'test', authSessionCookieSetUrl: '/session/set',
+    authSessionCookieClearUrl: '/session/clear', authSessionCookieClientHeader: 'test',
+    initialAuthUsername: settings.loadAuthUsername(), isRunning: () => false,
+    isMuted: () => false, isConnecting: () => false, setConnecting: vi.fn(),
+    applyMuteToTrack: vi.fn(), signalingSend, disconnect: vi.fn(),
+    saveAuthUsername: (username) => settings.saveAuthUsername(username),
+    setConnectionStatus: vi.fn(), updateStatus: vi.fn(), pushChatMessage: vi.fn(),
+    onServerAdminMenuActions: vi.fn(),
+  });
+  auth.initializeUi();
+  expect(dom.loginView.classList.contains('hidden')).toBe(true);
+  expect(auth.beginConnection(false)).toBe(false);
+  auth.sendAuthRequest();
+  auth.handleAuthRequired({ type: 'auth_required', message: 'Account already connected. Log in to replace that session.' });
+  expect(dom.loginView.classList.contains('hidden')).toBe(false);
+  expect(dom.authSessionView.classList.contains('hidden')).toBe(true);
+  expect(settings.loadAuthUsername()).toBe('winning-user');
+  expect(signalingSend).not.toHaveBeenCalled();
+  dom.authUsername.value = 'winning-user';
+  dom.authPassword.value = 'password';
+  expect(auth.beginConnection(true)).toBe(true);
+  auth.sendAuthRequest();
+  expect(signalingSend).toHaveBeenCalledExactlyOnceWith({ type: 'auth_login', username: 'winning-user', password: 'password' });
 });
 
 it.each([false, true])('logs out and cancels recovery while disconnected, connecting=%s', (connecting) => {

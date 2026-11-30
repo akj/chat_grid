@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from contextlib import closing
+from dataclasses import dataclass, field
 import hashlib
 import hmac
 import logging
@@ -157,6 +158,15 @@ class AuthSession:
     session_id: str
     token: str
     user: AuthUser
+
+
+@dataclass(frozen=True)
+class VerifiedLogin:
+    """An off-thread password proof; admission must recheck the stored hash/status."""
+
+    user_id: str
+    password_hash: str = field(repr=False)
+    replacement_hash: str | None = field(default=None, repr=False)
 
 
 class AuthError(ValueError):
@@ -624,13 +634,32 @@ class AuthService:
         email: str | None = None,
         role: str = "user",
     ) -> AuthSession:
-        """Register an account and issue a session token."""
+        """Register an account; hash off-thread before serializing its database writes."""
+
+        self._validate_username(normalize_username(username))
+        self._validate_password(password)
+        self._validate_role_name(self._normalize_role_name(role))
+        self._normalize_email(email)
+        password_hash = self._hash_password(password)
+        with self._conn_lock:
+            return self._register_account(
+                username, password_hash, email=email, role=role
+            )
+
+    def _register_account(
+        self,
+        username: str,
+        password_hash: str,
+        *,
+        email: str | None = None,
+        role: str = "user",
+    ) -> AuthSession:
+        """Persist a validated account and its initial session with connection ownership."""
 
         normalized_username = normalize_username(username)
         normalized_role = self._normalize_role_name(role)
         try:
             self._validate_username(normalized_username)
-            self._validate_password(password)
             self._validate_role_name(normalized_role)
             normalized_email = self._normalize_email(email)
             role_row = self._db_fetchone(
@@ -639,7 +668,6 @@ class AuthService:
             if role_row is None:
                 raise AuthError("Role not found.")
             now_ms = self.now_ms()
-            password_hash = self._hash_password(password)
             self._db_execute(
                 """
                 INSERT INTO users (
@@ -716,69 +744,92 @@ class AuthService:
         )
         return self._create_session(user)
 
-    def login(self, username: str, password: str) -> AuthSession:
-        """Authenticate credentials and issue a fresh session."""
+    def verify_login(self, username: str, password: str) -> VerifiedLogin:
+        """Verify credentials without minting/revoking tokens or changing account state."""
 
-        normalized_username = normalize_username(username)
-        user_row = self._db_fetchone(
-            """
-            SELECT
-                u.id,
-                u.username,
-                u.password_hash,
-                u.email,
-                r.name AS role_name,
-                u.status,
-                us.last_nickname,
-                us.last_x,
-                us.last_y,
-                us.last_z,
-                us.last_facing_deg
-            FROM users u
-            JOIN roles r ON r.id = u.role_id
-            LEFT JOIN user_state us ON us.user_id = u.id
-            WHERE u.username = ?
-            """,
-            (normalized_username,),
+        row = self._db_fetchone(
+            "SELECT id, password_hash, status FROM users WHERE username = ?",
+            (normalize_username(username),),
         )
-        if user_row is None:
+        if row is None:
             self._verify_password(password, self._dummy_password_hash)
             raise AuthError("Invalid username or password.")
-        if user_row["status"] != "active":
+        if row["status"] != "active":
             raise AuthError("Account is disabled.")
-        if not self._verify_password(password, user_row["password_hash"]):
+        if not self._verify_password(password, row["password_hash"]):
             raise AuthError("Invalid username or password.")
-        if self._password_hasher.check_needs_rehash(user_row["password_hash"]):
-            self._db_execute(
-                "UPDATE users SET password_hash = ?, updated_at_ms = ? WHERE id = ?",
-                (self._hash_password(password), self.now_ms(), user_row["id"]),
-            )
-        user = self._row_to_user(user_row)
-        if not user.last_nickname:
-            self.set_last_nickname(user.id, user.username)
-            user = AuthUser(
-                id=user.id,
-                username=user.username,
-                role=user.role,
-                permissions=user.permissions,
-                status=user.status,
-                email=user.email,
-                last_nickname=user.username,
-                last_x=user.last_x,
-                last_y=user.last_y,
-                last_z=user.last_z,
-                last_facing_deg=user.last_facing_deg,
-            )
-        now_ms = self.now_ms()
-        self._db_execute(
-            "UPDATE users SET last_login_at_ms = ?, updated_at_ms = ? WHERE id = ?",
-            (now_ms, now_ms, user.id),
+        replacement_hash = (
+            self._hash_password(password)
+            if self._password_hasher.check_needs_rehash(row["password_hash"])
+            else None
         )
-        self._db_commit()
-        return self._create_session(user)
+        return VerifiedLogin(str(row["id"]), row["password_hash"], replacement_hash)
+
+    def create_login_session(self, proof: VerifiedLogin) -> AuthSession:
+        """Atomically replace all tokens after rechecking the verified credential proof.
+
+        A dedicated transaction connection avoids interleaving worker-thread writes
+        with the service connection's ordinary position/session updates. Argon has
+        already completed; SQLite serializes competing successful logins durably.
+        """
+
+        token = secrets.token_urlsafe(48)
+        now_ms = self.now_ms()
+        with closing(sqlite3.connect(self.db_path)) as connection, connection:
+            connection.row_factory = sqlite3.Row
+            connection.execute("BEGIN IMMEDIATE")
+            current = connection.execute(
+                "SELECT password_hash, status FROM users WHERE id = ?", (proof.user_id,)
+            ).fetchone()
+            if current is None or current["status"] != "active":
+                raise AuthError("Account is disabled.")
+            if not hmac.compare_digest(current["password_hash"], proof.password_hash):
+                raise AuthError("Account credentials changed. Please sign in again.")
+            connection.execute(
+                "UPDATE sessions SET revoked_at_ms = ? WHERE user_id = ? AND revoked_at_ms IS NULL",
+                (now_ms, proof.user_id),
+            )
+            cursor = connection.execute(
+                """INSERT INTO sessions
+                   (user_id, token_hash, created_at_ms, last_seen_at_ms, expires_at_ms)
+                   VALUES (?, ?, ?, ?, ?)""",
+                (
+                    proof.user_id,
+                    self._hash_token(token),
+                    now_ms,
+                    now_ms,
+                    now_ms + SESSION_TTL_MS,
+                ),
+            )
+            session_id = str(cursor.lastrowid)
+            connection.execute(
+                "UPDATE users SET password_hash = ?, last_login_at_ms = ?, updated_at_ms = ? WHERE id = ?",
+                (
+                    proof.replacement_hash or proof.password_hash,
+                    now_ms,
+                    now_ms,
+                    proof.user_id,
+                ),
+            )
+        user = self.get_user_by_id(proof.user_id)
+        if user is None or user.status != "active":
+            self.revoke(token)
+            raise AuthError("Account is disabled.")
+        return AuthSession(session_id=session_id, token=token, user=user)
+
+    def login(self, username: str, password: str) -> AuthSession:
+        """Authenticate credentials and atomically replace the account's prior tokens."""
+
+        return self.create_login_session(self.verify_login(username, password))
 
     def resume(self, token: str) -> AuthSession:
-        """Validate a session token and apply rolling expiry."""
+        """Validate and roll expiry without ever reviving a concurrently revoked token."""
+
+        with self._conn_lock:
+            return self._resume_locked(token)
+
+    def _resume_locked(self, token: str) -> AuthSession:
+        """Resolve one token while owning the service connection's read/write sequence."""
 
         cleaned = token.strip()
         if not cleaned:
@@ -811,11 +862,13 @@ class AuthService:
         if row["status"] != "active":
             raise AuthError("Account is disabled.")
         new_expiry = now_ms + SESSION_TTL_MS
-        self._db_execute(
-            "UPDATE sessions SET last_seen_at_ms = ?, expires_at_ms = ? WHERE id = ?",
-            (now_ms, new_expiry, row["session_id"]),
+        updated = self._db_execute(
+            "UPDATE sessions SET last_seen_at_ms = ?, expires_at_ms = ? WHERE id = ? AND revoked_at_ms IS NULL AND expires_at_ms > ?",
+            (now_ms, new_expiry, row["session_id"], now_ms),
         )
         self._db_commit()
+        if updated.rowcount != 1:
+            raise AuthError("Session has been revoked or expired.")
         user = AuthUser(
             id=str(row["user_id"]),
             username=row["username"],
@@ -1077,6 +1130,18 @@ class AuthService:
         )
         self._db_execute(
             "CREATE INDEX IF NOT EXISTS idx_users_role_id ON users(role_id)"
+        )
+        # Existing deployments may have several live tokens. Keep only the last
+        # issued one before enforcing the invariant for every future writer.
+        self._db_execute(
+            """UPDATE sessions SET revoked_at_ms = ?
+               WHERE revoked_at_ms IS NULL AND id NOT IN (
+                   SELECT MAX(id) FROM sessions WHERE revoked_at_ms IS NULL GROUP BY user_id
+               )""",
+            (self.now_ms(),),
+        )
+        self._db_execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_sessions_one_active ON sessions(user_id) WHERE revoked_at_ms IS NULL"
         )
         self._db_execute(
             "CREATE INDEX IF NOT EXISTS idx_sessions_user_id ON sessions(user_id)"

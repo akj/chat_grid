@@ -65,7 +65,8 @@ impl HttpContext {
             return;
         }
         match packet["type"].as_str() {
-            Some("auth_required") => {
+            Some("auth_required" | "session_replaced") => {
+                state.closed = packet["type"] == "session_replaced";
                 state.token = None;
                 state.revision = state.revision.wrapping_add(1);
             }
@@ -141,6 +142,18 @@ mod tests {
         context.capture(&json!({"type":"auth_result","ok":true,"sessionToken":"late"}));
         assert!(context.snapshot().is_none());
     }
+    #[test]
+    fn replacement_immediately_revokes_http_credentials_and_rejects_late_authentication() {
+        let context = HttpContext::new("https://example.com/grid/").unwrap();
+        context.capture(&json!({"type":"auth_result","ok":true,"sessionToken":"old-token"}));
+        let scope = context.snapshot().unwrap().scope;
+        context.capture(&json!({"type":"session_replaced","message":"Signed out."}));
+        assert!(context.snapshot().is_none());
+        assert!(!context.is_current(scope));
+        context.capture(&json!({"type":"auth_result","ok":true,"sessionToken":"late-token"}));
+        assert!(context.snapshot().is_none());
+    }
+
     #[test]
     fn encoded_grid_separators_cannot_change_the_authentication_endpoint_scope() {
         assert!(HttpContext::new("https://example.com/grid/%2fother/").is_err());

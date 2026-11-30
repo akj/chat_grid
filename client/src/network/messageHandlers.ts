@@ -95,6 +95,7 @@ type MessageHandlerDeps = {
   resolveIncomingSoundUrl: (url: string) => string;
   handleAuthRequired: (message: Extract<IncomingMessage, { type: 'auth_required' }>) => void;
   handleAuthResult: (message: Extract<IncomingMessage, { type: 'auth_result' }>) => Promise<void>;
+  handleSessionReplaced: (message: Extract<IncomingMessage, { type: 'session_replaced' }>) => void;
   handleAuthPermissions: (message: Extract<IncomingMessage, { type: 'auth_permissions' }>) => void;
   handleAdminRolesList: (message: Extract<IncomingMessage, { type: 'admin_roles_list' }>) => void;
   handleAdminUsersList: (message: Extract<IncomingMessage, { type: 'admin_users_list' }>) => void;
@@ -125,6 +126,9 @@ export function createOnMessageHandler(deps: MessageHandlerDeps): (message: Inco
 
   return async function onMessage(message: IncomingMessage): Promise<void> {
     switch (message.type) {
+      case 'session_replaced':
+        deps.handleSessionReplaced(message);
+        break;
       case 'auth_required':
         deps.handleAuthRequired(message);
         break;

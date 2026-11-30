@@ -292,6 +292,11 @@ export const chatSubmitResultSchema = z.object({
   private: z.boolean(), action: z.boolean(),
 });
 
+export const sessionReplacedSchema = z.object({
+  type: z.literal('session_replaced'),
+  message: z.string(),
+});
+
 export const authResultSchema = z.object({
   type: z.literal('auth_result'),
   ok: z.boolean(),
@@ -695,6 +700,7 @@ export const incomingMessageSchema = z.discriminatedUnion('type', [
   whiteboardResultSchema,
   authRequiredSchema,
   authResultSchema,
+  sessionReplacedSchema,
   chatSubmitResultSchema,
   welcomeMessageSchema,
   livekitTokenSchema,

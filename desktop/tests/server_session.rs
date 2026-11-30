@@ -167,6 +167,59 @@ fn register(url: &str, username: &str) -> (Session, SessionState) {
 
 #[test]
 #[ignore = "requires isolated server from scripts/test_session.py"]
+fn password_login_replaces_only_the_previous_account_session() {
+    let url = std::env::var("CHGRID_TEST_SERVER").unwrap();
+    let (neighbor, mut neighbor_state) = register(&url, "session_neighbor");
+    let old = Session::connect(&url).unwrap();
+    let mut old_state = SessionState::default();
+    wait_for(&old, &mut old_state, "auth_required");
+    old.register("session_owner", "Native-Test-Password", None)
+        .unwrap();
+    let registered = wait_for(&old, &mut old_state, "auth_result");
+    let old_token = registered["sessionToken"].as_str().unwrap();
+    wait_for(&old, &mut old_state, "welcome");
+    old.send(json!({"type":"welcome_ready"})).unwrap();
+
+    let winner = Session::connect(&url).unwrap();
+    let mut winner_state = SessionState::default();
+    wait_for(&winner, &mut winner_state, "auth_required");
+    winner
+        .login("session_owner", "Native-Test-Password")
+        .unwrap();
+    let login = wait_for(&winner, &mut winner_state, "auth_result");
+    let current_token = login["sessionToken"].as_str().unwrap();
+    assert_ne!(old_token, current_token);
+    wait_for(&winner, &mut winner_state, "welcome");
+    winner.send(json!({"type":"welcome_ready"})).unwrap();
+    assert_eq!(
+        wait_for(&old, &mut old_state, "session_replaced")["message"],
+        "You were signed out because this account logged in elsewhere."
+    );
+
+    // Neither an evicted device nor another tab sharing the winner's cookie
+    // can take the active session through automatic resume.
+    for token in [old_token, current_token] {
+        let passive = Session::connect(&url).unwrap();
+        let mut state = SessionState::default();
+        wait_for(&passive, &mut state, "auth_required");
+        passive
+            .send(json!({"type":"auth_resume","sessionToken":token}))
+            .unwrap();
+        assert_eq!(wait_for(&passive, &mut state, "auth_result")["ok"], false);
+    }
+    // A chat round trip proves both remaining accounts are still in the world.
+    winner.chat("Still here after reconnect").unwrap();
+    loop {
+        let chat = wait_for(&neighbor, &mut neighbor_state, "chat_message");
+        if chat["message"] == "Still here after reconnect" {
+            assert_eq!(chat["senderId"], winner_state.player.as_ref().unwrap().id);
+            break;
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires isolated server from scripts/test_session.py"]
 fn real_server_private_aliases_and_failed_drafts() {
     use chatgrid::chat::{ChatAcknowledgement, ChatComposer};
     let url = std::env::var("CHGRID_TEST_SERVER").unwrap();
