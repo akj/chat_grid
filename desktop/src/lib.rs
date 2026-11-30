@@ -20,3 +20,5 @@ pub mod pcm;
 pub mod teleport;
 
 pub mod piano;
+
+pub mod property_controls;

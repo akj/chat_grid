@@ -139,3 +139,9 @@ at most 8 shared URL decoders and 64 positional outputs. Out-of-range and depart
 sources release their playback slots. Failed radio starts in cooldown do not reserve
 a decoder choice. Relative asset caches are separated by grid connection and live
 login scope, even when two grids expose the same path.
+
+Native property rows share one key helper with item and builder controls. Numeric
+Page Up adds ten steps and Page Down subtracts ten. Option pages move backward or
+forward by at most ten entries (wrapping); either page key toggles a boolean.
+Boundary attempts play the standard cancel cue without sending an unchanged or
+partially clamped setting. Labels and numeric limits still come from the server.

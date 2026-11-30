@@ -338,37 +338,7 @@ pub(super) fn property_help(metadata: &Value, editable: bool) -> String {
         .join(" ")
 }
 
-pub(super) fn adjust(current: &Value, metadata: &Value, delta: i32) -> Option<Value> {
-    if let Some(options) = metadata["options"]
-        .as_array()
-        .filter(|values| !values.is_empty())
-    {
-        let current = options
-            .iter()
-            .position(|value| value == current)
-            .unwrap_or_default() as i32;
-        let index = (current + delta).rem_euclid(options.len() as i32) as usize;
-        return Some(options[index].clone());
-    }
-    match metadata["valueType"].as_str()? {
-        "boolean" => Some(json!(!current.as_bool().unwrap_or_default())),
-        "number" => {
-            let range = &metadata["range"];
-            let step = range["step"].as_f64().unwrap_or(1.0);
-            let minimum = range["min"].as_f64()?;
-            let maximum = range["max"].as_f64()?;
-            if !step.is_finite() || step <= 0.0 || minimum > maximum {
-                return None;
-            }
-            let value = (current.as_f64()? + step * f64::from(delta)).clamp(minimum, maximum);
-            let anchor = range["anchor"].as_f64().unwrap_or(minimum);
-            let value = (((value - anchor) / step).round() * step + anchor).clamp(minimum, maximum);
-            let value = (value * 1e9).round() / 1e9;
-            Some(number_value(value))
-        }
-        _ => None,
-    }
-}
+pub(super) use chatgrid::property_controls::{PropertyKey, adjust};
 
 pub(super) fn rows(screen: &Screen, state: &SessionState) -> Vec<Row> {
     match screen {
@@ -1026,8 +996,14 @@ mod tests {
     #[test]
     fn property_controls_honor_server_anchor_and_describe_limits() {
         let metadata = json!({"valueType":"number","tooltip":"Choose the cutoff.","range":{"min":20,"max":20000,"step":100,"anchor":0}});
-        assert_eq!(adjust(&json!(20), &metadata, 1), Some(json!(100)));
-        assert_eq!(adjust(&json!(100), &metadata, -1), Some(json!(20)));
+        assert_eq!(
+            adjust(&json!(20), &metadata, PropertyKey::Right).map(|change| change.value),
+            Some(json!(100))
+        );
+        assert_eq!(
+            adjust(&json!(100), &metadata, PropertyKey::Left).map(|change| change.value),
+            Some(json!(20))
+        );
         let help = property_help(&metadata, false);
         assert!(help.contains("Choose the cutoff."));
         assert!(help.contains("20 to 20000, step 100"));
@@ -1178,14 +1154,21 @@ mod tests {
         item["params"]["emitSound"] = json!("beacon.ogg");
         assert!(properties(&state, &item, false).contains(&"emitRange".into()));
         let metadata = json!({"valueType":"number","range":{"min":0.05,"max":1,"step":0.01}});
-        assert_eq!(adjust(&json!(0.1), &metadata, 1), Some(json!(0.11)));
-        assert_eq!(adjust(&json!(0.99), &metadata, 10), Some(json!(1)));
+        assert_eq!(
+            adjust(&json!(0.1), &metadata, PropertyKey::Right).map(|change| change.value),
+            Some(json!(0.11))
+        );
+        assert_eq!(
+            adjust(&json!(0.99), &metadata, PropertyKey::PageUp).map(|change| change.value),
+            Some(json!(1))
+        );
         assert_eq!(
             adjust(
                 &json!(1),
                 &json!({"valueType":"number","range":{"min":1,"max":100,"step":1}}),
-                1
+                PropertyKey::Right
             )
+            .map(|change| change.value)
             .unwrap()
             .as_i64(),
             Some(2)
