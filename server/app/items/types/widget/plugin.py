@@ -13,5 +13,6 @@ ITEM_TYPE_PLUGIN = {
         validate_update=validator.validate_update,
         use_item=actions.use_item,
         validate_shared_emit=False,
+        always_visible_emit_keys=("emitRange",),
     ),
 }

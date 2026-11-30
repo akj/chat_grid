@@ -414,6 +414,29 @@ describe('remote movement audio', () => {
 });
 
 describe('item target message routing', () => {
+  it('keeps a broad widget use sound at the nearest edge and preserves its configured range', async () => {
+    const state = createInitialState();
+    state.player.x = 9;
+    state.player.y = 5;
+    state.player.z = 2;
+    const widget: WorldItem = {
+      id: 'wide-widget', type: 'widget', title: 'Widget', x: 2, y: 3, z: 0, endX: 7, endY: 6, endZ: 4,
+      createdBy: 'owner', updatedBy: 'owner', createdAt: 0, updatedAt: 0, version: 1,
+      params: { emitRange: 6 }, capabilities: [], occupiedOffsets: [{ x: 0, y: 0 }],
+    };
+    state.items.set(widget.id, widget);
+    const playWorldSound = vi.fn();
+    const handler = createOnMessageHandler({
+      state, playWorldSound, resolveIncomingSoundUrl: (url: string) => url,
+    } as unknown as Parameters<typeof createOnMessageHandler>[0]);
+    const packet = { type: 'item_use_sound' as const, itemId: widget.id, sound: '/sounds/widget.ogg', x: 2, y: 3, z: 0, acousticZoneId: 'floor:0', range: 6 };
+    await handler(packet);
+    expect(playWorldSound).toHaveBeenLastCalledWith(packet.sound, expect.objectContaining({ x: 7, y: 5, z: 2, range: 6 }));
+    state.player.x = 4;
+    await handler(packet);
+    expect(playWorldSound).toHaveBeenLastCalledWith(packet.sound, expect.objectContaining({ x: 4, y: 5, z: 2, range: 6 }));
+  });
+
   it('preserves elevator landing and cabin cue positions instead of moving them to the listener floor', async () => {
     const state = createInitialState();
     state.player.z = 40;
