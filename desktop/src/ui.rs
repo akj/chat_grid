@@ -1,6 +1,7 @@
 //! Native accessible windows and input presentation for ChatGrid.
 
 mod browser;
+mod dialogs;
 mod forms;
 mod history;
 mod locate;
@@ -57,6 +58,9 @@ struct App {
     chat: TextCtrl,
     chat_composer: ChatComposer,
     chat_target: Option<String>,
+    pending_dialog: Option<dialogs::Pending>,
+    dialog_active: bool,
+    world_generation: u64,
     history: TextCtrl,
     messages: history::Messages,
     status: StaticText,
@@ -205,16 +209,18 @@ impl App {
     }
 
     fn connect(&mut self) {
-        let Some(url) = forms::server(&self.frame, &self.servers) else {
-            return;
-        };
-        match Session::connect(&url) {
+        self.request_dialog(dialogs::Request::Server);
+    }
+
+    fn connect_to(&mut self, url: &str) {
+        match Session::connect(url) {
             Ok(session) => {
                 self.reconnect = Default::default();
                 self.voice = None;
                 if let Some(previous) = self.session.take() {
                     previous.disconnect();
                 }
+                self.world_generation = self.world_generation.wrapping_add(1);
                 self.clear_history();
                 self.state = SessionState::default();
                 self.reset_teleport();
@@ -233,7 +239,7 @@ impl App {
                 self.session = Some(session);
                 if let Err(error) = self
                     .servers
-                    .remember(&url)
+                    .remember(url)
                     .and_then(|()| self.servers.save(&self.servers_path))
                 {
                     self.say(&format!("Could not save this grid. {error}"), true);
@@ -245,12 +251,17 @@ impl App {
         }
     }
 
-    fn authenticate(&self, register: bool) {
-        let Some(session) = &self.session else {
+    fn authenticate(&mut self, register: bool) {
+        if self.session.is_none() {
             self.say("Connect to a grid first.", true);
             return;
-        };
-        let Some(credentials) = forms::credentials(&self.frame, register) else {
+        }
+        self.request_dialog(dialogs::Request::Credentials(register));
+    }
+
+    fn submit_credentials(&self, register: bool, credentials: forms::Credentials) {
+        let Some(session) = &self.session else {
+            self.say("Connect to a grid first.", true);
             return;
         };
         let result = if register {
@@ -275,6 +286,7 @@ impl App {
         if let Some(session) = self.session.take() {
             session.disconnect();
         }
+        self.world_generation = self.world_generation.wrapping_add(1);
         self.clear_history();
         self.state = SessionState::default();
         self.chat_composer.reset();
@@ -328,6 +340,7 @@ impl App {
                     self.calibration = None;
                     self.voice = None;
                     self.status.set_label("Disconnected");
+                    self.world_generation = self.world_generation.wrapping_add(1);
                     self.clear_history();
                     self.state = SessionState::default();
                     self.chat_composer.reset();
@@ -346,6 +359,12 @@ impl App {
                 }
                 SessionEvent::Packet(packet) => {
                     let crossing = browser::elevator_notice(&self.state, &packet);
+                    if matches!(
+                        packet["type"].as_str(),
+                        Some("welcome" | "world_restored" | "auth_required")
+                    ) {
+                        self.world_generation = self.world_generation.wrapping_add(1);
+                    }
                     if matches!(
                         packet["type"].as_str(),
                         Some("welcome" | "world_restored" | "auth_required")
@@ -430,23 +449,7 @@ impl App {
                 Err(error) => self.say(&format!("Could not check for updates. {error}"), true),
                 Ok(None) => self.say("ChatGrid is up to date.", true),
                 Ok(Some(release)) => {
-                    let prompt = format!(
-                        "Version {} is available. Download and install it?",
-                        release.version
-                    );
-                    let dialog = MessageDialog::builder(&self.frame, &prompt, "ChatGrid update")
-                        .with_style(MessageDialogStyle::YesNo | MessageDialogStyle::IconQuestion)
-                        .build();
-                    let accepted = dialog.show_modal() == ID_YES;
-                    dialog.destroy();
-                    if accepted {
-                        self.say("Downloading update.", false);
-                        let (tx, rx) = mpsc::channel();
-                        self.update_install = Some(rx);
-                        std::thread::spawn(move || {
-                            let _ = tx.send(release.install());
-                        });
-                    }
+                    self.request_dialog(dialogs::Request::Update(release));
                 }
             }
         }
@@ -615,13 +618,16 @@ impl App {
     }
 
     fn settings(&mut self) {
-        if let Some(preferences) = forms::settings(&self.frame, &self.preferences) {
-            self.preferences = preferences;
-            self.update_audio_scene();
-            if let Err(error) = self.preferences.save() {
-                self.say(&format!("Could not save settings. {error}"), true);
-            }
-        }
+        self.request_dialog(dialogs::Request::Settings);
+    }
+
+    fn install_update(&mut self, release: crate::updates::Release) {
+        self.say("Downloading update.", false);
+        let (tx, rx) = mpsc::channel();
+        self.update_install = Some(rx);
+        std::thread::spawn(move || {
+            let _ = tx.send(release.install());
+        });
     }
 
     fn update_audio_scene(&self) {
@@ -629,6 +635,7 @@ impl App {
             monitor.set_master(self.preferences.master_gain);
         }
         if let Some(sounds) = &self.sounds {
+            sounds.set_http_context(self.session.as_ref().map(Session::http_context));
             sounds.update_world(
                 &self.state,
                 AudioSettings {
@@ -637,6 +644,7 @@ impl App {
                     mono: self.preferences.mono,
                     world_enabled: self.preferences.world_enabled,
                     item_enabled: self.preferences.item_enabled,
+                    media_enabled: self.preferences.media_enabled,
                     voice_enabled: self.preferences.voice_enabled,
                     master_gain: self.preferences.master_gain,
                 },
@@ -645,7 +653,7 @@ impl App {
     }
 
     fn audio_key(&mut self, letter: char, code: i32) -> bool {
-        if matches!(letter, '1' | '2' | '4') {
+        if matches!(letter, '1' | '2' | '3' | '4') {
             if !self.pressed_audio_keys.insert(code) {
                 return true;
             }
@@ -657,6 +665,10 @@ impl App {
                 '2' => {
                     self.preferences.item_enabled = !self.preferences.item_enabled;
                     ("Item sounds", self.preferences.item_enabled)
+                }
+                '3' => {
+                    self.preferences.media_enabled = !self.preferences.media_enabled;
+                    ("Media", self.preferences.media_enabled)
                 }
                 _ => {
                     self.preferences.world_enabled = !self.preferences.world_enabled;
@@ -852,11 +864,14 @@ impl App {
                 }
             }
             (_, 'n', false) => {
-                if let Some(player) = &self.state.player
-                    && let Some(value) =
-                        forms::text(&self.frame, "Nickname", "Nickname", &player.nickname, 32)
-                {
-                    self.send(json!({ "type": "update_nickname", "nickname": value }));
+                if let Some(player) = &self.state.player {
+                    self.request_dialog(dialogs::Request::Text {
+                        title: "Nickname".into(),
+                        label: "Nickname".into(),
+                        initial: player.nickname.clone(),
+                        maximum: 32,
+                        action: dialogs::TextAction::Nickname,
+                    });
                 }
             }
             (_, 'q', false) | (_, 'e', false) => {
@@ -875,7 +890,10 @@ impl App {
                 self.chat.set_focus();
                 self.chat.set_insertion_point_end();
             }
-            (_, '?', _) => forms::document(&self.frame, "Commands", &crate::resources::commands()),
+            (_, '?', _) => self.request_dialog(dialogs::Request::Document {
+                title: "Commands".into(),
+                body: crate::resources::commands(),
+            }),
             (WXK_ESCAPE, _, _) => {
                 if self.disconnect_armed {
                     self.disconnect();
@@ -1001,6 +1019,9 @@ pub fn run() {
             chat,
             chat_composer: ChatComposer::default(),
             chat_target: None,
+            pending_dialog: None,
+            dialog_active: false,
+            world_generation: 0,
             history,
             messages: history::Messages::default(),
             status,
@@ -1141,10 +1162,10 @@ pub fn run() {
         frame.on_menu(move |event| {
             match event.get_id() {
                 ABOUT => {
-                    forms::document(&frame, "About ChatGrid", &format!("ChatGrid\nAn Audio-first, Multiplayer Interactive Playground\nWindows version {}\nBy jage9\nBridge footsteps by Zapsplat (www.zapsplat.com). See Third-party notices.txt in the installation folder for credits.", env!("CARGO_PKG_VERSION")));
+                    state.borrow_mut().request_dialog(dialogs::Request::Document { title:"About ChatGrid".into(), body:format!("ChatGrid\nAn Audio-first, Multiplayer Interactive Playground\nWindows version {}\nBy jage9\nBridge footsteps by Zapsplat (www.zapsplat.com). See Third-party notices.txt in the installation folder for credits.", env!("CARGO_PKG_VERSION")) });
                 }
-                COMMANDS => forms::document(&frame, "Commands", &crate::resources::commands()),
-                CHANGELOG => forms::document(&frame, "Changelog", &crate::resources::changelog()),
+                COMMANDS => state.borrow_mut().request_dialog(dialogs::Request::Document {title:"Commands".into(), body:crate::resources::commands()}),
+                CHANGELOG => state.borrow_mut().request_dialog(dialogs::Request::Document {title:"Changelog".into(), body:crate::resources::changelog()}),
                 QUIT => { frame.close(false); }
                 command => {
                     let mut app = state.borrow_mut();
@@ -1162,6 +1183,7 @@ pub fn run() {
                 }
             }
         });
+        dialogs::register(&app);
         let state = app.clone();
         let timer = Rc::new(Timer::new(&frame));
         timer.on_tick(move |_| {
@@ -1200,6 +1222,7 @@ struct Preferences {
     sounds_enabled: bool,
     world_enabled: bool,
     item_enabled: bool,
+    media_enabled: bool,
     voice_enabled: bool,
     master_gain: f32,
 }
@@ -1214,6 +1237,7 @@ impl Default for Preferences {
             sounds_enabled: true,
             world_enabled: true,
             item_enabled: true,
+            media_enabled: true,
             voice_enabled: true,
             master_gain: 0.5,
         }

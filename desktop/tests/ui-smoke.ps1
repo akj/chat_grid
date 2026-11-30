@@ -256,11 +256,20 @@ try {
     }
     $preferences = Get-Content -LiteralPath $preferencesFile -Raw | ConvertFrom-Json
     if ($preferences.item_enabled) { throw 'Holding an audio toggle key must toggle only once.' }
+    [void][ChatGridTestDesktop]::PostMessage($gridHandle, 0x0100, [IntPtr]51, [IntPtr]::Zero)
+    [void][ChatGridTestDesktop]::PostMessage($gridHandle, 0x0100, [IntPtr]51, [IntPtr]::Zero)
+    [void][ChatGridTestDesktop]::PostMessage($gridHandle, 0x0101, [IntPtr]51, [IntPtr]::Zero)
+    $deadline = [DateTime]::UtcNow.AddSeconds(5)
+    do {
+        Start-Sleep -Milliseconds 50
+        $preferences = Get-Content -LiteralPath $preferencesFile -Raw | ConvertFrom-Json
+    } while ($preferences.media_enabled -and [DateTime]::UtcNow -lt $deadline)
+    if ($preferences.media_enabled) { throw 'Holding the media key must toggle only once.' }
     $gridMenu = [ChatGridTestDesktop]::GetSubMenu([ChatGridTestDesktop]::GetMenu($mainHandle), 0)
     $settingsId = [ChatGridTestDesktop]::GetMenuItemID($gridMenu, 5)
     [void][ChatGridTestDesktop]::PostMessage($mainHandle, 0x0111, [IntPtr]$settingsId, [IntPtr]::Zero)
     $settings = Find-NamedElement $root 'Settings' -ControlType ([Windows.Automation.ControlType]::Window)
-    foreach ($name in @('World sounds', 'Item sounds', 'Voice', 'HRTF directional audio', 'Mono output')) {
+    foreach ($name in @('World sounds', 'Item sounds', 'Media', 'Voice', 'HRTF directional audio', 'Mono output')) {
         Find-NamedElement $settings $name -ControlType ([Windows.Automation.ControlType]::CheckBox) | Out-Null
     }
     $volume = Find-NamedElement $settings 'Master volume' -ControlType ([Windows.Automation.ControlType]::Slider)
@@ -310,7 +319,7 @@ try {
             Start-Sleep -Milliseconds 50
         }
         Write-Output 'PASS: two public chat echoes, previous and next history shortcuts, and a server round-trip ping.'
-        foreach ($lookup in @(@(73, 'Beacon \(widget\), here, 0, 0, 40, Second floor'), @(76, 'Observer, 2 squares directly east, 2, 0, 40, Second floor, carrying Satchel'))) {
+        foreach ($lookup in @(@(73, 'Beacon \(widget\), here, 0, 0, 40, Second floor'), @(76, 'Scout, 2 squares directly east, 2, 0, 40, Second floor, carrying Satchel'))) {
             [void][ChatGridTestDesktop]::PostMessage($gridHandle, 0x0100, [IntPtr]$lookup[0], [IntPtr]::Zero)
             $deadline = [DateTime]::UtcNow.AddSeconds(10)
             while ($transcript.DocumentRange.GetText(-1) -notmatch $lookup[1]) {
@@ -324,6 +333,20 @@ try {
         $titleRow = Find-NamedElement $editor 'Title: Beacon'
         Invoke-Element $titleRow
         $titleDialog = Find-NamedElement $root 'Title' -ControlType ([Windows.Automation.ControlType]::Window)
+        if ($env:CHGRID_UI_DIALOG_MARKER) {
+            [IO.File]::WriteAllText($env:CHGRID_UI_DIALOG_MARKER, 'opened')
+            $documentCondition = New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Document)
+            $deadline = [DateTime]::UtcNow.AddSeconds(10)
+            do {
+                $history = $window.FindFirst([Windows.Automation.TreeScope]::Descendants, $documentCondition)
+                $text = $history.GetCurrentPattern([Windows.Automation.TextPattern]::Pattern).DocumentRange.GetText(-1)
+                if ($text.Contains('World packets continue while editing')) { break }
+                if ([DateTime]::UtcNow -ge $deadline) { throw 'Inbound world packets stopped while the item editor was open.' }
+                Start-Sleep -Milliseconds 50
+            } while ($true)
+            if (-not $titleDialog.Current.IsEnabled) { throw 'The edit form did not remain usable.' }
+            Write-Output 'PASS: inbound real-grid chat is processed while the native edit form remains open.'
+        }
         (Editable-Value (Find-NamedElement $titleDialog 'Title' -ControlType ([Windows.Automation.ControlType]::Edit))).SetValue('Renamed Beacon')
         Invoke-Element (Find-NamedElement $titleDialog 'Save' -ControlType ([Windows.Automation.ControlType]::Button))
         Wait-DialogClosed 'Title'
