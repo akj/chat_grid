@@ -206,12 +206,33 @@ fn real_server_travelator_moves_without_client_ticks_and_allows_walking_off() {
     let (session, mut state) = register(&url, "native_conveyor");
     session.move_by(0, 1, 0, &state).unwrap();
     wait_for(&session, &mut state, "update_position");
-    assert_eq!((state.player.as_ref().unwrap().x, state.player.as_ref().unwrap().y), (0, 1));
-    assert!(state.player.as_ref().unwrap().riding_travelator_id.is_none());
+    assert_eq!(
+        (
+            state.player.as_ref().unwrap().x,
+            state.player.as_ref().unwrap().y
+        ),
+        (0, 1)
+    );
+    assert!(
+        state
+            .player
+            .as_ref()
+            .unwrap()
+            .riding_travelator_id
+            .is_none()
+    );
     std::thread::sleep(Duration::from_millis(220));
     session.move_by(1, 0, 0, &state).unwrap();
     wait_for(&session, &mut state, "update_position");
-    assert_eq!(state.player.as_ref().unwrap().riding_travelator_id.as_deref(), Some("smoke-belt"));
+    assert_eq!(
+        state
+            .player
+            .as_ref()
+            .unwrap()
+            .riding_travelator_id
+            .as_deref(),
+        Some("smoke-belt")
+    );
     let carried = wait_for(&session, &mut state, "update_position");
     assert_eq!(carried["travelatorId"], "smoke-belt");
     assert!(state.player.as_ref().unwrap().x >= 2);
@@ -220,10 +241,19 @@ fn real_server_travelator_moves_without_client_ticks_and_allows_walking_off() {
     while state.player.as_ref().unwrap().y != 2 {
         wait_for(&session, &mut state, "update_position");
     }
-    assert!(state.player.as_ref().unwrap().riding_travelator_id.is_none());
+    assert!(
+        state
+            .player
+            .as_ref()
+            .unwrap()
+            .riding_travelator_id
+            .is_none()
+    );
     let stopped_x = state.player.as_ref().unwrap().x;
     std::thread::sleep(Duration::from_millis(220));
-    session.send(json!({"type":"ping","clientSentAt":42})).unwrap();
+    session
+        .send(json!({"type":"ping","clientSentAt":42}))
+        .unwrap();
     wait_for(&session, &mut state, "pong");
     assert_eq!(state.player.as_ref().unwrap().x, stopped_x);
 }
