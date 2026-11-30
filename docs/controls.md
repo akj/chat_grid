@@ -256,3 +256,9 @@ Applies to effect select, user/item list modes, item selection, item property li
 Right-click an item on the map to open its actions. In the item list (Shift+I), press Applications or Shift+F10, or use Commands on touch. The menu shows the actions you have permission to use on the selected item. **Edit item**, **Transfer ownership**, and **Duplicate here** work from any square when the item is on the ground or you are holding it. Select a recipient and confirm to transfer ownership. **Duplicate here** creates an independent copy you own on your current square. Choose **Pick up item** while standing on a carryable item and **Drop item** while holding it. To **Delete item**, stand on the item or hold it, then confirm.
 
 Once editable properties are open, you can continue changing that item if the player moves off it. Closing the editor ends that access. Permissions and ownership are checked for every edit.
+
+## Windows client
+
+In the native client, `Alt+1` focuses the current grid or menu, and `Alt+S` focuses the Settings button. Hold multiple arrow/WASD movement keys for diagonals. Movement repeats at the server's configured tick interval.
+
+`Shift+L`, `Shift+I` and `Shift+A` open the shared native list for users, items and item types. The Applications key, Shift+F10 or right-click opens actions from a selected user or item. Item editors use the server's property labels, visibility rules, value ranges, options and Space help. Left/Right adjusts a value, Enter opens text/number entry or an option list, and Escape backs out. Successful adjustments announce the value alone.
