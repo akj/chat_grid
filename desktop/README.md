@@ -222,3 +222,4 @@ retry, then verifies session resume, incoming chat and server-confirmed movement
 It never stops a server outside that isolated fixture.
 
 Shift+L lists connected users alphabetically, with their listen volume, distance or different-floor status, location, named regions/platform and held items. Shift+I lists unheld items occupying your current elevation, nearest occupied footprint first, with item type, direction and location. Enter requests travel through the server; Applications opens the selected row’s actions.
+While connected, Commands, Piano commands and Changelog load from the selected grid. Offline, or if a document cannot be loaded, Help opens the copy bundled with Windows.

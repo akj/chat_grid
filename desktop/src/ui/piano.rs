@@ -191,10 +191,7 @@ impl App {
             "stopUseMode" => self.stop_piano(true, true),
             "openHelp" => {
                 self.release_piano_keys();
-                self.request_dialog(dialogs::Request::Document {
-                    title: "Piano commands".into(),
-                    body: crate::resources::piano_commands(),
-                });
+                self.show_help(crate::resources::HelpDocument::Piano);
             }
             "playDemo" | "toggleRecord" | "playbackRecording" | "stopPlaybackAndRecording" => {
                 let actions: &[&str] = match command {
