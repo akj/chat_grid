@@ -126,6 +126,7 @@ that mode when the playback device changes.
 
 Native user/item lists and property editors share the upstream `quiet-list` control. Stable server entity IDs retain the selected row through updates. The server catalog supplies the item types, property metadata and whiteboard interaction limits, while the server validates every action. Failed property and whiteboard text edits retain their drafts for another attempt. `C` reads overlapping region names from smallest to largest before the platform and coordinates.
 
+Interface cues use the same tones as the browser. Moving in a native list or selector and accepted arrow adjustments blip; accepted text or option changes confirm, and rejected changes or leaving a menu use the cancel tone. Tile discovery plays one item note and one door note in sequence when both share a square; moving within the same item footprint keeps it quiet until you leave and return. Interface sounds and master volume apply to every cue.
 ## Native World Builder
 
 Press Shift+W on the grid, or choose Grid > World Builder, to open the available authoring tools. Platform lists include all elevations. Add platform opens a draft at your current position; enter its coordinates and choose Create platform. Existing platforms use the same editor. Up and Down select a property, Left and Right adjust it, Enter edits text or opens choices, and Space reads the server-provided help, limits, and options. Changes remain subject to server permissions, overlap rules, and item support checks. Other native builder tools are being added in stages.

@@ -33,6 +33,7 @@ def main() -> None:
     parser.add_argument("--doors", action="store_true")
 
     parser.add_argument("--dialog-packets", action="store_true")
+    parser.add_argument("--peer-elevator", action="store_true")
     parser.add_argument("--builder", action="store_true")
     parser.add_argument(
         "--restart",
@@ -153,9 +154,11 @@ def main() -> None:
             ).hash("0042")
             structures.save_state()
 
-        if args.dialog_packets or args.restart:
+        if args.dialog_packets or args.peer_elevator or args.restart:
             observer_account = auth.register("Observer", "Native-Test-Password")
-            if args.restart:
+            if args.peer_elevator:
+                auth.set_last_position(observer_account.user.id, 1, 0, 40)
+            elif args.restart:
                 auth.set_last_position(observer_account.user.id, 0, 0, 40)
         auth.close()
         config = runtime / "config.toml"
@@ -182,6 +185,9 @@ def main() -> None:
         marker = runtime / "dialog-open"
         if args.dialog_packets:
             environment["CHGRID_UI_DIALOG_MARKER"] = str(marker)
+        elevator_marker = runtime / "elevator-peer"
+        if args.peer_elevator:
+            environment["CHGRID_UI_ELEVATOR_MARKER"] = str(elevator_marker)
         stop = threading.Event()
         expected_disconnect = threading.Event()
         failures: queue.Queue[BaseException] = queue.Queue()
@@ -203,6 +209,15 @@ def main() -> None:
 
         def send_during_dialog() -> None:
             try:
+                # Keep the discovery fixture's Scout as the nearest user until
+                # this auxiliary peer is actually needed by its UI scenario.
+                first_marker = marker if args.dialog_packets else elevator_marker
+                deadline = time.monotonic() + 60
+                while not first_marker.exists():
+                    if stop.wait(0.05):
+                        return
+                    if time.monotonic() > deadline:
+                        raise RuntimeError("Native helper scenario never started")
                 with connect(
                     f"ws://127.0.0.1:{port}/native-ui/ws",
                     origin=f"http://127.0.0.1:{port}",
@@ -222,20 +237,48 @@ def main() -> None:
                         if time.monotonic() > deadline:
                             raise RuntimeError("Observer login timed out")
                     peer.send(json.dumps({"type": "welcome_ready"}))
-                    while not marker.exists():
-                        if stop.wait(0.05):
-                            return
-                        if time.monotonic() > deadline:
-                            raise RuntimeError("Native edit form never opened")
-                    peer.send(
-                        json.dumps(
-                            {
-                                "type": "chat_submit",
-                                "requestId": "dialog-packet",
-                                "message": "World packets continue while editing",
-                            }
+
+                    def drain_peer() -> None:
+                        # A synchronous peer must keep consuming broadcasts while
+                        # it waits for UI markers, or its bounded receive queue
+                        # also prevents protocol ping/pong progress.
+                        try:
+                            peer.recv(timeout=0.05)
+                        except TimeoutError:
+                            pass
+
+                    if args.dialog_packets:
+                        peer.send(
+                            json.dumps(
+                                {
+                                    "type": "chat_submit",
+                                    "requestId": "dialog-packet",
+                                    "message": "World packets continue while editing",
+                                }
+                            )
                         )
-                    )
+                    if args.peer_elevator:
+                        deadline = time.monotonic() + 180
+                        while not elevator_marker.exists():
+                            if stop.is_set():
+                                return
+                            drain_peer()
+                            if time.monotonic() > deadline:
+                                raise RuntimeError("Native elevator test never boarded")
+                        peer.send(
+                            json.dumps({"type": "item_use", "itemId": elevator.id})
+                        )
+                        while elevator_marker.read_text() != "leave":
+                            if stop.is_set():
+                                return
+                            drain_peer()
+                            if time.monotonic() > deadline:
+                                raise RuntimeError(
+                                    "Native elevator peer test never requested exit"
+                                )
+                        peer.send(
+                            json.dumps({"type": "item_use", "itemId": elevator.id})
+                        )
                     receive_until_stopped(peer)
             except BaseException as error:
                 failures.put(error)
@@ -394,7 +437,7 @@ def main() -> None:
                             f"Piano observer did not connect: {observer_errors}"
                         )
                 peer_thread = threading.Thread(target=send_during_dialog, daemon=True)
-                if args.dialog_packets:
+                if args.dialog_packets or args.peer_elevator:
                     peer_thread.start()
                 result = subprocess.run(
                     [

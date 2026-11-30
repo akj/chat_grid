@@ -2,6 +2,8 @@ mod clock;
 mod effect_stream;
 mod events;
 mod loops;
+mod ui_cues;
+pub use ui_cues::UiCue;
 mod output;
 mod piano;
 pub use output::OutputCandidate;
@@ -55,13 +57,6 @@ impl AsRef<[u8]> for SoundData {
             Self::Cached(bytes) => bytes,
         }
     }
-}
-
-#[derive(Clone, Copy)]
-pub enum UiCue {
-    Blip,
-    Cancel,
-    EffectLevel { at_default: bool },
 }
 
 pub struct SoundPlayer {
@@ -156,27 +151,7 @@ impl SoundPlayer {
         if !self.output.borrow().available() {
             return;
         }
-        use rodio::source::{SawtoothWave, SineWave, TriangleWave};
-        let (wave, duration, gain): (Box<dyn Source + Send>, f32, f32) = match cue {
-            UiCue::Blip => (Box::new(TriangleWave::new(660.0)), 0.05, 0.35),
-            UiCue::Cancel => (Box::new(SawtoothWave::new(440.0)), 0.1, 0.3),
-            UiCue::EffectLevel { at_default } => (
-                Box::new(SineWave::new(if at_default { 659.25 } else { 440.0 })),
-                0.1,
-                0.35,
-            ),
-        };
-        let rate = wave.sample_rate();
-        let count = (rate.get() as f32 * duration) as usize;
-        let samples: Vec<f32> = wave
-            .take(count)
-            .enumerate()
-            .map(|(i, sample)| {
-                sample * gain * (0.001 / gain).powf(i as f32 / count as f32) * master
-            })
-            .collect();
-        self.mixer()
-            .add(SamplesBuffer::new(1.try_into().unwrap(), rate, samples));
+        self.mixer().add(ui_cues::render(cue, master));
     }
 
     pub fn play_locate(&self, position: crate::world_audio::AudioPosition) {
