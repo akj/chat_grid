@@ -2,7 +2,8 @@ param(
     [Parameter(Mandatory = $true)][string]$Executable,
     [switch]$OnTestDesktop,
     [string]$Report,
-    [string]$ServerUrl
+    [string]$ServerUrl,
+    [switch]$TestBuilder
 )
 
 $ErrorActionPreference = 'Stop'
@@ -72,6 +73,7 @@ if (-not $OnTestDesktop) {
     $reportPath = Join-Path $profilePath 'ui-smoke.log'
     $hostExecutable = (Get-Process -Id $PID).Path
     $arguments = '-NoLogo -NoProfile -ExecutionPolicy Bypass -File "' + $PSCommandPath + '" -Executable "' + $executablePath + '" -OnTestDesktop -Report "' + $reportPath + '"'
+    if ($TestBuilder) { $arguments += ' -TestBuilder' }
     if ($ServerUrl) { $arguments += ' -ServerUrl "' + $ServerUrl + '"' }
     $harness = $testDesktop.Start($hostExecutable, $arguments, $profilePath)
     try {
@@ -292,7 +294,66 @@ try {
             if ([DateTime]::UtcNow -ge $deadline) { throw 'Item editing did not announce the confirmed value alone.' }
             Start-Sleep -Milliseconds 50
         } while ($true)
+        # Quiet-list preserves the focused row's accessible label while the app
+        # announces only its new value. Returning to the row must read the new label.
+        [void][ChatGridTestDesktop]::PostMessage([IntPtr]$editor.Current.NativeWindowHandle, 0x0100, [IntPtr]40, [IntPtr]::Zero)
+        Start-Sleep -Milliseconds 100
+        [void][ChatGridTestDesktop]::PostMessage([IntPtr]$editor.Current.NativeWindowHandle, 0x0100, [IntPtr]38, [IntPtr]::Zero)
+        Find-NamedElement $editor 'Title: Renamed Beacon' | Out-Null
         Write-Output 'PASS: real-grid login, protected password, native item property list, title editing and value-only confirmation.'
+        if ($TestBuilder) {
+            function Edit-BuilderField([string]$Label,[string]$Current,[string]$New) {
+                $list=Find-NamedElement $window 'Menu' -ControlType ([Windows.Automation.ControlType]::List)
+                Invoke-Element (Find-NamedElement $list "${Label}: $Current")
+                $dialog=Find-NamedElement $root $Label -ControlType ([Windows.Automation.ControlType]::Window)
+                (Editable-Value (Find-NamedElement $dialog $Label -ControlType ([Windows.Automation.ControlType]::Edit))).SetValue($New)
+                Invoke-Element (Find-NamedElement $dialog 'Save' -ControlType ([Windows.Automation.ControlType]::Button))
+                Wait-DialogClosed $Label
+            }
+            $builderId=[ChatGridTestDesktop]::GetMenuItemID($gridMenu,6)
+            [void][ChatGridTestDesktop]::PostMessage($mainHandle,0x0111,[IntPtr]$builderId,[IntPtr]::Zero)
+            $list=Find-NamedElement $window 'Menu' -ControlType ([Windows.Automation.ControlType]::List)
+            Invoke-Element (Find-NamedElement $list 'Platforms')
+            Invoke-Element (Find-NamedElement $list 'Add platform')
+            Edit-BuilderField 'Name' 'Platform' 'Native test island'
+            Edit-BuilderField 'Start X' '0' '100'
+            Edit-BuilderField 'Start Y' '0' '100'
+            Edit-BuilderField 'End X' '0' '100'
+            Edit-BuilderField 'End Y' '0' '100'
+            Invoke-Element (Find-NamedElement $list 'Create platform')
+            $deadline=[DateTime]::UtcNow.AddSeconds(10)
+            do {
+                $text=$history.GetCurrentPattern([Windows.Automation.TextPattern]::Pattern).DocumentRange.GetText(-1)
+                if ($text.TrimEnd().EndsWith('Platform created.')) {break}
+                if ([DateTime]::UtcNow -ge $deadline) {throw "Platform creation failed: $text"}
+                Start-Sleep -Milliseconds 50
+            } while($true)
+            Find-NamedElement $list 'Name: Native test island' | Out-Null
+            foreach ($move in 1..3) {
+                [void][ChatGridTestDesktop]::PostMessage([IntPtr]$list.Current.NativeWindowHandle,0x0100,[IntPtr]40,[IntPtr]::Zero)
+            }
+            foreach ($adjust in 1..12) {
+                [void][ChatGridTestDesktop]::PostMessage([IntPtr]$list.Current.NativeWindowHandle,0x0100,[IntPtr]39,[IntPtr]::Zero)
+            }
+            $deadline=[DateTime]::UtcNow.AddSeconds(10)
+            do {
+                $text=$history.GetCurrentPattern([Windows.Automation.TextPattern]::Pattern).DocumentRange.GetText(-1)
+                if ($text.TrimEnd().EndsWith('112')) {break}
+                if ([DateTime]::UtcNow -ge $deadline) {throw "Queued arrow adjustments did not reach the server: $text"}
+                Start-Sleep -Milliseconds 50
+            } while($true)
+            Edit-BuilderField 'Start Y' '100' '0'
+            Edit-BuilderField 'Start X' '100' '0'
+            $deadline=[DateTime]::UtcNow.AddSeconds(10)
+            do {
+                $text=$history.GetCurrentPattern([Windows.Automation.TextPattern]::Pattern).DocumentRange.GetText(-1)
+                if ($text.Contains('Platform overlaps')) {break}
+                if ([DateTime]::UtcNow -ge $deadline) {throw 'Overlapping platform edit was not rejected by the server.'}
+                Start-Sleep -Milliseconds 50
+            } while($true)
+            Write-Output 'PASS: server-authored platform controls, disconnected platform creation and authoritative overlap validation.'
+        }
+
     }
     Write-Output 'PASS: native accessibility, Connect validation/cancellation, Help documents, audio settings and repeat-safe layer toggle.'
     Write-Output "Isolated test profile: $profilePath"

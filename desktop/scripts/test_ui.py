@@ -23,6 +23,7 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--executable", required=True, type=Path)
     parser.add_argument("--dialog-packets", action="store_true")
+    parser.add_argument("--builder", action="store_true")
     args = parser.parse_args()
     desktop = Path(__file__).resolve().parents[1]
     server = desktop.parent / "server"
@@ -45,6 +46,8 @@ def main() -> None:
         secret = secrets.token_urlsafe(32)
         auth = AuthService(data / "chatgrid.db", secret, 8, 32, 2, 32)
         account = auth.register("NativeUi", "Native-Test-Password")
+        if args.builder:
+            auth.set_user_role("NativeUi", "admin")
         owner = ClientConnection(
             websocket=cast(ServerConnection, None),
             id="fixture",
@@ -172,6 +175,7 @@ def main() -> None:
                         str(args.executable.resolve()),
                         "-ServerUrl",
                         f"http://127.0.0.1:{port}/native-ui/",
+                        *(["-TestBuilder"] if args.builder else []),
                     ],
                     cwd=desktop,
                     env=environment,

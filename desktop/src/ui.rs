@@ -1,6 +1,7 @@
 //! Native accessible windows and input presentation for ChatGrid.
 
 mod browser;
+mod builder;
 mod dialogs;
 mod forms;
 mod navigation;
@@ -25,6 +26,7 @@ const REGISTER: i32 = 6012;
 const DISCONNECT: i32 = 6013;
 const SETTINGS: i32 = 6014;
 const QUIT: i32 = 6015;
+const BUILDER: i32 = 6016;
 const ABOUT: i32 = 6020;
 const COMMANDS: i32 = 6021;
 const CHANGELOG: i32 = 6022;
@@ -52,6 +54,8 @@ struct App {
     pending_dialog: Option<dialogs::Pending>,
     dialog_active: bool,
     world_generation: u64,
+    builder: builder::Builder,
+    builder_option_parent: Option<Option<String>>,
     history: TextCtrl,
     status: StaticText,
     session: Option<Session>,
@@ -114,6 +118,8 @@ impl App {
                     previous.disconnect();
                 }
                 self.world_generation = self.world_generation.wrapping_add(1);
+                self.builder = builder::Builder::default();
+                self.builder_option_parent = None;
                 self.state = SessionState::default();
                 self.property_requests.clear();
                 self.property_drafts.clear();
@@ -173,6 +179,8 @@ impl App {
             session.disconnect();
         }
         self.world_generation = self.world_generation.wrapping_add(1);
+        self.builder = builder::Builder::default();
+        self.builder_option_parent = None;
         self.state = SessionState::default();
         self.property_requests.clear();
         self.property_drafts.clear();
@@ -221,6 +229,8 @@ impl App {
                     self.voice = None;
                     self.status.set_label("Disconnected");
                     self.world_generation = self.world_generation.wrapping_add(1);
+                    self.builder = builder::Builder::default();
+                    self.builder_option_parent = None;
                     self.state = SessionState::default();
                     self.chat_composer.reset();
                     self.chat_target = None;
@@ -238,6 +248,8 @@ impl App {
                 SessionEvent::Packet(packet) => {
                     if packet["type"] == "world_restored" {
                         self.world_generation = self.world_generation.wrapping_add(1);
+                        self.builder = builder::Builder::default();
+                        self.builder_option_parent = None;
                     }
                     let cues = self.world_audio.handle_packet(&self.state, &packet);
                     let previous_items = browser::tile_indicators(&self.state);
@@ -251,7 +263,9 @@ impl App {
                             let _ = sounds.play_world(cue);
                         }
                     }
-                    self.present(&packet);
+                    if !self.builder_result(&packet) {
+                        self.present(&packet);
+                    }
                     self.present_navigation(&packet, &previous_items);
                 }
             }
@@ -559,6 +573,7 @@ impl App {
             (_, 'l', true) => self.open_screen(Screen::Users),
             (_, 'i', true) => self.open_screen(Screen::Items),
             (_, 'a', true) => self.open_screen(Screen::AddItems),
+            (_, 'w', true) => self.open_builder(),
             (_, 'o', false) => self.select_here(ItemPurpose::Edit),
             (_, 'o', true) => self.select_here(ItemPurpose::Inspect),
             (_, 'z', false) => self.select_here(ItemPurpose::Manage),
@@ -677,6 +692,7 @@ pub fn run() {
             .append_item(DISCONNECT, "&Disconnect", "Leave this grid")
             .append_separator()
             .append_item(SETTINGS, "&Settings", "Open settings")
+            .append_item(BUILDER, "World &Builder", "Build and edit the world")
             .append_item(QUIT, "E&xit", "Close ChatGrid")
             .build();
         let help_menu = wxdragon::menus::Menu::builder()
@@ -762,6 +778,8 @@ pub fn run() {
             pending_dialog: None,
             dialog_active: false,
             world_generation: 0,
+            builder: builder::Builder::default(),
+            builder_option_parent: None,
             history,
             status,
             session: None,
@@ -896,7 +914,7 @@ pub fn run() {
                     let mut app = state.borrow_mut();
                     match command {
                         CONNECT => app.connect(), LOGIN => app.authenticate(false), REGISTER => app.authenticate(true),
-                        DISCONNECT => app.disconnect(), SETTINGS => app.settings(),
+                        DISCONNECT => app.disconnect(), SETTINGS => app.settings(), BUILDER => app.open_builder(),
                         UPDATES if app.update_check.is_none() => {
                             let (tx, rx) = mpsc::channel(); app.update_check = Some(rx);
                             app.say("Checking for updates.", false);

@@ -51,7 +51,7 @@ impl App {
     }
 
     pub(super) fn open_screen(&mut self, screen: Screen) {
-        let rows = browser::rows(&screen, &self.state);
+        let rows = self.navigation_rows(&screen);
         if rows.is_empty() {
             self.say("No available entries.", true);
             return;
@@ -59,6 +59,10 @@ impl App {
         self.screen = screen;
         self.menu_rows = rows;
         self.menu_label.set_label(match self.screen {
+            Screen::Builder => "World Builder",
+            Screen::BuilderPlatforms => "Platforms",
+            Screen::BuilderPlatform { .. } => "Platform properties",
+            Screen::BuilderOptions { .. } => "Choose value",
             Screen::Users => "Users",
             Screen::Items => "Items",
             Screen::AddItems => "Add item",
@@ -85,11 +89,11 @@ impl App {
         self.menu.set_focus();
     }
 
-    fn refresh_screen(&mut self) {
+    pub(super) fn refresh_screen(&mut self) {
         if self.screen == Screen::Grid {
             return;
         }
-        let rows = browser::rows(&self.screen, &self.state);
+        let rows = self.navigation_rows(&self.screen);
         if rows.is_empty() {
             self.close_screen();
             return;
@@ -116,7 +120,7 @@ impl App {
 
     pub(super) fn select_here(&mut self, purpose: ItemPurpose) {
         let screen = Screen::SelectItem { purpose };
-        let rows = browser::rows(&screen, &self.state);
+        let rows = self.navigation_rows(&screen);
         if rows.len() == 1 {
             self.perform_item(&rows[0].id, purpose);
         } else {
@@ -138,6 +142,12 @@ impl App {
             }
             WXK_ESCAPE => {
                 match self.screen.clone() {
+                    Screen::BuilderOptions { .. } => {
+                        let id = self.builder_option_parent.take().flatten();
+                        self.open_screen(Screen::BuilderPlatform { id });
+                    }
+                    Screen::BuilderPlatform { .. } => self.open_screen(Screen::BuilderPlatforms),
+                    Screen::BuilderPlatforms => self.open_screen(Screen::Builder),
                     Screen::PropertyOptions { item_id, .. } => {
                         self.open_screen(Screen::Properties {
                             item_id,
@@ -152,6 +162,23 @@ impl App {
                     }
                     _ => self.close_screen(),
                 };
+                true
+            }
+            WXK_LEFT | WXK_RIGHT | WXK_PAGEUP | WXK_PAGEDOWN
+                if matches!(self.screen, Screen::BuilderPlatform { .. }) =>
+            {
+                let code = key.get_key_code().unwrap_or_default();
+                self.adjust_builder(
+                    if matches!(code, WXK_LEFT | WXK_PAGEUP) {
+                        -1
+                    } else {
+                        1
+                    } * if matches!(code, WXK_PAGEUP | WXK_PAGEDOWN) {
+                        10
+                    } else {
+                        1
+                    },
+                );
                 true
             }
             WXK_LEFT | WXK_RIGHT | WXK_PAGEUP | WXK_PAGEDOWN
@@ -205,6 +232,9 @@ impl App {
         let Some(id) = self.menu.selected() else {
             return;
         };
+        if self.builder_select(self.screen.clone(), &id) {
+            return;
+        }
         match self.screen.clone() {
             Screen::Users => {
                 self.teleport_to("user", &id);
@@ -339,7 +369,11 @@ impl App {
                     });
                 }
             }
-            Screen::Grid => {}
+            Screen::Grid
+            | Screen::Builder
+            | Screen::BuilderPlatforms
+            | Screen::BuilderPlatform { .. }
+            | Screen::BuilderOptions { .. } => {}
         }
     }
 
