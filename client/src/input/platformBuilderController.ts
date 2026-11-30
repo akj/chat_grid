@@ -15,6 +15,7 @@ const PROPERTIES = [
   { id: 'endY', label: 'End Y', tooltip: 'Set the north corner coordinate.' },
   { id: 'z', label: 'Elevation', tooltip: 'Set the height of this flat platform.' },
   { id: 'footstepSet', label: 'Footsteps', tooltip: 'Choose the footstep sounds heard when someone walks on this platform.' },
+  { id: 'teleportable', label: 'Teleportable', tooltip: 'Whether list travel and item teleports may land on this platform.' },
 ] as const;
 type Property = typeof PROPERTIES[number]['id'];
 type PlatformDraft = Omit<Platform, 'id'>;
@@ -38,7 +39,7 @@ export function createPlatformBuilderController(deps: WorldBuilderDeps, back: ()
     deps.setReplaceTextOnNextType(false);
   }
 
-  function beginRequest(kind: 'add' | 'update' | 'delete', property?: Property, value?: string | number): string {
+  function beginRequest(kind: 'add' | 'update' | 'delete', property?: Property, value?: string | number | boolean): string {
     return requests.begin(kind, selectedId, property, value);
   }
 
@@ -60,6 +61,7 @@ export function createPlatformBuilderController(deps: WorldBuilderDeps, back: ()
       valueType: 'list', tooltip: entry.tooltip,
       options: footstepSets.map((set) => ({ id: set.id, label: set.title })),
     };
+    if (property === 'teleportable') return { valueType: 'boolean', tooltip: entry.tooltip };
     return property === 'name' ? { valueType: 'text', tooltip: entry.tooltip, maxLength: 100 }
       : coordinateMetadata(`${entry.tooltip} Enter a signed integer. Opposite corners are normalized when saved.`);
   }
@@ -73,8 +75,8 @@ export function createPlatformBuilderController(deps: WorldBuilderDeps, back: ()
     ];
   }
 
-  function propertyValue(platform: PlatformDraft, property: Property): string | number {
-    return platform[property] ?? 'default';
+  function propertyValue(platform: PlatformDraft, property: Property): string | number | boolean {
+    return platform[property] ?? (property === 'teleportable' ? true : 'default');
   }
 
   function openActions(): void {
@@ -126,7 +128,7 @@ export function createPlatformBuilderController(deps: WorldBuilderDeps, back: ()
         const player = deps.state.player;
         const x = Math.round(player.x);
         const y = Math.round(player.y);
-        draft = { name: 'Platform', startX: x, startY: y, endX: x, endY: y, z: player.z, footstepSet: 'default' };
+        draft = { name: 'Platform', startX: x, startY: y, endX: x, endY: y, z: player.z, footstepSet: 'default', teleportable: true };
         selectedId = null;
       } else selectedId = rows[index].id;
       index = 0;
@@ -134,7 +136,7 @@ export function createPlatformBuilderController(deps: WorldBuilderDeps, back: ()
     }
   }
 
-  function setProperty(property: Property, value: string | number): void {
+  function setProperty(property: Property, value: string | number | boolean): void {
     if (draft) {
       draft = { ...draft, [property]: value };
       announcePropertyValue(deps.updateStatus, value, metadata(property));
@@ -156,7 +158,7 @@ export function createPlatformBuilderController(deps: WorldBuilderDeps, back: ()
         if (PROPERTIES[index]?.id === property) deps.cancel();
         continue;
       }
-      setProperty(property, adjustment.value as string | number);
+      setProperty(property, adjustment.value as string | number | boolean);
       return;
     }
   }
@@ -173,7 +175,7 @@ export function createPlatformBuilderController(deps: WorldBuilderDeps, back: ()
         if (requests.pending) {
           if (requests.pending.kind === 'update') requests.queueStep(property, code);
         } else if (adjustment.hitBoundary) deps.cancel();
-        else setProperty(property, adjustment.value as string | number);
+        else setProperty(property, adjustment.value as string | number | boolean);
         return;
       }
     }
@@ -188,6 +190,10 @@ export function createPlatformBuilderController(deps: WorldBuilderDeps, back: ()
     else if (control.type === 'select') {
       if (requests.pending) return;
       if (property) {
+        if (property === 'teleportable') {
+          setProperty(property, !Boolean(propertyValue(platform, property)));
+          return;
+        }
         if (property === 'footstepSet') {
           const selectorSession = requests.session;
           deps.openOptionSelector({
@@ -238,7 +244,7 @@ export function createPlatformBuilderController(deps: WorldBuilderDeps, back: ()
     if (!allowed()) return;
     const platform = current();
     if (!platform) { openList(); return; }
-    if (editing !== 'name' && applyNumericPropertyKey(code, deps.state, metadata(editing), {
+    if (editing !== 'name' && editing !== 'teleportable' && applyNumericPropertyKey(code, deps.state, metadata(editing), {
       setReplaceTextOnNextType: deps.setReplaceTextOnNextType, updateStatus: deps.updateStatus,
       cue: (success) => success ? deps.blip() : deps.cancel(),
     }, platform[editing])) return;

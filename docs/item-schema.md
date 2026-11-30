@@ -89,7 +89,7 @@ The server composes these defaults and controls into eligible plugins: `emitSoun
 
 Standard validation uses range `1..20`, volume `0..100`, speed/tempo `0..100` (50 normal), delays `0..300` seconds, effect amount `0..100`, and effects `reverb | echo | flanger | high_pass | low_pass | off`. Existing type restrictions still apply, such as piano range `5..20`. Sound references accept filenames under `sounds/` or full URLs.
 
-Metadata hides dependent controls with `visibleWhen: {"emitSound": "!"}`. Facing also requires `directional=true`; effect amount also requires `emitEffect != off`. Disabling a sound preserves its stored settings. Piano range remains visible without an emitted sound because it also controls notes. Radio keeps only its existing stream controls.
+Metadata hides dependent controls with `visibleWhen: {"emitSound": "!"}`. Facing also requires `directional=true`; effect amount also requires `emitEffect != off`. Disabling a sound preserves its stored settings. Piano range remains visible without an emitted sound because it also controls notes. Widget range remains visible because it applies to use sounds as well as emitted sounds. Radio keeps only its existing stream controls.
 
 ### `teleporter`
 
@@ -101,7 +101,7 @@ Metadata hides dependent controls with `visibleWhen: {"emitSound": "!"}`. Facing
 }
 ```
 
-- `destination`: text containing exactly three integers, normalized to `x, y, z`; maximum 100 characters. The server checks for a platform at the complete destination when editing and before use.
+- `destination`: text containing exactly three integers, normalized to `x, y, z`; maximum 100 characters. When editing the destination and before use, the server checks that its platform permits teleport arrivals.
 - The normal `title` field provides its editable name. Its own `x`, `y`, and `z` locate the device; they are separate from its destination.
 - Capabilities: `editable`, `deletable`, `usable`. Cooldown: 1000 ms. No persistent per-item runtime state or custom client behavior is required.
 

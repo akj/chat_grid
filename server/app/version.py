@@ -9,7 +9,7 @@ the whole app.
 from __future__ import annotations
 
 
-SERVER_REVISION = "S450"
+SERVER_REVISION = "S453"
 
 
 def format_server_version(release_version: str) -> str:

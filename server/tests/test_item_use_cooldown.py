@@ -458,6 +458,7 @@ async def test_carried_item_use_sound_uses_carrier_position(
     client = world.join("tester", x=5, y=6, permissions={"item.use"}, client_id="u1")
     item = server.item_service.default_item(client, "widget")
     item.params["useSound"] = "sounds/test.ogg"
+    item.params["emitRange"] = 6
     item.carrierId = client.id
     # Keep stale coordinates to verify carrier position is used for use-sound broadcasts.
     item.x = 1
@@ -480,6 +481,7 @@ async def test_carried_item_use_sound_uses_carrier_position(
     assert sound_packets[-1].x == 9
     assert sound_packets[-1].y == 10
     assert sound_packets[-1].acousticZoneId == "elevator:car-1"
+    assert sound_packets[-1].range == 6
 
 
 @pytest.mark.asyncio

@@ -7,6 +7,7 @@ export type Platform = {
   endX: number;
   endY: number;
   footstepSet?: string;
+  teleportable?: boolean;
 };
 
 export type FootstepSet = { id: string; title: string; urls: string[] };
@@ -16,7 +17,7 @@ export function legacyPlatforms(size: number, floors = [
   { id: 'ground', name: 'Ground floor', z: 0 },
   { id: 'second-floor', name: 'Second floor', z: 40 },
 ]): Platform[] {
-  return floors.map((floor) => ({ ...floor, startX: 0, startY: 0, endX: size - 1, endY: size - 1 }));
+  return floors.map((floor) => ({ ...floor, startX: 0, startY: 0, endX: size - 1, endY: size - 1, teleportable: true }));
 }
 
 export function platformAt(platforms: ReadonlyMap<string, Platform>, x: number, y: number, z: number): Platform | undefined {
@@ -34,7 +35,8 @@ export function listTeleportTravel(
   toY: number,
 ) {
   const destination = platformAt(platforms, toX, toY, from.z);
-  if (!destination) return undefined;
+  if (!destination) return { error: 'No platform at that destination.' } as const;
+  if (destination.teleportable === false) return { error: 'Teleporting to this platform is disabled.' } as const;
   const distance = Math.hypot(toX - from.x, toY - from.y);
   const squaresPerSecond = 20;
   return {
@@ -48,12 +50,12 @@ export function canWalkTo(platforms: ReadonlyMap<string, Platform>, x: number, y
   return x === toX || y === toY || Boolean(platformAt(platforms, x, toY, z) && platformAt(platforms, toX, y, z));
 }
 
-/** Closest playable cell within an inclusive rectangle, even when it spans a gap. */
+/** Closest permitted teleport landing within an inclusive rectangle, even when it spans a gap. */
 export function nearestLanding(platforms: ReadonlyMap<string, Platform>, bounds: Pick<Platform, 'startX' | 'startY' | 'endX' | 'endY'>, z: number, x: number, y: number) {
   let nearest: { x: number; y: number } | undefined;
   let shortest = Infinity;
   for (const platform of platforms.values()) {
-    if (platform.z !== z) continue;
+    if (platform.z !== z || platform.teleportable === false) continue;
     const minX = Math.max(platform.startX, bounds.startX);
     const maxX = Math.min(platform.endX, bounds.endX);
     const minY = Math.max(platform.startY, bounds.startY);

@@ -3205,7 +3205,7 @@ class SignalingServer:
                     client_position_packet(client),
                 )
                 return
-            if packet.z != client.z or not self.platform_service.contains(
+            if packet.z != client.z or self.platform_service.teleport_landing_error(
                 packet.x, packet.y, packet.z
             ):
                 PACKET_LOGGER.warning(

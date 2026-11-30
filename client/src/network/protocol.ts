@@ -80,6 +80,7 @@ export const platformSchema = z.object({
   id: z.string(), name: z.string().min(1).max(100),
   startX: z.number().int(), startY: z.number().int(), endX: z.number().int(), endY: z.number().int(), z: z.number().int(),
   footstepSet: z.string().min(1).optional(),
+  teleportable: z.boolean().default(true),
 });
 
 const doorOperation = z.enum(['add','update','remove','open','close','lock','unlock','keypad_begin','keypad_digit','keypad_cancel']);
@@ -737,8 +738,8 @@ export type OutgoingMessage =
   | { type: 'travelator_update'; travelatorId: string; name?: string; startX?: number; startY?: number; endX?: number; endY?: number; floorZ?: number; secondsPerSquare?: number; requestId?: string }
   | { type: 'travelator_delete'; travelatorId: string; requestId?: string }
   | { type: 'region_add' }
-  | { type: 'platform_add'; requestId?: string; name: string; startX: number; startY: number; endX: number; endY: number; z: number; footstepSet?: string }
-  | { type: 'platform_update'; platformId: string; requestId?: string; name?: string; startX?: number; startY?: number; endX?: number; endY?: number; z?: number; footstepSet?: string }
+  | { type: 'platform_add'; requestId?: string; name: string; startX: number; startY: number; endX: number; endY: number; z: number; footstepSet?: string; teleportable?: boolean }
+  | { type: 'platform_update'; platformId: string; requestId?: string; name?: string; startX?: number; startY?: number; endX?: number; endY?: number; z?: number; footstepSet?: string; teleportable?: boolean }
   | { type: 'platform_delete'; platformId: string; requestId?: string }
   | { type: 'region_update'; regionId: string; name?: string }
   | { type: 'region_resize'; regionId: string; edge: 'west' | 'east' | 'south' | 'north'; delta: -1 | 1 }

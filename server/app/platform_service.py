@@ -82,6 +82,15 @@ class PlatformService:
         """Return whether a standing cell exists at these coordinates."""
         return self.platform_at(x, y, z) is not None
 
+    def teleport_landing_error(self, x: int, y: int, z: int) -> str | None:
+        """Explain why a cell cannot receive an item or list teleport."""
+        platform = self.platform_at(x, y, z)
+        if platform is None:
+            return "Teleport destination needs a platform."
+        if not platform.teleportable:
+            return "Teleporting to this platform is disabled."
+        return None
+
     def platform_at(self, x: int, y: int, z: int) -> Platform | None:
         """Return the authored platform at one world cell."""
         for platform in self.platforms.values():

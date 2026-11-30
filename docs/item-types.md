@@ -58,11 +58,11 @@ Radio retains its stream, volume, effects, range, and facing controls; it has no
 - Default name: `Teleporter`; destination: `0, 0, 0`.
 - Default emitted sound: `/sounds/whirr.ogg`, with an emit range of `5` squares.
 - Editable, deletable, usable, and stationary. Edit its name and **Destination** using the shared item property editor.
-- Destination is one text field containing exactly three integers: `x, y, z`. Spaces are allowed. `z` is the floor elevation (currently `0` or `40`), not a floor index.
-- Use from its square to teleport to any in-bounds square on a configured floor. Walls along the route do not affect teleportation.
+- Destination is one text field containing exactly three integers: `x, y, z`. Spaces are allowed. `z` is the destination platform's elevation.
+- Use from its square to teleport to a platform with **Teleportable** turned on. Walls along the route do not affect teleportation.
 - The transition lasts two seconds: current location audio fades out for one second, the server switches position, then destination audio fades in for one second. The existing teleport start and arrival sounds play.
 - Facing and held items follow the user. Ordinary item use permissions apply. Movement and further item use are blocked during the transition; elevator riders must leave the elevator before using it.
-- The destination must be a valid platform cell when edited and when used. Editing or deleting the device after activation does not change the captured destination.
+- The destination must allow teleporting when edited and when used. Turning off **Teleportable** preserves the device's saved destination. Turning it back on allows the device to work again. Editing or deleting the device after activation does not change the captured destination.
 
 ## `radio_station`
 
@@ -214,7 +214,7 @@ Radio retains its stream, volume, effects, range, and facing controls; it has no
 - `enabled`: boolean or on/off style input
 - `directional`: boolean or on/off style input
 - `facing`: number `0..360` with step `1`
-- `emitRange`: integer `1..20`
+- `emitRange`: integer `1..20`, default `15`. Shown as **Sound range** even when no looping sound is set. It applies to both emitted and use sounds, measured from the widget's nearest edge.
 - `emitVolume`: integer `0..100`
 - `emitSoundSpeed`: integer `0..100` (`0=0.5x`, `50=1.0x`, `100=2.0x`) for speed/pitch
 - `emitSoundTempo`: integer `0..100` (`0=0.5x`, `50=1.0x`, `100=2.0x`) for tempo
@@ -224,6 +224,8 @@ Radio retains its stream, volume, effects, range, and facing controls; it has no
 - `emitEffectValue`: number `0..100` with `0.1` precision
 - `useSound`: empty, filename (assumed under `sounds/`), or full URL
 - `emitSound`: empty, filename (assumed under `sounds/`), or full URL
+
+Ogg files work in both sound fields. Put server-hosted files under `client/public/sounds/` and enter the filename, or provide a public audio URL. Radio stream URLs also accept Ogg file URLs.
 
 ## `piano`
 

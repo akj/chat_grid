@@ -11,6 +11,7 @@ import {
 import { AudioEngine, type SpatialPeerRuntime } from '../audio/audioEngine';
 import type { RemoteUser } from '../network/protocol';
 import { HEARING_RADIUS } from '../state/gameState';
+import { SPATIAL_RAMP_SECONDS } from '../audio/spatial';
 
 export type PeerRuntime = SpatialPeerRuntime & {
   id: string;
@@ -28,6 +29,7 @@ const RECOVERY_FAILURE_STATUS = 'Voice unavailable. Disconnect and connect to re
 export class PeerManager {
   private readonly peers = new Map<string, PeerRuntime>();
   private readonly pendingRemoteStreams = new Map<string, MediaStream>();
+  private readonly pendingUnsubscriptions = new Map<string, ReturnType<typeof setTimeout>>();
   private outputDeviceId = '';
   private room: Room | null = null;
   private localTrack: LocalAudioTrack | null = null;
@@ -180,6 +182,7 @@ export class PeerManager {
   }
 
   removePeer(id: string): void {
+    this.cancelUnsubscription(id);
     const peer = this.peers.get(id);
     if (peer) {
       this.audio.cleanupPeerAudio(peer);
@@ -244,6 +247,7 @@ export class PeerManager {
 
   /** Detach the room while keeping the processed microphone track available for rejoin. */
   private releaseRoom(): void {
+    for (const id of this.pendingUnsubscriptions.keys()) this.cancelUnsubscription(id);
     const room = this.room;
     this.room = null;
     this.localTrack = null;
@@ -334,7 +338,8 @@ export class PeerManager {
 
   async resumeRemoteAudio(): Promise<void> {
     for (const peer of this.peers.values()) {
-      if (peer.remoteStream) await this.audio.attachRemoteStream(peer, peer.remoteStream);
+      const stream = peer.remoteStream;
+      if (stream) await this.audio.attachRemoteStream(peer, stream, () => this.canAttach(peer, stream));
     }
   }
 
@@ -362,7 +367,7 @@ export class PeerManager {
     this.audio.cleanupPeerAudio(peer);
     peer.remoteStream = stream;
     if (this.audio.isVoiceLayerEnabled()) {
-      void this.audio.attachRemoteStream(peer, stream);
+      void this.audio.attachRemoteStream(peer, stream, () => this.canAttach(peer, stream));
     }
   }
 
@@ -372,6 +377,11 @@ export class PeerManager {
     if (!peer) return;
     this.audio.cleanupPeerAudio(peer);
     peer.remoteStream = undefined;
+  }
+
+  private canAttach(peer: PeerRuntime, stream: MediaStream): boolean {
+    return this.peers.get(peer.id) === peer && peer.remoteStream === stream
+      && this.audio.isVoiceLayerEnabled() && this.shouldSubscribe(peer);
   }
 
   private syncSubscriptions(): void {
@@ -385,6 +395,19 @@ export class PeerManager {
     const participant = this.room?.remoteParticipants.get(participantId);
     if (!peer || !participant) return;
     const subscribed = this.shouldSubscribe(peer);
+    if (!subscribed && peer.remoteStream) {
+      if (!this.pendingUnsubscriptions.has(participantId)) {
+        const timer = setTimeout(() => {
+          this.pendingUnsubscriptions.delete(participantId);
+          if (this.peers.get(participantId) !== peer || this.shouldSubscribe(peer)) return;
+          for (const publication of participant.audioTrackPublications.values()) publication.setSubscribed(false);
+          this.clearRemoteStream(participantId);
+        }, SPATIAL_RAMP_SECONDS * 1000);
+        this.pendingUnsubscriptions.set(participantId, timer);
+      }
+      return;
+    }
+    this.cancelUnsubscription(participantId);
     for (const publication of participant.audioTrackPublications.values()) {
       publication.setSubscribed(subscribed);
     }
@@ -397,5 +420,11 @@ export class PeerManager {
     const { x, y, z } = this.listenerPosition;
     return Math.hypot(peer.x - x, peer.y - y, peer.z - z) <= HEARING_RADIUS
       && this.subscriptionResolver(peer);
+  }
+
+  private cancelUnsubscription(participantId: string): void {
+    const timer = this.pendingUnsubscriptions.get(participantId);
+    if (timer !== undefined) clearTimeout(timer);
+    this.pendingUnsubscriptions.delete(participantId);
   }
 }

@@ -59,7 +59,7 @@ def test_shared_emit_controls_are_composed_for_each_eligible_plugin(world) -> No
         )
         for key in EMIT_KEYS - {"emitSound"}:
             visible_when = module.PROPERTY_METADATA[key].get("visibleWhen", {})
-            if item_type == "piano" and key == "emitRange":
+            if item_type in {"piano", "widget"} and key == "emitRange":
                 assert "emitSound" not in visible_when
             else:
                 assert visible_when["emitSound"] == "!"

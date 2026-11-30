@@ -18,7 +18,16 @@ describe('flat platform geometry', () => {
     const start = { x: -4, y: 1, z: 0 };
     expect(listTeleportTravel(platforms, start, -6, 1)).toEqual({ durationMs: 100, syncIntermediatePositions: false });
     expect(listTeleportTravel(platforms, start, -2, 1)).toEqual({ durationMs: 100, syncIntermediatePositions: true });
-    expect(listTeleportTravel(platforms, start, -5, 1)).toBeUndefined();
+    expect(listTeleportTravel(platforms, start, -5, 1)).toHaveProperty('error', 'No platform at that destination.');
+  });
+
+  it('restricts teleport arrivals while allowing departures and ordinary steps', () => {
+    const restricted = new Map(platforms).set(bridge.id, { ...bridge, teleportable: false });
+    const start = { x: 0, y: 1, z: 0 };
+    expect(listTeleportTravel(restricted, start, -1, 1)).toHaveProperty('error', 'Teleporting to this platform is disabled.');
+    expect(canWalkTo(restricted, 0, 1, 0, -1, 1)).toBe(true);
+    expect(listTeleportTravel(restricted, { ...start, x: -1 }, 0, 1)).toHaveProperty('durationMs');
+    expect(nearestLanding(restricted, { startX: -2, endX: 1, startY: 1, endY: 1 }, 0, -3, 1)).toEqual({ x: 0, y: 1 });
   });
 
   it('checks both sides of a diagonal step', () => {

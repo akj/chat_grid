@@ -79,6 +79,17 @@ def test_restart_keeps_authored_platforms_and_deleted_defaults(tmp_path):
     assert json.loads(path.read_text())[0]["id"] == "island"
 
 
+def test_platform_teleportable_defaults_true_and_persists(tmp_path):
+    path = tmp_path / "platforms.json"
+    geometry = PlatformService(state_file=path)
+    assert all(platform.teleportable for platform in geometry.platforms.values())
+    geometry.restore_state([{**rectangle("island", 1, 2, 3, 4), "teleportable": False}])
+    platform = geometry.platforms["island"]
+    geometry.save_state()
+    restarted = PlatformService(state_file=path)
+    assert restarted.platforms[platform.id].teleportable is False
+
+
 def test_extreme_rectangles_are_checked_without_expanding_cells():
     geometry = PlatformService(state_file=None)
     geometry.restore_state([rectangle("large", -1000000, -1000000, 1000000, 1000000)])
