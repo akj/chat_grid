@@ -4,7 +4,7 @@ use chatgrid::session::SessionState;
 use serde_json::Value;
 use wxdragon::prelude::*;
 
-const CELLS: f64 = 41.0;
+const MAX_CELLS: u64 = 41;
 type Bounds = (f64, f64, f64, f64);
 
 #[derive(serde::Deserialize)]
@@ -27,6 +27,7 @@ struct Viewport {
     y: f64,
     side: f64,
     cell: f64,
+    cells: f64,
 }
 
 impl Viewport {
@@ -36,6 +37,13 @@ impl Viewport {
         if side <= 0.0 {
             return None;
         }
+        let cells = state
+            .welcome
+            .as_ref()
+            .and_then(|welcome| welcome["worldConfig"]["gridSize"].as_u64())
+            .filter(|size| *size > 0)
+            .unwrap_or(MAX_CELLS)
+            .min(MAX_CELLS) as f64;
         let mut extent: Option<Bounds> = None;
         for platform in state.platforms.values().filter(|p| floor(p, "z", player.z)) {
             let (Some(x), Some(y), Some(end_x), Some(end_y)) = (
@@ -61,7 +69,7 @@ impl Viewport {
         }
         let origin = |position: f64, bounds: Option<(f64, f64)>| {
             bounds.map_or(0.0, |(min, max)| {
-                min.max((position - CELLS / 2.0).floor().min(max - CELLS + 1.0))
+                min.max((position - cells / 2.0).floor().min(max - cells + 1.0))
             })
         };
         Some(Self {
@@ -70,7 +78,8 @@ impl Viewport {
             x: (f64::from(width) - side) / 2.0,
             y: (f64::from(height) - side) / 2.0,
             side,
-            cell: side / CELLS,
+            cell: side / cells,
+            cells,
         })
     }
 
@@ -81,7 +90,7 @@ impl Viewport {
             return None;
         }
         let world_x = self.left + (x / self.cell).floor();
-        let world_y = self.bottom + CELLS - 1.0 - (y / self.cell).floor();
+        let world_y = self.bottom + self.cells - 1.0 - (y / self.cell).floor();
         if world_x < f64::from(i32::MIN)
             || world_x > f64::from(i32::MAX)
             || world_y < f64::from(i32::MIN)
@@ -106,8 +115,8 @@ impl Viewport {
         }
         let left = x.max(self.left);
         let bottom = y.max(self.bottom);
-        let right = (end_x + 1.0).min(self.left + CELLS);
-        let top = (end_y + 1.0).min(self.bottom + CELLS);
+        let right = (end_x + 1.0).min(self.left + self.cells);
+        let top = (end_y + 1.0).min(self.bottom + self.cells);
         if right <= left || top <= bottom {
             return None;
         }
@@ -244,7 +253,7 @@ pub(super) fn draw(panel: Panel, state: &SessionState) {
         }
     }
     dc.set_pen(Colour::rgb(55, 65, 81), 1, PenStyle::Solid);
-    for index in 0..=CELLS as i32 {
+    for index in 0..=view.cells as i32 {
         let (x, _) = view.point(view.left + f64::from(index), view.bottom);
         let (_, y) = view.point(view.left, view.bottom + f64::from(index));
         dc.draw_line(
@@ -276,7 +285,7 @@ pub(super) fn draw(panel: Panel, state: &SessionState) {
         let start = if horizontal { x } else { y };
         let origin = if horizontal { view.left } else { view.bottom };
         let first = (origin - start).floor().max(0.0).min(length.max(0.0)) as i64;
-        let last = (origin + CELLS - start)
+        let last = (origin + view.cells - start)
             .ceil()
             .max(0.0)
             .min(length.max(0.0)) as i64;
@@ -405,6 +414,14 @@ mod tests {
         assert_eq!(Viewport::new(&state, 410, 410).unwrap().left, -100.0);
         assert!(Viewport::new(&state, 0, 410).is_none());
         assert!(Viewport::new(&SessionState::default(), 410, 410).is_none());
+    }
+    #[test]
+    fn small_server_grid_uses_its_reported_view_size() {
+        let mut state = state();
+        state.welcome.as_mut().unwrap()["worldConfig"] = json!({"gridSize":5});
+        let view = Viewport::new(&state, 50, 50).unwrap();
+        assert_eq!(view.cell_at(0, 0), Some((-3, 1)));
+        assert_eq!(view.cell_at(49, 49), Some((1, -3)));
     }
     #[test]
     fn rectangular_volume_and_offset_items_keep_their_full_geometry() {

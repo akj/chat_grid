@@ -5,7 +5,8 @@ param(
     [string]$ServerUrl,
     [switch]$PianoScenario,
     [switch]$TestBuilder,
-    [switch]$TestDoors
+    [switch]$TestDoors,
+    [switch]$TestMap
 )
 
 $ErrorActionPreference = 'Stop'
@@ -41,6 +42,14 @@ public sealed class ChatGridTestDesktop : IDisposable {
     [DllImport("user32.dll")] public static extern uint GetMenuItemID(IntPtr menu, int position);
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetMenuString(IntPtr menu, uint item, StringBuilder text, int maximum, uint flags);
     [DllImport("user32.dll", SetLastError=true)] public static extern bool PostMessage(IntPtr window, uint message, IntPtr wparam, IntPtr lparam);
+    [StructLayout(LayoutKind.Sequential)] struct ClientRect { public int left,top,right,bottom; }
+    [DllImport("user32.dll", SetLastError=true)] static extern bool GetClientRect(IntPtr window,out ClientRect rect);
+    public static int[] ClientSize(IntPtr window) {
+        ClientRect rect;
+        if (!GetClientRect(window,out rect)) throw new Win32Exception();
+        return new [] {rect.right-rect.left,rect.bottom-rect.top};
+    }
+
     [DllImport("user32.dll", SetLastError=true)]
     static extern IntPtr SendMessageTimeout(IntPtr window, uint message, IntPtr wparam, IntPtr lparam, uint flags, uint timeout, out IntPtr result);
     public static bool IsResponsive(IntPtr window) {
@@ -121,6 +130,7 @@ if (-not $OnTestDesktop) {
     $arguments = '-NoLogo -NoProfile -ExecutionPolicy Bypass -File "' + $PSCommandPath + '" -Executable "' + $executablePath + '" -OnTestDesktop -Report "' + $reportPath + '"'
     if ($TestBuilder) { $arguments += ' -TestBuilder' }
     if ($TestDoors) { $arguments += ' -TestDoors' }
+    if ($TestMap) { $arguments += ' -TestMap' }
     if ($ServerUrl) { $arguments += ' -ServerUrl "' + $ServerUrl + '"' }
     if ($PianoScenario) { $arguments += ' -PianoScenario' }
     $harness = $testDesktop.Start($hostExecutable, $arguments, $profilePath)
@@ -594,6 +604,7 @@ try {
             Write-Output 'PASS: create role, assign role, ban and unban a fixture account, and cancel account deletion.'
         }
         Write-Output 'PASS: real-grid login, protected password, native item property list, title editing and value-only confirmation.'
+        if ($TestMap) { . (Join-Path $PSScriptRoot 'map-scenario.ps1') }
         if ($PianoScenario) { . (Join-Path $PSScriptRoot 'piano-scenario.ps1') } else {
         if ($TestBuilder) {
             function Control-History {
