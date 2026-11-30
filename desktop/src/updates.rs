@@ -5,6 +5,7 @@ use sha2::{Digest, Sha256};
 use std::{
     io::{Read, Write},
     process::Command,
+    sync::mpsc,
     time::Duration,
 };
 
@@ -31,6 +32,32 @@ pub struct Release {
     pub version: String,
     digest: [u8; 32],
     size: u64,
+}
+
+pub struct UpdateCheck {
+    result: mpsc::Receiver<Result<Option<Release>, String>>,
+    pub manual: bool,
+}
+
+impl UpdateCheck {
+    pub fn start(manual: bool) -> Self {
+        let (sender, result) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = sender.send(check());
+        });
+        Self { result, manual }
+    }
+
+    pub fn poll(&self, idle: bool) -> Option<Result<Option<Release>, String>> {
+        if !self.manual && !idle {
+            return None;
+        }
+        match self.result.try_recv() {
+            Ok(result) => Some(result),
+            Err(mpsc::TryRecvError::Empty) => None,
+            Err(mpsc::TryRecvError::Disconnected) => Some(Err("Update check interrupted.".into())),
+        }
+    }
 }
 
 fn latest(entries: Vec<Entry>, current: &Version) -> Result<Option<Release>, String> {
@@ -132,15 +159,75 @@ impl Release {
         file.sync_all().map_err(|e| e.to_string())?;
         drop(file);
         std::fs::rename(partial, &path).map_err(|e| e.to_string())?;
-        Command::new(path).spawn().map_err(|e| e.to_string())?;
+        launch_installer(&path).map_err(|e| e.to_string())?;
         let _ = dir.keep();
         Ok(())
     }
 }
 
+#[cfg(windows)]
+fn launch_installer(path: &std::path::Path) -> std::io::Result<()> {
+    use std::ffi::c_void;
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetCurrentProcess() -> *mut c_void;
+        fn GetProcessTimes(
+            process: *mut c_void,
+            creation: *mut u64,
+            exit: *mut u64,
+            kernel: *mut u64,
+            user: *mut u64,
+        ) -> i32;
+    }
+    let (mut creation, mut exit, mut kernel, mut user) = (0, 0, 0, 0);
+    // FILETIME contains two little-endian u32 values. The creation time lets setup
+    // distinguish this process from a later process that reuses the same PID.
+    let ok = unsafe {
+        GetProcessTimes(
+            GetCurrentProcess(),
+            &mut creation,
+            &mut exit,
+            &mut kernel,
+            &mut user,
+        )
+    };
+    if ok == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Command::new(path)
+        .arg(format!("/UPDATEPID={}", std::process::id()))
+        .arg(format!("/UPDATESTART={creation}"))
+        .spawn()?;
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn launch_installer(_: &std::path::Path) -> std::io::Result<()> {
+    Err(std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        "Windows is required to install this update.",
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn startup_preserves_the_result_until_idle_or_explicitly_requested() {
+        let (sender, result) = mpsc::channel();
+        let mut check = UpdateCheck {
+            result,
+            manual: false,
+        };
+        sender.send(Ok(None)).unwrap();
+        assert!(check.poll(false).is_none());
+        check.manual = true;
+        assert!(matches!(check.poll(false), Some(Ok(None))));
+
+        check.manual = false;
+        sender.send(Err("Offline".into())).unwrap();
+        assert!(matches!(check.poll(true), Some(Err(_))));
+    }
     #[test]
     fn checks_the_actual_download_before_making_it_executable() {
         let bytes = b"expected installer";

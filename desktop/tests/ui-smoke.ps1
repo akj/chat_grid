@@ -677,6 +677,7 @@ try {
             Find-AdminAccount $editor 'testtarget, soundtester, active,' | Out-Null
             Write-Output 'PASS: create role, assign role, ban and unban a fixture account, and cancel account deletion.'
         }
+        if ($env:CHGRID_UI_RESTART_DIR) { . (Join-Path $PSScriptRoot 'reconnect-scenario.ps1') }
         if ($PianoScenario -or $WritingScenario) {
             . (Join-Path $PSScriptRoot 'item-scenario.ps1')
             if ($WritingScenario) { . (Join-Path $PSScriptRoot 'writing-scenario.ps1') }

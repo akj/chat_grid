@@ -57,9 +57,11 @@ Press Shift+4 to toggle headphone HRTF. In this mode Q and E turn, movement foll
 
 ## Installer and updates
 
+Windows checks for updates in the background at startup. An available update is offered before connecting or after disconnecting. Choose **Help → Check for updates** to check during a session. Accepting the offer downloads and verifies the installer, closes the client, and reopens the updated app at its disconnected window.
+
 With NSIS on PATH, run `./installer/package.ps1`. The per-user installer is written to `dist/ChatGrid-<version>-windows-x64.exe`. You can also pass the path to `makensis.exe` with `-MakeNsis`. The Windows CI workflow builds the installer as a downloadable artifact.
 
-For a public release, set the Cargo package version, build and test that version, then attach the installer to a published GitHub release tagged `windows-v<version>`. **Help â†’ Check for updates** checks the ChatGrid repository independently of any connected server. An update requires user confirmation. The client verifies the release asset's size and SHA-256 digest before running setup.
+For a public release, set the Cargo package version, build and test that version, then attach the installer to a published GitHub release tagged `windows-v<version>`. **Check for updates** in the Help menu checks the ChatGrid repository independently of any connected server. An update requires user confirmation. The client verifies the release asset's size and SHA-256 digest before running setup.
 
 ## Shared behavior
 
@@ -180,3 +182,9 @@ For new numeric `Request::Text` forms, pass
 `controls: NumericEntry::from_field(&server_field, canonical_value)`; text requests
 use `None`. Custom live editors reuse `forms::numeric_keys` with their own tuning
 and validation callbacks instead of adding another key handler.
+
+Run `python scripts/test_ui.py --restart --executable <path-to-chatgrid.exe>`
+separately to verify a live window across an actual server stop/restart. The
+fixture preserves its temporary world/accounts, waits for a failed automatic
+retry, then verifies session resume, incoming chat and server-confirmed movement.
+It never stops a server outside that isolated fixture.
