@@ -16,7 +16,7 @@ pub(super) struct Builder {
 }
 
 enum Edit {
-    Step(String, i32),
+    Step(String, browser::PropertyKey),
     Value(String, Value),
 }
 
@@ -389,7 +389,7 @@ impl App {
         }
     }
 
-    pub(super) fn adjust_builder(&mut self, delta: i32) {
+    pub(super) fn adjust_builder(&mut self, delta: browser::PropertyKey) {
         let Some(key) = self.menu.selected() else {
             return;
         };
@@ -401,7 +401,7 @@ impl App {
         self.step_builder(&key, delta);
     }
 
-    fn step_builder(&mut self, key: &str, delta: i32) {
+    fn step_builder(&mut self, key: &str, delta: browser::PropertyKey) {
         if let Some(platform) = current(self)
             && let Some(value) = browser::adjust(
                 &platform[key],
@@ -409,7 +409,11 @@ impl App {
                 delta,
             )
         {
-            self.set_builder_property(key, value);
+            if value.hit_boundary {
+                self.ui_cue(crate::sound::UiCue::Cancel);
+            } else {
+                self.set_builder_property(key, value.value);
+            }
         }
     }
 

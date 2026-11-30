@@ -202,3 +202,50 @@ describe('PianoController held notes', () => {
     expect(synth.noteOn).toHaveBeenCalledTimes(2);
   });
 });
+
+
+describe('shared piano controls and authoritative demo', () => {
+  it('requests demo playback from the server and stops only its own demo on exit', async () => {
+    const { controller, item, signalingSend } = setup();
+    await controller.startUseMode(item.id);
+    controller.handleModeInput({ code: 'Enter', key: 'Enter', shiftKey: false, ctrlKey: false });
+    expect(signalingSend).toHaveBeenLastCalledWith({ type: 'item_piano_recording', itemId: item.id, action: 'demo' });
+    expect(piano.MockPianoSynth.instances[0].noteOn).not.toHaveBeenCalled();
+    controller.stopUseMode();
+    expect(signalingSend).toHaveBeenLastCalledWith({ type: 'item_piano_recording', itemId: item.id, action: 'stop_demo' });
+  });
+
+  it.each(['recording', 'paused'] as const)('blocks keyboard demo and playback in %s state just like the palette', async (recordingState) => {
+    const { controller, item, signalingSend, audio } = setup();
+    await controller.startUseMode(item.id);
+    controller.onPianoStatus({ itemId: item.id, event: 'record_started', recordingState });
+    controller.handleModeInput({ code: 'Enter', key: 'Enter', shiftKey: false, ctrlKey: false });
+    controller.handleModeInput({ code: 'KeyX', key: 'x', shiftKey: false, ctrlKey: false });
+    expect(signalingSend).not.toHaveBeenCalled();
+    expect(audio.sfxUiCancel).toHaveBeenCalledTimes(2);
+    expect(controller.getModeCommands().map((command) => command.id)).not.toContain('playDemo');
+  });
+
+  it('uses the shared map for notes, ignores shifted notes and preserves release MIDI', async () => {
+    const { controller, item, signalingSend } = setup();
+    await controller.startUseMode(item.id);
+    controller.handleModeInput({ code: 'KeyA', key: 'A', shiftKey: true, ctrlKey: false });
+    expect(signalingSend).not.toHaveBeenCalled();
+    controller.handleModeInput({ code: 'KeyA', key: 'a', shiftKey: false, ctrlKey: false });
+    item.params.octave = 1;
+    controller.handleModeKeyUp({ code: 'KeyA', shiftKey: false });
+    expect(signalingSend).toHaveBeenLastCalledWith({ type: 'item_piano_note', itemId: item.id, keyId: 'KeyA', midi: 60, on: false });
+  });
+});
+
+
+it('scopes remote note release by sender, item and key identity', () => {
+  const { controller, item, items } = setup();
+  const other = { ...item, id: 'other-piano' };
+  items.set(other.id, other);
+  const note = { senderId: 'peer', keyId: 'KeyA', midi: 60, instrument: 'piano', voiceMode: 'poly' as const, octave: 0, attack: 15, decay: 45, release: 35, brightness: 55, x: item.x, y: item.y, z: item.z, emitRange: 15 };
+  controller.playRemoteNote({ ...note, itemId: item.id });
+  controller.playRemoteNote({ ...note, itemId: other.id });
+  controller.stopRemoteNote('peer', item.id, 'KeyA');
+  expect(piano.MockPianoSynth.instances[0].noteOff).toHaveBeenCalledExactlyOnceWith(`peer:${item.id}:KeyA`);
+});

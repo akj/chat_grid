@@ -16,6 +16,7 @@ COPY server/main.py ./
 COPY server/app ./app
 # The server discovers sound catalogs and release metadata beside its sources.
 COPY client/public/version.js /app/client/public/version.js
+COPY client/public/piano_demo.json /app/client/public/piano_demo.json
 COPY client/public/sounds/steps /app/client/public/sounds/steps
 COPY client/public/sounds/ambiances /app/client/public/sounds/ambiances
 

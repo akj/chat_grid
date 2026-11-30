@@ -264,6 +264,8 @@ After durable publication, `world_restored` replaces each connected client's ite
 
 The welcome item catalog includes `interactionMetadata` alongside `propertyMetadata`. `secondaryUse` is derived from the registered item handler. A whiteboard also publishes `maxEntries` and `maxMessageLength` from its authoritative definition. Clients use these descriptors for available actions and entry controls. Every mutation is revalidated by the server.
 
+Door activation uses `door_action` with `action: "interact"` and optional `manualLock`. The server selects open/close or lock/unlock from its current state, validates the approach side and revision, and uses the existing keypad policy. `requestId` is echoed on results. Accepted keypads return a private `keypadSessionId`, which clients include with subsequent digits and cancellation. Expiry and final-digit results identify the same session, so a late reply cannot close newer input. Existing explicit door operations remain available.
+
 Wall, ambiance and region authoring packets echo an optional `requestId` in their action result, including permission and validation failures. Editors match the result to the originating editor session and entity. Concurrent arrow input remains ordered; a newer canonical result retires older previews, while an earlier rejection preserves newer input. The server publishes the complete canonical entity before a successful result.
 
 `builderCatalog.wall.type.options` and `builderCatalog.ambiance.type.options` come from this grid's configured wall presets and discovered ambiance sounds. The ordered field rows provide the labels, property help, limits and controls shared by web and native editors.
@@ -303,3 +305,29 @@ Preview and inspect do not consume mutation budgets. Existing correlated
 update packets remain validated by the same canonical service.
 
 The `builder_action_ids` capability explicitly advertises correlated results for the geometry editors. A catalog row alone does not imply request-ID support. Clients that depend on correlated results should require this capability before opening wall, ambiance or region editors.
+
+
+### Shared piano performance and demo lifecycle
+
+`item_piano_recording` also accepts `demo` and `stop_demo` on servers advertising
+`piano_demo`. `demo` runs the bundled `client/public/piano_demo.json` through the
+same authoritative playback scheduler as a saved recording. It broadcasts note-on
+and note-off packets to the performer and nearby listeners, without replacing the
+item's `songId` or durable recorded song. The server Docker image includes this
+shared resource. Deploy the matching browser and server together.
+
+Demo and saved playback are rejected during recording or paused recording. The
+shared browser/native keyboard definition supplies the same command availability
+hints. Entering a piano returns the actual recording/playback state. Demo stop is
+restricted to the actor who started that run and remains available after movement
+or a permission change. Exiting piano mode stops only that actor's demo; C retains
+its existing shared stop-playback/stop-record behavior. Disconnect, deletion and
+world restore cancel runtime demos. Every run uses a distinct synthetic sender ID,
+so delayed cleanup cannot release the replacement run's same-named notes.
+
+Live keys are tracked by actor, item and key identity. Accepted note releases are
+not subject to placement, permission or note-rate restrictions, preventing stuck
+notes after forced movement. New recording/playback/demo runs consume the existing
+piano rate budget; cleanup actions remain available. Browser and native clients
+release held notes on focus loss and exit and preserve the MIDI captured at key
+press even if the octave subsequently changes.

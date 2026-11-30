@@ -40,6 +40,13 @@ fn real_server_registration_login_movement_and_chat() {
     wait_for(&session, &mut state, "welcome");
     session.send(json!({"type":"welcome_ready"})).unwrap();
     let initial = state.player.as_ref().unwrap().clone();
+    session
+        .send(json!({"type":"ping","clientSentAt":12345}))
+        .unwrap();
+    assert_eq!(
+        wait_for(&session, &mut state, "pong")["clientSentAt"],
+        12345
+    );
     session.move_by(1, 0, 0, &state).unwrap();
     wait_for(&session, &mut state, "update_position");
     assert_eq!(state.player.as_ref().unwrap().x, initial.x + 1);
@@ -234,6 +241,53 @@ fn real_server_public_slash_commands_share_the_server_path() {
 
 #[test]
 #[ignore = "requires isolated server from scripts/test_session.py"]
+fn real_server_target_travel_is_server_phased() {
+    use chatgrid::teleport::{TeleportAction, TeleportPresentation};
+    use chatgrid::world_audio::AudioPosition;
+    let url = std::env::var("CHGRID_TEST_SERVER").unwrap();
+    let (target, mut target_state) = register(&url, "native_travel_target");
+    for _ in 0..3 {
+        std::thread::sleep(Duration::from_millis(220));
+        target.move_by(1, 0, 0, &target_state).unwrap();
+        wait_for(&target, &mut target_state, "update_position");
+    }
+    let (actor, mut state) = register(&url, "native_travel_actor");
+    let initial = state.player.as_ref().unwrap().clone();
+    let destination = target_state.player.as_ref().unwrap().clone();
+    actor.send(json!({"type":"teleport_to", "targetKind":"user", "targetId":destination.id, "requestId":"native-trip"})).unwrap();
+    let start = wait_for(&actor, &mut state, "teleport_transition");
+    assert_eq!(start["phase"], "start");
+    assert_eq!(start["style"], "travel");
+    assert_eq!(state.player.as_ref().unwrap().x, initial.x);
+    let mut presentation = TeleportPresentation::default();
+    let listener = AudioPosition::from(&initial);
+    assert!(matches!(
+        presentation.handle(&start, Some(&listener)),
+        TeleportAction::Started { fade: None }
+    ));
+    assert!(presentation.is_active());
+    assert!(presentation.listener().is_some());
+    let arrive = wait_for(&actor, &mut state, "teleport_transition");
+    assert_eq!(arrive["phase"], "arrive");
+    assert!(matches!(
+        presentation.handle(&arrive, Some(&listener)),
+        TeleportAction::Arrived { fade: None }
+    ));
+    assert!(presentation.listener().is_none());
+    let complete = wait_for(&actor, &mut state, "teleport_transition");
+    assert_eq!(complete["phase"], "complete");
+    assert!(matches!(
+        presentation.handle(&complete, Some(&listener)),
+        TeleportAction::Completed { .. }
+    ));
+    assert!(!presentation.is_active());
+    assert_eq!(state.player.as_ref().unwrap().x, destination.x);
+    assert_eq!(state.player.as_ref().unwrap().z, destination.z);
+    assert_eq!(state.player.as_ref().unwrap().id, initial.id);
+}
+
+#[test]
+#[ignore = "requires isolated server from scripts/test_session.py"]
 fn real_server_travelator_moves_without_client_ticks_and_allows_walking_off() {
     let url = std::env::var("CHGRID_TEST_SERVER").unwrap();
     let (session, mut state) = register(&url, "native_conveyor");
@@ -289,4 +343,124 @@ fn real_server_travelator_moves_without_client_ticks_and_allows_walking_off() {
         .unwrap();
     wait_for(&session, &mut state, "pong");
     assert_eq!(state.player.as_ref().unwrap().x, stopped_x);
+}
+
+#[test]
+#[ignore = "requires isolated server from scripts/test_session.py"]
+fn real_server_piano_notes_recording_demo_and_cleanup_reach_both_clients() {
+    let url = std::env::var("CHGRID_TEST_SERVER").expect("CHGRID_TEST_SERVER");
+    let (actor, mut state) = register(&url, "native_pianist");
+    let (peer, mut peer_state) = register(&url, "native_piano_listener");
+    actor
+        .send(json!({"type":"item_add","itemType":"piano"}))
+        .unwrap();
+    let result = wait_for(&actor, &mut state, "item_action_result");
+    assert_eq!(result["ok"], true);
+    let item = result["itemId"].as_str().unwrap().to_owned();
+    actor
+        .send(json!({"type":"item_use","itemId":item}))
+        .unwrap();
+    assert_eq!(
+        wait_for(&actor, &mut state, "item_piano_status")["event"],
+        "use_mode_entered"
+    );
+    actor
+        .send(json!({"type":"item_piano_recording","itemId":item,"action":"toggle_record"}))
+        .unwrap();
+    assert_eq!(
+        wait_for(&actor, &mut state, "item_piano_status")["recordingState"],
+        "recording"
+    );
+    // Drain the recording result before testing the server's rejected demo control.
+    loop {
+        let result = wait_for(&actor, &mut state, "item_action_result");
+        if result["message"] == "Recording started." {
+            break;
+        }
+    }
+    actor
+        .send(json!({"type":"item_piano_recording","itemId":item,"action":"demo"}))
+        .unwrap();
+    assert_eq!(
+        wait_for(&actor, &mut state, "item_action_result")["ok"],
+        false
+    );
+    actor
+        .send(json!({"type":"item_piano_note","itemId":item,"keyId":"KeyA","midi":60,"on":true}))
+        .unwrap();
+    let live = wait_for(&peer, &mut peer_state, "item_piano_note");
+    assert_eq!(live["senderId"], state.player.as_ref().unwrap().id);
+    assert_eq!(live["midi"], 60);
+    assert_eq!(live["on"], true);
+    actor
+        .send(json!({"type":"item_piano_note","itemId":item,"keyId":"KeyA","midi":60,"on":false}))
+        .unwrap();
+    assert_eq!(
+        wait_for(&peer, &mut peer_state, "item_piano_note")["on"],
+        false
+    );
+    actor
+        .send(json!({"type":"item_piano_recording","itemId":item,"action":"stop_record"}))
+        .unwrap();
+    assert_eq!(
+        wait_for(&actor, &mut state, "item_piano_status")["recordingState"],
+        "idle"
+    );
+    let saved_song = state.items[&item]["params"]["songId"].clone();
+    actor
+        .send(json!({"type":"item_piano_recording","itemId":item,"action":"playback"}))
+        .unwrap();
+    let saved = wait_for_piano_note(&actor, &mut state, None, true);
+    let saved_source = saved["senderId"].as_str().unwrap().to_owned();
+    wait_for_piano_note(&actor, &mut state, Some(&saved_source), false);
+    actor
+        .send(json!({"type":"item_piano_recording","itemId":item,"action":"demo"}))
+        .unwrap();
+    let demo = wait_for_piano_note(&actor, &mut state, None, true);
+    let demo_source = demo["senderId"].as_str().unwrap().to_owned();
+    assert_ne!(saved_source, demo_source);
+    wait_for_piano_note(&peer, &mut peer_state, Some(&demo_source), true);
+    assert_eq!(state.items[&item]["params"]["songId"], saved_song);
+    actor
+        .send(json!({"type":"item_piano_recording","itemId":item,"action":"stop_demo"}))
+        .unwrap();
+    wait_for_piano_note(&actor, &mut state, Some(&demo_source), false);
+    wait_for_piano_note(&peer, &mut peer_state, Some(&demo_source), false);
+    // A confirmed walking step no longer prevents releasing this actor's old note.
+    actor
+        .send(json!({"type":"item_piano_note","itemId":item,"keyId":"KeyA","midi":60,"on":true}))
+        .unwrap();
+    wait_for_piano_note(
+        &peer,
+        &mut peer_state,
+        Some(&state.player.as_ref().unwrap().id),
+        true,
+    );
+    actor.move_by(1, 0, 0, &state).unwrap();
+    wait_for(&actor, &mut state, "update_position");
+    actor
+        .send(json!({"type":"item_piano_note","itemId":item,"keyId":"KeyA","midi":60,"on":false}))
+        .unwrap();
+    wait_for_piano_note(
+        &peer,
+        &mut peer_state,
+        Some(&state.player.as_ref().unwrap().id),
+        false,
+    );
+    actor.disconnect();
+    peer.disconnect();
+}
+
+fn wait_for_piano_note(
+    session: &Session,
+    state: &mut SessionState,
+    sender: Option<&str>,
+    on: bool,
+) -> Value {
+    loop {
+        let note = wait_for(session, state, "item_piano_note");
+        if note["on"] == on && sender.is_none_or(|sender| note["senderId"] == sender) {
+            return note;
+        }
+    }
 }

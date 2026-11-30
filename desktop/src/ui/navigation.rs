@@ -19,8 +19,90 @@ pub(super) struct BoardRequest {
 }
 
 impl App {
+    pub(super) fn listen_scope(&self) -> (&str, &str) {
+        let grid = self
+            .session
+            .as_ref()
+            .map(|s| s.server_url.as_str())
+            .unwrap_or_default();
+        let listener = self
+            .state
+            .welcome
+            .as_ref()
+            .and_then(|w| w["auth"]["userId"].as_str())
+            .unwrap_or_default();
+        (grid, listener)
+    }
+
+    fn rows_for(&self, screen: &Screen) -> Vec<browser::Row> {
+        let mut rows = self.navigation_rows(screen);
+        if *screen == Screen::Users {
+            let (grid, listener) = self.listen_scope();
+            for row in &mut rows {
+                if let Some(user) = self.state.users.get(&row.id) {
+                    if self.preferences.listen.muted(grid, listener, user) {
+                        row.label.push_str(", voice muted for you");
+                    }
+                    row.label
+                        .push_str(&format!(", volume {}", self.preferences.listen.gain(user)));
+                }
+            }
+        }
+        if let Screen::UserActions { user_id } = screen {
+            let Some(user) = self.state.users.get(user_id) else {
+                return Vec::new();
+            };
+            let (grid, listener) = self.listen_scope();
+            let label = if self.preferences.listen.muted(grid, listener, user) {
+                "Unmute voice for me"
+            } else {
+                "Mute voice for me"
+            };
+            rows.insert(
+                0,
+                browser::row(
+                    "listen-mute",
+                    label,
+                    "Change whether you hear this person's voice.",
+                ),
+            );
+        }
+        rows
+    }
+
+    fn change_listen(&mut self, id: &str, delta: Option<i32>) {
+        let Some(user) = self.state.users.get(id) else {
+            return;
+        };
+        let text = if let Some(delta) = delta {
+            self.preferences.listen.adjust(user, delta).to_string()
+        } else {
+            let (grid, listener) = self.listen_scope();
+            let (grid, listener) = (grid.to_owned(), listener.to_owned());
+            let muted = self.preferences.listen.toggle(&grid, &listener, user);
+            format!(
+                "{}'s voice {} for you.",
+                browser::text(user, "nickname"),
+                if muted { "muted" } else { "unmuted" }
+            )
+        };
+        self.update_audio_scene();
+        if delta.is_none() {
+            self.close_screen();
+        } else {
+            self.refresh_screen();
+        }
+        self.say(&text, true);
+        if let Err(error) = self.preferences.save() {
+            self.say(&error, true);
+        }
+    }
     pub(super) fn advance_movement(&mut self) {
-        if self.dialog_active || self.screen != Screen::Grid || !self.grid.has_focus() {
+        if self.dialog_active
+            || self.teleport.is_active()
+            || self.screen != Screen::Grid
+            || !self.grid.has_focus()
+        {
             return;
         }
         let (dx, dy) = walking_delta(&self.walking_keys);
@@ -42,6 +124,9 @@ impl App {
         if self.state.player.is_none() {
             return;
         }
+        if self.door_input.is_pending() {
+            self.cancel_door_context();
+        }
         if let Some(session) = &self.session {
             if let Err(error) = session.walk(dx, dy, 0, self.preferences.hrtf, &self.state) {
                 self.say(&error, true);
@@ -51,7 +136,8 @@ impl App {
     }
 
     pub(super) fn open_screen(&mut self, screen: Screen) {
-        let rows = self.navigation_rows(&screen);
+        self.cancel_door_context();
+        let rows = self.rows_for(&screen);
         if rows.is_empty() {
             self.say("No available entries.", true);
             return;
@@ -68,6 +154,9 @@ impl App {
             Screen::BuilderRegion { .. } => "Region properties",
             Screen::BuilderPlatform { .. } => "Platform properties",
             Screen::BuilderOptions { .. } => "Choose value",
+            Screen::Admin(ref page) => page.title(),
+            Screen::ElevatorFloors { .. } => "Choose floor",
+            Screen::PianoCommands { .. } => "Piano commands",
             Screen::Users => "Users",
             Screen::Items => "Items",
             Screen::AddItems => "Add item",
@@ -88,6 +177,7 @@ impl App {
             Select::Start,
         );
         self.grid.show(false);
+        self.update_floor_title();
         self.menu_label.show(true);
         self.menu.show(true);
         self.panel.layout();
@@ -98,12 +188,13 @@ impl App {
         if self.screen == Screen::Grid {
             return;
         }
-        let rows = self.navigation_rows(&self.screen);
+        let rows = self.rows_for(&self.screen);
         if rows.is_empty() {
             self.close_screen();
             return;
         }
         self.menu_rows = rows;
+        self.update_floor_title();
         self.menu.update_labelled(
             self.menu_rows
                 .iter()
@@ -114,6 +205,7 @@ impl App {
     }
 
     pub(super) fn close_screen(&mut self) {
+        self.abandon_admin();
         self.screen = Screen::Grid;
         self.menu_rows.clear();
         self.menu.show(false);
@@ -124,10 +216,16 @@ impl App {
     }
 
     pub(super) fn select_here(&mut self, purpose: ItemPurpose) {
+        if matches!(purpose, ItemPurpose::Use | ItemPurpose::SecondaryUse)
+            && let Some(id) = browser::occupied_elevator(&self.state).map(str::to_owned)
+        {
+            self.perform_item(&id, purpose);
+            return;
+        }
         let screen = Screen::SelectItem { purpose };
         let rows = self.navigation_rows(&screen);
         if rows.len() == 1 {
-            self.perform_item(&rows[0].id, purpose);
+            self.perform_selection_row(&rows[0], purpose);
         } else {
             self.open_screen(screen);
         }
@@ -159,6 +257,7 @@ impl App {
                         self.open_screen(Screen::Builder)
                     }
                     Screen::BuilderRegion { .. } => self.open_screen(Screen::BuilderRegions),
+                    Screen::Admin(page) => self.admin_back(page),
                     Screen::PropertyOptions { item_id, .. } => {
                         self.open_screen(Screen::Properties {
                             item_id,
@@ -175,70 +274,42 @@ impl App {
                 };
                 true
             }
+            code @ (WXK_LEFT | WXK_RIGHT) if self.screen == Screen::Users => {
+                if let Some(id) = self.menu.selected() {
+                    self.change_listen(&id, Some(if code == WXK_LEFT { -1 } else { 1 }));
+                }
+                true
+            }
             WXK_LEFT | WXK_RIGHT | WXK_PAGEUP | WXK_PAGEDOWN
                 if matches!(self.screen, Screen::BuilderTravelator) =>
             {
                 let code = key.get_key_code().unwrap_or_default();
-                self.adjust_travelator(
-                    if matches!(code, WXK_LEFT | WXK_PAGEUP) {
-                        -1
-                    } else {
-                        1
-                    } * if matches!(code, WXK_PAGEUP | WXK_PAGEDOWN) {
-                        10
-                    } else {
-                        1
-                    },
-                );
+                if let Some(adjustment) = browser::PropertyKey::from_wx(code) {
+                    self.adjust_travelator(adjustment);
+                }
                 true
             }
             WXK_LEFT | WXK_RIGHT | WXK_PAGEUP | WXK_PAGEDOWN
                 if matches!(self.screen, Screen::BuilderRegion { .. }) =>
             {
                 let code = key.get_key_code().unwrap_or_default();
-                self.adjust_region(
-                    if matches!(code, WXK_LEFT | WXK_PAGEUP) {
-                        -1
-                    } else {
-                        1
-                    },
-                    if matches!(code, WXK_PAGEUP | WXK_PAGEDOWN) {
-                        10
-                    } else {
-                        1
-                    },
-                );
+                if let Some(adjustment) = browser::PropertyKey::from_wx(code) {
+                    self.adjust_region(adjustment);
+                }
                 true
             }
             WXK_LEFT | WXK_RIGHT | WXK_PAGEUP | WXK_PAGEDOWN
                 if matches!(self.screen, Screen::BuilderPlatform { .. }) =>
             {
                 let code = key.get_key_code().unwrap_or_default();
-                self.adjust_builder(
-                    if matches!(code, WXK_LEFT | WXK_PAGEUP) {
-                        -1
-                    } else {
-                        1
-                    } * if matches!(code, WXK_PAGEUP | WXK_PAGEDOWN) {
-                        10
-                    } else {
-                        1
-                    },
-                );
+                self.adjust_builder(browser::PropertyKey::from_wx(code).unwrap());
                 true
             }
             WXK_LEFT | WXK_RIGHT | WXK_PAGEUP | WXK_PAGEDOWN
                 if matches!(self.screen, Screen::Properties { inspect: false, .. }) =>
             {
                 let code = key.get_key_code().unwrap_or_default();
-                self.adjust_property(
-                    if matches!(code, WXK_LEFT | WXK_PAGEUP) {
-                        -1
-                    } else {
-                        1
-                    },
-                    matches!(code, WXK_PAGEUP | WXK_PAGEDOWN),
-                );
+                self.adjust_property(browser::PropertyKey::from_wx(code).unwrap());
                 true
             }
             _ => false,
@@ -267,8 +338,16 @@ impl App {
         };
         match self.screen {
             Screen::Users => self.open_screen(Screen::UserActions { user_id: id }),
-            Screen::Items | Screen::SelectItem { .. } => {
-                self.open_screen(Screen::ItemActions { item_id: id })
+            Screen::Items => self.open_screen(Screen::ItemActions { item_id: id }),
+            Screen::SelectItem { .. } => {
+                if let Some(browser::SelectionTarget::Item(item_id)) = self
+                    .menu_rows
+                    .iter()
+                    .find(|row| row.id == id)
+                    .and_then(|row| row.target.clone())
+                {
+                    self.open_screen(Screen::ItemActions { item_id });
+                }
             }
             _ => {}
         }
@@ -285,13 +364,30 @@ impl App {
             return;
         }
         match self.screen.clone() {
+            Screen::PianoCommands { .. } => {
+                self.close_screen();
+                self.piano_command(&id);
+            }
+            Screen::Admin(page) => self.admin_activate(page, &id),
+            Screen::ElevatorFloors { item_id } => {
+                if browser::occupied_elevator(&self.state) == Some(item_id.as_str())
+                    && let Ok(z) = id.parse::<i64>()
+                {
+                    self.send(json!({"type":"elevator_select_floor","itemId":item_id,"z":z}));
+                }
+                self.close_screen();
+            }
             Screen::Users => {
                 self.teleport_to("user", &id);
             }
             Screen::Items => {
                 self.teleport_to("item", &id);
             }
-            Screen::SelectItem { purpose } => self.perform_item(&id, purpose),
+            Screen::SelectItem { purpose } => {
+                if let Some(row) = self.menu_rows.iter().find(|row| row.id == id).cloned() {
+                    self.perform_selection_row(&row, purpose);
+                }
+            }
             Screen::PropertyOptions {
                 item_id,
                 key,
@@ -369,6 +465,7 @@ impl App {
                 }
             }
             Screen::UserActions { user_id } => match id.as_str() {
+                "listen-mute" => self.change_listen(&user_id, None),
                 "teleport" => self.teleport_to("user", &user_id),
                 "message" => {
                     if let Some(user) = self.state.users.get(&user_id) {
@@ -457,7 +554,7 @@ impl App {
         }
     }
 
-    fn perform_item(&mut self, item_id: &str, purpose: ItemPurpose) {
+    pub(super) fn perform_item(&mut self, item_id: &str, purpose: ItemPurpose) {
         let Some(item) = self.state.items.get(item_id) else {
             return;
         };
@@ -475,6 +572,21 @@ impl App {
             ItemPurpose::Use|ItemPurpose::SecondaryUse=>{
                 if self.send(json!({"type":if purpose==ItemPurpose::Use{"item_use"}else{"item_secondary_use"},"itemId":item_id})){self.close_screen();}
             }
+        }
+    }
+
+    fn update_floor_title(&self) {
+        if let Screen::ElevatorFloors { item_id } = &self.screen
+            && let Some((title, _)) = browser::elevator_floors(&self.state, item_id)
+            && self.menu_label.get_label() != title
+        {
+            self.menu_label.set_label(&title);
+        }
+    }
+
+    pub(super) fn choose_floor(&mut self) {
+        if let Some(id) = browser::occupied_elevator(&self.state).map(str::to_owned) {
+            self.open_screen(Screen::ElevatorFloors { item_id: id });
         }
     }
 
@@ -507,7 +619,7 @@ impl App {
         }
     }
 
-    fn adjust_property(&mut self, delta: i32, page: bool) {
+    fn adjust_property(&mut self, keypress: browser::PropertyKey) {
         let Screen::Properties {
             item_id,
             inspect: false,
@@ -532,8 +644,12 @@ impl App {
             .find(|request| request.item_id == *item_id && request.key == key)
             .map(|request| request.value.clone())
             .unwrap_or_else(|| browser::property_value(item, &key));
-        let delta = delta * if page { 10 } else { 1 };
-        if let Some(value) = browser::adjust(&current, metadata, delta) {
+        if let Some(adjustment) = browser::adjust(&current, metadata, keypress) {
+            if adjustment.hit_boundary {
+                self.ui_cue(crate::sound::UiCue::Cancel);
+                return;
+            }
+            let value = adjustment.value;
             let item_id = item_id.clone();
             self.property_drafts.remove(&(item_id.clone(), key.clone()));
             self.queue_property(&item_id, &key, value);
@@ -561,9 +677,9 @@ impl App {
             return;
         }
         if metadata["valueType"] == "boolean"
-            && let Some(value) = browser::adjust(&current, metadata, 1)
+            && let Some(value) = browser::adjust(&current, metadata, browser::PropertyKey::Right)
         {
-            self.queue_property(item_id, key, value);
+            self.queue_property(item_id, key, value.value);
             return;
         }
         let label = browser::property_label(key, metadata);

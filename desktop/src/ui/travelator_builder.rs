@@ -20,7 +20,7 @@ struct Pending {
     draft: Option<String>,
 }
 enum Edit {
-    Step(String, i32),
+    Step(String, browser::PropertyKey),
     Value(String, Value),
 }
 fn allowed(app: &App) -> bool {
@@ -260,7 +260,7 @@ impl App {
             self.send_travelator(json!({"action":"delete","travelatorId":self.travelator_builder.projection["travelatorId"]}),None,None);
         }
     }
-    pub(super) fn adjust_travelator(&mut self, delta: i32) {
+    pub(super) fn adjust_travelator(&mut self, delta: browser::PropertyKey) {
         if let Some(key) = self.menu.selected() {
             self.queue_travelator(Edit::Step(key, delta));
         }
@@ -284,7 +284,7 @@ impl App {
             Edit::Value(key, value) => (key, value),
             Edit::Step(key, delta) => {
                 let entry = field(self, &key);
-                let Some(value) = browser::adjust(
+                let Some(change) = browser::adjust(
                     &entry["value"],
                     &browser::control_metadata(entry.clone()),
                     delta,
@@ -292,11 +292,12 @@ impl App {
                     self.next_travelator_edit();
                     return;
                 };
-                if value == entry["value"] {
+                if change.hit_boundary {
+                    self.ui_cue(crate::sound::UiCue::Cancel);
                     self.next_travelator_edit();
                     return;
                 }
-                (key, value)
+                (key, change.value)
             }
         };
         let projection = &self.travelator_builder.projection;
@@ -388,7 +389,7 @@ mod tests {
                 field: Some("name".into()),
                 draft: Some("My draft".into()),
             }),
-            edits: VecDeque::from([Edit::Step("setEnd".into(), 1)]),
+            edits: VecDeque::from([Edit::Step("setEnd".into(), browser::PropertyKey::Right)]),
             drafts: BTreeMap::from([("name".into(), "My draft".into())]),
         }
     }

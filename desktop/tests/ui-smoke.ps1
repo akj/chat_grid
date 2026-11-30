@@ -3,9 +3,11 @@ param(
     [switch]$OnTestDesktop,
     [string]$Report,
     [string]$ServerUrl,
+    [switch]$PianoScenario,
     [switch]$TestBuilder,
     [switch]$TestRegions,
-    [switch]$TestTravelators
+    [switch]$TestTravelators,
+    [switch]$TestDoors
 )
 
 $ErrorActionPreference = 'Stop'
@@ -85,7 +87,9 @@ if (-not $OnTestDesktop) {
     if ($TestRegions) { $arguments += ' -TestRegions' }
     if ($TestTravelators) { $arguments += ' -TestTravelators' }
     if ($TestBuilder) { $arguments += ' -TestBuilder' }
+    if ($TestDoors) { $arguments += ' -TestDoors' }
     if ($ServerUrl) { $arguments += ' -ServerUrl "' + $ServerUrl + '"' }
+    if ($PianoScenario) { $arguments += ' -PianoScenario' }
     $harness = $testDesktop.Start($hostExecutable, $arguments, $profilePath)
     try {
         if (-not $harness.WaitForExit(120000)) { throw 'Isolated UI harness did not finish within two minutes.' }
@@ -102,6 +106,17 @@ $start.WorkingDirectory = Split-Path -Parent $executablePath
 $start.UseShellExecute = $false
 $start.EnvironmentVariables['APPDATA'] = $profilePath
 $process = [Diagnostics.Process]::Start($start)
+
+function Find-MenuCommand([IntPtr]$Menu,[string]$Label) {
+    for($index=0;$index -lt [ChatGridTestDesktop]::GetMenuItemCount($Menu);$index++) {
+        $text=New-Object Text.StringBuilder 256
+        [void][ChatGridTestDesktop]::GetMenuString($Menu,$index,$text,$text.Capacity,0x0400)
+        if ($text.ToString().Replace('&','').Split("`t")[0] -eq $Label) {
+            return [ChatGridTestDesktop]::GetMenuItemID($Menu,$index)
+        }
+    }
+    throw "Menu command '$Label' was not found."
+}
 
 function Find-NamedElement($Parent, [string]$Name, [int]$TimeoutSeconds = 10, $ControlType = $null) {
     $conditions = @(
@@ -130,6 +145,17 @@ function Editable-Value($Element) {
     $edit = $Element.FindFirst([Windows.Automation.TreeScope]::Descendants, $condition)
     if ($null -eq $edit) { throw 'The control does not expose an accessible text entry.' }
     return $edit.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)
+}
+
+function Find-AdminAccount($Parent, [string]$Prefix) {
+    $deadline = [DateTime]::UtcNow.AddSeconds(10)
+    do {
+        foreach ($entry in $Parent.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition)) {
+            if (([string]$entry.Current.Name).StartsWith($Prefix)) { return $entry }
+        }
+        Start-Sleep -Milliseconds 50
+    } while ([DateTime]::UtcNow -lt $deadline)
+    throw "Missing account row beginning '$Prefix'."
 }
 
 function Wait-DialogClosed([string]$Name) {
@@ -262,16 +288,29 @@ try {
     }
     $preferences = Get-Content -LiteralPath $preferencesFile -Raw | ConvertFrom-Json
     if ($preferences.item_enabled) { throw 'Holding an audio toggle key must toggle only once.' }
+    [void][ChatGridTestDesktop]::PostMessage($gridHandle, 0x0100, [IntPtr]51, [IntPtr]::Zero)
+    [void][ChatGridTestDesktop]::PostMessage($gridHandle, 0x0100, [IntPtr]51, [IntPtr]::Zero)
+    [void][ChatGridTestDesktop]::PostMessage($gridHandle, 0x0101, [IntPtr]51, [IntPtr]::Zero)
+    $deadline = [DateTime]::UtcNow.AddSeconds(5)
+    do {
+        Start-Sleep -Milliseconds 50
+        $preferences = Get-Content -LiteralPath $preferencesFile -Raw | ConvertFrom-Json
+    } while ($preferences.media_enabled -and [DateTime]::UtcNow -lt $deadline)
+    if ($preferences.media_enabled) { throw 'Holding the media key must toggle only once.' }
     $gridMenu = [ChatGridTestDesktop]::GetSubMenu([ChatGridTestDesktop]::GetMenu($mainHandle), 0)
     $settingsId = [ChatGridTestDesktop]::GetMenuItemID($gridMenu, 5)
     [void][ChatGridTestDesktop]::PostMessage($mainHandle, 0x0111, [IntPtr]$settingsId, [IntPtr]::Zero)
     $settings = Find-NamedElement $root 'Settings' -ControlType ([Windows.Automation.ControlType]::Window)
-    foreach ($name in @('World sounds', 'Item sounds', 'Voice', 'HRTF directional audio', 'Mono output')) {
+    foreach ($name in @('World sounds', 'Item sounds', 'Media', 'Voice', 'HRTF directional audio', 'Mono output')) {
         Find-NamedElement $settings $name -ControlType ([Windows.Automation.ControlType]::CheckBox) | Out-Null
     }
+    Find-NamedElement $settings 'Microphone' -ControlType ([Windows.Automation.ControlType]::ComboBox) | Out-Null
+    Find-NamedElement $settings 'Playback device' -ControlType ([Windows.Automation.ControlType]::ComboBox) | Out-Null
+    $beforeCancel = Get-Content -LiteralPath $preferencesFile -Raw
     $volume = Find-NamedElement $settings 'Master volume' -ControlType ([Windows.Automation.ControlType]::Slider)
     if ($volume.GetCurrentPattern([Windows.Automation.RangeValuePattern]::Pattern).Current.Value -ne 50) { throw 'Unexpected initial master volume.' }
     Invoke-Element (Find-NamedElement $settings 'Cancel' -ControlType ([Windows.Automation.ControlType]::Button))
+    if ((Get-Content -LiteralPath $preferencesFile -Raw) -ne $beforeCancel) { throw 'Cancelling device settings changed saved preferences.' }
     Wait-DialogClosed 'Settings'
     Wait-MainReady $window
     if ($ServerUrl) {
@@ -292,6 +331,30 @@ try {
         Invoke-Element (Find-NamedElement $login 'Log in' -ControlType ([Windows.Automation.ControlType]::Button))
         Wait-DialogClosed 'Log in'
         Find-NamedElement $window 'Logged in' -ControlType ([Windows.Automation.ControlType]::Text) | Out-Null
+        $chat = Find-NamedElement $window 'Chat' -ControlType ([Windows.Automation.ControlType]::Edit)
+        $chatHandle = [IntPtr]$chat.Current.NativeWindowHandle
+        $history = Find-NamedElement $window 'History' -ControlType ([Windows.Automation.ControlType]::Document)
+        $transcript = $history.GetCurrentPattern([Windows.Automation.TextPattern]::Pattern)
+        foreach ($line in @('First review line', 'Second review line')) {
+            (Editable-Value $chat).SetValue($line)
+            [void][ChatGridTestDesktop]::PostMessage($chatHandle, 0x0100, [IntPtr]13, [IntPtr]::Zero)
+            $deadline = [DateTime]::UtcNow.AddSeconds(10)
+            while (-not $transcript.DocumentRange.GetText(-1).Contains("nativeui: $line")) {
+                if ([DateTime]::UtcNow -ge $deadline) { throw "Missing public chat echo for $line. Transcript: $($transcript.DocumentRange.GetText(-1))" }
+                Start-Sleep -Milliseconds 50
+            }
+        }
+        foreach ($review in @(@(188, 'First review line'), @(190, 'Second review line'))) {
+            [void][ChatGridTestDesktop]::PostMessage($gridHandle, 0x0100, [IntPtr]$review[0], [IntPtr]::Zero)
+            Find-NamedElement $window "nativeui: $($review[1])" -ControlType ([Windows.Automation.ControlType]::Text) | Out-Null
+        }
+        [void][ChatGridTestDesktop]::PostMessage($gridHandle, 0x0100, [IntPtr]80, [IntPtr]::Zero)
+        $deadline = [DateTime]::UtcNow.AddSeconds(10)
+        while ($transcript.DocumentRange.GetText(-1) -notmatch '(?m)^Ping \d+ ms\s*$') {
+            if ([DateTime]::UtcNow -ge $deadline) { throw 'The P shortcut did not report the signaling round-trip time.' }
+            Start-Sleep -Milliseconds 50
+        }
+        Write-Output 'PASS: two public chat echoes, previous and next history shortcuts, and a server round-trip ping.'
         [void][ChatGridTestDesktop]::PostMessage($gridHandle, 0x0100, [IntPtr]79, [IntPtr]::Zero)
         $editor = Find-NamedElement $window 'Menu' -ControlType ([Windows.Automation.ControlType]::List)
         $titleRow = Find-NamedElement $editor 'Title: Beacon'
@@ -329,7 +392,53 @@ try {
         Start-Sleep -Milliseconds 100
         [void][ChatGridTestDesktop]::PostMessage([IntPtr]$editor.Current.NativeWindowHandle, 0x0100, [IntPtr]38, [IntPtr]::Zero)
         Find-NamedElement $editor 'Title: Renamed Beacon' | Out-Null
+        if ($env:CHATGRID_TEST_ADMIN -eq '1') {
+            $adminId = 0
+            for ($index=0; $index -lt [ChatGridTestDesktop]::GetMenuItemCount($gridMenu); $index++) {
+                $name = New-Object Text.StringBuilder 256
+                [void][ChatGridTestDesktop]::GetMenuString($gridMenu,$index,$name,$name.Capacity,0x0400)
+                if ($name.ToString().Replace('&','') -eq 'User administration') {
+                    $adminId = [ChatGridTestDesktop]::GetMenuItemID($gridMenu,$index)
+                    break
+                }
+            }
+            if (!$adminId) { throw 'Grid menu is missing User administration.' }
+            function Open-AdminAction([string]$label) {
+                [void][ChatGridTestDesktop]::PostMessage($mainHandle, 0x0111, [IntPtr]$adminId, [IntPtr]::Zero)
+                Invoke-Element (Find-NamedElement $editor $label)
+            }
+            Open-AdminAction 'Role management'
+            Invoke-Element (Find-NamedElement $editor 'Add role')
+            $roleDialog = Find-NamedElement $root 'Add role' -ControlType ([Windows.Automation.ControlType]::Window)
+            (Editable-Value (Find-NamedElement $roleDialog 'Role name' -ControlType ([Windows.Automation.ControlType]::Edit))).SetValue('soundtester')
+            Invoke-Element (Find-NamedElement $roleDialog 'Save' -ControlType ([Windows.Automation.ControlType]::Button))
+            Wait-DialogClosed 'Add role'
+            Invoke-Element (Find-NamedElement $editor 'soundtester, 0')
+            Find-NamedElement $editor 'Delete role soundtester' | Out-Null
+            Open-AdminAction 'Change user role'
+            Invoke-Element (Find-AdminAccount $editor 'testtarget, user, active,')
+            Invoke-Element (Find-NamedElement $editor 'soundtester')
+            Find-AdminAccount $editor 'testtarget, soundtester, active,' | Out-Null
+            Open-AdminAction 'Ban user'
+            Invoke-Element (Find-AdminAccount $editor 'testtarget, soundtester, active,')
+            $deadline = [DateTime]::UtcNow.AddSeconds(10)
+            do {
+                $before = @($editor.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition) | Where-Object { $_.Current.Name -like 'testtarget,*' })
+                if ($before.Count -eq 0) { break }
+                if ([DateTime]::UtcNow -ge $deadline) { throw 'Banned user still appears in the active-account list.' }
+                Start-Sleep -Milliseconds 50
+            } while ($true)
+            Open-AdminAction 'Unban user'
+            Invoke-Element (Find-AdminAccount $editor 'testtarget, soundtester, disabled,')
+            Find-NamedElement $editor 'Delete account' | Out-Null
+            Open-AdminAction 'Delete account'
+            Invoke-Element (Find-AdminAccount $editor 'testtarget, soundtester, active,')
+            Invoke-Element (Find-NamedElement $editor 'No')
+            Find-AdminAccount $editor 'testtarget, soundtester, active,' | Out-Null
+            Write-Output 'PASS: create role, assign role, ban and unban a fixture account, and cancel account deletion.'
+        }
         Write-Output 'PASS: real-grid login, protected password, native item property list, title editing and value-only confirmation.'
+        if ($PianoScenario) { . (Join-Path $PSScriptRoot 'piano-scenario.ps1') } else {
         if ($TestBuilder -or $TestRegions -or $TestTravelators) {
             function Edit-BuilderField([string]$Label,[string]$Current,[string]$New,$ExpectedDraft=$null) {
                 $list=Find-NamedElement $window 'Menu' -ControlType ([Windows.Automation.ControlType]::List)
@@ -344,7 +453,7 @@ try {
             }
         }
         if ($TestBuilder) {
-            $builderId=[ChatGridTestDesktop]::GetMenuItemID($gridMenu,6)
+            $builderId=Find-MenuCommand $gridMenu 'World Builder'
             [void][ChatGridTestDesktop]::PostMessage($mainHandle,0x0111,[IntPtr]$builderId,[IntPtr]::Zero)
             $list=Find-NamedElement $window 'Menu' -ControlType ([Windows.Automation.ControlType]::List)
             Invoke-Element (Find-NamedElement $list 'Platforms')
@@ -387,6 +496,10 @@ try {
                 Start-Sleep -Milliseconds 50
             } while($true)
             Write-Output 'PASS: server-authored platform controls, disconnected platform creation and authoritative overlap validation.'
+            foreach($escape in 1..3) {
+                [void][ChatGridTestDesktop]::PostMessage([IntPtr]$list.Current.NativeWindowHandle,0x0100,[IntPtr]27,[IntPtr]::Zero)
+                Start-Sleep -Milliseconds 50
+            }
         }
         if ($TestTravelators) {
             function Wait-TravelatorFeedback([string]$Expected) {
@@ -398,20 +511,20 @@ try {
                     Start-Sleep -Milliseconds 50
                 } while($true)
             }
-            $builderId=[ChatGridTestDesktop]::GetMenuItemID($gridMenu,6)
+            $builderId=Find-MenuCommand $gridMenu 'World Builder'
             [void][ChatGridTestDesktop]::PostMessage($mainHandle,0x0111,[IntPtr]$builderId,[IntPtr]::Zero)
             $list=Find-NamedElement $window 'Menu' -ControlType ([Windows.Automation.ControlType]::List)
             Invoke-Element (Find-NamedElement $list 'Travelators')
             Invoke-Element (Find-NamedElement $list 'Add travelator')
             Edit-BuilderField 'Name' 'Travelator' 'Native belt'
             Wait-TravelatorFeedback 'Native belt'
-            Edit-BuilderField 'Set end edge' '1, 0, 0' '4' '1'
-            Wait-TravelatorFeedback '4, 0, 0'
+            Edit-BuilderField 'Set end edge' '1, 0, 40' '4' '1'
+            Wait-TravelatorFeedback '4, 0, 40'
             Invoke-Element (Find-NamedElement $list 'Direction: East')
             Invoke-Element (Find-NamedElement $list 'North')
             Wait-TravelatorFeedback 'North'
             # Changing direction refreshes both endpoint projections and the slide axis.
-            Find-NamedElement $list 'Set end edge: 0, 4, 0' | Out-Null
+            Find-NamedElement $list 'Set end edge: 0, 4, 40' | Out-Null
             Edit-BuilderField 'Slide horizontally' '0' '2'
             Wait-TravelatorFeedback '2'
             Invoke-Element (Find-NamedElement $list 'Create travelator')
@@ -425,11 +538,15 @@ try {
                 [void][ChatGridTestDesktop]::PostMessage([IntPtr]$list.Current.NativeWindowHandle,0x0100,[IntPtr]39,[IntPtr]::Zero)
             }
             Wait-TravelatorFeedback '0.22'
+            [void][ChatGridTestDesktop]::PostMessage([IntPtr]$list.Current.NativeWindowHandle,0x0100,[IntPtr]33,[IntPtr]::Zero)
+            Wait-TravelatorFeedback '0.32'
+            [void][ChatGridTestDesktop]::PostMessage([IntPtr]$list.Current.NativeWindowHandle,0x0100,[IntPtr]34,[IntPtr]::Zero)
+            Wait-TravelatorFeedback '0.22'
             # Unsupported elevation is rejected by the server; preserve the typed draft.
-            Edit-BuilderField 'Elevation' '0' '5'
+            Edit-BuilderField 'Elevation' '40' '5'
             Start-Sleep -Milliseconds 300
-            Edit-BuilderField 'Elevation' '0' '0' '5'
-            Wait-TravelatorFeedback '0'
+            Edit-BuilderField 'Elevation' '40' '40' '5'
+            Wait-TravelatorFeedback '40'
             Invoke-Element (Find-NamedElement $list 'Delete travelator')
             $confirmation=Find-NamedElement $root 'Delete travelator?' -ControlType ([Windows.Automation.ControlType]::Window)
             Invoke-Element (Find-NamedElement $confirmation 'Yes' -ControlType ([Windows.Automation.ControlType]::Button))
@@ -449,7 +566,7 @@ try {
                     Start-Sleep -Milliseconds 50
                 } while($true)
             }
-            $builderId=[ChatGridTestDesktop]::GetMenuItemID($gridMenu,6)
+            $builderId=Find-MenuCommand $gridMenu 'World Builder'
             [void][ChatGridTestDesktop]::PostMessage($mainHandle,0x0111,[IntPtr]$builderId,[IntPtr]::Zero)
             $list=Find-NamedElement $window 'Menu' -ControlType ([Windows.Automation.ControlType]::List)
             Invoke-Element (Find-NamedElement $list 'Regions')
@@ -460,6 +577,10 @@ try {
             foreach ($move in 1..3) {[void][ChatGridTestDesktop]::PostMessage([IntPtr]$list.Current.NativeWindowHandle,0x0100,[IntPtr]40,[IntPtr]::Zero)}
             foreach ($adjust in 1..12) {[void][ChatGridTestDesktop]::PostMessage([IntPtr]$list.Current.NativeWindowHandle,0x0100,[IntPtr]39,[IntPtr]::Zero)}
             Wait-RegionFeedback '12'
+            [void][ChatGridTestDesktop]::PostMessage([IntPtr]$list.Current.NativeWindowHandle,0x0100,[IntPtr]33,[IntPtr]::Zero)
+            Wait-RegionFeedback '22'
+            [void][ChatGridTestDesktop]::PostMessage([IntPtr]$list.Current.NativeWindowHandle,0x0100,[IntPtr]34,[IntPtr]::Zero)
+            Wait-RegionFeedback '12'
             foreach ($escape in 1..3) {
                 [void][ChatGridTestDesktop]::PostMessage([IntPtr]$list.Current.NativeWindowHandle,0x0100,[IntPtr]27,[IntPtr]::Zero)
                 Start-Sleep -Milliseconds 100
@@ -469,7 +590,7 @@ try {
             [void][ChatGridTestDesktop]::PostMessage($mainHandle,0x0111,[IntPtr]$builderId,[IntPtr]::Zero)
             $list=Find-NamedElement $window 'Menu' -ControlType ([Windows.Automation.ControlType]::List)
             Invoke-Element (Find-NamedElement $list 'Regions')
-            Invoke-Element (Find-NamedElement $list 'Native room, 0, 0 to 12, 0, elevation 0')
+            Invoke-Element (Find-NamedElement $list 'Native room, 0, 0 to 12, 0, elevation 40')
             Invoke-Element (Find-NamedElement $list 'Delete region')
             $confirmation=Find-NamedElement $root 'Delete region?' -ControlType ([Windows.Automation.ControlType]::Window)
             Invoke-Element (Find-NamedElement $confirmation 'Yes' -ControlType ([Windows.Automation.ControlType]::Button))
@@ -480,9 +601,79 @@ try {
         }
 
 
+        if ($TestDoors) {
+            function Wait-HistoryLine([string]$Expected) {
+                $deadline = [DateTime]::UtcNow.AddSeconds(10)
+                do {
+                    $history = $window.FindFirst([Windows.Automation.TreeScope]::Descendants, $documentCondition)
+                    $text = $history.GetCurrentPattern([Windows.Automation.TextPattern]::Pattern).DocumentRange.GetText(-1)
+                    if ($text.TrimEnd().EndsWith($Expected)) { return }
+                    if ([DateTime]::UtcNow -ge $deadline) { throw "Expected final history line '$Expected', got: $text" }
+                    Start-Sleep -Milliseconds 50
+                } while ($true)
+            }
+            # Close properties, choose the adjacent door among the usable widget and door.
+            foreach ($escape in 1..2) {
+                [void][ChatGridTestDesktop]::PostMessage([IntPtr]$editor.Current.NativeWindowHandle, 0x0100, [IntPtr]27, [IntPtr]::Zero)
+                Start-Sleep -Milliseconds 100
+            }
+            [void][ChatGridTestDesktop]::PostMessage($gridHandle, 0x0100, [IntPtr]13, [IntPtr]::Zero)
+            $choices = Find-NamedElement $window 'Menu' -ControlType ([Windows.Automation.ControlType]::List)
+            Invoke-Element (Find-NamedElement $choices 'Door north')
+            Wait-HistoryLine 'Enter four-digit PIN.'
+            $history = $window.FindFirst([Windows.Automation.TreeScope]::Descendants, $documentCondition)
+            $beforeDigits = $history.GetCurrentPattern([Windows.Automation.TextPattern]::Pattern).DocumentRange.GetText(-1)
+            foreach ($digit in @(48,48,52,50)) {
+                [void][ChatGridTestDesktop]::PostMessage($gridHandle, 0x0100, [IntPtr]$digit, [IntPtr]::Zero)
+                Start-Sleep -Milliseconds 80
+            }
+            Start-Sleep -Milliseconds 600
+            $afterDigits = $history.GetCurrentPattern([Windows.Automation.TextPattern]::Pattern).DocumentRange.GetText(-1)
+            if ($afterDigits -ne $beforeDigits) { throw 'Keypad digits or result were announced instead of beep-only feedback.' }
+            [void][ChatGridTestDesktop]::PostMessage($gridHandle, 0x0100, [IntPtr]13, [IntPtr]::Zero)
+            $choices = Find-NamedElement $window 'Menu' -ControlType ([Windows.Automation.ControlType]::List)
+            Invoke-Element (Find-NamedElement $choices 'Door north')
+            Wait-HistoryLine 'Door open.'
+            [void][ChatGridTestDesktop]::PostMessage($gridHandle, 0x0100, [IntPtr]13, [IntPtr]::Zero)
+            $choices = Find-NamedElement $window 'Menu' -ControlType ([Windows.Automation.ControlType]::List)
+            Invoke-Element (Find-NamedElement $choices 'Door north')
+            Wait-HistoryLine 'Door closed.'
+            Write-Output 'PASS: mixed door/item selection, inline PIN beep-only feedback, unlock then open and close.'
+        }
+
+
+        foreach ($escape in 1..2) {
+            [void][ChatGridTestDesktop]::PostMessage([IntPtr]$editor.Current.NativeWindowHandle, 0x0100, [IntPtr]27, [IntPtr]::Zero)
+            Start-Sleep -Milliseconds 100
+        }
+        [void][ChatGridTestDesktop]::PostMessage($gridHandle, 0x0100, [IntPtr]39, [IntPtr]::Zero)
+        [void][ChatGridTestDesktop]::PostMessage($gridHandle, 0x0101, [IntPtr]39, [IntPtr]::Zero)
+        $stopName = New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty, 'open air, 20, down')
+        $deadline = [DateTime]::UtcNow.AddSeconds(15)
+        do {
+            [void][ChatGridTestDesktop]::PostMessage($gridHandle, 0x0100, [IntPtr]13, [IntPtr]::Zero)
+            Start-Sleep -Milliseconds 250
+            $stop = $window.FindFirst([Windows.Automation.TreeScope]::Descendants, $stopName)
+            if ($null -ne $stop) { break }
+            if ([DateTime]::UtcNow -ge $deadline) { throw 'Boarding the three-stop elevator did not open its accessible floor list.' }
+        } while ($true)
+        Invoke-Element $stop
+        $deadline = [DateTime]::UtcNow.AddSeconds(5)
+        do {
+            $text = $history.GetCurrentPattern([Windows.Automation.TextPattern]::Pattern).DocumentRange.GetText(-1)
+            if ($text.Contains('Requested open air at z 20.')) { break }
+            if ([DateTime]::UtcNow -ge $deadline) { throw 'The server did not acknowledge the native elevator floor selection.' }
+            Start-Sleep -Milliseconds 50
+        } while ($true)
+        Write-Output 'PASS: call and board an elevator from its upper stop, select a lower destination, and receive server confirmation.'
+        }
     }
     Write-Output 'PASS: native accessibility, Connect validation/cancellation, Help documents, audio settings and repeat-safe layer toggle.'
     Write-Output "Isolated test profile: $profilePath"
+}
+catch {
+    Write-Output $_.ScriptStackTrace
+    throw
 }
 finally {
     if (-not $process.HasExited) {

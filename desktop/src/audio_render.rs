@@ -14,6 +14,7 @@ pub struct StandardSource<I: Source> {
     position: Option<AudioPosition>,
     user: Option<String>,
     emitter: Option<String>,
+    instrument: Option<String>,
     world_generation: u64,
     filters: [Lowpass; 2],
     binaural: Option<Binaural>,
@@ -63,6 +64,7 @@ impl<I: Source> StandardSource<I> {
             position,
             user: None,
             emitter: None,
+            instrument: None,
             world_generation,
             filters: [Lowpass::default(); 2],
             binaural: None,
@@ -107,6 +109,18 @@ impl<I: Source> StandardSource<I> {
         source
     }
 
+    pub fn for_piano(
+        input: I,
+        scene: SharedAudioScene,
+        item: String,
+        position: AudioPosition,
+        range: f64,
+    ) -> Self {
+        let mut source = Self::new(input, scene, Some(position), range, 1.0, AudioLayer::Item);
+        source.instrument = Some(item);
+        source
+    }
+
     fn resolve_mix(&self) -> Option<(SpatialMix, f32)> {
         let scene = self.scene.read().ok()?;
         if self.user.is_none() && self.world_generation != scene.world_generation() {
@@ -116,6 +130,9 @@ impl<I: Source> StandardSource<I> {
             scene.mix_user(user, self.range, self.base_gain, self.layer)
         } else if let Some(emitter) = &self.emitter {
             scene.mix_emitter(emitter)
+        } else if let Some(id) = self.instrument.as_deref() {
+            let position = scene.instrument_position(id)?;
+            scene.mix(position, self.range, self.base_gain, self.layer)
         } else if let Some(position) = &self.position {
             scene.mix(position, self.range, self.base_gain, self.layer)
         } else {
@@ -339,6 +356,49 @@ mod tests {
         assert_eq!(source.nth(1024), source.next());
     }
 
+    #[test]
+    fn teleport_fade_silences_binaural_world_audio_but_keeps_feedback() {
+        let mut state = SessionState::default();
+        state.apply(&json!({"type":"welcome","player":{"id":"me","x":0,"y":0,"z":0,"facingDeg":0,"acousticZoneId":"floor:0"}})).unwrap();
+        let scene = Arc::new(RwLock::new(AudioScene::default()));
+        scene.write().unwrap().update(
+            &state,
+            AudioSettings {
+                hrtf: true,
+                ..Default::default()
+            },
+        );
+        let position = AudioPosition {
+            x: 3.0,
+            ..AudioPosition::from(state.player.as_ref().unwrap())
+        };
+        let energy = |layer| {
+            let input = SamplesBuffer::new(
+                NonZero::new(1).unwrap(),
+                NonZero::new(44100).unwrap(),
+                vec![0.5; 1000],
+            );
+            StandardSource::new(
+                input,
+                scene.clone(),
+                Some(position.clone()),
+                20.0,
+                1.0,
+                layer,
+            )
+            .map(f32::abs)
+            .sum::<f32>()
+        };
+        assert!(energy(AudioLayer::World) > 1.0);
+        scene
+            .write()
+            .unwrap()
+            .set_transition_gain(0.0, std::time::Duration::ZERO);
+        for layer in [AudioLayer::World, AudioLayer::Item, AudioLayer::Voice] {
+            assert_eq!(energy(layer), 0.0);
+        }
+        assert!(energy(AudioLayer::Feedback) > 1.0);
+    }
     #[test]
     fn stereo_balance_keeps_original_channels_at_center_and_folds_at_edges() {
         for (pan, expected) in [(0.0, [1.0, 2.0]), (-1.0, [3.0, 0.0]), (1.0, [0.0, 3.0])] {

@@ -11,6 +11,7 @@ type Result = Extract<IncomingMessage, { type: 'door_action_result' }>;
 type Deps = {
   send: (packet: DoorAction) => void;
   setMode: (mode: GameMode) => void;
+  getMode: () => GameMode;
   getWall: (id: string) => WallStructure | undefined;
   textState: { nicknameInput: string; cursorPos: number };
   applyTextInputEdit: (code: string, key: string, maxLength: number, ctrlKey?: boolean, allowReplaceOnNextType?: boolean) => void;
@@ -29,8 +30,15 @@ type Deps = {
 /** Wall builder menus and the private, exclusive door keypad. */
 export function createDoorControls(deps: Deps) {
   const settings = createDoorSettingsController(deps);
-  let keypad: { structureId: string; doorId: string } | null = null;
-  let pending: { structureId: string; doorId: string } | null = null;
+  let keypad: { structureId: string; doorId: string; keypadSessionId: string } | null = null;
+  let pending: { structureId: string; doorId: string; requestId: string } | null = null;
+  let requestSequence = 0;
+
+  function sendInteraction(packet: Omit<DoorAction, 'type' | 'requestId'>) {
+    const requestId = `door-${++requestSequence}`;
+    deps.send({ type: 'door_action', ...packet, requestId });
+    return requestId;
+  }
   let idleTimer: ReturnType<typeof setTimeout> | undefined;
   let audioSession = 0;
   let digitSounds = Promise.resolve();
@@ -55,7 +63,11 @@ export function createDoorControls(deps: Deps) {
   }
 
   function cancelKeypad() {
-    if (keypad) deps.send({ type: 'door_action', action: 'keypad_cancel', ...keypad });
+    const target = keypad ?? pending;
+    if (target) sendInteraction({
+      action: 'keypad_cancel', structureId: target.structureId, doorId: target.doorId,
+      ...(keypad ? { keypadSessionId: keypad.keypadSessionId } : {}),
+    });
     close();
   }
 
@@ -74,7 +86,7 @@ export function createDoorControls(deps: Deps) {
       digitSounds = digitSounds.then(async () => {
         if (session === audioSession) await deps.keypadSound('keypad').catch(() => undefined);
       });
-      deps.send({ type: 'door_action', action: 'keypad_digit', ...keypad, digit });
+      sendInteraction({ action: 'keypad_digit', ...keypad, digit });
     }
     digits = value;
     if (digits.length === 4) {
@@ -173,42 +185,23 @@ export function createDoorControls(deps: Deps) {
   }
 
   function use(target: NearbyDoor, manualLock: boolean) {
-    const { wall, door, freeSide } = target;
+    const { wall, door } = target;
     deps.normal();
-    const action = manualLock
-      ? door.isLocked
-        ? 'unlock'
-        : 'lock'
-      : door.isOpen
-        ? 'close'
-        : door.isLocked && !freeSide
-          ? 'unlock'
-          : 'open';
-    pending = { structureId: wall.id, doorId: door.id };
-    deps.send({
-      type: 'door_action',
-      structureId: wall.id,
-      doorId: door.id,
-      revision: door.revision,
-      action,
+    const requestId = sendInteraction({
+      action: 'interact', structureId: wall.id, doorId: door.id,
+      revision: door.revision, manualLock,
     });
+    pending = { structureId: wall.id, doorId: door.id, requestId };
   }
 
   function result(reply: Result) {
     if (settings.result(reply)) return;
-    if (reply.action !== 'keypad_digit' && !(reply.action === 'update' && reply.ok)) deps.status(reply.message);
-    const key = { structureId: reply.structureId, doorId: reply.doorId ?? '' };
-    const matches = (value: typeof keypad) =>
-      value?.structureId === key.structureId && value?.doorId === key.doorId;
-    if (reply.keypadActive && !keypad && matches(pending) && reply.ok) {
-      close();
-      keypad = key;
-      keypadAction = reply.keypadAction ?? 'unlock';
-      deps.setMode('doorKeypad');
-      deps.focusGrid();
-      resetIdle();
-    } else if (!reply.keypadActive && (matches(keypad) || matches(pending))) {
-      if (matches(keypad) && submitted && reply.action === 'keypad_digit') {
+    const sameDoor = (value: typeof pending | typeof keypad) => value?.structureId === reply.structureId && value?.doorId === reply.doorId;
+    const pendingMatch = sameDoor(pending) && pending?.requestId === reply.requestId;
+    const keypadMatch = sameDoor(keypad) && keypad?.keypadSessionId === reply.keypadSessionId;
+    if (reply.action === 'keypad_digit') {
+      if (!keypadMatch || reply.keypadActive) return;
+      if (submitted) {
         const session = audioSession;
         void digitSounds.then(() => {
           if (session === audioSession) return deps.keypadSound(reply.ok ? 'keypad_good' : 'keypad_bad');
@@ -218,6 +211,36 @@ export function createDoorControls(deps: Deps) {
         close();
         deps.cue(reply.ok);
       }
+      return;
+    }
+    if (reply.action === 'keypad_cancel' && reply.keypadSessionId) {
+      if (!keypadMatch) return;
+      close();
+      deps.status(reply.message);
+      deps.cue(reply.ok);
+      return;
+    }
+    if (reply.keypadActive) {
+      if (!pendingMatch || !reply.ok || !reply.keypadSessionId) return;
+      if (deps.getMode() !== 'normal') {
+        sendInteraction({ action: 'keypad_cancel', structureId: reply.structureId, doorId: reply.doorId ?? '', keypadSessionId: reply.keypadSessionId });
+        close();
+        return;
+      }
+      close();
+      keypad = { structureId: reply.structureId, doorId: reply.doorId ?? '', keypadSessionId: reply.keypadSessionId };
+      keypadAction = reply.keypadAction ?? 'unlock';
+      deps.status(reply.message);
+      deps.setMode('doorKeypad');
+      deps.focusGrid();
+      resetIdle();
+      return;
+    }
+    if (reply.requestId && !pendingMatch) return;
+    if (!(reply.action === 'update' && reply.ok)) deps.status(reply.message);
+    if (pendingMatch) {
+      close();
+      deps.cue(reply.ok);
     }
   }
   return {
