@@ -7,6 +7,7 @@ export function createPianoBehavior(deps: ItemBehaviorDeps): ItemBehavior {
     state: deps.state,
     audio: deps.audio,
     signalingSend: deps.signalingSend,
+    requestPropertyChange: deps.requestPropertyChange,
     updateStatus: deps.updateStatus,
     openHelpViewer: deps.openHelpViewer,
     getWallAcousticMix: deps.getWallAcousticMix,
@@ -15,7 +16,6 @@ export function createPianoBehavior(deps: ItemBehaviorDeps): ItemBehavior {
   return {
     onInit: async () => {
       await controller.loadHelpFromUrl(deps.withBase('piano.json'));
-      await controller.loadDemoFromUrl(deps.withBase('piano_demo.json'));
     },
     onCleanup: () => {
       controller.cleanup();
@@ -86,7 +86,7 @@ export function createPianoBehavior(deps: ItemBehaviorDeps): ItemBehavior {
             emitRange: message.emitRange,
           });
         } else {
-          controller.stopRemoteNote(message.senderId, message.keyId);
+          controller.stopRemoteNote(message.senderId, message.itemId, message.keyId);
         }
         return true;
       }

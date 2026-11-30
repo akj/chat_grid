@@ -20,6 +20,7 @@ impl App {
         let listener = self.state.player.as_ref().map(AudioPosition::from);
         match self.teleport.handle(packet, listener.as_ref()) {
             TeleportAction::Started { fade } => {
+                self.release_piano_keys();
                 self.walking_keys.clear();
                 self.teleport_loop = self
                     .sounds

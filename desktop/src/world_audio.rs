@@ -136,6 +136,7 @@ pub struct AudioScene {
     settings: AudioSettings,
     cabins: BTreeMap<String, Cabin>,
     users: BTreeMap<String, AudioPosition>,
+    instruments: BTreeMap<String, AudioPosition>,
     walls: Vec<AcousticWall>,
     emitters: BTreeMap<String, EmitterSpec>,
 }
@@ -184,7 +185,31 @@ impl AudioScene {
                 .get(id)
                 .is_some_and(|item| item["type"] == "elevator")
         });
+        self.instruments.clear();
         for (id, item) in &state.items {
+            if item["type"] == "piano" {
+                let position = if let Some(carrier) = item["carrierId"].as_str() {
+                    if Some(carrier) == self.listener_id.as_deref() {
+                        self.listener.clone()
+                    } else {
+                        self.users.get(carrier).cloned()
+                    }
+                } else {
+                    item["x"]
+                        .as_f64()
+                        .zip(item["y"].as_f64())
+                        .zip(item["z"].as_f64())
+                        .map(|((x, y), z)| AudioPosition {
+                            x,
+                            y,
+                            z,
+                            acoustic_zone_id: format!("floor:{z}"),
+                        })
+                };
+                if let Some(pos) = position {
+                    self.instruments.insert(id.clone(), pos);
+                }
+            }
             if item["type"] != "elevator" {
                 continue;
             }
@@ -333,6 +358,10 @@ impl AudioScene {
 
     pub fn user_position(&self, id: &str) -> Option<&AudioPosition> {
         self.users.get(id)
+    }
+
+    pub fn instrument_position(&self, id: &str) -> Option<&AudioPosition> {
+        self.instruments.get(id)
     }
 
     fn listener(&self) -> Option<&AudioPosition> {
