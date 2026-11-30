@@ -108,7 +108,6 @@ export function createItemInteractionController(deps: ItemControllerDeps): {
   }
 
   function canManageTransferItem(item: WorldItem): boolean {
-    if (item.carrierId && item.carrierId !== deps.state.player.id) return false;
     const metadata = deps.getItemManagementActionMetadata('transfer');
     if (metadata?.anyPermission && deps.hasPermission(metadata.anyPermission)) return true;
     return !!metadata?.ownPermission && deps.hasPermission(metadata.ownPermission) && deps.getAuthUserId().length > 0 && item.createdBy === deps.getAuthUserId();
@@ -123,7 +122,7 @@ export function createItemInteractionController(deps: ItemControllerDeps): {
   }
 
   function getManagementOptions(item: WorldItem): ItemManagementOption[] {
-    if (!deps.isItemAccessible(item)) return [];
+    if (item.carrierId && item.carrierId !== deps.state.player.id) return [];
     const options: ItemManagementOption[] = [];
     const transferMetadata = deps.getItemManagementActionMetadata('transfer');
     if (canManageTransferItem(item) && (deps.state.player.id !== null || deps.state.peers.size > 0)) {
@@ -142,7 +141,7 @@ export function createItemInteractionController(deps: ItemControllerDeps): {
       });
     }
     const deleteMetadata = deps.getItemManagementActionMetadata('delete');
-    if (canManageDeleteItem(item)) {
+    if (deps.isItemAccessible(item) && canManageDeleteItem(item)) {
       options.push({
         action: 'delete',
         label: deleteMetadata?.label ?? 'Delete item',

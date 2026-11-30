@@ -65,8 +65,8 @@ For saved platforms and items, you can press adjustment keys again or move to an
 - `O`: Edit item properties
 - `Shift+O`: Inspect all item properties
 - `Shift+D`: Pick up or drop item
-- `Z`: Manage items
-- `Duplicate here` in item management creates a separate copy on your square, owned by you, and returns you to the grid after a single confirmation. Anyone with item creation permission can duplicate another user's item. The usual creation quota and rate limit apply.
+- `Z`: Manage items on your square or in your hands.
+- `Duplicate here` in item management creates a separate copy on your square, owned by you, and returns you to the grid with a status message. Anyone with item creation permission can duplicate another user's ground item, including from the item list or map. The usual creation quota and rate limit apply.
 - `Hand to user`: Select an eligible nearby user to receive a held item without changing ownership.
 - `Transfer ownership`: Change an item’s owner without moving it or changing who holds it.
 - `Space` in item management menu: Read tooltip/help for the selected action
@@ -253,6 +253,6 @@ Applies to effect select, user/item list modes, item selection, item property li
 
 ### Item actions
 
-Right-click an item on the map to open its actions. In the item list (Shift+I), press Applications or Shift+F10, or use Commands on touch. The menu shows the actions you have permission to use on the selected item. **Edit item** opens its editable properties from any square when the item is on the ground or you are holding it. Choose **Pick up item** while standing on a carryable item and **Drop item** while holding it. **Delete item**, **Transfer ownership**, and **Duplicate here** require the item to be on your square or held by you. Confirm deletion, or select a recipient and confirm to transfer ownership. **Duplicate here** creates an independent copy you own on your current square.
+Right-click an item on the map to open its actions. In the item list (Shift+I), press Applications or Shift+F10, or use Commands on touch. The menu shows the actions you have permission to use on the selected item. **Edit item**, **Transfer ownership**, and **Duplicate here** work from any square when the item is on the ground or you are holding it. Select a recipient and confirm to transfer ownership. **Duplicate here** creates an independent copy you own on your current square. Choose **Pick up item** while standing on a carryable item and **Drop item** while holding it. To **Delete item**, stand on the item or hold it, then confirm.
 
 Once editable properties are open, you can continue changing that item if the player moves off it. Closing the editor ends that access. Permissions and ownership are checked for every edit.

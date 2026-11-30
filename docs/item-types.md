@@ -18,7 +18,7 @@ Pickup, carrying, handing and drop translate the widget's bounds together. Drop 
 
 ## Duplicating items
 
-The item management menu offers Duplicate here to users with item creation permission for every item type on their square or held by them. The new item belongs to the caller and copies the source's current saved authoring properties. It has its own identity, initial revision, timestamps and independent saved piano recording. Carrying, active playback and elevator travel state start fresh. Editing or deleting either item leaves the other intact. The normal ownership cap, footprint validation and creation rate limit apply.
+Duplicate here is available to users with item creation permission for every ground item or item they hold. Ground items can be duplicated remotely from the item list or map. The new item appears on the caller's square, belongs to the caller and copies the source's current saved authoring properties. It has its own identity, initial revision, timestamps and independent saved piano recording. Carrying, active playback and elevator travel state start fresh. Editing or deleting either item leaves the other intact. The normal ownership cap, footprint validation and creation rate limit apply.
 
 This is behavior-focused documentation for item types and their defaults.
 
@@ -31,7 +31,7 @@ This is behavior-focused documentation for item types and their defaults.
 - All held items follow movement, teleport, and elevator travel, and drop at the final tile on disconnect. Ownership is unchanged.
 - Use, secondary use, edit, inspect, and management offer held items alongside items on the current square.
 - “Hand to user” moves a held item without changing ownership. Recipients must be online, on the same floor within five squares (including diagonals), have a free carrying slot, and have pickup permission for that item.
-- “Transfer ownership” changes ownership of an item on your square or in your hands without moving it or changing its carrier. Recipients may be offline, distant, or carrying their maximum number of items.
+- “Transfer ownership” changes ownership of a ground item or an item in your hands without moving it or changing its carrier. You can select a distant ground item from the item list or map. Recipients may be offline, distant, or carrying their maximum number of items.
 - Global per-type fields are injected by the server and are not persisted per-instance:
   - `capabilities`
   - `useSound`

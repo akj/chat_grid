@@ -1087,7 +1087,7 @@ async def test_disconnect_drops_all_carried_items(
 
 
 @pytest.mark.asyncio
-async def test_item_transfer_updates_item_owner(
+async def test_remote_item_transfer_updates_item_owner(
     make_world,
 ) -> None:
     world = make_world(grid_size=41)
@@ -1112,9 +1112,8 @@ async def test_item_transfer_updates_item_owner(
         client_id="u2",
     )
     item = server.item_service.default_item(owner, "dice")
-    item.x = owner.x
-    item.y = owner.y
     server.item_service.add_item(item)
+    owner.x, owner.y = 12, 13
 
     await server._handle_message(
         owner,
@@ -1125,6 +1124,7 @@ async def test_item_transfer_updates_item_owner(
 
     assert item.createdBy == target.user_id
     assert item.createdByName == target.username
+    assert (item.x, item.y, item.z, item.carrierId) == (5, 6, 0, None)
     upsert = transport.last_packet_of_type(observer, ItemUpsertPacket)
     assert upsert.item.id == item.id
     assert upsert.item.createdBy == target.user_id
@@ -1239,7 +1239,9 @@ async def test_item_transfer_accepts_offline_target_user_id(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("carried_by_actor", [False, True], ids=["ground", "held"])
+@pytest.mark.parametrize(
+    "carried_by_actor", [False, True], ids=["remote-ground", "held"]
+)
 async def test_item_transfer_targets_lists_online_and_offline(
     make_world, tmp_path: Path, carried_by_actor: bool
 ) -> None:
@@ -1277,11 +1279,11 @@ async def test_item_transfer_targets_lists_online_and_offline(
         client_id="u4",
     )
     item = server.item_service.default_item(owner, "dice")
-    item.x = actor.x
-    item.y = actor.y
     if carried_by_actor:
         item.carrierId = actor.id
     server.item_service.add_item(item)
+    if not carried_by_actor:
+        actor.x, actor.y = 12, 13
     online_carried_items = [
         server.item_service.default_item(online, "dice") for _ in range(2)
     ]
@@ -1352,8 +1354,9 @@ async def test_item_delete_sends_others_notification(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("packet_type", ["item_transfer_targets", "item_transfer"])
 async def test_item_transfer_rejects_when_not_authorized(
-    make_world,
+    make_world, packet_type: str
 ) -> None:
     world = make_world(grid_size=41)
     server, transport = world.server, world.transport
@@ -1376,16 +1379,13 @@ async def test_item_transfer_rejects_when_not_authorized(
         client_id="u2",
     )
     item = server.item_service.default_item(owner, "dice")
-    item.x = owner.x
-    item.y = owner.y
     server.item_service.add_item(item)
+    owner.x, owner.y = 12, 13
 
-    await server._handle_message(
-        owner,
-        json.dumps(
-            {"type": "item_transfer", "itemId": item.id, "targetUserId": target.user_id}
-        ),
-    )
+    packet = {"type": packet_type, "itemId": item.id}
+    if packet_type == "item_transfer":
+        packet["targetUserId"] = target.user_id
+    await server._handle_message(owner, json.dumps(packet))
 
     assert item.createdBy == owner.user_id
     assert transport.packets_to(owner)
@@ -1829,8 +1829,9 @@ async def test_hand_rejects_item_not_held_by_sender(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("packet_type", ["item_transfer_targets", "item_transfer"])
 async def test_held_item_transfer_rejects_item_carried_by_someone_else(
-    make_world,
+    make_world, packet_type: str
 ) -> None:
     """Transfer-any permission cannot take an item from another carrier."""
 
@@ -1859,10 +1860,10 @@ async def test_held_item_transfer_rejects_item_carried_by_someone_else(
     server.item_service.add_item(item)
     original_state = (item.carrierId, item.createdBy, item.version)
 
-    await server._handle_message(
-        actor,
-        json.dumps({"type": "item_transfer", "itemId": item.id, "targetUserId": "1"}),
-    )
+    packet = {"type": packet_type, "itemId": item.id}
+    if packet_type == "item_transfer":
+        packet["targetUserId"] = "1"
+    await server._handle_message(actor, json.dumps(packet))
 
     assert (item.carrierId, item.createdBy, item.version) == original_state
     result = transport.last_packet_of_type(actor, ItemActionResultPacket)

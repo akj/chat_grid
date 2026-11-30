@@ -20,10 +20,12 @@ async def duplicate(world, actor, source):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("item_type", ITEM_TYPE_SEQUENCE)
-async def test_duplicate_any_type_owned_by_another_user(make_world, item_type):
+async def test_duplicate_any_remote_ground_item_owned_by_another_user(
+    make_world, item_type
+):
     world = make_world()
     owner = world.join("owner")
-    copier = world.join("copier", permissions={"item.create"})
+    copier = world.join("copier", permissions={"item.create"}, x=12, y=9)
     source = world.server.item_service.default_item(owner, item_type)
     source.title = "Customized original"
     world.server.item_service.add_item(source)
@@ -35,6 +37,7 @@ async def test_duplicate_any_type_owned_by_another_user(make_world, item_type):
     assert result.message == f"You duplicated {source.title} ({label}) here."
     copy = world.server.item_service.items[result.itemId]
     assert copy.id != source.id
+    assert (copy.x, copy.y) == (copier.x, copier.y)
     assert copy.title == source.title
     assert copy.createdBy == copy.updatedBy == copier.user_id
     assert source.createdBy == owner.user_id
@@ -94,7 +97,7 @@ async def test_duplicate_resets_elevator_travel_and_carrier(make_world):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("reason", ["permission", "quota", "remote", "carried"])
+@pytest.mark.parametrize("reason", ["permission", "quota", "carried"])
 async def test_rejected_duplicate_creates_neither_item_nor_song(make_world, reason):
     world = make_world(max_items_per_user=1)
     owner = world.join("owner")
@@ -108,8 +111,6 @@ async def test_rejected_duplicate_creates_neither_item_nor_song(make_world, reas
     service.add_item(source)
     if reason == "quota":
         service.add_item(service.default_item(actor, "dice"))
-    elif reason == "remote":
-        actor.x += 1
     elif reason == "carried":
         source.carrierId = owner.id
     before = set(service.items)
