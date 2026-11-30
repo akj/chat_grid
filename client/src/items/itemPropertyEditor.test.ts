@@ -239,3 +239,45 @@ describe('accepted item property feedback', () => {
     expect(signalingSend).not.toHaveBeenCalled();
   });
 });
+
+
+describe('contextual property shortcuts', () => {
+  it('serializes shortcuts against accepted canonical values and keeps rejection unchanged', () => {
+    const { item, state, editor, signalingSend, reply, updateStatus } = setup();
+    state.mode = 'pianoUse';
+    const onAccepted = vi.fn();
+    const context = { isCurrent: () => true, onAccepted };
+    editor.requestPropertyChange({ itemId: item.id, key: 'speed', code: 'ArrowRight', context });
+    editor.requestPropertyChange({ itemId: item.id, key: 'speed', code: 'ArrowRight', context });
+    expect(item.params.speed).toBe(10);
+    expect(signalingSend).toHaveBeenCalledTimes(1);
+    expect(onAccepted).not.toHaveBeenCalled();
+    reply(true, { speed: 10.1 });
+    expect(onAccepted).toHaveBeenCalledWith(item, '10.1');
+    expect(signalingSend.mock.lastCall![0].params).toEqual({ speed: 10.2 });
+    reply(false, {}, 'Permission denied.');
+    expect(item.params.speed).toBe(10.1);
+    expect(onAccepted).toHaveBeenCalledOnce();
+    expect(updateStatus).toHaveBeenLastCalledWith('Permission denied.');
+  });
+
+  it('ignores an old context acknowledgement without consuming a newer request', () => {
+    const { item, state, editor, signalingSend, reply } = setup();
+    state.mode = 'pianoUse';
+    let current = true;
+    const oldAccepted = vi.fn();
+    editor.requestPropertyChange({ itemId: item.id, key: 'speed', value: 20,
+      context: { isCurrent: () => current, onAccepted: oldAccepted } });
+    const oldRequest = signalingSend.mock.lastCall![0];
+    current = false;
+    const newAccepted = vi.fn();
+    editor.requestPropertyChange({ itemId: item.id, key: 'speed', value: 30,
+      context: { isCurrent: () => true, onAccepted: newAccepted } });
+    editor.handleActionResult({ type: 'item_action_result', action: 'update', ok: true,
+      itemId: item.id, requestId: oldRequest.requestId, message: 'Updated.' });
+    expect(oldAccepted).not.toHaveBeenCalled();
+    expect(newAccepted).not.toHaveBeenCalled();
+    reply(true, { speed: 30 });
+    expect(newAccepted).toHaveBeenCalledWith(item, '30');
+  });
+});

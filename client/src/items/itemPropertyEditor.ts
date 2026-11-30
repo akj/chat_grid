@@ -5,6 +5,18 @@ import type { OptionSelectorRequest } from '../input/optionSelector';
 import { adjustPropertyValue, applyNumericPropertyKey, announcePropertyValue, formatPropertyRow, getPropertyOptions } from '../input/propertyControls';
 import type { IncomingMessage } from '../network/protocol';
 
+/** A property edit shared by the editor and contextual item shortcuts. */
+export type ItemPropertyChange = {
+  itemId: string;
+  key: string;
+  code?: string;
+  value?: string | number | boolean;
+  context?: {
+    isCurrent: () => boolean;
+    onAccepted: (item: WorldItem, value: string) => void;
+  };
+};
+
 /**
  * Dependencies required to drive item property inspect/edit flows.
  */
@@ -55,10 +67,11 @@ export function createItemPropertyEditor(deps: EditorDeps): {
   handleItemPropertiesModeInput: (code: string, key: string) => void;
   handleItemPropertyEditModeInput: (code: string, key: string, ctrlKey: boolean) => void;
   reset: () => void;
+  requestPropertyChange: (change: ItemPropertyChange) => void;
   shouldAnnounceEcho: (itemId: string) => boolean;
   handleActionResult: (message: Extract<IncomingMessage, { type: 'item_action_result' }>) => boolean;
 } {
-  type Change = { itemId: string; key: string; code?: string; value?: string | number | boolean };
+  type Change = ItemPropertyChange;
   const queued: Change[] = [];
   let pending: (Change & { requestId: string; previousStop: unknown }) | null = null;
   let requestSequence = 0;
@@ -75,12 +88,21 @@ export function createItemPropertyEditor(deps: EditorDeps): {
       && ['itemProperties', 'itemPropertyEdit', 'optionSelect'].includes(deps.state.mode);
   }
 
+  function isCurrent(change: Change): boolean {
+    return change.context ? change.context.isCurrent() : isEditing(change.itemId);
+  }
+
   function sendNext(): void {
     if (pending) return;
     while (queued.length > 0) {
       const change = queued.shift()!;
       const item = deps.state.items.get(change.itemId);
-      if (!item || !isEditing(change.itemId)) { reset(); return; }
+      if (!item || !isCurrent(change)) continue;
+      if (!deps.isItemPropertyEditable(item, change.key)) {
+        deps.updateStatus(`${deps.itemPropertyLabel(change.key)} is not editable.`);
+        deps.sfxUiCancel();
+        continue;
+      }
       let value = change.value;
       if (change.code) {
         const metadata = {
@@ -106,6 +128,9 @@ export function createItemPropertyEditor(deps: EditorDeps): {
   }
 
   function enqueue(change: Change): void {
+    if (pending && !isCurrent(pending)) {
+      pending = null;
+    }
     queued.push(change);
     sendNext();
   }
@@ -116,7 +141,7 @@ export function createItemPropertyEditor(deps: EditorDeps): {
     const change = pending;
     pending = null;
     const item = deps.state.items.get(change.itemId);
-    if (!isEditing(change.itemId) || !item) { reset(); return true; }
+    if (!isCurrent(change) || !item) { sendNext(); return true; }
     if (!message.ok) {
       for (let index = queued.length - 1; index >= 0; index -= 1) {
         if (queued[index].itemId === change.itemId && queued[index].key === change.key) queued.splice(index, 1);
@@ -128,7 +153,10 @@ export function createItemPropertyEditor(deps: EditorDeps): {
     }
     deps.onPreviewPropertyChange?.(item, change.key, item.params[change.key] ?? deps.getItemPropertyValue(item, change.key));
     const selectedKey = deps.state.itemPropertyKeys[deps.state.itemPropertyIndex];
-    if (deps.state.mode === 'itemProperties' && selectedKey === change.key) {
+    if (change.context) {
+      change.context.onAccepted(item, deps.getItemPropertyValue(item, change.key));
+      deps.sfxUiBlip();
+    } else if (deps.state.mode === 'itemProperties' && selectedKey === change.key) {
       const value = deps.getItemPropertyValue(item, change.key);
       const parked = item.type === 'elevator' && change.key === 'floorZs'
         && item.params.currentZ !== change.previousStop;
@@ -369,6 +397,7 @@ export function createItemPropertyEditor(deps: EditorDeps): {
     handleItemPropertiesModeInput,
     handleItemPropertyEditModeInput,
     reset,
+    requestPropertyChange: enqueue,
     shouldAnnounceEcho: (itemId) => pending?.itemId !== itemId,
     handleActionResult,
   };

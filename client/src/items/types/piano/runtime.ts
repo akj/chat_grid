@@ -1,3 +1,4 @@
+import type { ItemPropertyChange } from '../../itemPropertyEditor';
 import keyboard from './keyboard.json';
 import {
   DEFAULT_PIANO_SETTINGS_BY_INSTRUMENT,
@@ -67,6 +68,7 @@ type PianoControllerDeps = {
     sfxUiCancel: () => void;
   };
   signalingSend: (message: OutgoingMessage) => void;
+  requestPropertyChange: (change: ItemPropertyChange) => void;
   updateStatus: (message: string) => void;
   openHelpViewer: (lines: string[], returnMode: GameMode) => void;
   getWallAcousticMix: (sourceX: number, sourceY: number, sourceZ: number) => { gain: number; lowpassHz: number };
@@ -86,6 +88,7 @@ export class PianoController {
 
   private helpViewerLines: string[] = [];
   private activePianoItemId: string | null = null;
+  private useSession = 0;
   private activePianoMonophonicKey: string | null = null;
   private activePianoDemoItemId: string | null = null;
   private activePianoRecordingState: 'idle' | 'recording' | 'paused' = 'idle';
@@ -117,6 +120,7 @@ export class PianoController {
   async startUseMode(itemId: string): Promise<void> {
     const item = this.deps.state.items.get(itemId);
     if (!item || item.type !== 'piano') return;
+    this.useSession += 1;
     this.activePianoItemId = itemId;
     this.activePianoKeys.clear();
     this.activePianoKeyMidi.clear();
@@ -134,6 +138,7 @@ export class PianoController {
     if (!this.activePianoItemId) return;
     this.stopDemo(true);
     this.releaseHeldNotes();
+    this.useSession += 1;
     this.activePianoItemId = null;
     this.activePianoRecordingState = 'idle';
     this.deps.state.mode = 'normal';
@@ -477,17 +482,7 @@ export class PianoController {
   onPreviewPropertyChange(item: WorldItem, key: string, value: unknown): void {
     if (item.type !== 'piano') return;
     if (key === 'instrument') {
-      const instrument = this.normalizePianoInstrument(value);
-      const defaults = DEFAULT_PIANO_SETTINGS_BY_INSTRUMENT[instrument];
-      const octave = this.defaultsOctaveForInstrument(instrument);
-      void this.previewSettingChange(item, {
-        instrument,
-        octave,
-        attack: defaults.attack,
-        decay: defaults.decay,
-        release: defaults.release,
-        brightness: defaults.brightness,
-      });
+      void this.previewSettingChange(item, this.getPianoParams(item));
       return;
     }
     if (key === 'attack') {
@@ -681,48 +676,22 @@ export class PianoController {
       this.deps.audio.sfxUiCancel();
       return true;
     }
+    const session = this.useSession;
+    const context = {
+      isCurrent: () => this.useSession === session && this.activePianoItemId === itemId,
+      onAccepted: (_item: WorldItem, value: string) => this.deps.updateStatus(value),
+    };
     if (commandId === 'octaveDown' || commandId === 'octaveUp') {
-      const current = this.getPianoParams(item).octave;
-      const next = Math.max(-2, Math.min(2, current + (commandId === 'octaveUp' ? 1 : -1)));
-      item.params.octave = next;
-      this.deps.signalingSend({ type: 'item_update', itemId, params: { octave: next } });
-      this.deps.updateStatus(`octave ${next}.`);
-      this.deps.audio.sfxUiBlip();
+      this.deps.requestPropertyChange({
+        itemId, key: 'octave', code: commandId === 'octaveUp' ? 'ArrowRight' : 'ArrowLeft', context,
+      });
       return true;
     }
     if (commandId.startsWith('instrumentPreset')) {
       const slot = Number(commandId.slice('instrumentPreset'.length));
       const instrument = this.getShortcutInstruments()[slot - 1];
-      if (!instrument) {
-        return false;
-      }
-      const defaults = DEFAULT_PIANO_SETTINGS_BY_INSTRUMENT[instrument];
-      const voiceMode = this.defaultsVoiceModeForInstrument(instrument);
-      const octave = this.defaultsOctaveForInstrument(instrument);
-      item.params.instrument = instrument;
-      item.params.voiceMode = voiceMode;
-      item.params.octave = octave;
-      item.params.attack = defaults.attack;
-      item.params.decay = defaults.decay;
-      item.params.release = defaults.release;
-      item.params.brightness = defaults.brightness;
-      this.deps.signalingSend({
-        type: 'item_update',
-        itemId,
-        params: {
-          instrument,
-        },
-      });
-      void this.previewSettingChange(item, {
-        instrument,
-        octave,
-        attack: defaults.attack,
-        decay: defaults.decay,
-        release: defaults.release,
-        brightness: defaults.brightness,
-      });
-      this.deps.updateStatus(`Instrument ${instrument}.`);
-      this.deps.audio.sfxUiBlip();
+      if (!instrument) return false;
+      this.deps.requestPropertyChange({ itemId, key: 'instrument', value: instrument, context });
       return true;
     }
     return false;
