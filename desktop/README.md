@@ -81,9 +81,17 @@ forwarding credentials, including sibling paths and subdomains. Disconnect, logo
 and a new login revoke pending reads and partition cached assets.
 
 Missing custom event/step/loop assets download in background (32 MiB/file,
-64 MiB compressed cache, four pending assets). An unavailable event is skipped,
-never replayed as a late footstep. Decoded event cues and active compressed loops
-also have memory limits. Streaming decoders use bounded background workers,
+64 MiB compressed cache, four normal requests plus two reserved urgent event
+requests). Nearby platform footsteps preload continuously, including newly added
+grid sets. Custom event decoding uses two bounded background workers and the shared
+64 MiB decoded cue cache. A cold item-use recording can play if it becomes ready
+within one second and still belongs to the same live item/world/login; expired,
+removed and muted events are discarded. Footsteps are never replayed late.
+Custom item/ambiance loops use at most eight background decode feeds and the shared
+nonblocking PCM transport. Matching ambiance URLs share one decoder and clock.
+The combined loop budget stays at 64 outputs and 128 MiB of active encoded data,
+including decoders that are still retiring. Cache entry counts are bounded even
+for empty recordings. Streaming decoders use bounded background workers,
 128 KiB read-ahead and six PCM chunks; radio render callbacks never wait for HTTP or
 compressed decoding. Shared PCM buffering preserves stereo frame alignment during
 starvation and retains the existing six-frame voice queue behavior.
