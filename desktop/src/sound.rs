@@ -1,4 +1,5 @@
 mod clock;
+mod effect_stream;
 mod loops;
 mod output;
 mod piano;
@@ -64,6 +65,7 @@ fn load_asset(name: &str, cache: &mut AssetCache) -> Option<SoundData> {
 pub enum UiCue {
     Blip,
     Cancel,
+    EffectLevel { at_default: bool },
 }
 
 pub struct SoundPlayer {
@@ -158,10 +160,15 @@ impl SoundPlayer {
         if !self.output.borrow().available() {
             return;
         }
-        use rodio::source::{SawtoothWave, TriangleWave};
+        use rodio::source::{SawtoothWave, SineWave, TriangleWave};
         let (wave, duration, gain): (Box<dyn Source + Send>, f32, f32) = match cue {
             UiCue::Blip => (Box::new(TriangleWave::new(660.0)), 0.05, 0.35),
             UiCue::Cancel => (Box::new(SawtoothWave::new(440.0)), 0.1, 0.3),
+            UiCue::EffectLevel { at_default } => (
+                Box::new(SineWave::new(if at_default { 659.25 } else { 440.0 })),
+                0.1,
+                0.35,
+            ),
         };
         let rate = wave.sample_rate();
         let count = (rate.get() as f32 * duration) as usize;
@@ -174,6 +181,27 @@ impl SoundPlayer {
             .collect();
         self.mixer()
             .add(SamplesBuffer::new(1.try_into().unwrap(), rate, samples));
+    }
+
+    pub fn play_locate(&self, position: crate::world_audio::AudioPosition) {
+        use crate::world_audio::{AudioLayer, HEARING_RADIUS};
+        let wave = rodio::source::SineWave::new(880.0);
+        let rate = wave.sample_rate();
+        let count = rate.get() as usize / 5;
+        let samples: Vec<_> = wave
+            .take(count)
+            .enumerate()
+            .map(|(i, sample)| sample * 0.002_f32.powf(i as f32 / count as f32))
+            .collect();
+        let tone = SamplesBuffer::new(1.try_into().unwrap(), rate, samples);
+        self.mixer().add(StandardSource::new(
+            tone,
+            self.scene(),
+            Some(position),
+            HEARING_RADIUS,
+            0.5,
+            AudioLayer::World,
+        ));
     }
 
     /// Return a stoppable handle for interface loops that bypass world fades.

@@ -15,6 +15,7 @@ use tokio::sync::broadcast;
 pub struct InputAudio {
     device: Arc<Mutex<InputState>>,
     gain: Arc<AtomicU32>,
+    effect: tokio::sync::watch::Sender<chatgrid::effects::Effect>,
 }
 
 #[derive(Default)]
@@ -50,6 +51,7 @@ impl InputAudio {
         Self {
             device: Default::default(),
             gain: Arc::new(AtomicU32::new(gain.clamp(0.5, 4.0).to_bits())),
+            effect: tokio::sync::watch::channel(Default::default()).0,
         }
     }
 
@@ -60,6 +62,69 @@ impl InputAudio {
     pub fn set_gain(&self, gain: f32) {
         self.gain
             .store(gain.clamp(0.5, 4.0).to_bits(), Ordering::Relaxed);
+    }
+
+    pub fn effect(&self) -> chatgrid::effects::Effect {
+        *self.effect.borrow()
+    }
+
+    pub fn set_effect(&self, effect: chatgrid::effects::Effect) {
+        self.effect.send_replace(effect);
+    }
+
+    /// Subscribe at the instant this consumer starts. Calibration independently reads raw PCM.
+    pub fn processed(&self, capture: &Capture) -> Result<broadcast::Receiver<InputEvent>, String> {
+        use chatgrid::effects::{EffectId, Processor};
+        let mut raw = capture.subscribe();
+        let (output, receiver) = broadcast::channel(16);
+        let settings = self.clone();
+        let rate = capture.rate;
+        std::thread::Builder::new()
+            .name("chatgrid-mic-effect".into())
+            .spawn(move || {
+                let mut current = Default::default();
+                let mut processor: Option<Processor> = None;
+                while output.receiver_count() > 0 {
+                    let samples = match raw.blocking_recv() {
+                        Ok(InputEvent::Samples(samples)) => samples,
+                        Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                        Ok(InputEvent::DeviceLost) | Err(broadcast::error::RecvError::Closed) => {
+                            break;
+                        }
+                    };
+                    let effect = settings.effect();
+                    if current != effect {
+                        processor = if effect.id == EffectId::Off {
+                            None
+                        } else {
+                            Processor::new(effect, rate, 0).ok()
+                        };
+                        current = effect;
+                    }
+                    let gain = settings.gain();
+                    let frame = if let Some(processor) = &mut processor {
+                        let mut float: Vec<_> = samples
+                            .iter()
+                            .map(|&s| f32::from(s) * gain / 32768.0)
+                            .collect();
+                        processor.process(&mut float);
+                        float
+                            .into_iter()
+                            .map(|s| (s * 32768.0).round() as i16)
+                            .collect()
+                    } else if gain == 1.0 {
+                        samples
+                    } else {
+                        Arc::from(scale(&samples, gain))
+                    };
+                    if output.send(InputEvent::Samples(frame)).is_err() {
+                        break;
+                    }
+                }
+                let _ = output.send(InputEvent::DeviceLost);
+            })
+            .map_err(|error| error.to_string())?;
+        Ok(receiver)
     }
 
     pub fn capture(&self) -> Result<Arc<Capture>, String> {
@@ -373,6 +438,44 @@ impl Levels {
 mod tests {
     use super::{InputAudio, InputCandidate, InputEvent};
     use std::sync::Arc;
+
+    #[tokio::test]
+    async fn monitor_and_uplink_receive_effected_frames_while_calibration_keeps_raw_pcm() {
+        use super::{InputAudio, InputEvent};
+        use chatgrid::effects::{Effect, EffectId};
+        use std::{sync::Arc, time::Duration};
+        let (input, capture, frames) = InputAudio::simulated(16000);
+        let mut raw = capture.subscribe();
+        let mut monitor = input.processed(&capture).unwrap();
+        let mut uplink = input.processed(&capture).unwrap();
+        input.set_gain(2.0);
+        input.set_effect(Effect {
+            id: EffectId::Echo,
+            level: 0.0,
+        });
+        let mut impulse = vec![0; 2048];
+        impulse[0] = 8192;
+        frames
+            .send(InputEvent::Samples(Arc::from(impulse)))
+            .unwrap_or_else(|_| panic!("no capture subscribers"));
+        for receiver in [&mut monitor, &mut uplink] {
+            let InputEvent::Samples(samples) =
+                tokio::time::timeout(Duration::from_secs(2), receiver.recv())
+                    .await
+                    .unwrap()
+                    .unwrap()
+            else {
+                panic!("device lost")
+            };
+            assert_eq!(samples[0], 16384);
+            assert_eq!(samples[640], 1311);
+        }
+        let InputEvent::Samples(samples) = raw.recv().await.unwrap() else {
+            panic!("device lost")
+        };
+        assert_eq!(samples[0], 8192);
+        assert_eq!(samples[640], 0);
+    }
     #[test]
     fn calibration_uses_active_speech_and_the_web_gain_step() {
         let mut levels = super::Levels::new(48000);

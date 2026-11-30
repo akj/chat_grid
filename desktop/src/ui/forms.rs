@@ -320,6 +320,7 @@ pub(super) fn settings(parent: &Frame, current: &super::Preferences) -> Option<s
     dialog.set_sizer_and_fit(layout, true);
     speech.set_focus();
     let result = (dialog.show_modal() == ID_OK).then(|| super::Preferences {
+        effect_levels: current.effect_levels.clone(),
         input_device: input_device
             .get_selection()
             .and_then(|index| input_choices.get(index as usize))

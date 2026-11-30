@@ -1,5 +1,5 @@
 //! Capture on the selected Windows default device only during an explicitly unmuted session.
-use crate::input_audio::{Capture, InputAudio, InputEvent, scale};
+use crate::input_audio::{Capture, InputAudio, InputEvent};
 use livekit::{
     options::TrackPublishOptions,
     prelude::*,
@@ -54,7 +54,16 @@ impl Microphone {
             .map_err(|_| "Could not publish the microphone.")?;
         // Subscribe after publishing so calibration or monitor samples from before
         // the unmute cannot enter the outgoing track.
-        let mut rx = capture.subscribe();
+        let mut rx = match input.processed(&capture) {
+            Ok(receiver) => receiver,
+            Err(error) => {
+                let _ = room
+                    .local_participant()
+                    .unpublish_track(&publication.sid())
+                    .await;
+                return Err(error);
+            }
+        };
         let sender = tokio::spawn(async move {
             loop {
                 let raw = match rx.recv().await {
@@ -65,10 +74,9 @@ impl Microphone {
                 if permission.has_changed().is_err() || !*permission.borrow() {
                     break;
                 }
-                let samples = scale(&raw, input.gain());
                 let frame = AudioFrame {
-                    samples_per_channel: samples.len() as u32,
-                    data: Cow::Owned(samples),
+                    samples_per_channel: raw.len() as u32,
+                    data: Cow::Borrowed(&raw),
                     sample_rate: rate,
                     num_channels: 1,
                 };

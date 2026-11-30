@@ -136,7 +136,15 @@ impl App {
     }
 
     pub(super) fn open_screen(&mut self, screen: Screen) {
-        self.open_screen_at(screen, Select::Start);
+        let selection = if screen == Screen::VoiceEffects {
+            chatgrid::effects::PRESETS
+                .iter()
+                .find(|preset| preset.id == self.input.effect().id)
+                .map_or(Select::Start, |preset| Select::Key(preset.label.clone()))
+        } else {
+            Select::Start
+        };
+        self.open_screen_at(screen, selection);
     }
 
     pub(super) fn open_screen_at(&mut self, screen: Screen, selection: Select<String>) {
@@ -158,6 +166,7 @@ impl App {
             Screen::ElevatorFloors { .. } => "Choose floor",
             Screen::PianoCommands { .. } => "Piano commands",
             Screen::Users => "Users",
+            Screen::VoiceEffects => "Effects",
             Screen::Items => "Items",
             Screen::AddItems => "Add item",
             Screen::Properties { .. } => "Item properties",
@@ -355,6 +364,27 @@ impl App {
             return;
         }
         match self.screen.clone() {
+            Screen::VoiceEffects => {
+                if let Some(preset) = chatgrid::effects::PRESETS
+                    .iter()
+                    .find(|preset| preset.label == id)
+                {
+                    let level = self
+                        .preferences
+                        .effect_levels
+                        .get(&preset.id)
+                        .copied()
+                        .unwrap_or(preset.default_value)
+                        .clamp(0.0, 100.0);
+                    self.input.set_effect(chatgrid::effects::Effect {
+                        id: preset.id,
+                        level,
+                    });
+                    self.close_screen();
+                    self.say(&preset.label, true);
+                    self.ui_cue(crate::sound::UiCue::Blip);
+                }
+            }
             Screen::PianoCommands { .. } => {
                 self.close_screen();
                 self.piano_command(&id);

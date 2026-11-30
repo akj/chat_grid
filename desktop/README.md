@@ -12,6 +12,8 @@ On a voice-enabled grid, Windows joins the same LiveKit room as the browser. Pre
 
 Press **Shift+1** to hear your own microphone locally. Press **Shift+V** and speak for five seconds to calibrate its gain. Calibration saves the gain for future sessions. Both controls work while transmission is muted. Use headphones for local monitoring. If an active microphone disconnects, Windows tries the current default input. If the replacement fails immediately, transmission returns to muted.
 
+Press **Shift+E** to choose a microphone effect. **Shift+Plus** and **Shift+Minus** change its strength by five. The client remembers the level for each effect. The effect applies to local loopback and to the voice other people hear.
+
 Install the x64 MSVC Build Tools with the Windows SDK and redistributables, Rust via rustup, CMake and Ninja. Run these commands in `desktop`. Rustup reads the pinned version from `rust-toolchain.toml`.
 
 ```powershell
@@ -27,9 +29,11 @@ The session test starts the actual signaling service with a temporary database a
 
 Press Shift+Z on the grid to open Users. The server supplies the actions your account can use. Administrators can manage roles and permissions, assign roles, ban or unban accounts, and confirm account deletion. To exercise these controls on a disposable grid, run `python scripts/test_ui.py --admin --executable <path-to-chatgrid.exe>`.
 
-Run `python scripts/test_voice.py <path-to-livekit-server.exe>` for the media integration test. It starts a temporary local LiveKit server, sends a generated tone from a second participant, and checks stereo position and silence outside hearing range. CI pins the server binary and verifies its SHA-256 digest.
+Run `python scripts/test_voice.py <path-to-livekit-server.exe>` for the media integration test. It starts a temporary local LiveKit server, sends a generated tone from a second participant, and checks stereo position and silence outside hearing range. CI pins the server binary and verifies its SHA-256 digest. To use the same default-route IPv4 NIC selection in PowerShell, pass `--rtc-ip (& ./scripts/rtc-ip.ps1)`. The selector reads independent CIM routing, interface and address rows; `pwsh -NoProfile -File tests/rtc-ip.ps1` checks multi-adapter selection.
 
 With focus on the grid, press P for the signaling server's round-trip time in milliseconds. It plays the same short cue as the browser.
+
+Press I for the closest item or L for the closest other user on your level. Windows plays the directional locator tone and reads the distance, direction, coordinates, regions and platform. On a multi-square item, the locator uses its nearest occupied square.
 
 After a network interruption, Windows retries your last authenticated grid up to eight times. A successful reconnect restores the session using an in-memory token. Choosing Disconnect cancels retries. When the server has revoked the session, log in again.
 
@@ -139,6 +143,8 @@ New one-shot cues are skipped while output is unavailable. Shutdown also joins t
 consumer; it never competes with the physical sink.
 
 Playback budgets prioritize currently audible sources ahead of silent preload.
+Widgets use their emitted-sound effect and radio stations use their media effect.
+Changing the effect or its strength keeps the recording or station playing at its current position.
 Compressed loops use at most 64 outputs and 128 MiB of active encoded data; radios use
 at most 8 shared URL decoders and 64 positional outputs. Out-of-range and departed
 sources release their playback slots. Failed radio starts in cooldown do not reserve

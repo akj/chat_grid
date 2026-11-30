@@ -13,6 +13,7 @@ use std::num::{NonZeroU16, NonZeroU32};
 use std::time::{Duration, Instant};
 
 struct ActiveLoop {
+    effect: super::effect_stream::Control,
     spec: PlaybackSpec,
     player: Player,
     encoded_bytes: usize,
@@ -68,6 +69,7 @@ impl EmitterPlayback {
                 && next.layer == active.spec.layer
                 && !active.player.empty()
             {
+                active.effect.set(next.effect);
                 active.spec = next.clone();
                 return true;
             }
@@ -154,6 +156,7 @@ impl EmitterPlayback {
                 source.start_at_random_offset();
             }
             source.timing = Some((self.scene.clone(), id.clone()));
+            let (source, effect) = super::effect_stream::Stream::new(source, spec.effect);
             let player = Player::connect_new(&self.mixer);
             player.append(StandardSource::for_emitter(
                 source,
@@ -165,6 +168,7 @@ impl EmitterPlayback {
             self.active.insert(
                 id,
                 ActiveLoop {
+                    effect,
                     spec,
                     player,
                     encoded_bytes,

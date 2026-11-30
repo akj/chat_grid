@@ -10,6 +10,7 @@ mod doors;
 mod forms;
 mod history;
 mod listen;
+mod locate;
 mod mic_gain;
 mod navigation;
 mod piano;
@@ -541,6 +542,7 @@ impl App {
         }
         let kind = packet["type"].as_str().unwrap_or_default();
         match kind {
+            "locate_result" => self.locate_result(packet),
             "item_clock_announce" => {
                 if let Some(sounds) = &self.sounds {
                     sounds.play_clock(packet);
@@ -564,6 +566,17 @@ impl App {
                 if let Some(message) = packet["message"].as_str() {
                     self.say(message, false);
                 }
+            }
+            "nickname_result" if packet["accepted"] == false => {
+                self.chat_line(packet["reason"].as_str().unwrap_or("Nickname unavailable."));
+                self.ui_cue(crate::sound::UiCue::Cancel);
+            }
+            "teleport_target_result" if packet["ok"] == false => {
+                if let Some(message) = packet["message"].as_str() {
+                    self.status.set_label(message);
+                    self.say(message, true);
+                }
+                self.ui_cue(crate::sound::UiCue::Cancel);
             }
             "chat_submit_result" => match self
                 .chat_composer
@@ -866,7 +879,14 @@ impl App {
             }
             return;
         }
-        if !key.shift_down() && self.audio_key(letter, code) {
+        let keypad_volume = match code {
+            WXK_NUMPAD_ADD | WXK_ADD => Some('='),
+            WXK_NUMPAD_SUBTRACT | WXK_SUBTRACT => Some('-'),
+            _ => None,
+        };
+        if (keypad_volume.is_some() || !key.shift_down())
+            && self.audio_key(keypad_volume.unwrap_or(letter), code)
+        {
             return;
         }
         if !key.shift_down() && navigation::is_walking_key(code) {
@@ -876,6 +896,34 @@ impl App {
             return;
         }
         match (code, letter, key.shift_down()) {
+            (_, 'e', true) => self.open_screen(Screen::VoiceEffects),
+            (_, '+' | '=' | '_' | '-', true) => {
+                let mut effect = self.input.effect();
+                if effect.id != chatgrid::effects::EffectId::Off {
+                    let adjustment = if matches!(letter, '+' | '=') {
+                        5.0
+                    } else {
+                        -5.0
+                    };
+                    effect.level = (effect.level + adjustment).clamp(0.0, 100.0);
+                    self.preferences
+                        .effect_levels
+                        .insert(effect.id, effect.level);
+                    self.input.set_effect(effect);
+                    if let Some(preset) = chatgrid::effects::PRESETS
+                        .iter()
+                        .find(|p| p.id == effect.id)
+                    {
+                        self.say(&format!("{} {}", preset.label, effect.level), true);
+                        self.ui_cue(crate::sound::UiCue::EffectLevel {
+                            at_default: effect.level == preset.default_value,
+                        });
+                    }
+                    if let Err(error) = self.preferences.save() {
+                        self.say(&error, true);
+                    }
+                }
+            }
             (_, 'v', true) => self.start_calibration(),
             (_, 'v', false) => {
                 if !self.can_send_voice() {
@@ -899,6 +947,11 @@ impl App {
             (_, 'c', false) => self.coordinates(),
             (_, 'p', false) => {
                 self.send(json!({"type":"ping", "clientSentAt":epoch_millis()}));
+            }
+            (_, 'l' | 'i', false) => {
+                self.send(
+                    json!({"type":"locate","kind": if letter == 'l' { "user" } else { "item" }}),
+                );
             }
             (_, 'l', true) => self.open_screen(Screen::Users),
             (_, 'i', true) => self.open_screen(Screen::Items),
@@ -1358,6 +1411,7 @@ fn profile_path() -> PathBuf {
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 struct Preferences {
+    effect_levels: std::collections::BTreeMap<chatgrid::effects::EffectId, f32>,
     input_device: Option<String>,
     output_device: Option<String>,
     listen: listen::Listen,
@@ -1376,6 +1430,7 @@ struct Preferences {
 impl Default for Preferences {
     fn default() -> Self {
         Self {
+            effect_levels: Default::default(),
             input_device: None,
             output_device: None,
             listen: Default::default(),

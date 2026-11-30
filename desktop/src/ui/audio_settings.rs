@@ -75,6 +75,7 @@ impl App {
 fn preserve_live_settings(draft: &mut Preferences, current: &Preferences) {
     draft.microphone_gain = current.microphone_gain;
     draft.listen = current.listen.clone();
+    draft.effect_levels.clone_from(&current.effect_levels);
 }
 
 // An unavailable unchanged output must not prevent saving independent local preferences.
