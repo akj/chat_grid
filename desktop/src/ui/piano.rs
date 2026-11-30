@@ -291,8 +291,23 @@ impl App {
         else {
             return;
         };
+        self.preview_piano_setting(&request.item_id, &request.key, None);
+    }
+
+    pub(super) fn preview_piano_numeric(&self, item_id: &str, key: &str, value: &Value) {
+        if self
+            .state
+            .items
+            .get(item_id)
+            .is_some_and(|item| browser::can_edit_item(&self.state, item))
+        {
+            self.preview_piano_setting(item_id, key, Some(value));
+        }
+    }
+
+    fn preview_piano_setting(&self, item_id: &str, key: &str, draft: Option<&Value>) {
         if !matches!(
-            request.key.as_str(),
+            key,
             "instrument" | "octave" | "attack" | "decay" | "release" | "brightness"
         ) {
             return;
@@ -300,16 +315,16 @@ impl App {
         let playing = self
             .piano
             .as_ref()
-            .is_some_and(|piano| piano.item_id == request.item_id);
-        let selected = matches!(&self.screen, Screen::Properties { item_id, inspect: false } if item_id == &request.item_id)
-            && self.menu.selected().as_deref() == Some(request.key.as_str());
+            .is_some_and(|piano| piano.item_id == item_id);
+        let selected = matches!(&self.screen, Screen::Properties { item_id: selected_id, inspect: false } if selected_id == item_id)
+            && self.menu.selected().as_deref() == Some(key);
         if !playing && !selected {
             return;
         }
         let Some(item) = self
             .state
             .items
-            .get(&request.item_id)
+            .get(item_id)
             .filter(|item| item["type"] == "piano")
         else {
             return;
@@ -317,16 +332,20 @@ impl App {
         let Some(player) = &self.state.player else {
             return;
         };
-        let Some(position) = self.piano_position(&request.item_id) else {
+        let Some(position) = self.piano_position(item_id) else {
             return;
         };
-        let midi = (60 + item["params"]["octave"].as_i64().unwrap_or(0) * 12).clamp(0, 127) as u8;
+        let mut params = item["params"].clone();
+        if let Some(value) = draft {
+            params[key] = value.clone();
+        }
+        let midi = (60 + params["octave"].as_i64().unwrap_or(0) * 12).clamp(0, 127) as u8;
         if let Some(note) = PianoNote::from_values(
             &format!("preview:{}", player.id),
-            &request.item_id,
+            item_id,
             "__piano_preview_c4__",
             midi,
-            &item["params"],
+            &params,
             position,
         ) && let Some(sounds) = &self.sounds
         {

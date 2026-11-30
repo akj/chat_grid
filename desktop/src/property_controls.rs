@@ -21,6 +21,16 @@ impl PropertyKey {
             _ => None,
         }
     }
+    /// Signed step count for numeric fields and server-owned geometry step intents.
+    pub const fn numeric_steps(self) -> i32 {
+        match self {
+            Self::Left => -1,
+            Self::Right => 1,
+            Self::PageUp => 10,
+            Self::PageDown => -10,
+        }
+    }
+
     /// Numeric entry uses vertical arrows; horizontal arrows retain caret movement.
     pub fn from_numeric_wx(code: i32) -> Option<Self> {
         use wxdragon::prelude::{WXK_DOWN, WXK_PAGEDOWN, WXK_PAGEUP, WXK_UP};
@@ -80,18 +90,47 @@ pub fn adjust(current: &Value, metadata: &Value, key: PropertyKey) -> Option<Adj
                 hit_boundary: false,
             })
         }
-        "number" => numeric(
-            current,
-            metadata,
-            match key {
-                PropertyKey::Left => -1.0,
-                PropertyKey::Right => 1.0,
-                PropertyKey::PageUp => 10.0,
-                PropertyKey::PageDown => -10.0,
-            },
-        ),
+        "number" => numeric(current, metadata, f64::from(key.numeric_steps())),
         _ => None,
     }
+}
+
+/// Server metadata and canonical fallback for a numeric text form.
+#[derive(Clone, Debug)]
+pub struct NumericEntry {
+    pub metadata: Value,
+    pub fallback: Value,
+}
+
+impl NumericEntry {
+    /// Text fields return None so they retain ordinary caret and page navigation.
+    pub fn from_field(field: &Value, fallback: Value) -> Option<Self> {
+        if field["valueType"] != "number" {
+            return None;
+        }
+        Some(Self {
+            metadata: field.clone(),
+            fallback,
+        })
+    }
+}
+
+/// Apply numeric text keys, using canonical fallback for an invalid draft.
+pub fn adjust_numeric_text(
+    raw: &str,
+    metadata: &Value,
+    fallback: &Value,
+    key: PropertyKey,
+) -> Option<Adjustment> {
+    if metadata["valueType"] != "number" {
+        return None;
+    }
+    let current = number(&json!(raw))
+        .filter(|value| value.is_finite())
+        .map(|value| json!(value))
+        .unwrap_or_else(|| fallback.clone());
+    // Vertical numeric entry ignores list options, matching the browser's vertical axis.
+    numeric(&current, metadata, f64::from(key.numeric_steps()))
 }
 
 /// Normalize a submitted numeric value without synthesizing an adjustment key.
@@ -279,5 +318,28 @@ mod tests {
             .unwrap()
             .hit_boundary
         );
+    }
+}
+
+#[cfg(test)]
+mod numeric_entry_tests {
+    use super::*;
+    #[test]
+    fn numeric_entry_uses_canonical_fallback_and_clamps_without_changing_metadata() {
+        let metadata = json!({"valueType":"number","range":{"min":0.1,"max":2,"step":0.1},"options":["ignored"]});
+        let entry = NumericEntry::from_field(&metadata, json!(1)).unwrap();
+        assert_eq!(
+            adjust_numeric_text("bad", &entry.metadata, &entry.fallback, PropertyKey::Right)
+                .unwrap()
+                .value,
+            json!(1.1)
+        );
+        let clipped =
+            adjust_numeric_text("1.9", &entry.metadata, &entry.fallback, PropertyKey::PageUp)
+                .unwrap();
+        assert_eq!(clipped.value, json!(2));
+        assert!(clipped.hit_boundary);
+        assert_eq!(entry.metadata, metadata);
+        assert!(NumericEntry::from_field(&json!({"valueType":"text"}), json!("name")).is_none());
     }
 }

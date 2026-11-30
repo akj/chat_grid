@@ -27,7 +27,7 @@ The session test starts the actual signaling service with a temporary database a
 
 Press Shift+Z on the grid to open Users. The server supplies the actions your account can use. Administrators can manage roles and permissions, assign roles, ban or unban accounts, and confirm account deletion. To exercise these controls on a disposable grid, run `python scripts/test_ui.py --admin --executable <path-to-chatgrid.exe>`.
 
-Run `python scripts/test_voice.py <path-to-livekit-server.exe>` for the media integration test. It starts a temporary local LiveKit server, sends a generated tone from a second participant, and checks stereo position and silence outside hearing range. CI pins the server binary and verifies its SHA-256 digest.
+Run `python scripts/test_voice.py <path-to-livekit-server.exe>` for the media integration test. It starts a temporary local LiveKit server, sends a generated tone from a second participant, and checks stereo position and silence outside hearing range. CI pins the server binary and verifies its SHA-256 digest. To use the same default-route IPv4 NIC selection in PowerShell, pass `--rtc-ip (& ./scripts/rtc-ip.ps1)`. The selector reads independent CIM routing, interface and address rows; `pwsh -NoProfile -File tests/rtc-ip.ps1` checks multi-adapter selection.
 
 With focus on the grid, press P for the signaling server's round-trip time in milliseconds. It plays the same short cue as the browser.
 
@@ -150,3 +150,9 @@ Page Up adds ten steps and Page Down subtracts ten. Option pages move backward o
 forward by at most ten entries (wrapping); either page key toggles a boolean.
 Boundary attempts play the standard cancel cue without sending an unchanged or
 partially clamped setting. Labels and numeric limits still come from the server.
+
+Numeric entry forms share the same server metadata: Up/Down step once and Page
+Up/Page Down step ten times. Left/Right retain caret navigation. Stepping moves
+the caret to the end, so subsequent typing appends; cancelling keeps the canonical
+value. Invalid drafts step from the original value. Microphone gain uses the same
+keys while retaining its live monitor, range validation and normalized save.

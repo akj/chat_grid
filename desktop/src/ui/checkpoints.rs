@@ -233,6 +233,7 @@ impl App {
                 label: "Checkpoint label".into(),
                 initial: String::new(),
                 maximum: 100,
+                controls: None,
                 action: TextAction::CheckpointLabel,
             }),
             (Page::Home, "browse") => self.checkpoint_request("list", json!({"page":0})),
