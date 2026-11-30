@@ -111,7 +111,7 @@ This is a behavior guide for packet semantics beyond raw schemas.
   - `action` includes: `add`, `pickup`, `drop`, `delete`, `transfer`, `hand`, `use`, `secondary_use`, `update`
 - Successful use and secondary-use results open the whiteboard reader and writer respectively. A `whiteboard_result` goes to the writer with the matching request ID, success flag and feedback.
 - Successful `item_pickup` and `item_drop` also emit system chat lines to other users in the room.
-- Ownership transfer is account-based and permits ground items on the senderâ€™s square or items held by the sender; recipients may be offline, distant, or at carrying capacity. Handing an item changes only possession, requires the sender to hold it, and validates recipient eligibility again on execution. Failed handoffs leave ownership, carrier, position, and audit fields unchanged.
+- Ownership transfer is account-based and permits ground items on the sender’s square or items held by the sender; recipients may be offline, distant, or at carrying capacity. Handing an item changes only possession, requires the sender to hold it, and validates recipient eligibility again on execution. Failed handoffs leave ownership, carrier, position, and audit fields unchanged.
 - Piano runtime control no longer depends on parsing `item_action_result.message` text.
 - `item_piano_status` carries machine-readable piano events (`use_mode_entered`, record/playback transitions).
 - `item_use_sound` contains absolute item world coordinates (`x`, `y`, `z`), source `acousticZoneId`, and sound path.
@@ -229,7 +229,7 @@ This is a behavior guide for packet semantics beyond raw schemas.
 - Heartbeat pings use negative `clientSentAt` ids and are internal (not user-visible ping status).
 - If websocket close is observed unexpectedly, client starts reconnect flow.
 - Two consecutive heartbeat intervals without a `pong` start reconnect flow; a received pong resets the counter.
-- Reconnect flow makes up to 8 attempts before stopping. The delay before attempt n is min(30 s, 5 s Ã— 2^(n-1)) with Â±20% jitter (about 5, 10, 20, then 30 seconds; roughly 3 minutes in total), and each retry message states the next delay. Returning to a visible tab brings a waiting retry forward; disconnect, logout, and manual Connect cancel recovery.
+- Reconnect flow makes up to 8 attempts before stopping. The delay before attempt n is min(30 s, 5 s × 2^(n-1)) with ±20% jitter (about 5, 10, 20, then 30 seconds; roughly 3 minutes in total), and each retry message states the next delay. Returning to a visible tab brings a waiting retry forward; disconnect, logout, and manual Connect cancel recovery.
 - After reconnect, if `welcome.serverInfo.instanceId` changed, client announces `Server restarted.`
 - Client emits `Connected to server. Version <version>.` on initial `welcome` and
   `Reconnected to server. Version <version>.` after reconnect.
@@ -262,6 +262,12 @@ After durable publication, `world_restored` replaces each connected client's ite
 
 - `item_update` applies to ground items regardless of the caller's position and to items held by the caller. Each request validates the item's current carrier and the caller's edit permissions, including ownership for `item.edit.own`.
 
+The welcome item catalog includes `interactionMetadata` alongside `propertyMetadata`. `secondaryUse` is derived from the registered item handler. A whiteboard also publishes `maxEntries` and `maxMessageLength` from its authoritative definition. Clients use these descriptors for available actions and entry controls. Every mutation is revalidated by the server.
+
+Wall, ambiance and region authoring packets echo an optional `requestId` in their action result, including permission and validation failures. Editors match the result to the originating editor session and entity. Concurrent arrow input remains ordered; a newer canonical result retires older previews, while an earlier rejection preserves newer input. The server publishes the complete canonical entity before a successful result.
+
+`builderCatalog.wall.type.options` and `builderCatalog.ambiance.type.options` come from this grid's configured wall presets and discovered ambiance sounds. The ordered field rows provide the labels, property help, limits and controls shared by web and native editors.
+
 ### Server-owned travelator movement
 
 The server runs belt motion independently of each rider's manual walking budget. Landing on the directed entrance waits for a walking step onto the belt; landing anywhere else on it (including the opposite end or a teleport arrival) boards automatically. Belt timing uses `secondsPerSquare`, attempts at most one step when due, and does not catch up missed ticks. Manual walking can oppose the belt or leave sideways. A blocked belt continues retrying, so opening a door lets a waiting rider move without pressing a direction again. One wall-contact cue is emitted per unchanged obstruction; there is no spoken blockage message.
@@ -270,4 +276,4 @@ Welcome users/player and every canonical `update_position` include nullable `rid
 
 Deploy client and server together and reload cached browsers. Legacy inbound positions tagged with `travelatorId` receive a canonical correction and cannot add a second automatic step. Elevator passengers, active teleports, clients waiting for the world, and revoked sessions do not ride. Teleport reservations reset boarding even when a very short trip completes between periodic observations. Deleting/editing a belt and restoring the world reconcile boarding without requiring user input. No data migration is needed.
 
-The welcome item catalog includes `interactionMetadata` alongside `propertyMetadata`. `secondaryUse` is derived from the registered item handler. A whiteboard also publishes `maxEntries` and `maxMessageLength` from its authoritative definition. Clients use these descriptors for available actions and entry controls. Every mutation is revalidated by the server.
+The `builder_action_ids` capability explicitly advertises correlated results for the geometry editors. A catalog row alone does not imply request-ID support. Clients that depend on correlated results should require this capability before opening wall, ambiance or region editors.

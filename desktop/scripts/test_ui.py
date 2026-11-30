@@ -119,7 +119,7 @@ def main() -> None:
                             }
                         )
                     )
-                    stop.wait(30)
+                    stop.wait()
             except BaseException as error:
                 failures.put(error)
 

@@ -5,6 +5,7 @@ mod dialogs;
 mod forms;
 mod mic_gain;
 mod navigation;
+mod teleport;
 
 use browser::{ItemPurpose, Screen};
 use quiet_list::QuietList;
@@ -14,9 +15,11 @@ mod reconnect;
 
 use chatgrid::chat::{ChatAcknowledgement, ChatComposer};
 use chatgrid::session::{SavedServers, Session, SessionEvent, SessionState};
-use chatgrid::world_audio::{AudioSettings, WorldAudioRuntime};
+use chatgrid::teleport::TeleportPresentation;
+use chatgrid::world_audio::{AudioLayer, AudioSettings, WorldAudioRuntime};
 use serde_json::{Value, json};
 use std::collections::HashSet;
+
 use std::{cell::RefCell, path::PathBuf, rc::Rc, sync::mpsc};
 use wxdragon::prelude::*;
 
@@ -63,6 +66,9 @@ struct App {
     disconnect_armed: bool,
     state: SessionState,
     world_audio: WorldAudioRuntime,
+    teleport: TeleportPresentation,
+    teleport_loop: Option<rodio::Player>,
+
     pressed_audio_keys: HashSet<i32>,
     speech: Option<prismer::Backend<'static>>,
     sounds: Option<crate::sound::SoundPlayer>,
@@ -166,15 +172,17 @@ impl App {
                 }
                 self.world_generation = self.world_generation.wrapping_add(1);
                 self.state = SessionState::default();
-                self.monitor = None;
-                self.calibration = None;
+                self.reset_teleport();
                 self.property_requests.clear();
                 self.property_drafts.clear();
                 self.board_requests.clear();
                 self.board_drafts.clear();
                 self.board_expected.clear();
                 self.close_screen();
+                self.monitor = None;
+                self.calibration = None;
                 self.update_audio_scene();
+
                 self.chat_composer.reset();
                 self.chat_target = None;
                 self.session = Some(session);
@@ -229,6 +237,8 @@ impl App {
         }
         self.world_generation = self.world_generation.wrapping_add(1);
         self.state = SessionState::default();
+        self.chat_composer.reset();
+        self.reset_teleport();
         self.property_requests.clear();
         self.property_drafts.clear();
         self.board_requests.clear();
@@ -236,6 +246,7 @@ impl App {
         self.board_expected.clear();
         self.walking_keys.clear();
         self.close_screen();
+
         self.chat_composer.reset();
         self.chat_target = None;
         self.update_audio_scene();
@@ -280,6 +291,7 @@ impl App {
                     self.world_generation = self.world_generation.wrapping_add(1);
                     self.state = SessionState::default();
                     self.chat_composer.reset();
+                    self.reset_teleport();
                     self.chat_target = None;
                     self.session = None;
                     self.walking_keys.clear();
@@ -296,16 +308,27 @@ impl App {
                     if matches!(
                         packet["type"].as_str(),
                         Some("welcome" | "world_restored" | "auth_required")
+                    ) {
+                        self.world_generation = self.world_generation.wrapping_add(1);
+                    }
+                    if matches!(
+                        packet["type"].as_str(),
+                        Some("welcome" | "world_restored" | "auth_required")
                     ) && let Some(sounds) = &self.sounds
                     {
                         sounds.reset_world();
                     }
                     let could_send_voice = self.can_send_voice();
-                    if packet["type"] == "world_restored" {
-                        self.world_generation = self.world_generation.wrapping_add(1);
+                    let mut cues = self.world_audio.handle_packet(&self.state, &packet);
+                    if self.teleport.is_active()
+                        && packet["type"] == "update_position"
+                        && packet["id"].as_str()
+                            == self.state.player.as_ref().map(|player| player.id.as_str())
+                    {
+                        cues.retain(|cue| cue.layer != AudioLayer::Feedback);
                     }
-                    let cues = self.world_audio.handle_packet(&self.state, &packet);
                     let previous_items = browser::tile_indicators(&self.state);
+
                     if let Err(error) = self.state.apply(&packet) {
                         self.say(&error, false);
                         continue;
@@ -338,6 +361,8 @@ impl App {
                 }
             }
         }
+        self.tick_teleport();
+
         if let Some(sounds) = &self.sounds {
             sounds.tick_world();
         }
@@ -392,6 +417,16 @@ impl App {
     fn present(&mut self, packet: &Value) {
         let kind = packet["type"].as_str().unwrap_or_default();
         match kind {
+            "teleport_transition" => self.handle_teleport(packet),
+            "auth_required" | "world_restored" => {
+                if kind == "auth_required" {
+                    self.voice = None;
+                }
+                self.reset_teleport();
+                if let Some(message) = packet["message"].as_str() {
+                    self.say(message, false);
+                }
+            }
             "chat_submit_result" => match self
                 .chat_composer
                 .acknowledge(packet, &self.chat.get_value())
@@ -407,9 +442,6 @@ impl App {
                 ChatAcknowledgement::Failed(message) => self.say(&message, true),
                 ChatAcknowledgement::Ignored => {}
             },
-            "auth_required" => {
-                self.voice = None;
-            }
             "livekit_token" => {
                 if self.state.player.is_some()
                     && self.voice.is_none()
@@ -664,6 +696,7 @@ impl App {
         if !key.shift_down() && navigation::is_walking_key(code) {
             self.walking_keys.insert(code);
             self.advance_movement();
+
             return;
         }
         match (code, letter, key.shift_down()) {
@@ -905,6 +938,9 @@ pub fn run() {
             disconnect_armed: false,
             state: SessionState::default(),
             world_audio: WorldAudioRuntime::default(),
+            teleport: TeleportPresentation::default(),
+            teleport_loop: None,
+
             pressed_audio_keys: HashSet::new(),
             speech,
             sounds: crate::sound::SoundPlayer::new().ok(),
