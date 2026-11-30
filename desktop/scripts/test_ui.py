@@ -56,6 +56,11 @@ def main() -> None:
         widget.title = "Beacon"
         widget.params["emitSound"] = "/sounds/chat.ogg"
         items.add_item(widget)
+        owner.x = 1
+        elevator = items.default_item(owner, "elevator")
+        elevator.title = "Test lift"
+        elevator.params.update(floorZs=[0, 20, 40], doorOpenSeconds=10)
+        items.add_item(elevator)
         items.save_state()
         auth.close()
         config = runtime / "config.toml"

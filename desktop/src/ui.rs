@@ -23,6 +23,7 @@ const LOGIN: i32 = 6011;
 const REGISTER: i32 = 6012;
 const DISCONNECT: i32 = 6013;
 const SETTINGS: i32 = 6014;
+const CHOOSE_FLOOR: i32 = 6016;
 const QUIT: i32 = 6015;
 const ABOUT: i32 = 6020;
 const COMMANDS: i32 = 6021;
@@ -223,6 +224,7 @@ impl App {
                     self.connection_lost(&reason);
                 }
                 SessionEvent::Packet(packet) => {
+                    let crossing = browser::elevator_notice(&self.state, &packet);
                     let cues = self.world_audio.handle_packet(&self.state, &packet);
                     let previous_items = browser::tile_indicators(&self.state);
                     if let Err(error) = self.state.apply(&packet) {
@@ -236,6 +238,9 @@ impl App {
                         }
                     }
                     self.present(&packet);
+                    if let Some(notice) = crossing {
+                        self.say(&notice, false);
+                    }
                     self.present_navigation(&packet, &previous_items);
                 }
             }
@@ -304,6 +309,16 @@ impl App {
     }
 
     fn present(&mut self, packet: &Value) {
+        if packet["type"] == "item_elevator_status"
+            && packet["event"] == "entered"
+            && let Some(id) = browser::occupied_elevator(&self.state)
+            && packet["itemId"] == id
+            && self.state.items[id]["params"]["floorZs"]
+                .as_array()
+                .is_some_and(|stops| stops.len() > 2)
+        {
+            self.choose_floor();
+        }
         let kind = packet["type"].as_str().unwrap_or_default();
         match kind {
             "chat_submit_result" => match self
@@ -668,8 +683,14 @@ pub fn run() {
             .append_item(DISCONNECT, "&Disconnect", "Leave this grid")
             .append_separator()
             .append_item(SETTINGS, "&Settings", "Open settings")
+            .append_item(
+                CHOOSE_FLOOR,
+                "Choose &floor",
+                "Choose a stop in the elevator you are riding",
+            )
             .append_item(QUIT, "E&xit", "Close ChatGrid")
             .build();
+        grid_menu.enable_item(CHOOSE_FLOOR, false);
         let help_menu = wxdragon::menus::Menu::builder()
             .append_item(ABOUT, "&About", "About ChatGrid")
             .append_item(COMMANDS, "&Commands", "Read keyboard commands")
@@ -872,6 +893,17 @@ pub fn run() {
             }
         });
         let state = app.clone();
+        frame.on_menu_opened(move |_| {
+            if let Ok(app) = state.try_borrow()
+                && let Some(menu) = app.frame.get_menu_bar()
+            {
+                menu.enable_item(
+                    CHOOSE_FLOOR,
+                    browser::occupied_elevator(&app.state).is_some(),
+                );
+            }
+        });
+        let state = app.clone();
         frame.on_menu(move |event| {
             match event.get_id() {
                 ABOUT => {
@@ -885,6 +917,7 @@ pub fn run() {
                     match command {
                         CONNECT => app.connect(), LOGIN => app.authenticate(false), REGISTER => app.authenticate(true),
                         DISCONNECT => app.disconnect(), SETTINGS => app.settings(),
+                        CHOOSE_FLOOR => app.choose_floor(),
                         UPDATES if app.update_check.is_none() => {
                             let (tx, rx) = mpsc::channel(); app.update_check = Some(rx);
                             app.say("Checking for updates.", false);

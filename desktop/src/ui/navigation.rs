@@ -59,6 +59,7 @@ impl App {
         self.screen = screen;
         self.menu_rows = rows;
         self.menu_label.set_label(match self.screen {
+            Screen::ElevatorFloors { .. } => "Choose floor",
             Screen::Users => "Users",
             Screen::Items => "Items",
             Screen::AddItems => "Add item",
@@ -79,6 +80,7 @@ impl App {
             Select::Start,
         );
         self.grid.show(false);
+        self.update_floor_title();
         self.menu_label.show(true);
         self.menu.show(true);
         self.panel.layout();
@@ -95,6 +97,7 @@ impl App {
             return;
         }
         self.menu_rows = rows;
+        self.update_floor_title();
         self.menu.update_labelled(
             self.menu_rows
                 .iter()
@@ -115,6 +118,12 @@ impl App {
     }
 
     pub(super) fn select_here(&mut self, purpose: ItemPurpose) {
+        if matches!(purpose, ItemPurpose::Use | ItemPurpose::SecondaryUse)
+            && let Some(id) = browser::occupied_elevator(&self.state).map(str::to_owned)
+        {
+            self.perform_item(&id, purpose);
+            return;
+        }
         let screen = Screen::SelectItem { purpose };
         let rows = browser::rows(&screen, &self.state);
         if rows.len() == 1 {
@@ -206,6 +215,14 @@ impl App {
             return;
         };
         match self.screen.clone() {
+            Screen::ElevatorFloors { item_id } => {
+                if browser::occupied_elevator(&self.state) == Some(item_id.as_str())
+                    && let Ok(z) = id.parse::<i64>()
+                {
+                    self.send(json!({"type":"elevator_select_floor","itemId":item_id,"z":z}));
+                }
+                self.close_screen();
+            }
             Screen::Users => {
                 self.teleport_to("user", &id);
             }
@@ -381,6 +398,21 @@ impl App {
             ItemPurpose::Use|ItemPurpose::SecondaryUse=>{
                 if self.send(json!({"type":if purpose==ItemPurpose::Use{"item_use"}else{"item_secondary_use"},"itemId":item_id})){self.close_screen();}
             }
+        }
+    }
+
+    fn update_floor_title(&self) {
+        if let Screen::ElevatorFloors { item_id } = &self.screen
+            && let Some((title, _)) = browser::elevator_floors(&self.state, item_id)
+            && self.menu_label.get_label() != title
+        {
+            self.menu_label.set_label(&title);
+        }
+    }
+
+    pub(super) fn choose_floor(&mut self) {
+        if let Some(id) = browser::occupied_elevator(&self.state).map(str::to_owned) {
+            self.open_screen(Screen::ElevatorFloors { item_id: id });
         }
     }
 
