@@ -8,6 +8,12 @@
       ]
     },
     {
+      "date": "November 24, 2026",
+      "items": [
+        "Voices and item sounds now fade with vertical distance. Moving one square above or below a sound has the same effect on its volume as moving one square sideways."
+      ]
+    },
+    {
       "date": "November 23, 2026",
       "items": [
         "Elevators can serve more than two stops and have an adjustable travel speed. Two-stop cars still select the other floor automatically. In larger elevators, choose your floor after boarding. If a stop opens over empty space, stepping out lands you on the highest platform below.",
