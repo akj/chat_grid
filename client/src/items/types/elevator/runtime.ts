@@ -133,7 +133,7 @@ export class ElevatorAudioRuntime {
       occlusionFilter.frequency.value = 20_000;
       gain.gain.value = 0;
       const destination = this.audio.getOutputDestinationNode() ?? audioCtx.destination;
-      const panner = createSpatialPanner(audioCtx);
+      const panner = createSpatialPanner(audioCtx, 'item');
       source.connect(gain).connect(occlusionFilter).connect(panner).connect(destination);
       const startAtRandomOffset = (): boolean => {
         const startSeconds = resolveElevatorAmbienceStart(element.duration);

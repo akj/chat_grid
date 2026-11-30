@@ -8,6 +8,7 @@ import {
 export const WORLD_FOOTSTEP_GAIN = 0.7;
 
 export type WorldSoundSource = SpatialAudioPosition & {
+  itemId?: string;
   gain?: number;
   range?: number;
   doorOrientation?: 'horizontal' | 'vertical';

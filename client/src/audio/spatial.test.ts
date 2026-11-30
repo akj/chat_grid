@@ -32,6 +32,23 @@ describe('shared spatial renderer', () => {
     expect([panner.positionX.value, panner.positionY.value, panner.positionZ.value]).toEqual([4, 3, -2]);
   });
 
+  it.each(['item', 'ambiance'] as const)('preserves stereo inside a %s and restores HRTF outside', (source) => {
+    const ctx = context();
+    const panner = createSpatialPanner(ctx, source);
+    const center = resolveSpatialMix({ dx: 0, dy: 0, range: 8 });
+    updateSpatialPanner(panner, center);
+    configureSpatialAudio(ctx, 'hrtf', 'stereo', 90);
+    expect(panner.panningModel).toBe('equalpower');
+    expect(panner.channelCount).toBe(2);
+    updateSpatialPanner(panner, resolveSpatialMix({ dx: 0, dy: 0, dz: 1, range: 8 }));
+    expect(panner.panningModel).toBe('HRTF');
+    updateSpatialPanner(panner, center);
+    expect(panner.panningModel).toBe('equalpower');
+    const voice = createSpatialPanner(ctx);
+    updateSpatialPanner(voice, center);
+    expect(voice.panningModel).toBe('HRTF');
+  });
+
   it.each([0, 45, 90, 135, 180, 225, 270, 315])('rotates an east source smoothly for heading %s', (heading) => {
     const ctx = context();
     const panner = createSpatialPanner(ctx);

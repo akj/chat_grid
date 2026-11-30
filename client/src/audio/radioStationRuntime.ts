@@ -457,7 +457,7 @@ export class RadioStationRuntime {
     const effectValue = normalizeRadioEffectValue(item.params.mediaEffectValue);
     const effectRuntime = connectEffectChain(audioCtx, effectInput, gain, effect, effectValue);
     const destination = this.audio.getOutputDestinationNode() ?? audioCtx.destination;
-    const panner = createSpatialPanner(audioCtx);
+    const panner = createSpatialPanner(audioCtx, 'item');
     gain.connect(occlusionFilter).connect(panner).connect(destination);
     this.itemRadioOutputs.set(item.id, {
       streamUrl,
