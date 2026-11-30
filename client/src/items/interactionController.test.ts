@@ -76,6 +76,18 @@ describe('server-authored ordinary interactions', () => {
     t.confirmation.handleInput('Enter', '');
     expect(t.send).not.toHaveBeenCalled();
   });
+  it('restores stable selection after visiting a nested action or writer', () => {
+    const t = setup();
+    const first = { ...row, id: 'first', action: { id: 'first', data: {} } };
+    const second = { ...row, id: 'second', action: { id: 'second', data: {} } };
+    t.show({ ...list, rows: [first, second] });
+    t.input('ArrowDown'); t.input('Enter');
+    t.show({ ...list, id: 'actions', rows: [row] }, 'interaction-1');
+    t.input('Enter'); t.show(editor, 'interaction-2');
+    t.input('Escape'); t.show({ ...list, rows: [first, second] }, 'interaction-3');
+    t.input('Enter');
+    expect(t.send).toHaveBeenLastCalledWith(expect.objectContaining({ action: second.action }));
+  });
   it('keeps stable selection across refreshed projections and closes on Escape', () => {
     const t = setup();
     t.show({ ...list, rows: [{ ...row, id: 'first' }, row] });

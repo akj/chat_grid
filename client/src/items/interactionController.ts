@@ -30,6 +30,7 @@ export function createInteractionController(deps: Deps) {
     text?: string;
   } | null = null;
   let confirmation: ConfirmationRequest | null = null;
+  const selections = new Map<string, string>();
   function reset(): void {
     if (confirmation)
       deps.closeConfirmation(confirmation);
@@ -38,6 +39,7 @@ export function createInteractionController(deps: Deps) {
     view = null;
     pending = null;
     version = undefined;
+    selections.clear();
   }
   function close(): void {
     reset();
@@ -60,8 +62,9 @@ export function createInteractionController(deps: Deps) {
   }
   function present(next: ItemInteractionView): void {
     const selected = view?.rows[index]?.id;
+    if (view && selected) selections.set(view.id, selected);
     view = next;
-    index = Math.max(0, next.rows.findIndex(row => row.id === selected));
+    index = Math.max(0, next.rows.findIndex(row => row.id === selections.get(next.id)));
     if (next.kind === 'text') {
       deps.state.mode = 'itemInteractionText';
       deps.state.nicknameInput = next.value;

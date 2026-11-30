@@ -9,6 +9,7 @@ pub(super) struct State {
     pending: Option<String>,
     draft: Option<String>,
     version: Option<u64>,
+    selections: std::collections::BTreeMap<String, String>,
 }
 
 impl State {
@@ -72,6 +73,13 @@ impl App {
             .get(&self.interaction.item_id)
             .and_then(|item| item["version"].as_u64());
         if packet["view"].is_object() {
+            if let Screen::Interaction { view } = &self.screen
+                && let Some(selected) = self.menu.selected()
+            {
+                self.interaction
+                    .selections
+                    .insert(browser::text(view, "id").into(), selected);
+            }
             self.interaction.view = packet["view"].clone();
             self.show_interaction();
         }
@@ -85,7 +93,11 @@ impl App {
         let view = self.interaction.view.clone();
         match browser::text(&view, "kind") {
             "list" => {
-                let selected = self.menu.selected();
+                let selected = self
+                    .interaction
+                    .selections
+                    .get(browser::text(&view, "id"))
+                    .cloned();
                 self.open_screen_at(
                     Screen::Interaction { view: view.clone() },
                     selected.map_or(quiet_list::Select::Start, quiet_list::Select::Key),
