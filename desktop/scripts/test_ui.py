@@ -49,6 +49,7 @@ def main() -> None:
     from app.client import ClientConnection
     from app.item_service import ItemService
     from websockets.asyncio.server import ServerConnection
+    from websockets.exceptions import ConnectionClosed
     from websockets.sync.client import connect
 
     with socket.socket() as reservation:
@@ -182,7 +183,10 @@ def main() -> None:
                     except TimeoutError:
                         continue
             except Exception as error:
-                if not stop.is_set() and not expected_disconnect.is_set():
+                expected = expected_disconnect.is_set() and isinstance(
+                    error, ConnectionClosed
+                )
+                if not stop.is_set() and not expected:
                     failures.put(error)
 
         def send_during_dialog() -> None:
