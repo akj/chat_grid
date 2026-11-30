@@ -42,7 +42,12 @@ export const itemSchema = z.object({
   params: z.record(z.string(), z.unknown()),
   carrierId: z.string().nullable().optional(),
   display: z.record(z.string(), z.string()).optional(),
-  editorFields: z.array(z.object({ id: z.string(), value: z.union([z.string(), z.boolean(), z.number()]) })).nullish(),
+  editorFields: z.array(z.object({ id: z.string(), value: z.unknown() })).transform(rows =>
+    rows.flatMap(({ id, value }) => (
+      typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean'
+        ? [{ id, value }] : []
+    )),
+  ).nullish(),
   occupiedOffsets: z.array(
     z.object({ x: z.number().int(), y: z.number().int() }),
   ),
