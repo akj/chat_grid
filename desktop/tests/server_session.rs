@@ -69,6 +69,22 @@ fn real_server_registration_login_movement_and_chat() {
         state.player.as_ref().unwrap().facing_deg,
         (initial.facing_deg + 45) % 360
     );
+    session
+        .send(json!({"type":"item_add","itemType":"widget"}))
+        .unwrap();
+    let created = wait_for(&session, &mut state, "item_action_result");
+    assert_eq!(created["ok"], true);
+    let item_id = created["itemId"].as_str().unwrap();
+    session.send(json!({"type":"item_update","itemId":item_id,"params":{"emitSound":"chat.ogg","emitVolume":25}})).unwrap();
+    let updated = wait_for(&session, &mut state, "item_action_result");
+    assert_eq!(updated["ok"], true);
+    let mut audio = chatgrid::world_audio::AudioScene::default();
+    audio.update(&state, chatgrid::world_audio::AudioSettings::default());
+    assert_eq!(audio.mix_emitter(&format!("item:{item_id}")).gain, 0.25);
+    assert_eq!(
+        state.items[item_id]["params"]["emitSound"],
+        "sounds/chat.ogg"
+    );
     let chat_request = session.chat("Hello from the native client").unwrap();
     loop {
         let chat = wait_for(&session, &mut state, "chat_message");

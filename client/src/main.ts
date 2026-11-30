@@ -1936,7 +1936,6 @@ const onAppMessage = createOnMessageHandler({
   },
   setFootstepSets: (sets) => {
     footstepSets = sets;
-    worldBuilderController.setFootstepSets(sets);
   },
   refreshStructureGeometry: () => {
     wallEdgeIndex = buildWallEdgeIndex(state.structures.values());
