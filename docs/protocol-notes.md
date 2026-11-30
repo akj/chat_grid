@@ -369,7 +369,8 @@ returns the current public snapshot before its correlated failure result so the
 editor can refresh without applying a local prediction. Delete confirmations
 also carry the revision they displayed.
 
-Clients keep text drafts after a rejection, discard rejected queued adjustments,
-and evaluate subsequent arrow/Page adjustments from accepted server values.
+Clients discard rejected queued adjustments and evaluate subsequent arrow/Page
+adjustments from accepted server values. Typed values become canonical only
+after the server accepts them.
 Platform creation uses the shared catalog and validates its complete draft on
 the server. Region creation keeps the existing one-square placement behavior.

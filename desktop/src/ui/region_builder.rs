@@ -115,11 +115,7 @@ pub(super) fn rows(app: &App, screen: &Screen) -> Option<Vec<Row>> {
                         let key = browser::text(entry, "id");
                         let label = browser::text(entry, "label");
                         if entry["valueType"].is_string() && entry["valueType"] != "action" {
-                            let help = if key == "name" {
-                                browser::property_help(entry, true)
-                            } else {
-                                browser::property_help_for(entry, true, false)
-                            };
+                            let help = browser::property_help(entry, true);
                             browser::row(key, format!("{label}: {}", value(region, key)), &help)
                         } else {
                             browser::row(key, label, browser::text(entry, "tooltip"))
