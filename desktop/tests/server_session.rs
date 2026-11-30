@@ -47,13 +47,16 @@ fn real_server_registration_login_movement_and_chat() {
         state.player.as_ref().unwrap().facing_deg,
         (initial.facing_deg + 45) % 360
     );
-    session.chat("Hello from the native client").unwrap();
+    let chat_request = session.chat("Hello from the native client").unwrap();
     let chat = wait_for(&session, &mut state, "chat_message");
     // The welcome/join notice can precede the chat broadcast.
     if chat["message"] != "Hello from the native client" {
         let chat = wait_for(&session, &mut state, "chat_message");
         assert_eq!(chat["message"], "Hello from the native client");
     }
+    let acknowledgement = wait_for(&session, &mut state, "chat_submit_result");
+    assert_eq!(acknowledgement["requestId"], chat_request);
+    assert_eq!(acknowledgement["ok"], true);
     let before = state.player.as_ref().unwrap().clone();
     session.move_by(0, 0, 1, &state).unwrap();
     wait_for(&session, &mut state, "update_position");
@@ -81,5 +84,92 @@ fn real_server_registration_login_movement_and_chat() {
     assert_eq!(wait_for(&session, &mut state, "auth_result")["ok"], true);
     wait_for(&session, &mut state, "welcome");
     assert!(state.authenticated);
+    session.disconnect();
+}
+
+fn register(url: &str, username: &str) -> (Session, SessionState) {
+    let session = Session::connect(url).unwrap();
+    let mut state = SessionState::default();
+    wait_for(&session, &mut state, "auth_required");
+    session
+        .register(username, "Native-Test-Password", None)
+        .unwrap();
+    assert_eq!(wait_for(&session, &mut state, "auth_result")["ok"], true);
+    wait_for(&session, &mut state, "welcome");
+    session.send(json!({"type":"welcome_ready"})).unwrap();
+    (session, state)
+}
+
+#[test]
+#[ignore = "requires isolated server from scripts/test_session.py"]
+fn real_server_private_aliases_and_failed_drafts() {
+    use chatgrid::chat::{ChatAcknowledgement, ChatComposer};
+    let url = std::env::var("CHGRID_TEST_SERVER").unwrap();
+    let (sender, mut state) = register(&url, "native_sender");
+    let (recipient, mut recipient_state) = register(&url, "native_recipient");
+    recipient
+        .send(json!({"type":"update_nickname","nickname":"Native Recipient"}))
+        .unwrap();
+    assert_eq!(
+        wait_for(&recipient, &mut recipient_state, "nickname_result")["accepted"],
+        true
+    );
+    for text in [
+        "/msg \"Native Recipient\" first secret",
+        "'\"Native Recipient\" second secret",
+        "/MSG \"native recipient\" /me literal",
+    ] {
+        let request_id = sender.chat(text).unwrap();
+        let incoming = wait_for(&recipient, &mut recipient_state, "private_message");
+        assert_eq!(incoming["direction"], "incoming");
+        let outgoing = wait_for(&sender, &mut state, "private_message");
+        assert_eq!(outgoing["direction"], "outgoing");
+        assert_eq!(incoming["message"], outgoing["message"]);
+        let result = wait_for(&sender, &mut state, "chat_submit_result");
+        assert_eq!(result["requestId"], request_id);
+        assert_eq!(result["ok"], true);
+        assert_eq!(result["private"], true);
+    }
+    let draft = "/msg \"unclosed secret";
+    let request_id = sender.chat(draft).unwrap();
+    let mut composer = ChatComposer::default();
+    composer.submitted(request_id, draft.into());
+    let result = wait_for(&sender, &mut state, "chat_submit_result");
+    assert!(matches!(
+        composer.acknowledge(&result, draft),
+        ChatAcknowledgement::Failed(_)
+    ));
+    let request_id = sender
+        .chat_to(
+            "/msg literal text",
+            &recipient_state.player.as_ref().unwrap().id,
+        )
+        .unwrap();
+    assert_eq!(
+        wait_for(&recipient, &mut recipient_state, "private_message")["message"],
+        "/msg literal text"
+    );
+    wait_for(&sender, &mut state, "private_message");
+    assert_eq!(
+        wait_for(&sender, &mut state, "chat_submit_result")["requestId"],
+        request_id
+    );
+    sender.disconnect();
+    recipient.disconnect();
+}
+
+#[test]
+#[ignore = "requires isolated server from scripts/test_session.py"]
+fn real_server_public_slash_commands_share_the_server_path() {
+    let url = std::env::var("CHGRID_TEST_SERVER").unwrap();
+    let (session, mut state) = register(&url, "native_commands");
+    for command in ["/me waves", "/up", "/version", "/reboot", "/unknown"] {
+        let request_id = session.chat(command).unwrap();
+        let result = wait_for(&session, &mut state, "chat_submit_result");
+        assert_eq!(result["requestId"], request_id);
+        assert_eq!(result["ok"], true);
+        assert_eq!(result["private"], false);
+        assert_eq!(result["action"], command == "/me waves");
+    }
     session.disconnect();
 }

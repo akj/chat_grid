@@ -2,6 +2,7 @@
 
 mod forms;
 
+use chatgrid::chat::{ChatAcknowledgement, ChatComposer};
 use chatgrid::session::{SavedServers, Session, SessionEvent, SessionState};
 use serde_json::{Value, json};
 use std::{cell::RefCell, path::PathBuf, rc::Rc, sync::mpsc};
@@ -22,6 +23,7 @@ struct App {
     frame: Frame,
     grid: TextCtrl,
     chat: TextCtrl,
+    chat_composer: ChatComposer,
     history: TextCtrl,
     status: StaticText,
     session: Option<Session>,
@@ -74,6 +76,7 @@ impl App {
                     previous.disconnect();
                 }
                 self.state = SessionState::default();
+                self.chat_composer.reset();
                 self.session = Some(session);
                 if let Err(error) = self
                     .servers
@@ -116,6 +119,7 @@ impl App {
             session.disconnect();
         }
         self.state = SessionState::default();
+        self.chat_composer.reset();
         self.status.set_label("Disconnected");
         self.grid.change_value("Connect to a grid to begin.");
         self.say("Disconnected.", true);
@@ -131,6 +135,7 @@ impl App {
                 SessionEvent::Disconnected(reason) => {
                     self.status.set_label("Disconnected");
                     self.state = SessionState::default();
+                    self.chat_composer.reset();
                     self.session = None;
                     self.say(&format!("Disconnected. {reason}"), true);
                 }
@@ -142,6 +147,9 @@ impl App {
                     self.present(&packet);
                 }
             }
+        }
+        if let Some(error) = self.chat_composer.expire(&self.chat.get_value()) {
+            self.say(&error, true);
         }
         if let Some(result) = self
             .update_install
@@ -189,6 +197,19 @@ impl App {
     fn present(&mut self, packet: &Value) {
         let kind = packet["type"].as_str().unwrap_or_default();
         match kind {
+            "chat_submit_result" => match self
+                .chat_composer
+                .acknowledge(packet, &self.chat.get_value())
+            {
+                ChatAcknowledgement::Confirmed => {
+                    self.chat.change_value("");
+                    if self.chat.has_focus() {
+                        self.grid.set_focus();
+                    }
+                }
+                ChatAcknowledgement::Failed(message) => self.say(&message, true),
+                ChatAcknowledgement::Ignored => {}
+            },
             "chat_message" => {
                 let nickname = packet["senderNickname"].as_str().unwrap_or("Unknown");
                 let message = packet["message"].as_str().unwrap_or_default();
@@ -429,6 +450,7 @@ pub fn run() {
             frame,
             grid,
             chat,
+            chat_composer: ChatComposer::default(),
             history,
             status,
             session: None,
@@ -456,19 +478,16 @@ pub fn run() {
                 return;
             };
             if key.get_key_code() == Some(WXK_RETURN) && !key.shift_down() {
-                let app = state.borrow();
+                let mut app = state.borrow_mut();
                 let message = app.chat.get_value();
-                if !message.trim().is_empty() {
-                    if private_draft(&message) {
-                        app.say("Private message entry requires the updated server. Your draft has been kept.", true);
-                    } else if let Some(session) = &app.session {
+                if !message.trim().is_empty() && !app.chat_composer.is_pending(&message) {
+                    if let Some(session) = &app.session {
                         match session.chat(&message) {
-                            Ok(()) => {
-                                app.chat.change_value("");
-                                app.grid.set_focus();
-                            }
+                            Ok(request_id) => app.chat_composer.submitted(request_id, message),
                             Err(error) => app.say(&error, true),
                         }
+                    } else {
+                        app.say("Connect to a grid first.", true);
                     }
                 }
             } else if key.get_key_code() == Some(WXK_ESCAPE) {
@@ -570,36 +589,5 @@ impl Preferences {
         std::fs::create_dir_all(&path).map_err(|error| error.to_string())?;
         let bytes = serde_json::to_vec_pretty(self).map_err(|error| error.to_string())?;
         std::fs::write(path.join("preferences.json"), bytes).map_err(|error| error.to_string())
-    }
-}
-
-fn private_draft(message: &str) -> bool {
-    let message = message.trim_start();
-    message.starts_with('\'')
-        || message
-            .split_whitespace()
-            .next()
-            .is_some_and(|command| command.eq_ignore_ascii_case("/msg"))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::private_draft;
-
-    #[test]
-    fn private_drafts_never_fall_through_to_public_chat() {
-        for message in [
-            "/msg Alice secret",
-            "  /MSG Alice secret",
-            "'Alice secret",
-            "  'Alice secret",
-            "/msg",
-            "'",
-        ] {
-            assert!(private_draft(message), "{message}");
-        }
-        for message in ["Hello", "This /msg text is public", "/msgboard Alice"] {
-            assert!(!private_draft(message), "{message}");
-        }
     }
 }
