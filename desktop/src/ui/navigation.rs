@@ -46,6 +46,9 @@ impl App {
         if self.state.player.is_none() {
             return;
         }
+        if self.door_input.is_pending() {
+            self.cancel_door_context();
+        }
         if let Some(session) = &self.session {
             if let Err(error) = session.walk(dx, dy, 0, self.preferences.hrtf, &self.state) {
                 self.say(&error, true);
@@ -55,6 +58,7 @@ impl App {
     }
 
     pub(super) fn open_screen(&mut self, screen: Screen) {
+        self.cancel_door_context();
         let rows = self.navigation_rows(&screen);
         if rows.is_empty() {
             self.say("No available entries.", true);
@@ -135,7 +139,7 @@ impl App {
         let screen = Screen::SelectItem { purpose };
         let rows = self.navigation_rows(&screen);
         if rows.len() == 1 {
-            self.perform_item(&rows[0].id, purpose);
+            self.perform_selection_row(&rows[0], purpose);
         } else {
             self.open_screen(screen);
         }
@@ -234,8 +238,16 @@ impl App {
         };
         match self.screen {
             Screen::Users => self.open_screen(Screen::UserActions { user_id: id }),
-            Screen::Items | Screen::SelectItem { .. } => {
-                self.open_screen(Screen::ItemActions { item_id: id })
+            Screen::Items => self.open_screen(Screen::ItemActions { item_id: id }),
+            Screen::SelectItem { .. } => {
+                if let Some(browser::SelectionTarget::Item(item_id)) = self
+                    .menu_rows
+                    .iter()
+                    .find(|row| row.id == id)
+                    .and_then(|row| row.target.clone())
+                {
+                    self.open_screen(Screen::ItemActions { item_id });
+                }
             }
             _ => {}
         }
@@ -263,7 +275,11 @@ impl App {
             Screen::Items => {
                 self.teleport_to("item", &id);
             }
-            Screen::SelectItem { purpose } => self.perform_item(&id, purpose),
+            Screen::SelectItem { purpose } => {
+                if let Some(row) = self.menu_rows.iter().find(|row| row.id == id).cloned() {
+                    self.perform_selection_row(&row, purpose);
+                }
+            }
             Screen::PropertyOptions {
                 item_id,
                 key,
@@ -424,7 +440,7 @@ impl App {
         }
     }
 
-    fn perform_item(&mut self, item_id: &str, purpose: ItemPurpose) {
+    pub(super) fn perform_item(&mut self, item_id: &str, purpose: ItemPurpose) {
         let Some(item) = self.state.items.get(item_id) else {
             return;
         };

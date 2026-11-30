@@ -3,7 +3,8 @@ param(
     [switch]$OnTestDesktop,
     [string]$Report,
     [string]$ServerUrl,
-    [switch]$TestBuilder
+    [switch]$TestBuilder,
+    [switch]$TestDoors
 )
 
 $ErrorActionPreference = 'Stop'
@@ -81,6 +82,7 @@ if (-not $OnTestDesktop) {
     $hostExecutable = (Get-Process -Id $PID).Path
     $arguments = '-NoLogo -NoProfile -ExecutionPolicy Bypass -File "' + $PSCommandPath + '" -Executable "' + $executablePath + '" -OnTestDesktop -Report "' + $reportPath + '"'
     if ($TestBuilder) { $arguments += ' -TestBuilder' }
+    if ($TestDoors) { $arguments += ' -TestDoors' }
     if ($ServerUrl) { $arguments += ' -ServerUrl "' + $ServerUrl + '"' }
     $harness = $testDesktop.Start($hostExecutable, $arguments, $profilePath)
     try {
@@ -269,11 +271,20 @@ try {
     }
     $preferences = Get-Content -LiteralPath $preferencesFile -Raw | ConvertFrom-Json
     if ($preferences.item_enabled) { throw 'Holding an audio toggle key must toggle only once.' }
+    [void][ChatGridTestDesktop]::PostMessage($gridHandle, 0x0100, [IntPtr]51, [IntPtr]::Zero)
+    [void][ChatGridTestDesktop]::PostMessage($gridHandle, 0x0100, [IntPtr]51, [IntPtr]::Zero)
+    [void][ChatGridTestDesktop]::PostMessage($gridHandle, 0x0101, [IntPtr]51, [IntPtr]::Zero)
+    $deadline = [DateTime]::UtcNow.AddSeconds(5)
+    do {
+        Start-Sleep -Milliseconds 50
+        $preferences = Get-Content -LiteralPath $preferencesFile -Raw | ConvertFrom-Json
+    } while ($preferences.media_enabled -and [DateTime]::UtcNow -lt $deadline)
+    if ($preferences.media_enabled) { throw 'Holding the media key must toggle only once.' }
     $gridMenu = [ChatGridTestDesktop]::GetSubMenu([ChatGridTestDesktop]::GetMenu($mainHandle), 0)
     $settingsId = [ChatGridTestDesktop]::GetMenuItemID($gridMenu, 5)
     [void][ChatGridTestDesktop]::PostMessage($mainHandle, 0x0111, [IntPtr]$settingsId, [IntPtr]::Zero)
     $settings = Find-NamedElement $root 'Settings' -ControlType ([Windows.Automation.ControlType]::Window)
-    foreach ($name in @('World sounds', 'Item sounds', 'Voice', 'HRTF directional audio', 'Mono output')) {
+    foreach ($name in @('World sounds', 'Item sounds', 'Media', 'Voice', 'HRTF directional audio', 'Mono output')) {
         Find-NamedElement $settings $name -ControlType ([Windows.Automation.ControlType]::CheckBox) | Out-Null
     }
     $volume = Find-NamedElement $settings 'Master volume' -ControlType ([Windows.Automation.ControlType]::Slider)
@@ -421,6 +432,47 @@ try {
                 Start-Sleep -Milliseconds 50
             }
         }
+
+        if ($TestDoors) {
+            function Wait-HistoryLine([string]$Expected) {
+                $deadline = [DateTime]::UtcNow.AddSeconds(10)
+                do {
+                    $history = $window.FindFirst([Windows.Automation.TreeScope]::Descendants, $documentCondition)
+                    $text = $history.GetCurrentPattern([Windows.Automation.TextPattern]::Pattern).DocumentRange.GetText(-1)
+                    if ($text.TrimEnd().EndsWith($Expected)) { return }
+                    if ([DateTime]::UtcNow -ge $deadline) { throw "Expected final history line '$Expected', got: $text" }
+                    Start-Sleep -Milliseconds 50
+                } while ($true)
+            }
+            # Close properties, choose the adjacent door among the usable widget and door.
+            foreach ($escape in 1..2) {
+                [void][ChatGridTestDesktop]::PostMessage([IntPtr]$editor.Current.NativeWindowHandle, 0x0100, [IntPtr]27, [IntPtr]::Zero)
+                Start-Sleep -Milliseconds 100
+            }
+            [void][ChatGridTestDesktop]::PostMessage($gridHandle, 0x0100, [IntPtr]13, [IntPtr]::Zero)
+            $choices = Find-NamedElement $window 'Menu' -ControlType ([Windows.Automation.ControlType]::List)
+            Invoke-Element (Find-NamedElement $choices 'Door north')
+            Wait-HistoryLine 'Enter four-digit PIN.'
+            $history = $window.FindFirst([Windows.Automation.TreeScope]::Descendants, $documentCondition)
+            $beforeDigits = $history.GetCurrentPattern([Windows.Automation.TextPattern]::Pattern).DocumentRange.GetText(-1)
+            foreach ($digit in @(48,48,52,50)) {
+                [void][ChatGridTestDesktop]::PostMessage($gridHandle, 0x0100, [IntPtr]$digit, [IntPtr]::Zero)
+                Start-Sleep -Milliseconds 80
+            }
+            Start-Sleep -Milliseconds 600
+            $afterDigits = $history.GetCurrentPattern([Windows.Automation.TextPattern]::Pattern).DocumentRange.GetText(-1)
+            if ($afterDigits -ne $beforeDigits) { throw 'Keypad digits or result were announced instead of beep-only feedback.' }
+            [void][ChatGridTestDesktop]::PostMessage($gridHandle, 0x0100, [IntPtr]13, [IntPtr]::Zero)
+            $choices = Find-NamedElement $window 'Menu' -ControlType ([Windows.Automation.ControlType]::List)
+            Invoke-Element (Find-NamedElement $choices 'Door north')
+            Wait-HistoryLine 'Door open.'
+            [void][ChatGridTestDesktop]::PostMessage($gridHandle, 0x0100, [IntPtr]13, [IntPtr]::Zero)
+            $choices = Find-NamedElement $window 'Menu' -ControlType ([Windows.Automation.ControlType]::List)
+            Invoke-Element (Find-NamedElement $choices 'Door north')
+            Wait-HistoryLine 'Door closed.'
+            Write-Output 'PASS: mixed door/item selection, inline PIN beep-only feedback, unlock then open and close.'
+        }
+
 
         foreach ($escape in 1..2) {
             [void][ChatGridTestDesktop]::PostMessage([IntPtr]$editor.Current.NativeWindowHandle, 0x0100, [IntPtr]27, [IntPtr]::Zero)

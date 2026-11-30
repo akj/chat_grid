@@ -410,6 +410,7 @@ class DoorActionPacket(BasePacket):
         "add",
         "update",
         "remove",
+        "interact",
         "open",
         "close",
         "lock",
@@ -418,6 +419,9 @@ class DoorActionPacket(BasePacket):
         "keypad_digit",
         "keypad_cancel",
     ]
+    manualLock: bool = False
+    requestId: str | None = Field(default=None, min_length=1, max_length=128)
+    keypadSessionId: str | None = Field(default=None, min_length=1, max_length=128)
     offset: StrictInt | None = Field(default=None, ge=0)
     title: str | None = Field(default=None, min_length=1, max_length=80)
     unlockMode: Literal["none", "keypad"] | None = None
@@ -1105,6 +1109,8 @@ class DoorActionResultPacket(BasePacket):
     message: str
     structureId: str
     doorId: str | None = None
+    requestId: str | None = None
+    keypadSessionId: str | None = None
     keypadActive: bool = False
     keypadAction: Literal["lock", "unlock"] | None = None
 
