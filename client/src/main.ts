@@ -70,9 +70,7 @@ import {
   createInitialState,
   getDirection,
   getFacingDirection,
-  getNearestItem,
   getNearestItemPosition,
-  getNearestPeer,
   isItemOnFloor,
   itemOccupiesPosition,
   type StructurePreset,
@@ -1911,6 +1909,7 @@ async function connectLiveKit(url: string, token: string): Promise<void> {
 }
 
 const onAppMessage = createOnMessageHandler({
+  handleLocate,
   handleLocalPosition: (position) => {
     if (!activeTeleport || (position.x === activeTeleport.startX && position.y === activeTeleport.startY && position.z === activeTeleport.startZ)) return;
     activeTeleport = null;
@@ -2383,18 +2382,19 @@ function listItemsCommand(): void {
   );
 }
 
-function locateNearestItemCommand(): void {
-  const nearest = getNearestItem(state);
-  if (!nearest.itemId) {
-    updateStatus('No items to locate.');
+function handleLocate(result: Extract<IncomingMessage, { type: 'locate_result' }>): void {
+  const { kind, target } = result;
+  const item = kind === 'item' && target ? state.items.get(target.id) : undefined;
+  const peer = kind === 'user' && target ? state.peers.get(target.id) : undefined;
+  if (!target || (!item && !peer)) {
+    updateStatus(kind === 'item' ? 'No items to locate.' : 'No users to locate.');
     audio.sfxUiCancel();
     return;
   }
-  const item = state.items.get(nearest.itemId);
-  if (!item) return;
-  const position = getNearestItemPosition(item, state.player.x, state.player.y);
-  audio.sfxLocate({ x: position.x - state.player.x, y: position.y - state.player.y });
-  updateStatus(`${itemLabel(item)}, ${distanceDirectionPhrase(state.player.x, state.player.y, position.x, position.y)}, ${locationPhrase(position.x, position.y, state.player.z)}`);
+  audio.sfxLocate({ x: target.x - state.player.x, y: target.y - state.player.y });
+  const label = item ? itemLabel(item) : peer!.nickname;
+  const carrying = peer ? formatCarryingSuffix(state.items.values(), peer.id) : '';
+  updateStatus(`${label}, ${distanceDirectionPhrase(state.player.x, state.player.y, target.x, target.y)}, ${locationPhrase(target.x, target.y, target.z)}${carrying}`);
 }
 
 /** Sends pickup or drop intent for the selected item using its current server state. */
@@ -2505,19 +2505,6 @@ function listUsersCommand(): void {
   announceMenuEntry(`${userCount} ${userLabelText}`, describeUserListRow(first));
 }
 
-function locateNearestUserCommand(): void {
-  const nearest = getNearestPeer(state);
-  if (!nearest.peerId) {
-    updateStatus('No users to locate.');
-    audio.sfxUiCancel();
-    return;
-  }
-  const peer = state.peers.get(nearest.peerId);
-  if (!peer) return;
-  audio.sfxLocate({ x: peer.x - state.player.x, y: peer.y - state.player.y });
-  updateStatus(`${peer.nickname}, ${distanceDirectionPhrase(state.player.x, state.player.y, peer.x, peer.y)}, ${locationPhrase(peer.x, peer.y, peer.z)}${formatCarryingSuffix(state.items.values(), peer.id)}`);
-}
-
 function openHelpCommand(): void {
   openHelpViewer(mainHelpViewerLines);
 }
@@ -2584,7 +2571,7 @@ const mainModeCommandHandlers: Record<MainModeCommand, () => void> = {
   secondaryUseItem: secondaryUseItemCommand,
   speakUsers: speakUsersCommand,
   addItem: addItemCommand,
-  locateNearestItem: locateNearestItemCommand,
+  locateNearestItem: () => signaling.send({ type: 'locate', kind: 'item' }),
   listItems: listItemsCommand,
   pickupDropItem: pickupDropItemCommand,
   speakHeldItems: () => updateStatus(describeHeldItems(state.items.values(), state.player.id)),
@@ -2592,7 +2579,7 @@ const mainModeCommandHandlers: Record<MainModeCommand, () => void> = {
   editItem: editItemCommand,
   inspectItem: inspectItemCommand,
   pingServer: pingServerCommand,
-  locateNearestUser: locateNearestUserCommand,
+  locateNearestUser: () => signaling.send({ type: 'locate', kind: 'user' }),
   listUsers: listUsersCommand,
   openHelp: openHelpCommand,
   openChat: openChatCommand,
