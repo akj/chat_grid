@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import argparse
+import json
+import queue
+import threading
 import os
 from pathlib import Path
 import secrets
@@ -24,6 +27,7 @@ def main() -> None:
         help="Exercise administration in the temporary account database.",
     )
     parser.add_argument("--executable", required=True, type=Path)
+    parser.add_argument("--dialog-packets", action="store_true")
     args = parser.parse_args()
     desktop = Path(__file__).resolve().parents[1]
     server = desktop.parent / "server"
@@ -65,6 +69,8 @@ def main() -> None:
         widget.params["emitSound"] = "/sounds/chat.ogg"
         items.add_item(widget)
         items.save_state()
+        if args.dialog_packets:
+            auth.register("Observer", "Native-Test-Password")
         auth.close()
         config = runtime / "config.toml"
         config.write_text(
@@ -81,6 +87,51 @@ def main() -> None:
             LIVEKIT_API_KEY="native-ui-test",
             LIVEKIT_API_SECRET=secrets.token_urlsafe(32),
         )
+        marker = runtime / "dialog-open"
+        if args.dialog_packets:
+            environment["CHGRID_UI_DIALOG_MARKER"] = str(marker)
+        stop = threading.Event()
+        failures: queue.Queue[BaseException] = queue.Queue()
+
+        def send_during_dialog() -> None:
+            try:
+                with connect(
+                    f"ws://127.0.0.1:{port}/native-ui/ws",
+                    origin=f"http://127.0.0.1:{port}",
+                    open_timeout=5,
+                ) as peer:
+                    peer.send(
+                        json.dumps(
+                            {
+                                "type": "auth_login",
+                                "username": "Observer",
+                                "password": "Native-Test-Password",
+                            }
+                        )
+                    )
+                    deadline = time.monotonic() + 60
+                    while json.loads(peer.recv(timeout=10))["type"] != "welcome":
+                        if time.monotonic() > deadline:
+                            raise RuntimeError("Observer login timed out")
+                    peer.send(json.dumps({"type": "welcome_ready"}))
+                    while not marker.exists():
+                        if stop.wait(0.05):
+                            return
+                        if time.monotonic() > deadline:
+                            raise RuntimeError("Native edit form never opened")
+                    peer.send(
+                        json.dumps(
+                            {
+                                "type": "chat_submit",
+                                "requestId": "dialog-packet",
+                                "message": "World packets continue while editing",
+                            }
+                        )
+                    )
+                    stop.wait(30)
+            except BaseException as error:
+                failures.put(error)
+
         with (runtime / "server.log").open("w+", encoding="utf-8") as log:
             process = subprocess.Popen(
                 [sys.executable, "main.py", "--config", str(config)],
@@ -114,6 +165,9 @@ def main() -> None:
                     raise RuntimeError(
                         "PowerShell 7 is required for the native UI smoke test."
                     )
+                peer_thread = threading.Thread(target=send_during_dialog, daemon=True)
+                if args.dialog_packets:
+                    peer_thread.start()
                 result = subprocess.run(
                     [
                         powershell,
@@ -138,6 +192,8 @@ def main() -> None:
                     errors="replace",
                     creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                 )
+                if not failures.empty():
+                    raise failures.get()
                 print(result.stdout)
             except BaseException as error:
                 if isinstance(error, subprocess.CalledProcessError):
@@ -147,6 +203,7 @@ def main() -> None:
                 print(log.read()[-12000:], file=sys.stderr)
                 raise
             finally:
+                stop.set()
                 process.terminate()
                 try:
                     process.wait(timeout=5)

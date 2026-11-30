@@ -2,7 +2,7 @@
 use super::{
     App,
     browser::{Row, Screen, row, text},
-    forms,
+    dialogs::{Request, TextAction},
 };
 use chatgrid::session::SessionState;
 use serde_json::{Value, json};
@@ -338,17 +338,14 @@ impl App {
                         role: role.to_owned(),
                         catalog,
                     }));
-                } else if id == "add"
-                    && let Some(name) = forms::text(&self.frame, "Add role", "Role name", "", 32)
-                {
-                    self.admin_mutate(
-                        json!({"type": "admin_role_create", "name": name}),
-                        "role_create",
-                        Some(Operation::Roles {
-                            username: None,
-                            edit: None,
-                        }),
-                    );
+                } else if id == "add" {
+                    self.request_dialog(Request::Text {
+                        title: "Add role".into(),
+                        label: "Role name".into(),
+                        initial: String::new(),
+                        maximum: 32,
+                        action: TextAction::NewAdminRole,
+                    });
                 }
             }
             Page::Permissions { role, catalog } => {
@@ -402,6 +399,27 @@ impl App {
                 catalog,
             })),
             _ => self.open_admin(),
+        }
+    }
+
+    pub(super) fn create_admin_role(&mut self, name: String) {
+        if matches!(
+            self.screen,
+            Screen::Admin(Page::Roles { username: None, .. })
+        ) && self
+            .state
+            .admin_actions
+            .iter()
+            .any(|action| action["id"] == "manage_roles")
+        {
+            self.admin_mutate(
+                json!({"type":"admin_role_create","name":name}),
+                "role_create",
+                Some(Operation::Roles {
+                    username: None,
+                    edit: None,
+                }),
+            );
         }
     }
 
