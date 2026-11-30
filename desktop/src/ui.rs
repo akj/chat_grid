@@ -477,7 +477,6 @@ impl App {
                         self.session_replaced(&packet);
                         continue;
                     }
-                    let crossing = browser::elevator_notice(&self.state, &packet);
                     if matches!(
                         packet["type"].as_str(),
                         Some("welcome" | "world_restored" | "auth_required")
@@ -582,9 +581,6 @@ impl App {
                         && !self.builder_result(&packet)
                     {
                         self.present(&packet);
-                    }
-                    if let Some(notice) = crossing {
-                        self.chat_line(&notice);
                     }
                     self.present_navigation(&packet, &previous_items);
                 }
@@ -763,6 +759,11 @@ impl App {
                 }
             }
 
+            "elevator_passenger" => {
+                if let Some(message) = packet["message"].as_str() {
+                    self.chat_line(message);
+                }
+            }
             "chat_message" => {
                 let nickname = packet["senderNickname"].as_str().unwrap_or("Unknown");
                 let message = packet["message"].as_str().unwrap_or_default();

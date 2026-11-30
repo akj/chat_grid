@@ -348,3 +348,24 @@ notes after forced movement. New recording/playback/demo runs consume the existi
 piano rate budget; cleanup actions remain available. Browser and native clients
 release held notes on focus loss and exit and preserve the MIDI captured at key
 press even if the octave subsequently changes.
+
+
+### Elevator acoustic phases and passengers
+
+Outbound elevator items include `elevatorAcousticPhase` while their doors are
+opening, arriving or closing. Its `id` identifies the server phase, `state`
+identifies its direction, `elapsedMs` is sampled when the snapshot is built, and
+`durationMs` gives the complete phase duration. The server supplies the same
+representation in item upserts and full world snapshots, including reconnects.
+Clients advance the sampled elapsed time on their local monotonic clock and
+interpolate transmission from zero to one while opening or one to zero while
+closing. Repeated local audio updates preserve that clock. Both clients receive
+the door fade duration from the server. A fully open door transmits fully and a
+closed or moving cabin remains isolated.
+
+`elevator_passenger` carries `itemId`, `playerId`, `event` (`entered` or `left`) and
+one ready-to-read `message`. The server targets each notice to the other riders
+and floor listeners within 20 squares of the doorway. For an exit over empty
+space, the audience is based on the departure landing before the passenger falls.
+Clients present the event once without inferring another notice from position
+changes. These notices are live events and are not replayed by world snapshots.

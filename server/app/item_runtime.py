@@ -1718,7 +1718,12 @@ class ItemRuntime:
         """Return one outbound item snapshot enriched with server-owned display values."""
 
         return item.model_copy(
-            update={"display": self._build_item_display_values(item)}
+            update={
+                "display": self._build_item_display_values(item),
+                "elevatorAcousticPhase": self.elevator.acoustic_phase(item)
+                if item.type == "elevator"
+                else None,
+            }
         )
 
     @staticmethod

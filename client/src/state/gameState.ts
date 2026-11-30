@@ -27,6 +27,7 @@ export type WorldItem = {
   params: Record<string, unknown>;
   carrierId?: string | null;
   display?: Record<string, string>;
+  elevatorAcousticPhase?: { id: number; state: 'opening' | 'arriving' | 'closing'; elapsedMs: number; durationMs: number };
   occupiedOffsets: Array<{ x: number; y: number }>;
 };
 

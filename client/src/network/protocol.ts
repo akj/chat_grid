@@ -42,6 +42,10 @@ export const itemSchema = z.object({
   params: z.record(z.string(), z.unknown()),
   carrierId: z.string().nullable().optional(),
   display: z.record(z.string(), z.string()).optional(),
+  elevatorAcousticPhase: z.object({
+    id: z.number().int(), state: z.enum(['opening', 'arriving', 'closing']),
+    elapsedMs: z.number().int().nonnegative(), durationMs: z.number().positive(),
+  }).optional(),
   occupiedOffsets: z.array(
     z.object({ x: z.number().int(), y: z.number().int() }),
   ),
@@ -510,6 +514,11 @@ export const itemPianoStatusSchema = z.object({
   recordingState: z.enum(['idle', 'recording', 'paused', 'playback']).optional(),
 });
 
+export const elevatorPassengerSchema = z.object({
+  type: z.literal('elevator_passenger'),
+  itemId: z.string(), playerId: z.string(), event: z.enum(['entered', 'left']), message: z.string(),
+});
+
 export const itemElevatorStatusSchema = z.object({
   type: z.literal('item_elevator_status'),
   itemId: z.string(),
@@ -726,6 +735,7 @@ export const incomingMessageSchema = z.discriminatedUnion('type', [
   itemPianoNoteSchema,
   itemPianoStatusSchema,
   itemElevatorStatusSchema,
+  elevatorPassengerSchema,
   authPermissionsSchema,
   adminRolesListSchema,
   adminUsersListSchema,

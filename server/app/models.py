@@ -909,6 +909,15 @@ class NicknameResultPacket(BasePacket):
     reason: str | None = None
 
 
+class ElevatorAcousticPhase(BaseModel):
+    """A server-sampled door timeline, advanced locally after receipt."""
+
+    id: int
+    state: Literal["opening", "arriving", "closing"]
+    elapsedMs: int = Field(ge=0)
+    durationMs: float = Field(gt=0)
+
+
 class WorldItem(BaseModel):
     id: str
     type: str = Field(min_length=1)
@@ -932,6 +941,7 @@ class WorldItem(BaseModel):
     params: dict
     carrierId: str | None = None
     display: dict[str, str] | None = None
+    elevatorAcousticPhase: ElevatorAcousticPhase | None = None
     occupiedOffsets: list[dict[str, int]] = Field(
         default_factory=lambda: [{"x": 0, "y": 0}]
     )
@@ -1301,6 +1311,16 @@ class ItemPianoStatusPacket(BasePacket):
         "playback_stopped",
     ]
     recordingState: Literal["idle", "recording", "paused", "playback"] | None = None
+
+
+class ElevatorPassengerPacket(BasePacket):
+    """One passenger crossing announced only to cabin and landing listeners."""
+
+    type: Literal["elevator_passenger"] = "elevator_passenger"
+    itemId: str
+    playerId: str
+    event: Literal["entered", "left"]
+    message: str
 
 
 class ItemElevatorStatusPacket(BasePacket):
