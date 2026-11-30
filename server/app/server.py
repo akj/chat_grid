@@ -1498,6 +1498,7 @@ class SignalingServer:
                     "travelator_motion",
                     "travelator_authoring",
                     "builder_action_ids",
+                    "piano_demo",
                     "door_interact",
                     "builder_authoring",
                 ],

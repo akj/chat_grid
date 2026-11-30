@@ -332,7 +332,9 @@ class ItemPianoNotePacket(BasePacket):
 class ItemPianoRecordingPacket(BasePacket):
     type: Literal["item_piano_recording"]
     itemId: str
-    action: Literal["toggle_record", "playback", "stop_playback", "stop_record"]
+    action: Literal[
+        "toggle_record", "playback", "stop_playback", "stop_record", "demo", "stop_demo"
+    ]
 
 
 class ItemUpdatePacket(BasePacket):

@@ -19,8 +19,18 @@ pub struct Player {
     pub riding_travelator_id: Option<String>,
 }
 
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AuthPolicy {
+    pub username_min_length: usize,
+    pub username_max_length: usize,
+    pub password_min_length: usize,
+    pub password_max_length: usize,
+}
+
 #[derive(Default, Debug)]
 pub struct SessionState {
+    pub auth_policy: Option<AuthPolicy>,
     pub player: Option<Player>,
     pub users: BTreeMap<String, Value>,
     pub items: BTreeMap<String, Value>,
@@ -80,6 +90,7 @@ impl SessionState {
             }
             "auth_required" => {
                 *self = Self::default();
+                self.auth_policy = serde_json::from_value(packet["authPolicy"].clone()).ok();
             }
             "auth_result" => {
                 self.authenticated = packet["ok"].as_bool().unwrap_or(false);
