@@ -4,7 +4,8 @@ param(
     [string]$Report,
     [string]$ServerUrl,
     [switch]$TestBuilder,
-    [switch]$TestDoors
+    [switch]$TestDoors,
+    [switch]$TestWorldBuilders
 )
 
 $ErrorActionPreference = 'Stop'
@@ -83,6 +84,7 @@ if (-not $OnTestDesktop) {
     $arguments = '-NoLogo -NoProfile -ExecutionPolicy Bypass -File "' + $PSCommandPath + '" -Executable "' + $executablePath + '" -OnTestDesktop -Report "' + $reportPath + '"'
     if ($TestBuilder) { $arguments += ' -TestBuilder' }
     if ($TestDoors) { $arguments += ' -TestDoors' }
+    if ($TestWorldBuilders) { $arguments += ' -TestWorldBuilders' }
     if ($ServerUrl) { $arguments += ' -ServerUrl "' + $ServerUrl + '"' }
     $harness = $testDesktop.Start($hostExecutable, $arguments, $profilePath)
     try {
@@ -397,6 +399,7 @@ try {
             Start-Sleep -Milliseconds 50
         }
         Write-Output 'PASS: property selector returns to the edited row without a duplicate item-name announcement.'
+        if ($TestWorldBuilders) { . (Join-Path $PSScriptRoot 'world-builders-scenario.ps1') }
         if ($env:CHATGRID_TEST_ADMIN -eq '1') {
             $adminId = 0
             for ($index=0; $index -lt [ChatGridTestDesktop]::GetMenuItemCount($gridMenu); $index++) {

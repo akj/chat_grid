@@ -28,6 +28,7 @@ def main() -> None:
     )
     parser.add_argument("--executable", required=True, type=Path)
     parser.add_argument("--doors", action="store_true")
+    parser.add_argument("--world-builders", action="store_true")
 
     parser.add_argument("--dialog-packets", action="store_true")
     parser.add_argument("--builder", action="store_true")
@@ -54,7 +55,7 @@ def main() -> None:
         secret = secrets.token_urlsafe(32)
         auth = AuthService(data / "chatgrid.db", secret, 8, 32, 2, 32)
         account = auth.register("NativeUi", "Native-Test-Password")
-        if args.builder:
+        if args.builder or args.world_builders:
             auth.set_user_role("NativeUi", "admin")
         if args.admin:
             auth.set_user_role("NativeUi", "admin")
@@ -254,6 +255,7 @@ def main() -> None:
                         f"http://127.0.0.1:{port}/native-ui/",
                         *(["-TestBuilder"] if args.builder else []),
                         *(["-TestDoors"] if args.doors else []),
+                        *(["-TestWorldBuilders"] if args.world_builders else []),
                     ],
                     cwd=desktop,
                     env=environment,
