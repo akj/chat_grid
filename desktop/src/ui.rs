@@ -433,12 +433,20 @@ impl App {
                         cues.retain(|cue| cue.layer != AudioLayer::Feedback);
                     }
                     let previous_items = browser::tile_indicators(&self.state);
+                    let previous_facing = self.state.player.as_ref().map(|p| p.facing_deg);
 
                     if let Err(error) = self.state.apply(&packet) {
                         self.say(&error, false);
                         continue;
                     }
                     self.update_audio_scene();
+                    if packet["type"] == "update_position"
+                        && let Some(player) = &self.state.player
+                        && packet["id"] == player.id
+                        && previous_facing != Some(player.facing_deg)
+                    {
+                        self.say(player.facing_direction(), true);
+                    }
                     if packet["type"] == "auth_permissions"
                         && could_send_voice != self.can_send_voice()
                     {
@@ -926,20 +934,7 @@ impl App {
 
             (_, 'f', false) => {
                 if let Some(player) = &self.state.player {
-                    let names = [
-                        "North",
-                        "Northeast",
-                        "East",
-                        "Southeast",
-                        "South",
-                        "Southwest",
-                        "West",
-                        "Northwest",
-                    ];
-                    self.say(
-                        names[(player.facing_deg.rem_euclid(360) / 45) as usize],
-                        true,
-                    );
+                    self.say(&format!("Facing {}.", player.facing_direction()), true);
                 }
             }
             (_, 'u', false) => {

@@ -19,6 +19,22 @@ pub struct Player {
     pub riding_travelator_id: Option<String>,
 }
 
+impl Player {
+    pub fn facing_direction(&self) -> &'static str {
+        match self.facing_deg {
+            0 => "north",
+            45 => "northeast",
+            90 => "east",
+            135 => "southeast",
+            180 => "south",
+            225 => "southwest",
+            270 => "west",
+            315 => "northwest",
+            _ => "unknown",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AuthPolicy {

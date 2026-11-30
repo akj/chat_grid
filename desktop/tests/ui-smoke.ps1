@@ -388,6 +388,15 @@ try {
         $chatHandle = [IntPtr]$chat.Current.NativeWindowHandle
         $history = Find-NamedElement $window 'History' -ControlType ([Windows.Automation.ControlType]::Document)
         $transcript = $history.GetCurrentPattern([Windows.Automation.TextPattern]::Pattern)
+        foreach ($turn in @(@(69, 'northeast'), @(81, 'north'), @(70, 'Facing north.'))) {
+            [void][ChatGridTestDesktop]::PostMessage($gridHandle, 0x0100, [IntPtr]$turn[0], [IntPtr]::Zero)
+            $deadline = [DateTime]::UtcNow.AddSeconds(8)
+            while (($transcript.DocumentRange.GetText(-1).TrimEnd() -split '[\r\n]')[-1] -cne $turn[1]) {
+                if ([DateTime]::UtcNow -ge $deadline) {throw "Expected heading $($turn[1]) after grid key $($turn[0])."}
+                Start-Sleep -Milliseconds 50
+            }
+        }
+        Write-Output 'PASS: E and Q announce server-confirmed headings and F reads the current direction.'
         foreach ($line in @('First review line', 'Second review line')) {
             (Editable-Value $chat).SetValue($line)
             [void][ChatGridTestDesktop]::PostMessage($chatHandle, 0x0100, [IntPtr]13, [IntPtr]::Zero)
