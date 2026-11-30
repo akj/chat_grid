@@ -1,6 +1,7 @@
 //! Native accessible windows and input presentation for ChatGrid.
 
 mod forms;
+mod history;
 
 use chatgrid::chat::{ChatAcknowledgement, ChatComposer};
 use chatgrid::session::{SavedServers, Session, SessionEvent, SessionState};
@@ -27,6 +28,7 @@ struct App {
     chat: TextCtrl,
     chat_composer: ChatComposer,
     history: TextCtrl,
+    messages: history::Messages,
     status: StaticText,
     session: Option<Session>,
     disconnect_armed: bool,
@@ -45,6 +47,10 @@ struct App {
 impl App {
     fn say(&self, text: &str, interrupt: bool) {
         self.history.append_text(&format!("{text}\n"));
+        self.speak(text, interrupt);
+    }
+
+    fn speak(&self, text: &str, interrupt: bool) {
         if self.preferences.speech_enabled
             && let Some(speech) = &self.speech
         {
@@ -70,6 +76,36 @@ impl App {
         }
     }
 
+    fn chat_line(&mut self, text: &str) {
+        self.messages.push(text);
+        self.say(text, false);
+    }
+
+    fn review_chat(&mut self, target: history::Review) {
+        let (text, cue) = match self.messages.review(target) {
+            Some((line, boundary)) => (
+                line.to_owned(),
+                boundary.then_some(crate::sound::UiCue::Boundary),
+            ),
+            None => (
+                "No chat messages.".to_owned(),
+                Some(crate::sound::UiCue::Cancel),
+            ),
+        };
+        self.status.set_label(&text);
+        self.speak(&text, true);
+        if self.preferences.sounds_enabled
+            && let (Some(sounds), Some(cue)) = (&self.sounds, cue)
+        {
+            sounds.play_ui_cue(cue, self.preferences.master_gain);
+        }
+    }
+
+    fn clear_history(&mut self) {
+        self.messages = history::Messages::default();
+        self.history.change_value("");
+    }
+
     fn connect(&mut self) {
         let Some(url) = forms::server(&self.frame, &self.servers) else {
             return;
@@ -79,6 +115,7 @@ impl App {
                 if let Some(previous) = self.session.take() {
                     previous.disconnect();
                 }
+                self.clear_history();
                 self.state = SessionState::default();
                 self.chat_composer.reset();
                 self.session = Some(session);
@@ -122,6 +159,7 @@ impl App {
         if let Some(session) = self.session.take() {
             session.disconnect();
         }
+        self.clear_history();
         self.state = SessionState::default();
         self.chat_composer.reset();
         self.update_audio_scene();
@@ -139,6 +177,7 @@ impl App {
                 }
                 SessionEvent::Disconnected(reason) => {
                     self.status.set_label("Disconnected");
+                    self.clear_history();
                     self.state = SessionState::default();
                     self.chat_composer.reset();
                     self.session = None;
@@ -227,9 +266,9 @@ impl App {
                 let nickname = packet["senderNickname"].as_str().unwrap_or("Unknown");
                 let message = packet["message"].as_str().unwrap_or_default();
                 if packet["system"] == true || packet["action"] == true {
-                    self.say(message, false);
+                    self.chat_line(message);
                 } else {
-                    self.say(&format!("{nickname}: {message}"), false);
+                    self.chat_line(&format!("{nickname}: {message}"));
                     self.sound("chat.ogg");
                 }
             }
@@ -239,14 +278,11 @@ impl App {
                 } else {
                     "to"
                 };
-                self.say(
-                    &format!(
-                        "Private {direction} {}: {}",
-                        packet["peerNickname"].as_str().unwrap_or_default(),
-                        packet["message"].as_str().unwrap_or_default()
-                    ),
-                    false,
-                );
+                self.chat_line(&format!(
+                    "Private {direction} {}: {}",
+                    packet["peerNickname"].as_str().unwrap_or_default(),
+                    packet["message"].as_str().unwrap_or_default()
+                ));
                 self.sound("private.ogg");
             }
             "auth_result" => {
@@ -357,6 +393,10 @@ impl App {
         let letter = char::from_u32(key.get_unicode_key().unwrap_or_default() as u32)
             .unwrap_or_default()
             .to_ascii_lowercase();
+        if let Some(target) = history::Review::from_key(letter, key.shift_down()) {
+            self.review_chat(target);
+            return;
+        }
         if code != WXK_ESCAPE {
             self.disconnect_armed = false;
         }
@@ -526,6 +566,7 @@ pub fn run() {
             chat,
             chat_composer: ChatComposer::default(),
             history,
+            messages: history::Messages::default(),
             status,
             session: None,
             disconnect_armed: false,
