@@ -1,4 +1,6 @@
 mod loops;
+mod ui_cues;
+pub use ui_cues::UiCue;
 
 use crate::audio_render::StandardSource;
 use crate::session::SessionState;
@@ -21,12 +23,6 @@ fn asset(name: &str) -> Option<&'static [u8]> {
         .unwrap_or(name);
     let index = SOUNDS.binary_search_by_key(&name, |(key, _)| key).ok()?;
     Some(SOUNDS[index].1)
-}
-
-#[derive(Clone, Copy)]
-pub enum UiCue {
-    Blip,
-    Cancel,
 }
 
 pub struct SoundPlayer {
@@ -67,23 +63,7 @@ impl SoundPlayer {
     }
 
     pub fn play_ui_cue(&self, cue: UiCue, master: f32) {
-        use rodio::source::{SawtoothWave, TriangleWave};
-        let (wave, duration, gain): (Box<dyn Source + Send>, f32, f32) = match cue {
-            UiCue::Blip => (Box::new(TriangleWave::new(660.0)), 0.05, 0.35),
-            UiCue::Cancel => (Box::new(SawtoothWave::new(440.0)), 0.1, 0.3),
-        };
-        let rate = wave.sample_rate();
-        let count = (rate.get() as f32 * duration) as usize;
-        let samples: Vec<f32> = wave
-            .take(count)
-            .enumerate()
-            .map(|(i, sample)| {
-                sample * gain * (0.001 / gain).powf(i as f32 / count as f32) * master
-            })
-            .collect();
-        self.output
-            .mixer()
-            .add(SamplesBuffer::new(1.try_into().unwrap(), rate, samples));
+        self.output.mixer().add(ui_cues::render(cue, master));
     }
 
     pub fn scene(&self) -> SharedAudioScene {

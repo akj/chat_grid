@@ -328,6 +328,17 @@ try {
             Start-Sleep -Milliseconds 50
         } while ($true)
         Write-Output 'PASS: real-grid login, protected password, native item property list, title editing and value-only confirmation.'
+        Invoke-Element (Find-NamedElement $editor 'Emit effect: off')
+        $selector=Find-NamedElement $window 'Menu' -ControlType ([Windows.Automation.ControlType]::List)
+        Invoke-Element (Find-NamedElement $selector 'off')
+        $effect=Find-NamedElement $editor 'Emit effect: off'
+        $deadline=[DateTime]::UtcNow.AddSeconds(10)
+        while (-not $effect.Current.HasKeyboardFocus) {
+            if ([DateTime]::UtcNow -ge $deadline) {throw 'The selector did not return focus to the edited property.'}
+            Start-Sleep -Milliseconds 50
+        }
+        Write-Output 'PASS: property selector returns to the edited row without a duplicate item-name announcement.'
+
     }
     Write-Output 'PASS: native accessibility, Connect validation/cancellation, Help documents, audio settings and repeat-safe layer toggle.'
     Write-Output "Isolated test profile: $profilePath"

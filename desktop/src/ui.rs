@@ -887,6 +887,14 @@ pub fn run() {
             }
         });
         let state = app.clone();
+        menu.on_selection_changed(move || {
+            if let Ok(app) = state.try_borrow()
+                && app.menu.has_focus()
+            {
+                app.ui_cue(crate::sound::UiCue::Blip);
+            }
+        });
+        let state = app.clone();
         menu.on_space(move || {
             if let Ok(app) = state.try_borrow() {
                 app.menu_help();
