@@ -262,6 +262,13 @@ impl App {
                         self.builder_option_parent = None;
                     }
 
+                    if matches!(
+                        packet["type"].as_str(),
+                        Some("welcome" | "world_restored" | "auth_required")
+                    ) && let Some(sounds) = &self.sounds
+                    {
+                        sounds.reset_world();
+                    }
                     let could_send_voice = self.can_send_voice();
                     let cues = self.world_audio.handle_packet(&self.state, &packet);
                     let previous_items = browser::tile_indicators(&self.state);
@@ -298,6 +305,9 @@ impl App {
                     self.present_navigation(&packet, &previous_items);
                 }
             }
+        }
+        if let Some(sounds) = &self.sounds {
+            sounds.tick_world();
         }
         if let Some(error) = self.chat_composer.expire(&self.chat.get_value()) {
             self.say(&error, true);

@@ -83,8 +83,12 @@ pub(super) fn text<'a>(value: &'a Value, key: &str) -> &'a str {
     value[key].as_str().unwrap_or_default()
 }
 
-pub(super) fn server_supports(state:&SessionState,capability:&str)->bool {
-    state.welcome.as_ref().and_then(|welcome|welcome["serverInfo"]["capabilities"].as_array()).is_some_and(|capabilities|capabilities.iter().any(|value|value==capability))
+pub(super) fn server_supports(state: &SessionState, capability: &str) -> bool {
+    state
+        .welcome
+        .as_ref()
+        .and_then(|welcome| welcome["serverInfo"]["capabilities"].as_array())
+        .is_some_and(|capabilities| capabilities.iter().any(|value| value == capability))
 }
 
 pub(super) fn permitted(state: &SessionState, permission: &str) -> bool {
