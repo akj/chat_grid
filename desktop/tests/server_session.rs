@@ -69,6 +69,22 @@ fn real_server_registration_login_movement_and_chat() {
         state.player.as_ref().unwrap().facing_deg,
         (initial.facing_deg + 45) % 360
     );
+    session
+        .send(json!({"type":"item_add","itemType":"widget"}))
+        .unwrap();
+    let created = wait_for(&session, &mut state, "item_action_result");
+    assert_eq!(created["ok"], true);
+    let item_id = created["itemId"].as_str().unwrap();
+    session.send(json!({"type":"item_update","itemId":item_id,"params":{"emitSound":"chat.ogg","emitVolume":25}})).unwrap();
+    let updated = wait_for(&session, &mut state, "item_action_result");
+    assert_eq!(updated["ok"], true);
+    let mut audio = chatgrid::world_audio::AudioScene::default();
+    audio.update(&state, chatgrid::world_audio::AudioSettings::default());
+    assert_eq!(audio.mix_emitter(&format!("item:{item_id}")).gain, 0.25);
+    assert_eq!(
+        state.items[item_id]["params"]["emitSound"],
+        "sounds/chat.ogg"
+    );
     let chat_request = session.chat("Hello from the native client").unwrap();
     loop {
         let chat = wait_for(&session, &mut state, "chat_message");
@@ -90,6 +106,19 @@ fn real_server_registration_login_movement_and_chat() {
         before.z,
         "Server must reject changing floors by sending coordinates"
     );
+    let token = result["sessionToken"].as_str().unwrap();
+    session.disconnect();
+    drop(session);
+    let session = Session::connect(&url).unwrap();
+    let mut state = SessionState::default();
+    wait_for(&session, &mut state, "auth_required");
+    session
+        .send(json!({"type":"auth_resume","sessionToken":token}))
+        .unwrap();
+    assert_eq!(wait_for(&session, &mut state, "auth_result")["ok"], true);
+    wait_for(&session, &mut state, "welcome");
+    session.send(json!({"type":"welcome_ready"})).unwrap();
+    assert_eq!(state.player.as_ref().unwrap().nickname, before.nickname);
     session.send(json!({"type":"auth_logout"})).unwrap();
     assert_eq!(
         wait_for(&session, &mut state, "auth_result")["message"],
@@ -99,6 +128,10 @@ fn real_server_registration_login_movement_and_chat() {
     let session = Session::connect(&url).unwrap();
     let mut state = SessionState::default();
     wait_for(&session, &mut state, "auth_required");
+    session
+        .send(json!({"type":"auth_resume","sessionToken":token}))
+        .unwrap();
+    assert_eq!(wait_for(&session, &mut state, "auth_result")["ok"], false);
     session.login("native_test", "wrong-password").unwrap();
     let denied = wait_for(&session, &mut state, "auth_result");
     assert_eq!(denied["ok"], false);
@@ -197,4 +230,63 @@ fn real_server_public_slash_commands_share_the_server_path() {
         assert_eq!(result["action"], command == "/me waves");
     }
     session.disconnect();
+}
+
+#[test]
+#[ignore = "requires isolated server from scripts/test_session.py"]
+fn real_server_travelator_moves_without_client_ticks_and_allows_walking_off() {
+    let url = std::env::var("CHGRID_TEST_SERVER").unwrap();
+    let (session, mut state) = register(&url, "native_conveyor");
+    session.move_by(0, 1, 0, &state).unwrap();
+    wait_for(&session, &mut state, "update_position");
+    assert_eq!(
+        (
+            state.player.as_ref().unwrap().x,
+            state.player.as_ref().unwrap().y
+        ),
+        (0, 1)
+    );
+    assert!(
+        state
+            .player
+            .as_ref()
+            .unwrap()
+            .riding_travelator_id
+            .is_none()
+    );
+    std::thread::sleep(Duration::from_millis(220));
+    session.move_by(1, 0, 0, &state).unwrap();
+    wait_for(&session, &mut state, "update_position");
+    assert_eq!(
+        state
+            .player
+            .as_ref()
+            .unwrap()
+            .riding_travelator_id
+            .as_deref(),
+        Some("smoke-belt")
+    );
+    let carried = wait_for(&session, &mut state, "update_position");
+    assert_eq!(carried["travelatorId"], "smoke-belt");
+    assert!(state.player.as_ref().unwrap().x >= 2);
+    std::thread::sleep(Duration::from_millis(120));
+    session.move_by(0, 1, 0, &state).unwrap();
+    while state.player.as_ref().unwrap().y != 2 {
+        wait_for(&session, &mut state, "update_position");
+    }
+    assert!(
+        state
+            .player
+            .as_ref()
+            .unwrap()
+            .riding_travelator_id
+            .is_none()
+    );
+    let stopped_x = state.player.as_ref().unwrap().x;
+    std::thread::sleep(Duration::from_millis(220));
+    session
+        .send(json!({"type":"ping","clientSentAt":42}))
+        .unwrap();
+    wait_for(&session, &mut state, "pong");
+    assert_eq!(state.player.as_ref().unwrap().x, stopped_x);
 }

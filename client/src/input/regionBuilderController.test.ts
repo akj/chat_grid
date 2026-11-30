@@ -1,9 +1,11 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import { createInitialState, type NamedRegion } from '../state/gameState';
 import { createWorldBuilderController } from './worldBuilderController';
 
 function setup() {
   const state = createInitialState();
+  state.builderCatalog.region = JSON.parse(readFileSync(new URL('../../../server/app/builder_fields/region.json', import.meta.url), 'utf8'));
   const send = vi.fn();
   const updateStatus = vi.fn();
   const openConfirmation = vi.fn();
@@ -137,5 +139,44 @@ describe('named region builder', () => {
     controller.handleRegionActionResult({ ok: true, action: 'delete', regionId: region.id, message: 'Deleted Studio.' });
     expect(state.mode).toBe('worldBuilderRegionList');
     expect(announceMenuEntry).toHaveBeenLastCalledWith('Regions', 'Add region');
+  });
+});
+
+describe('server region descriptors', () => {
+  it('uses server labels, help, and text limits through the global editor', () => {
+    const { controller, state, announceMenuEntry, updateStatus, send } = setup();
+    const name = state.builderCatalog.region.find((field) => field.id === 'name')!;
+    Object.assign(name, { label: 'Area title', tooltip: 'Provided by the grid.', maxLength: 3 });
+    state.regions.set('region', { id: 'region', name: 'Den', floorZ: 0, startX: 1, startY: 1, endX: 2, endY: 2 });
+    editFirstRegion(controller);
+    expect(announceMenuEntry).toHaveBeenLastCalledWith('Den', 'Area title: Den');
+    controller.handleRegionActions('Space', ' ');
+    expect(updateStatus).toHaveBeenLastCalledWith('Provided by the grid. Type: text. Max length: 3 characters. Editable.');
+    controller.handleRegionActions('Enter', '');
+    state.nicknameInput = 'Long';
+    controller.handleRegionEdit('Enter', '');
+    expect(updateStatus).toHaveBeenLastCalledWith('Area title must contain 1 to 3 characters.');
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('navigates the server field order while preserving edge commands', () => {
+    const { controller, state, announceMenuEntry, send } = setup();
+    const fields = state.builderCatalog.region;
+    const edge = fields.splice(fields.findIndex((field) => field.id === 'endY'), 1)[0];
+    fields.unshift(edge);
+    state.regions.set('region', { id: 'region', name: 'Den', floorZ: 0, startX: 1, startY: 1, endX: 2, endY: 2 });
+    editFirstRegion(controller);
+    expect(announceMenuEntry).toHaveBeenLastCalledWith('Den', 'End Y: 2');
+    controller.handleRegionActions('ArrowRight', 'ArrowRight');
+    expect(send).toHaveBeenLastCalledWith({ type: 'region_resize', regionId: 'region', edge: 'north', delta: 1 });
+  });
+
+  it('reports unavailable definitions without opening an empty editor', () => {
+    const { controller, state, updateStatus, send } = setup();
+    state.builderCatalog = {};
+    openRegionList(controller);
+    expect(state.mode).toBe('normal');
+    expect(updateStatus).toHaveBeenLastCalledWith('Region builder definitions are unavailable. Reconnect to update them.');
+    expect(send).not.toHaveBeenCalled();
   });
 });
