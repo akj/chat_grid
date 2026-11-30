@@ -164,10 +164,9 @@ export function createAuthController(deps: AuthControllerDeps): {
     }
   }
 
-  function resetSavedSessionHint(): void {
+  function resetLocalSessionHint(): void {
     authUserId = '';
     authUsername = '';
-    deps.saveAuthUsername('');
     deps.dom.authUsername.value = '';
     deps.dom.registerUsername.value = '';
   }
@@ -273,7 +272,7 @@ export function createAuthController(deps: AuthControllerDeps): {
         return;
       }
       if (sanitizeAuthUsername(authUsername).length > 0) {
-        resetSavedSessionHint();
+        resetLocalSessionHint();
         setAuthMode('login');
       }
       deps.setConnecting(false);
@@ -331,7 +330,7 @@ export function createAuthController(deps: AuthControllerDeps): {
       deps.dom.registerPassword.value = '';
       deps.dom.registerPasswordConfirm.value = '';
       if (message.message.toLowerCase().includes('session')) {
-        resetSavedSessionHint();
+        resetLocalSessionHint();
         // Another tab may already own the shared cookie. Failed resume only
         // forgets this tab's hint; it must never erase that tab's newer login.
       }
@@ -379,7 +378,7 @@ export function createAuthController(deps: AuthControllerDeps): {
     sessionReplaced = true;
     credentialsAllowed = false;
     pendingAuthRequest = false;
-    resetSavedSessionHint();
+    resetLocalSessionHint();
     deps.dom.authPassword.value = '';
     deps.dom.registerPassword.value = '';
     deps.dom.registerPasswordConfirm.value = '';
