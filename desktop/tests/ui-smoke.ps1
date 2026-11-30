@@ -285,6 +285,15 @@ try {
             Start-Sleep -Milliseconds 50
         }
         Write-Output 'PASS: two public chat echoes, previous and next history shortcuts, and a server round-trip ping.'
+        foreach ($lookup in @(@(73, 'Beacon \(widget\), here, 0, 0, 0, Ground floor'), @(76, 'No users to locate\.'))) {
+            [void][ChatGridTestDesktop]::PostMessage($gridHandle, 0x0100, [IntPtr]$lookup[0], [IntPtr]::Zero)
+            $deadline = [DateTime]::UtcNow.AddSeconds(10)
+            while ($transcript.DocumentRange.GetText(-1) -notmatch $lookup[1]) {
+                if ([DateTime]::UtcNow -ge $deadline) { throw "Missing discovery result: $($transcript.DocumentRange.GetText(-1))" }
+                Start-Sleep -Milliseconds 50
+            }
+        }
+        Write-Output 'PASS: I locates a widget on this square and L reports no other users on the level.'
         [void][ChatGridTestDesktop]::PostMessage($gridHandle, 0x0100, [IntPtr]79, [IntPtr]::Zero)
         $editor = Find-NamedElement $window 'Menu' -ControlType ([Windows.Automation.ControlType]::List)
         $titleRow = Find-NamedElement $editor 'Title: Beacon'

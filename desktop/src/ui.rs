@@ -3,6 +3,7 @@
 mod browser;
 mod forms;
 mod history;
+mod locate;
 mod navigation;
 
 use browser::{ItemPurpose, Screen};
@@ -358,6 +359,7 @@ impl App {
     fn present(&mut self, packet: &Value) {
         let kind = packet["type"].as_str().unwrap_or_default();
         match kind {
+            "locate_result" => self.locate_result(packet),
             "pong" => {
                 if let Some(sent_at) = packet["clientSentAt"].as_u64() {
                     let elapsed = epoch_millis().saturating_sub(sent_at);
@@ -617,6 +619,11 @@ impl App {
             (_, 'c', false) => self.coordinates(),
             (_, 'p', false) => {
                 self.send(json!({"type":"ping", "clientSentAt":epoch_millis()}));
+            }
+            (_, 'l' | 'i', false) => {
+                self.send(
+                    json!({"type":"locate","kind": if letter == 'l' { "user" } else { "item" }}),
+                );
             }
             (_, 'l', true) => self.open_screen(Screen::Users),
             (_, 'i', true) => self.open_screen(Screen::Items),

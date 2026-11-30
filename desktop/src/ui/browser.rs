@@ -505,10 +505,14 @@ fn sort(rows: &mut [Row]) {
 
 pub(super) fn location_description(state: &SessionState) -> Option<String> {
     let player = state.player.as_ref()?;
+    Some(location_at(state, player.x, player.y, player.z))
+}
+
+pub(super) fn location_at(state: &SessionState, x: i32, y: i32, z: i32) -> String {
     let mut regions: Vec<&Value> = state
         .regions
         .values()
-        .filter(|region| within(region, player))
+        .filter(|region| within(region, x, y, z))
         .collect();
     regions.sort_by_key(|region| {
         (
@@ -528,35 +532,35 @@ pub(super) fn location_description(state: &SessionState) -> Option<String> {
     if let Some(platform) = state
         .platforms
         .values()
-        .find(|platform| within(platform, player))
+        .find(|platform| within(platform, x, y, z))
     {
         let name = text(platform, "name");
         if !name.is_empty() {
             labels.push(name.into());
         }
     }
-    labels.push(format!("{}, {}, {}", player.x, player.y, player.z));
-    Some(labels.join(", "))
+    labels.insert(0, format!("{x}, {y}, {z}"));
+    labels.join(", ")
 }
 
-fn within(rectangle: &Value, player: &Player) -> bool {
+fn within(rectangle: &Value, x: i32, y: i32, z: i32) -> bool {
     rectangle
         .get("floorZ")
         .or_else(|| rectangle.get("z"))
         .and_then(Value::as_i64)
-        == Some(player.z.into())
+        == Some(z.into())
         && rectangle["startX"]
             .as_i64()
-            .is_some_and(|start| i64::from(player.x) >= start)
+            .is_some_and(|start| i64::from(x) >= start)
         && rectangle["endX"]
             .as_i64()
-            .is_some_and(|end| i64::from(player.x) <= end)
+            .is_some_and(|end| i64::from(x) <= end)
         && rectangle["startY"]
             .as_i64()
-            .is_some_and(|start| i64::from(player.y) >= start)
+            .is_some_and(|start| i64::from(y) >= start)
         && rectangle["endY"]
             .as_i64()
-            .is_some_and(|end| i64::from(player.y) <= end)
+            .is_some_and(|end| i64::from(y) <= end)
 }
 
 /// Names on arrival are derived from one canonical snapshot, including adjacent doors.
@@ -701,7 +705,7 @@ mod tests {
         );
         assert_eq!(
             location_description(&state).unwrap(),
-            "Closet, Studio, Ground, 1, 1, 0"
+            "1, 1, 0, Closet, Studio, Ground"
         );
     }
 
