@@ -43,7 +43,7 @@ After a network interruption, Windows retries your last authenticated grid up to
 
 In the user list (Shift+L), Left and Right adjust the selected person's voice from 0.5 to 4 in steps of 0.05. Press Applications or Shift+F10 and choose **Mute voice for me** to silence their voice. You can still hear the world sounds they make. Unmuting restores the volume you set.
 
-Press Enter on an elevator to call it, board, or exit. A car with more than two stops opens the floor list when you board. Use Up and Down to browse, Enter to request a floor, and Escape to stay aboard. **Grid â†’ Choose floor** reopens the list while riding. Shift+Enter reports the elevator's status.
+Press Enter on an elevator to call it, board, or exit. A car with more than two stops opens the floor list when you board. Use Up and Down to browse, Enter to request a floor, and Escape to stay aboard. **Grid → Choose floor** reopens the list while riding. Shift+Enter reports the elevator's status.
 
 Walking uses confirmed server movement. Local footsteps use the landing platform's sound set, and a travelator entrance replaces its normal step recording. Nearby users' footsteps and canonical world sounds use the web client's three-dimensional distance falloff, stereo positioning, wall filtering, and elevator cabin transmission. Opening and closing cabin doors fade cross-zone sound using the same timing as the browser.
 
@@ -57,15 +57,17 @@ Press Shift+4 to toggle headphone HRTF. In this mode Q and E turn, movement foll
 
 ## Installer and updates
 
+Windows checks for updates in the background at startup. An available update is offered before connecting or after disconnecting. Choose **Help → Check for updates** to check during a session. Accepting the offer downloads and verifies the installer, closes the client, and reopens the updated app at its disconnected window.
+
 With NSIS on PATH, run `./installer/package.ps1`. The per-user installer is written to `dist/ChatGrid-<version>-windows-x64.exe`. You can also pass the path to `makensis.exe` with `-MakeNsis`. The Windows CI workflow builds the installer as a downloadable artifact.
 
-For a public release, set the Cargo package version, build and test that version, then attach the installer to a published GitHub release tagged `windows-v<version>`. **Help Ã¢â€ â€™ Check for updates** checks the ChatGrid repository independently of any connected server. An update requires user confirmation. The client verifies the release asset's size and SHA-256 digest before running setup.
+For a public release, set the Cargo package version, build and test that version, then attach the installer to a published GitHub release tagged `windows-v<version>`. **Check for updates** in the Help menu checks the ChatGrid repository independently of any connected server. An update requires user confirmation. The client verifies the release asset's size and SHA-256 digest before running setup.
 
 ## Shared behavior
 
 The desktop client uses the existing grid WebSocket under the selected URL, including path-based deployments. The server authenticates users, checks permissions, validates actions, and publishes the resulting state. The desktop process owns Windows controls, focus, speech, and sound playback. Shared help, changelog, and bundled Ogg recordings come directly from `client/public`.
 
-World Builder â†’ World checkpoints lets authorized users save a named checkpoint or browse previous saves. Select one to hear the serverâ€™s comparison and any warnings. Restoring affects everyone and requires a separate confirmation. The server saves a recovery checkpoint first.
+World Builder → World checkpoints lets authorized users save a named checkpoint or browse previous saves. Select one to hear the server’s comparison and any warnings. Restoring affects everyone and requires a separate confirmation. The server saves a recovery checkpoint first.
 
 Web parity work includes the full item and builder menus, travelator and elevator controls, continuous item and ambiance playback, radio streams, HRTF, and device calibration. Keep the server authoritative for actions in both clients. Where the browser predicts movement for responsiveness, native input should consume a confirmed outcome before reporting it.
 
@@ -102,14 +104,17 @@ starvation and retains the existing six-frame voice queue behavior.
 Radios sharing a stream URL use one live decoder and clock, with separate positional
 station outputs and stereo/mono/left/right routing. `3` toggles media independently
 of item/world sound. Bundled and cached recordings support PCM WAV, FLAC, MP3,
-AAC-LC (ADTS AAC and MP4/M4A), ALAC in M4A, and Vorbis in Ogg or WebM. The same
+AAC-LC (ADTS AAC and MP4/M4A), ALAC in M4A, and Vorbis or Opus in Ogg or WebM. The same
 bundled decoders serve custom item/use/ambiance sounds and network media; no system
 codec installation is needed. Network MP4/M4A must have its metadata before the
 audio data (often called faststart), because live streams are not randomly seekable.
 Ordinary downloaded/cached M4A files can keep their metadata at the end.
 
-Ogg and WebM identify containers, not codecs: Vorbis works, while **Opus in Ogg or
-WebM is not supported by the current recording/media decoder**. Live voice uses
+Ogg and WebM identify containers, not codecs: both Vorbis and mono/stereo Opus
+are decoded in the application. The maintained libopus adapter is bundled and
+statically linked; it needs no DLL or installed Windows codec. Existing HTTP,
+cache, worker and PCM queue limits still apply. Cached Opus supports seeking with
+an 80 ms decoder preroll; live network streams remain nonseekable. Live voice uses
 LiveKit's independent WebRTC decoder. Files/streams using other codecs, encrypted
 media remain follow-up parity work.
 `cargo test --lib encoded_media_codecs` checks actual encoded fixture PCM, cached
@@ -203,3 +208,9 @@ For new numeric `Request::Text` forms, pass
 `controls: NumericEntry::from_field(&server_field, canonical_value)`; text requests
 use `None`. Custom live editors reuse `forms::numeric_keys` with their own tuning
 and validation callbacks instead of adding another key handler.
+
+Run `python scripts/test_ui.py --restart --executable <path-to-chatgrid.exe>`
+separately to verify a live window across an actual server stop/restart. The
+fixture preserves its temporary world/accounts, waits for a failed automatic
+retry, then verifies session resume, incoming chat and server-confirmed movement.
+It never stops a server outside that isolated fixture.

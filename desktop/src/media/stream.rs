@@ -3,10 +3,11 @@
 #[cfg(test)]
 use std::time::Duration;
 
+use super::decoder::Decoder;
 use super::http::{MediaResponse, ScopedReader};
 use super::{MediaClient, MediaError};
 use crate::{pcm::PcmSource, session::HttpContext};
-use rodio::{Decoder, Source};
+use rodio::Source;
 use std::{
     io::{self, Read, Seek, SeekFrom},
     sync::{
@@ -137,22 +138,18 @@ impl MediaClient {
                         return;
                     }
                 };
-                let mut builder = Decoder::builder()
-                    .with_data(ReadAhead {
+                let mut decoder = match Decoder::new(
+                    ReadAhead {
                         position: 0,
                         end: 0,
                         history: Vec::new(),
                         body,
                         cancelled: cancellation.clone(),
-                    })
-                    .with_seekable(false);
-                if let Some(length) = content_length {
-                    builder = builder.with_byte_len(length);
-                }
-                if let Some(mime) = content_type.as_deref() {
-                    builder = builder.with_mime_type(mime);
-                }
-                let mut decoder = match builder.build() {
+                    },
+                    content_length,
+                    false,
+                    content_type.as_deref(),
+                ) {
                     Ok(decoder)
                         if decoder.channels().get() <= 2
                             && (8_000..=192_000).contains(&decoder.sample_rate().get()) =>
@@ -253,7 +250,17 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(2));
             }
             assert!(audible >= 1024, "{name}: stream did not decode audible PCM");
+            // Cancellation releases the decoder/reader even if the PCM queue is full.
+            let cancellation = stream.cancelled.clone();
             drop(stream);
+            while Arc::strong_count(&cancellation) > 1 && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            assert_eq!(
+                Arc::strong_count(&cancellation),
+                1,
+                "{name}: cancelled worker retained decoder"
+            );
         }
     }
     #[test]

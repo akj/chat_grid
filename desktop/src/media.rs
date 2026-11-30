@@ -3,6 +3,7 @@
 mod http;
 pub use http::{MediaClient, MediaError};
 
+pub(crate) mod decoder;
 mod stream;
 pub use stream::MediaStream;
 

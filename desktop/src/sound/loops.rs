@@ -4,13 +4,14 @@ mod item_worker;
 mod rate_loop;
 mod worker;
 use super::{SoundData, asset};
+use crate::media::decoder::Decoder;
 use crate::{
     audio_render::StandardSource,
     media::AssetCache,
     pcm::PcmBroadcast,
     world_audio::{PlaybackSpec, SharedAudioScene},
 };
-use rodio::{Decoder, Player, Source, mixer::Mixer};
+use rodio::{Player, Source, mixer::Mixer};
 use std::{
     collections::{BTreeMap, BTreeSet},
     io::Cursor,
@@ -314,16 +315,10 @@ impl EmitterPlayback {
         self.failed_assets.clear();
     }
 }
-fn decoder(
-    data: impl Into<SoundData>,
-) -> Result<Decoder<Cursor<SoundData>>, rodio::decoder::DecoderError> {
+fn decoder(data: impl Into<SoundData>) -> Result<Decoder<Cursor<SoundData>>, String> {
     let data = data.into();
     let length = data.as_ref().len() as u64;
-    Decoder::builder()
-        .with_data(Cursor::new(data))
-        .with_byte_len(length)
-        .with_seekable(true)
-        .build()
+    Decoder::new(Cursor::new(data), Some(length), true, None)
 }
 
 /// Rewinds compressed data at the end instead of retaining decoded ambiance PCM.
