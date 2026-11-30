@@ -234,7 +234,7 @@ try {
     $gridMenu = [ChatGridTestDesktop]::GetSubMenu([ChatGridTestDesktop]::GetMenu($mainHandle), 0)
     $settingsId = [ChatGridTestDesktop]::GetMenuItemID($gridMenu, 5)
     [void][ChatGridTestDesktop]::PostMessage($mainHandle, 0x0111, [IntPtr]$settingsId, [IntPtr]::Zero)
-    $settings = Find-NamedElement $root 'Settings'
+    $settings = Find-NamedElement $root 'Settings' -ControlType ([Windows.Automation.ControlType]::Window)
     foreach ($name in @('World sounds', 'Item sounds', 'Voice', 'HRTF directional audio', 'Mono output')) {
         Find-NamedElement $settings $name -ControlType ([Windows.Automation.ControlType]::CheckBox) | Out-Null
     }
@@ -280,7 +280,6 @@ try {
         } while ($true)
         Write-Output 'PASS: real-grid login, protected password, native item property list, title editing and value-only confirmation.'
     }
-
     Write-Output 'PASS: native accessibility, Connect validation/cancellation, Help documents, audio settings and repeat-safe layer toggle.'
     Write-Output "Isolated test profile: $profilePath"
 }

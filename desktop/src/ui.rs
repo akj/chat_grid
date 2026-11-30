@@ -49,6 +49,7 @@ struct App {
     grid: TextCtrl,
     chat: TextCtrl,
     chat_composer: ChatComposer,
+    chat_target: Option<String>,
     history: TextCtrl,
     status: StaticText,
     session: Option<Session>,
@@ -121,6 +122,8 @@ impl App {
                 self.close_screen();
                 self.update_audio_scene();
 
+                self.chat_composer.reset();
+                self.chat_target = None;
                 self.session = Some(session);
                 if let Err(error) = self
                     .servers
@@ -174,6 +177,8 @@ impl App {
         self.walking_keys.clear();
         self.close_screen();
 
+        self.chat_composer.reset();
+        self.chat_target = None;
         self.update_audio_scene();
         self.status.set_label("Disconnected");
         self.grid.change_value("Connect to a grid to begin.");
@@ -202,6 +207,7 @@ impl App {
                     self.state = SessionState::default();
                     self.chat_composer.reset();
                     self.reset_teleport();
+                    self.chat_target = None;
                     self.session = None;
                     self.update_audio_scene();
                     self.say(&format!("Disconnected. {reason}"), true);
@@ -299,6 +305,8 @@ impl App {
             {
                 ChatAcknowledgement::Confirmed => {
                     self.chat.change_value("");
+                    self.chat_target = None;
+                    self.chat.set_name("Chat");
                     if self.chat.has_focus() {
                         self.grid.set_focus();
                     }
@@ -591,6 +599,9 @@ impl App {
                 }
             }
             (_, '/', _) | (_, '\'', _) => {
+                self.chat_composer.reset();
+                self.chat_target = None;
+                self.chat.set_name("Chat");
                 self.chat
                     .change_value(if letter == '\'' { "/msg " } else { "" });
                 self.chat.set_focus();
@@ -707,6 +718,7 @@ pub fn run() {
             grid,
             chat,
             chat_composer: ChatComposer::default(),
+            chat_target: None,
             history,
             status,
             session: None,
@@ -791,7 +803,10 @@ pub fn run() {
                 let message = app.chat.get_value();
                 if !message.trim().is_empty() && !app.chat_composer.is_pending(&message) {
                     if let Some(session) = &app.session {
-                        match session.chat(&message) {
+                        match app.chat_target.as_deref().map_or_else(
+                            || session.chat(&message),
+                            |target| session.chat_to(&message, target),
+                        ) {
                             Ok(request_id) => app.chat_composer.submitted(request_id, message),
                             Err(error) => app.say(&error, true),
                         }
