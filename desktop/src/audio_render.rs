@@ -14,6 +14,7 @@ pub struct StandardSource<I: Source> {
     position: Option<AudioPosition>,
     user: Option<String>,
     emitter: Option<String>,
+    instrument: Option<String>,
     world_generation: u64,
     filters: [Lowpass; 2],
     binaural: Option<Binaural>,
@@ -63,6 +64,7 @@ impl<I: Source> StandardSource<I> {
             position,
             user: None,
             emitter: None,
+            instrument: None,
             world_generation,
             filters: [Lowpass::default(); 2],
             binaural: None,
@@ -107,6 +109,18 @@ impl<I: Source> StandardSource<I> {
         source
     }
 
+    pub fn for_piano(
+        input: I,
+        scene: SharedAudioScene,
+        item: String,
+        position: AudioPosition,
+        range: f64,
+    ) -> Self {
+        let mut source = Self::new(input, scene, Some(position), range, 1.0, AudioLayer::Item);
+        source.instrument = Some(item);
+        source
+    }
+
     fn resolve_mix(&self) -> Option<(SpatialMix, f32)> {
         let scene = self.scene.read().ok()?;
         if self.user.is_none() && self.world_generation != scene.world_generation() {
@@ -116,6 +130,12 @@ impl<I: Source> StandardSource<I> {
             scene.mix_user(user, self.range, self.base_gain, self.layer)
         } else if let Some(emitter) = &self.emitter {
             scene.mix_emitter(emitter)
+        } else if let Some(position) = self
+            .instrument
+            .as_deref()
+            .and_then(|id| scene.instrument_position(id))
+        {
+            scene.mix(position, self.range, self.base_gain, self.layer)
         } else if let Some(position) = &self.position {
             scene.mix(position, self.range, self.base_gain, self.layer)
         } else {

@@ -1,4 +1,5 @@
 mod loops;
+mod piano;
 
 use crate::audio_render::StandardSource;
 use crate::session::SessionState;
@@ -30,6 +31,7 @@ pub struct SoundPlayer {
     scene: SharedAudioScene,
     clips: RefCell<BTreeMap<String, (SamplesBuffer, bool)>>,
     emitters: RefCell<loops::EmitterPlayback>,
+    piano: RefCell<piano::Playback>,
 }
 
 impl SoundPlayer {
@@ -46,6 +48,7 @@ impl SoundPlayer {
             scene,
             clips: RefCell::new(BTreeMap::new()),
             emitters,
+            piano: Default::default(),
         })
     }
 
@@ -104,10 +107,25 @@ impl SoundPlayer {
     }
 
     pub fn reset_world(&self) {
+        self.piano.borrow_mut().reset();
         self.emitters.borrow_mut().reset();
         if let Ok(mut scene) = self.scene.write() {
             scene.reset_world();
         }
+    }
+
+    pub fn piano_note_on(&self, note: &crate::piano::PianoNote) {
+        self.piano
+            .borrow_mut()
+            .note_on(note, self.mixer(), self.scene());
+    }
+
+    pub fn piano_note_off(&self, sender: &str, item: &str, key: &str) {
+        self.piano.borrow().note_off(sender, item, key);
+    }
+
+    pub fn piano_stop_source(&self, sender: &str, item: &str) {
+        self.piano.borrow().stop_source(sender, item);
     }
 
     pub fn play_world(&self, cue: &WorldSoundCue) -> Result<(), String> {
