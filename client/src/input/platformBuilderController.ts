@@ -1,4 +1,5 @@
 import { createAuthoringRequests } from './authoringRequests';
+import { builderField, builderRows } from './builderDefinitions';
 import type { Platform } from '../state/platformGeometry';
 import type { WorldBuilderDeps } from './worldBuilderController';
 import { handleMenuRowKey } from './listController';
@@ -18,9 +19,8 @@ export function createPlatformBuilderController(deps: WorldBuilderDeps, back: ()
   let editing: Property = 'name';
   const requests = createAuthoringRequests<Property>('platform');
   let platforms: Platform[] = [];
-  const fields = () => deps.state.builderCatalog.platform ?? [];
-  const metadata = (property: Property) => fields().find((entry) => entry.id === property)!;
-  const editRows = () => fields().filter((row) => !row.context || row.context === (draft ? 'draft' : 'existing'));
+  const metadata = (property: Property) => builderField(deps.state.builderCatalog, 'platform', property)!;
+  const editRows = () => builderRows(deps.state.builderCatalog, 'platform', draft ? 'draft' : 'existing');
   function propertyAtIndex(): Property | undefined {
     const row = editRows()[index];
     return row && !row.context ? row.id as Property : undefined;
@@ -80,7 +80,7 @@ export function createPlatformBuilderController(deps: WorldBuilderDeps, back: ()
   function openList(): void {
     if (!allowed()) return;
     reset();
-    if (!fields().some((row) => row.context === 'list')) {
+    if (!builderField(deps.state.builderCatalog, 'platform', 'add') || !editRows().length) {
       deps.updateStatus('Platform controls unavailable.');
       deps.cancel();
       return;
@@ -93,7 +93,7 @@ export function createPlatformBuilderController(deps: WorldBuilderDeps, back: ()
 
   function listEntries() {
     return [
-      ...fields().filter((row) => row.context === 'list'),
+      ...builderRows(deps.state.builderCatalog, 'platform', 'list'),
       ...platforms.map((platform) => ({ id: platform.id, label: `${platform.name}, ${platform.startX}, ${platform.startY} to ${platform.endX}, ${platform.endY}, elevation ${platform.z}`, tooltip: 'Press Enter to edit this platform.' })),
     ];
   }

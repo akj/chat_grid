@@ -171,7 +171,7 @@ This is a behavior guide for packet semantics beyond raw schemas.
   - `gridName`: server-owned user-facing grid name
   - `welcomeMessage`: server-owned pre-login welcome string
 - `welcome.uiDefinitions` supplies shared editor definitions.
-  - `builderCatalog.platform` lists World Builder rows in display order. Each row supplies its label, tooltip and value type. Fields may include a range, choices, a default or a text length limit. A contextual action appears only in the platform list, new draft or existing platform editor. Footstep choices come from the connected grid.
+  - `builderCatalog` supplies ordered World Builder rows for platforms, regions and travelators. Each row provides its label, tooltip and value type. Fields may include a range, choices, a default or a text length limit. A contextual action appears only in the object list, new draft or existing object editor. Platform footstep choices come from the connected grid.
   - `itemTypeOrder`: add-item menu order, alphabetical by displayed type label
   - `itemTypes[].tooltip`: item-level tooltip/help text
   - `itemTypes[].capabilities`: server-declared actions supported by the type
