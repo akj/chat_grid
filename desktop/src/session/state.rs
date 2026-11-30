@@ -33,6 +33,11 @@ pub struct SessionState {
 }
 
 impl SessionState {
+    /// Use the current server-issued grants, including changes during a session.
+    pub fn permitted(&self, permission: &str) -> bool {
+        self.authenticated && self.permissions.iter().any(|grant| grant == permission)
+    }
+
     pub fn apply(&mut self, packet: &Value) -> Result<(), String> {
         match packet["type"]
             .as_str()
