@@ -497,6 +497,9 @@ class RegionUpdatePacket(BasePacket):
     requestId: str | None = None
     regionId: str
     name: str | None = Field(default=None, max_length=100)
+    field: str | None = Field(default=None, min_length=1, max_length=80)
+    value: str | int | float | bool | None = None
+    expectedRevision: str | None = Field(default=None, min_length=1, max_length=128)
 
 
 class RegionResizePacket(BasePacket):
@@ -525,6 +528,7 @@ class RegionDeletePacket(BasePacket):
     type: Literal["region_delete"]
     requestId: str | None = None
     regionId: str
+    expectedRevision: str | None = Field(default=None, min_length=1, max_length=128)
 
 
 class TravelatorAuthoringPacket(BasePacket):
@@ -616,6 +620,9 @@ class PlatformUpdatePacket(BasePacket):
         pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]*$",
     )
     teleportable: bool | None = None
+    field: str | None = Field(default=None, min_length=1, max_length=80)
+    value: str | int | float | bool | None = None
+    expectedRevision: str | None = Field(default=None, min_length=1, max_length=128)
 
 
 class PlatformDeletePacket(BasePacket):
@@ -624,6 +631,7 @@ class PlatformDeletePacket(BasePacket):
     type: Literal["platform_delete"]
     requestId: str | None = Field(default=None, max_length=128)
     platformId: str
+    expectedRevision: str | None = Field(default=None, min_length=1, max_length=128)
 
 
 class CheckpointActionPacket(BasePacket):
@@ -994,6 +1002,13 @@ class FootstepSet(BaseModel):
     urls: list[str]
 
 
+class BuilderProjection(BaseModel):
+    """Current server-owned editor fields and an opaque entity revision."""
+
+    revision: str
+    fields: list[dict]
+
+
 class Platform(BaseModel):
     """One named flat standing surface with inclusive integer coordinates."""
 
@@ -1011,6 +1026,7 @@ class Platform(BaseModel):
         pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]*$",
     )
     teleportable: bool = True
+    editor: BuilderProjection | None = None
 
     def contains(self, x: int, y: int, z: int) -> bool:
         """Return whether the cell lies on this platform, including its edges."""
@@ -1089,6 +1105,7 @@ class NamedRegion(BaseModel):
     startY: WorldCoordinate
     endX: WorldCoordinate
     endY: WorldCoordinate
+    editor: BuilderProjection | None = None
 
 
 class Travelator(BaseModel):

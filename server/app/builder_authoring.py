@@ -8,7 +8,7 @@ import json
 import math
 from typing import TYPE_CHECKING, Literal, cast
 
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
 from .builder_catalog import builder_catalog
 from .client import ClientConnection
@@ -30,9 +30,9 @@ if TYPE_CHECKING:
 Entity = WallStructure | WallDoor | AmbianceRegion
 
 
-def revision(entity: Entity, parent: WallStructure | None = None) -> str:
+def revision(entity: BaseModel, parent: WallStructure | None = None) -> str:
     """Bind a projection to its public values and any parent geometry it depends on."""
-    values = entity.model_dump()
+    values = entity.model_dump(exclude={"editor"})
     if parent is not None:
         values = {"door": values, "parent": parent.model_dump(exclude={"doors"})}
     return hashlib.sha256(
@@ -192,6 +192,9 @@ def _validate_value(row: dict, value: object) -> None:
             raise StructureError("Keep the value within the current property limits.")
         if bounds.get("step", 1) >= 1 and value != int(value):
             raise StructureError("Enter a whole number for this property.")
+    elif kind == "boolean":
+        if not isinstance(value, bool):
+            raise StructureError("Choose Yes or No for this property.")
     elif kind in {"text", "sound"}:
         if not isinstance(value, str) or len(value) > row.get("maxLength", 1000):
             raise StructureError("Enter text within the property length limit.")

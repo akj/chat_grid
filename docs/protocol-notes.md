@@ -348,3 +348,28 @@ notes after forced movement. New recording/playback/demo runs consume the existi
 piano rate budget; cleanup actions remain available. Browser and native clients
 release held notes on focus loss and exit and preserve the MIDI captured at key
 press even if the octave subsequently changes.
+
+
+### Platform and named-region editor projections
+
+Public platform and region snapshots carry an `editor` projection with an opaque
+`revision` and ordered `fields`. Each editable row includes its current `value`,
+shared help and limits, available choices and optional `displayValue`. Region
+edge limits and slide limits come from the current canonical rectangle. These
+projections appear in welcome/restore snapshots and upserts and are excluded from
+world persistence and checkpoints.
+
+The clients submit existing property edits as `platform_update` or
+`region_update` with a scalar `field`, `value`, and the projection's
+`expectedRevision`. Region edge coordinates and slide positions are absolute
+field values. The server validates and translates those fields through the live
+geometry services. Platform support checks, player relocation, save scheduling
+and broadcasts use the existing mutation path. A stale or rejected mutation
+returns the current public snapshot before its correlated failure result so the
+editor can refresh without applying a local prediction. Delete confirmations
+also carry the revision they displayed.
+
+Clients keep text drafts after a rejection, discard rejected queued adjustments,
+and evaluate subsequent arrow/Page adjustments from accepted server values.
+Platform creation uses the shared catalog and validates its complete draft on
+the server. Region creation keeps the existing one-square placement behavior.

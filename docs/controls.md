@@ -293,3 +293,11 @@ In Windows, U includes your own nickname and announces the connected-user count.
 Windows C reads nearby wall titles and door direction/open/lock state after your current location. Its higher blip indicates an adjacent structure. Command feedback uses interface audio independently of voice, item, media and world layers; master-volume feedback uses the newly selected volume.
 
 Windows user-list rows include current listen volume, distance/direction (or different floor), named regions/platform and carried items. Item-list rows include the item type and nearest occupied-square location; both lists retain stable entity selection through updates.
+
+
+Platform and named-region property rows use the grid's current editor projection
+for row order, labels, help, values, choices and numeric limits. Arrow and Page
+adjustments read the accepted server value once. Region Page adjustments submit
+one canonical field change. If another builder changes the object while a text
+edit or delete confirmation is open, the server rejects the stale operation and
+refreshes its controls. Review the refreshed value before trying again.

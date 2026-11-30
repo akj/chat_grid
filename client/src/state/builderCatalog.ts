@@ -5,6 +5,8 @@ export const builderFieldSchema = z.object({
   label: z.string().min(1),
   tooltip: z.string(),
   valueType: z.string().optional(),
+  value: z.union([z.string(), z.number(), z.boolean()]).optional(),
+  displayValue: z.string().optional(),
   range: z.object({ min: z.number(), max: z.number(), step: z.number().optional(), anchor: z.number().optional() }).optional(),
   options: z.array(z.object({ id: z.string(), label: z.string() })).optional(),
   maxLength: z.number().int().positive().optional(),
@@ -14,3 +16,6 @@ export const builderFieldSchema = z.object({
 
 export type BuilderField = z.infer<typeof builderFieldSchema>;
 export type BuilderCatalog = Record<string, BuilderField[]>;
+
+export const builderProjectionSchema = z.object({ revision: z.string(), fields: z.array(builderFieldSchema) });
+export type BuilderProjection = z.infer<typeof builderProjectionSchema>;

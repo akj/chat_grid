@@ -82,6 +82,21 @@ class RegionService:
         self.regions[updated.id] = updated
         return updated
 
+    def update_properties(self, region_id: str, values: dict) -> NamedRegion:
+        """Apply validated semantic rectangle fields through the live region rules."""
+        current = self._get(region_id)
+        if not values or not values.keys() <= {
+            "name",
+            "startX",
+            "startY",
+            "endX",
+            "endY",
+        }:
+            raise RegionError("Unknown region property.")
+        updated = self._validated_replacement({**current.model_dump(), **values})
+        self.regions[updated.id] = updated
+        return updated
+
     def resize_region(
         self,
         region_id: str,
@@ -141,7 +156,10 @@ class RegionService:
     def dump_state(self) -> list[dict]:
         """Encode the durable dataset used by live saves and checkpoints."""
 
-        return [region.model_dump(mode="json") for region in self.regions.values()]
+        return [
+            region.model_dump(mode="json", exclude={"editor"})
+            for region in self.regions.values()
+        ]
 
     def restore_state(self, raw: object) -> None:
         """Validate a complete dataset before replacing the live map."""

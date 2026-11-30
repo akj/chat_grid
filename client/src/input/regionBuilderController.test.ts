@@ -1,12 +1,15 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import { createInitialState, type NamedRegion } from '../state/gameState';
+import { projectFixture } from './rectangleProjection.fixture';
 import { createWorldBuilderController } from './worldBuilderController';
 
 function setup() {
   const state = createInitialState();
   state.serverCapabilities = ['builder_action_ids'];
   state.builderCatalog.region = JSON.parse(readFileSync(new URL('../../../server/app/builder_fields/region.json', import.meta.url), 'utf8'));
+  const set = state.regions.set.bind(state.regions);
+  state.regions.set = (id, value) => set(id, projectFixture(value, state.builderCatalog, 'region'));
   const send = vi.fn();
   const updateStatus = vi.fn();
   const openConfirmation = vi.fn();
@@ -90,10 +93,11 @@ describe('named region builder', () => {
     controller.handleRegionActions('Enter', 'Enter');
     state.nicknameInput = 'Studio';
     controller.handleRegionEdit('Enter', 'Enter');
-    expect(send).toHaveBeenLastCalledWith({ requestId: expect.any(String), type: 'region_update', regionId: region.id, name: 'Studio' });
+    expect(send).toHaveBeenLastCalledWith({ requestId: expect.any(String), type: 'region_update', regionId: region.id, field: 'name', value: 'Studio', expectedRevision: expect.any(String) });
+    acknowledge({ ok: true, action: 'update', regionId: region.id, message: 'Studio' });
     controller.handleRegionActions('ArrowDown', 'ArrowDown');
-    controller.handleRegionActions('ArrowRight', 'ArrowRight');
-    expect(send).toHaveBeenLastCalledWith({ requestId: expect.any(String), type: 'region_resize', regionId: region.id, edge: 'west', delta: 1 });
+    controller.handleRegionActions('ArrowLeft', 'ArrowLeft');
+    expect(send).toHaveBeenLastCalledWith({ requestId: expect.any(String), type: 'region_update', regionId: region.id, field: 'startX', value: 0, expectedRevision: expect.any(String) });
     expect(state.regions.get(region.id)).toEqual(region);
   });
 
@@ -140,7 +144,7 @@ describe('named region builder', () => {
     controller.handleRegionActions('KeyD', 'd');
     controller.handleRegionActions('Enter', 'Enter');
     openConfirmation.mock.calls[0][0].onConfirm();
-    expect(send).toHaveBeenLastCalledWith({ requestId: expect.any(String), type: 'region_delete', regionId: region.id });
+    expect(send).toHaveBeenLastCalledWith({ requestId: expect.any(String), type: 'region_delete', regionId: region.id, expectedRevision: expect.any(String) });
 
     state.regions.delete(region.id);
     controller.reconcileRegions();
@@ -176,7 +180,7 @@ describe('server region descriptors', () => {
     editFirstRegion(controller);
     expect(announceMenuEntry).toHaveBeenLastCalledWith('Den', 'End Y: 2');
     controller.handleRegionActions('ArrowRight', 'ArrowRight');
-    expect(send).toHaveBeenLastCalledWith({ requestId: expect.any(String), type: 'region_resize', regionId: 'region', edge: 'north', delta: 1 });
+    expect(send).toHaveBeenLastCalledWith({ requestId: expect.any(String), type: 'region_update', regionId: 'region', field: 'endY', value: 3, expectedRevision: expect.any(String) });
   });
 
   it('reports unavailable definitions without opening an empty editor', () => {

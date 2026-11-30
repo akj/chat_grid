@@ -3,12 +3,12 @@ import { handleMenuRowKey, restoreMenuRowIndex } from './listController';
 import { getEditSessionAction } from './editSession';
 import { builderField, builderRows } from './builderDefinitions';
 import type { BuilderField } from '../state/builderCatalog';
-import { describePropertyHelp, formatPropertyRow } from './propertyControls';
+import { adjustPropertyValue, describePropertyHelp, formatPropertyRow, formatPropertyValue } from './propertyControls';
 import type { NamedRegion } from '../state/gameState';
 import type { WorldBuilderDeps } from './worldBuilderController';
 
 type Action = 'name' | 'startX' | 'startY' | 'endX' | 'endY' | 'slideX' | 'slideY' | 'delete';
-const EDGES = { startX: 'west', endX: 'east', startY: 'south', endY: 'north' } as const;
+
 
 /** Build the existing accessible menu and text flows for named rectangles. */
 export function createRegionBuilderController(deps: WorldBuilderDeps, onBack: () => void) {
@@ -18,24 +18,37 @@ export function createRegionBuilderController(deps: WorldBuilderDeps, onBack: ()
   let regions: NamedRegion[] = [];
   let adding = false;
   let deleting = false;
-  const regionRequests = createAuthoringRequests<Exclude<Action, 'delete'>>('region', { concurrent: true });
+  let editingRevision: string | undefined;
+  const regionRequests = createAuthoringRequests<Exclude<Action, 'delete'>>('region');
   type RegionWrite = Extract<Parameters<WorldBuilderDeps['send']>[0], { type: `region_${string}` }>;
 
-  function sendRegion(packet: RegionWrite, value?: string): void {
+  function sendRegion(packet: RegionWrite): void {
     const kind = packet.type === 'region_add' ? 'add' : packet.type === 'region_delete' ? 'delete' : 'update';
-    const edge = packet.type === 'region_resize' ? packet.edge : undefined;
-    const field = value !== undefined ? 'name' : edge ? (Object.keys(EDGES) as (keyof typeof EDGES)[]).find((key) => EDGES[key] === edge)
-      : packet.type === 'region_slide' ? (packet.axis === 'x' ? 'slideX' : 'slideY') : undefined;
-    const requestId = regionRequests.begin(kind, 'regionId' in packet ? packet.regionId : null, field, value);
+    const requestId = regionRequests.begin(kind, 'regionId' in packet ? packet.regionId : null);
     deps.send({ ...packet, requestId });
   }
 
   function definition(id: string): BuilderField {
-    return builderField(deps.state.builderCatalog, 'region', id)!;
+    return actionRows().find((row) => row.id === id) ?? builderField(deps.state.builderCatalog, 'region', id)!;
   }
 
   function actionRows() {
-    return builderRows(deps.state.builderCatalog, 'region', 'existing') as (BuilderField & { id: Action })[];
+    return (selectedId ? deps.state.regions.get(selectedId)?.editor?.fields ?? [] : builderRows(deps.state.builderCatalog, 'region', 'existing')) as (BuilderField & { id: Action })[];
+  }
+
+  function setField(field: Exclude<Action, 'delete'>, value: string | number | boolean, expectedRevision = selectedId ? deps.state.regions.get(selectedId)?.editor?.revision : undefined): void {
+    if (!selectedId || regionRequests.pending) return;
+    const requestId = regionRequests.begin('update', selectedId, field, value);
+    deps.send({ type: 'region_update', regionId: selectedId, requestId, field, value, expectedRevision });
+  }
+
+  function sendQueuedStep(): void {
+    while (!regionRequests.pending && regionRequests.hasSteps) {
+      const step = regionRequests.nextStep()!;
+      const row = definition(step.property);
+      const change = adjustPropertyValue(step.code, row?.value, row);
+      if (change && !change.hitBoundary) { setField(step.property, change.value as number); return; }
+    }
   }
 
   function maxLength(): number { return definition('name').maxLength!; }
@@ -62,26 +75,17 @@ export function createRegionBuilderController(deps: WorldBuilderDeps, onBack: ()
 
   function current(): NamedRegion | null {
     const region = selectedId ? deps.state.regions.get(selectedId) : undefined;
-    if (region) {
-      const preview = { ...region };
-      for (const operation of regionRequests.operations) {
-        if (operation.objectId === region.id && operation.property === 'name' && typeof operation.value === 'string') preview.name = operation.value;
-      }
-      return preview;
-    }
+    if (region) return region;
     openList(selectedId);
     deps.updateStatus('Region no longer exists.');
     deps.cancel();
     return null;
   }
 
-  function actionEntries(region: NamedRegion) {
+  function actionEntries(_region: NamedRegion) {
     return actionRows().map((entry) => ({
       ...entry,
-      label: entry.id === 'name' ? formatPropertyRow(definition('name').label, region.name)
-        : entry.id in EDGES ? formatPropertyRow(entry.label, region[entry.id as keyof typeof EDGES])
-          : entry.id === 'slideX' ? formatPropertyRow(entry.label, `${region.startX} to ${region.endX}`)
-            : entry.id === 'slideY' ? formatPropertyRow(entry.label, `${region.startY} to ${region.endY}`) : entry.label,
+      label: entry.value !== undefined ? formatPropertyRow(entry.label, entry.displayValue ?? formatPropertyValue(entry.value, entry)) : entry.label,
     }));
   }
 
@@ -182,14 +186,18 @@ export function createRegionBuilderController(deps: WorldBuilderDeps, onBack: ()
     if (!region) return;
     const entries = actionEntries(region);
     const action: Action = entries[index].id;
-    if (code === 'ArrowLeft' || code === 'ArrowRight') {
-      const delta = code === 'ArrowRight' ? 1 : -1;
-      if (action in EDGES) sendRegion({ type: 'region_resize', regionId: region.id, edge: EDGES[action as keyof typeof EDGES], delta });
-      else if (action === 'slideX' || action === 'slideY') sendRegion({ type: 'region_slide', regionId: region.id, axis: action === 'slideX' ? 'x' : 'y', delta });
+    const row = entries[index];
+    const change = adjustPropertyValue(code, row.value, row);
+    if (change && action !== 'delete') {
+      if (regionRequests.pending) regionRequests.queueStep(action, code);
+      else if (change.hitBoundary) deps.cancel();
+      else setField(action, change.value as number);
       return;
     }
     handleMenu(code, key, entries, (entry) => {
+      if (regionRequests.pending) return;
       if (entry.id === 'name') {
+        editingRevision = region.editor?.revision;
         deps.state.nicknameInput = region.name;
         deps.state.cursorPos = region.name.length;
         deps.setReplaceTextOnNextType(true);
@@ -203,7 +211,7 @@ export function createRegionBuilderController(deps: WorldBuilderDeps, onBack: ()
             if (!allowed() || !current()) return;
             deleting = true;
             deps.state.mode = 'worldBuilderRegionActions';
-            sendRegion({ type: 'region_delete', regionId: region.id });
+            sendRegion({ type: 'region_delete', regionId: region.id, expectedRevision: region.editor?.revision });
           },
           onCancel: () => {
             if (editorSession !== regionRequests.session) return;
@@ -234,7 +242,7 @@ export function createRegionBuilderController(deps: WorldBuilderDeps, onBack: ()
         deps.cancel();
         return;
       }
-      sendRegion({ type: 'region_update', regionId: region.id, name }, name);
+      setField('name', name, editingRevision);
       deps.setReplaceTextOnNextType(false);
       deps.state.mode = 'worldBuilderRegionActions';
     } else deps.applyTextInputEdit(code, key, maxLength(), ctrlKey, true);
@@ -259,16 +267,18 @@ export function createRegionBuilderController(deps: WorldBuilderDeps, onBack: ()
       const selectedProperty = deps.state.mode === 'worldBuilderRegionEdit' ? 'name' : actionRows()[index]?.id;
       if (message.ok && operation.kind === 'update' && operation.property && selectedProperty !== operation.property) {
         deps.confirm();
+        sendQueuedStep();
         return;
       }
       deps.updateStatus(message.message);
-      if (!message.ok) { deps.cancel(); return; }
+      if (!message.ok) { regionRequests.clearSteps(); deps.cancel(); return; }
       deps.confirm();
       if (openAdded && message.regionId) {
         const region = deps.state.regions.get(message.regionId);
         if (region) openActions(region);
       }
       if (returnAfterDelete) openList(selectedId);
+      sendQueuedStep();
     },
   };
 }
