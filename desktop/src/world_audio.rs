@@ -427,7 +427,34 @@ impl Default for WorldAudioRuntime {
 impl WorldAudioRuntime {
     pub fn handle_packet(&mut self, state: &SessionState, packet: &Value) -> Vec<WorldSoundCue> {
         match packet["type"].as_str().unwrap_or_default() {
-            "update_position" => self.step(state, packet).into_iter().collect(),
+            "update_position" => {
+                let mut cues: Vec<_> = self.step(state, packet).into_iter().collect();
+                let id = packet["id"].as_str().unwrap_or_default();
+                let previous = if state.player.as_ref().is_some_and(|player| player.id == id) {
+                    state
+                        .player
+                        .as_ref()
+                        .and_then(|player| player.riding_travelator_id.as_deref())
+                } else {
+                    state
+                        .users
+                        .get(id)
+                        .and_then(|user| user["ridingTravelatorId"].as_str())
+                };
+                if packet["ridingTravelatorId"]
+                    .as_str()
+                    .is_some_and(|belt| Some(belt) != previous)
+                    && let Some(cue) = rider_start(state, packet)
+                {
+                    cues.push(cue);
+                }
+                cues
+            }
+            "welcome" => std::iter::once(&packet["player"])
+                .chain(packet["users"].as_array().into_iter().flatten())
+                .filter(|user| user["ridingTravelatorId"].is_string())
+                .filter_map(|user| rider_start(state, user))
+                .collect(),
             "teleport_complete" => AudioPosition::from_packet(packet)
                 .map(|source| WorldSoundCue {
                     preserve_stereo_at_source: false,
@@ -552,6 +579,25 @@ impl WorldAudioRuntime {
             .unwrap_or("/sounds/steps/default/step-1.ogg")
             .into()
     }
+}
+
+fn rider_start(state: &SessionState, packet: &Value) -> Option<WorldSoundCue> {
+    let position = AudioPosition::from_packet(packet)?;
+    if position.acoustic_zone_id.starts_with("elevator:") {
+        return None;
+    }
+    let local = state
+        .player
+        .as_ref()
+        .is_some_and(|player| Some(player.id.as_str()) == packet["id"].as_str());
+    Some(WorldSoundCue {
+        sound: "/sounds/travelator_start.ogg".into(),
+        source: (!local).then_some(position),
+        preserve_stereo_at_source: false,
+        gain: FOOTSTEP_GAIN,
+        range: HEARING_RADIUS,
+        layer: AudioLayer::World,
+    })
 }
 
 fn coordinate(value: &Value, key: &str) -> f64 {

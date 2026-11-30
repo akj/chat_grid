@@ -1,0 +1,138 @@
+[
+  {
+    "id": "add",
+    "label": "Add wall",
+    "tooltip": "Create a one-square wall beside your current position.",
+    "context": "list"
+  },
+  {
+    "id": "type",
+    "label": "Type",
+    "tooltip": "Choose a wall type and reset all wall properties to that type's defaults.",
+    "valueType": "list"
+  },
+  {
+    "id": "orientation",
+    "label": "Orientation",
+    "tooltip": "Set the wall run direction. Rotation keeps the start coordinate fixed and succeeds only if the run fits.",
+    "valueType": "list",
+    "options": [
+      {
+        "id": "horizontal",
+        "label": "Horizontal"
+      },
+      {
+        "id": "vertical",
+        "label": "Vertical"
+      }
+    ]
+  },
+  {
+    "id": "setStart",
+    "label": "Set start edge",
+    "tooltip": "Use Left or Right to decrease or increase the first occupied edge coordinate by one square.",
+    "valueType": "number",
+    "range": {
+      "min": -1000000,
+      "max": 1000000,
+      "step": 1,
+      "anchor": 0
+    }
+  },
+  {
+    "id": "setEnd",
+    "label": "Set end edge",
+    "tooltip": "Use Left or Right to decrease or increase the last occupied edge coordinate by one square.",
+    "valueType": "number",
+    "range": {
+      "min": -1000000,
+      "max": 1000000,
+      "step": 1,
+      "anchor": 0
+    }
+  },
+  {
+    "id": "slide",
+    "label": "Slide",
+    "tooltip": "Use Left or Right to move the complete wall perpendicular to its run by one square.",
+    "valueType": "number",
+    "range": {
+      "min": -1000000,
+      "max": 1000000,
+      "step": 1,
+      "anchor": 0
+    }
+  },
+  {
+    "id": "properties",
+    "label": "Edit properties",
+    "tooltip": "Edit the wall's sound transmission, filtering, or contact sound."
+  },
+  {
+    "id": "doors",
+    "label": "Doors",
+    "tooltip": "Manage doors along this wall."
+  },
+  {
+    "id": "delete",
+    "label": "Delete wall",
+    "tooltip": "Delete this entire wall run.",
+    "context": "existing"
+  },
+  {
+    "id": "direction",
+    "label": "Wall side",
+    "tooltip": "Place the wall along the selected edge of your current square.",
+    "context": "draft",
+    "valueType": "list",
+    "options": [
+      {
+        "id": "north",
+        "label": "North"
+      },
+      {
+        "id": "south",
+        "label": "South"
+      },
+      {
+        "id": "east",
+        "label": "East"
+      },
+      {
+        "id": "west",
+        "label": "West"
+      }
+    ]
+  },
+  {
+    "id": "soundTransmission",
+    "label": "Sound transmission",
+    "tooltip": "Set how much sound passes through the wall, from silent to unchanged.",
+    "valueType": "number",
+    "range": {
+      "min": 0,
+      "max": 1,
+      "step": 0.05,
+      "anchor": 0
+    }
+  },
+  {
+    "id": "occlusionLowpassHz",
+    "label": "Occlusion low-pass",
+    "tooltip": "Set the highest frequency that passes through the wall.",
+    "valueType": "number",
+    "range": {
+      "min": 20,
+      "max": 20000,
+      "step": 100,
+      "anchor": 0
+    }
+  },
+  {
+    "id": "contactSound",
+    "label": "Contact sound",
+    "tooltip": "Set the sound played when someone hits or passes through the wall.",
+    "valueType": "sound",
+    "maxLength": 200
+  }
+]
