@@ -12,7 +12,7 @@ use std::{borrow::Cow, sync::Arc};
 use tokio::{sync::broadcast::error::RecvError, task::JoinHandle};
 
 pub(super) struct Microphone {
-    _capture: Arc<Capture>,
+    capture: Arc<Capture>,
     sender: JoinHandle<()>,
     pub sid: TrackSid,
 }
@@ -24,6 +24,10 @@ impl Drop for Microphone {
 }
 
 impl Microphone {
+    pub fn device_lost(&self) -> bool {
+        self.capture.lost()
+    }
+
     pub async fn start(
         room: &Room,
         input: InputAudio,
@@ -56,10 +60,7 @@ impl Microphone {
                 let raw = match rx.recv().await {
                     Ok(InputEvent::Samples(samples)) => samples,
                     Err(RecvError::Lagged(_)) => continue,
-                    Ok(InputEvent::DeviceLost) | Err(RecvError::Closed) => {
-                        let _ = errors.send("Microphone device interrupted.".into());
-                        break;
-                    }
+                    Ok(InputEvent::DeviceLost) | Err(RecvError::Closed) => break,
                 };
                 if permission.has_changed().is_err() || !*permission.borrow() {
                     break;
@@ -78,7 +79,7 @@ impl Microphone {
             }
         });
         Ok(Self {
-            _capture: capture,
+            capture,
             sender,
             sid: publication.sid(),
         })

@@ -7,7 +7,7 @@ use rodio::cpal::{
 };
 use std::sync::{
     Arc, Mutex, Weak,
-    atomic::{AtomicU32, Ordering},
+    atomic::{AtomicBool, AtomicU32, Ordering},
 };
 use tokio::sync::broadcast;
 
@@ -25,6 +25,7 @@ pub enum InputEvent {
 
 pub struct Capture {
     _stream: Option<cpal::Stream>,
+    lost: Arc<AtomicBool>,
     pub rate: u32,
     frames: broadcast::Sender<InputEvent>,
 }
@@ -51,7 +52,7 @@ impl InputAudio {
             .device
             .lock()
             .map_err(|_| "Microphone is unavailable.")?;
-        if let Some(capture) = slot.upgrade() {
+        if let Some(capture) = slot.upgrade().filter(|c| !c.lost()) {
             return Ok(capture);
         }
         let device = cpal::default_host()
@@ -60,16 +61,18 @@ impl InputAudio {
         let config = device.default_input_config().map_err(|e| e.to_string())?;
         let rate = config.sample_rate();
         let (frames, _) = broadcast::channel(16);
+        let lost = Arc::new(AtomicBool::new(false));
         let stream = match config.sample_format() {
-            cpal::SampleFormat::F32 => open::<f32>(&device, config.into(), &frames),
-            cpal::SampleFormat::I16 => open::<i16>(&device, config.into(), &frames),
-            cpal::SampleFormat::I32 => open::<i32>(&device, config.into(), &frames),
-            cpal::SampleFormat::U16 => open::<u16>(&device, config.into(), &frames),
+            cpal::SampleFormat::F32 => open::<f32>(&device, config.into(), &frames, lost.clone()),
+            cpal::SampleFormat::I16 => open::<i16>(&device, config.into(), &frames, lost.clone()),
+            cpal::SampleFormat::I32 => open::<i32>(&device, config.into(), &frames, lost.clone()),
+            cpal::SampleFormat::U16 => open::<u16>(&device, config.into(), &frames, lost.clone()),
             format => Err(format!("Unsupported microphone format: {format}")),
         }?;
         stream.play().map_err(|e| e.to_string())?;
         let capture = Arc::new(Capture {
             _stream: Some(stream),
+            lost,
             rate,
             frames,
         });
@@ -80,18 +83,34 @@ impl InputAudio {
     #[cfg(test)]
     pub fn simulated(rate: u32) -> (Self, Arc<Capture>, broadcast::Sender<InputEvent>) {
         let audio = Self::new(1.0);
+        let (capture, frames) = audio.simulate_device(rate);
+        (audio, capture, frames)
+    }
+
+    #[cfg(test)]
+    pub fn simulate_device(&self, rate: u32) -> (Arc<Capture>, broadcast::Sender<InputEvent>) {
         let (frames, _) = broadcast::channel(16);
         let capture = Arc::new(Capture {
             _stream: None,
+            lost: Default::default(),
             rate,
             frames: frames.clone(),
         });
-        *audio.device.lock().unwrap() = Arc::downgrade(&capture);
-        (audio, capture, frames)
+        *self.device.lock().unwrap() = Arc::downgrade(&capture);
+        (capture, frames)
     }
 }
 
 impl Capture {
+    #[cfg(test)]
+    pub fn disconnect_device(&self) {
+        self.lost.store(true, Ordering::Release);
+        let _ = self.frames.send(InputEvent::DeviceLost);
+    }
+
+    pub fn lost(&self) -> bool {
+        self.lost.load(Ordering::Acquire)
+    }
     pub fn subscribe(&self) -> broadcast::Receiver<InputEvent> {
         self.frames.subscribe()
     }
@@ -101,6 +120,7 @@ fn open<T: cpal::SizedSample>(
     device: &cpal::Device,
     config: cpal::StreamConfig,
     frames: &broadcast::Sender<InputEvent>,
+    lost: Arc<AtomicBool>,
 ) -> Result<cpal::Stream, String>
 where
     f32: cpal::FromSample<T>,
@@ -117,6 +137,7 @@ where
                 }
             },
             move |_| {
+                lost.store(true, Ordering::Release);
                 let _ = errors.send(InputEvent::DeviceLost);
             },
             None,

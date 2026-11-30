@@ -12,7 +12,7 @@ async fn real_room_positions_and_filters_remote_pcm() {
     let url = std::env::var("CHATGRID_TEST_VOICE_URL").unwrap();
     let sender_token = std::env::var("CHATGRID_TEST_VOICE_SENDER").unwrap();
     let receiver_token = std::env::var("CHATGRID_TEST_VOICE_RECEIVER").unwrap();
-    let (input, _device, frames) = crate::input_audio::InputAudio::simulated(48000);
+    let (input, device, frames) = crate::input_audio::InputAudio::simulated(48000);
     let (sender_mixer, _sender_output) =
         rodio::mixer::mixer(2.try_into().unwrap(), 48000.try_into().unwrap());
     let sender = Voice::connect(
@@ -23,6 +23,7 @@ async fn real_room_positions_and_filters_remote_pcm() {
         input.clone(),
     )
     .unwrap();
+    let (tone_output, mut destination) = tokio::sync::watch::channel(frames);
     let tone = tokio::spawn(async move {
         let mut phase = 0usize;
         let mut tick = tokio::time::interval(Duration::from_millis(10));
@@ -36,7 +37,9 @@ async fn real_room_positions_and_filters_remote_pcm() {
                     sample
                 })
                 .collect();
-            let _ = frames.send(crate::input_audio::InputEvent::Samples(samples));
+            let _ = destination
+                .borrow_and_update()
+                .send(crate::input_audio::InputEvent::Samples(samples));
         }
     });
     let (mixer, mut pcm) = rodio::mixer::mixer(2.try_into().unwrap(), 48000.try_into().unwrap());
@@ -101,6 +104,31 @@ async fn real_room_positions_and_filters_remote_pcm() {
         hear_side(&mut pcm, false).await,
         "Returning voice should resubscribe on the left"
     );
+    let (replacement, replacement_output) = input.simulate_device(48000);
+    tone_output.send_replace(replacement_output);
+    device.disconnect_device();
+    // Wait for the newly published track, so buffered audio from the old one
+    // cannot satisfy the reception check.
+    tokio::time::timeout(Duration::from_secs(10), async {
+        let mut lost = false;
+        loop {
+            for message in sender.messages() {
+                if message == "Microphone device interrupted." {
+                    lost = true;
+                }
+                if lost && message == "Microphone unmuted." {
+                    return;
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the replacement microphone was not published");
+    assert!(
+        hear_side(&mut pcm, false).await,
+        "Replacement microphone must reach the remote ear"
+    );
     sender.mute();
     for _ in 0..80 {
         tokio::time::sleep(Duration::from_millis(10)).await;
@@ -108,6 +136,7 @@ async fn real_room_positions_and_filters_remote_pcm() {
     }
     let (left, right) = energy(&mut pcm);
     assert!(left + right < 0.01, "Muted microphone still audible");
+    replacement.disconnect_device();
     drop(voice);
     tone.abort();
     drop(sender);

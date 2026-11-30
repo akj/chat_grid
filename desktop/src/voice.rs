@@ -126,6 +126,7 @@ async fn run(
     let mut tracks = JoinSet::new();
     let mut handles = HashMap::new();
     let mut mic_enabled = false;
+    let mut last_recovery = None;
     loop {
         tokio::select! {
             change = controls.changed() => if change.is_err() { break; },
@@ -144,6 +145,26 @@ async fn run(
                 Some(RoomEvent::ParticipantDisconnected(peer)) => { leaving.remove(&peer.identity().to_string()); }
                 Some(RoomEvent::Disconnected { .. }) | None => break,
                 _ => {}
+            }
+        }
+        if let Some(lost) = mic.take_if(|input| input.device_lost()) {
+            let _ = events_tx.send("Microphone device interrupted.".into());
+            let sid = lost.sid.clone();
+            drop(lost);
+            let _ = room.local_participant().unpublish_track(&sid).await;
+            mic_enabled = false;
+            // A replacement which fails immediately must not cause a publish loop.
+            if *controls.borrow() {
+                if last_recovery
+                    .is_some_and(|last: Instant| last.elapsed() < Duration::from_secs(2))
+                {
+                    if let Some(control) = handle.upgrade() {
+                        control.send_replace(false);
+                    }
+                    let _ = events_tx
+                        .send("Replacement microphone interrupted. Microphone muted.".into());
+                }
+                last_recovery = Some(Instant::now());
             }
         }
         let wanted = *controls.borrow();
