@@ -360,6 +360,13 @@ export function createOnMessageHandler(deps: MessageHandlerDeps): (message: Inco
         break;
       }
 
+      case 'teleport_target_result':
+        if (!message.ok) {
+          deps.updateStatus(message.message);
+          deps.audioUiCancel();
+        }
+        break;
+
       case 'teleport_transition':
         deps.handleTeleportTransition(message);
         break;

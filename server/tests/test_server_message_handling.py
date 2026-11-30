@@ -54,6 +54,26 @@ def test_client_ip_prefers_forwarded_for_from_loopback_proxy(world: World) -> No
     assert server._client_ip(client) == "198.51.100.25"
 
 
+async def _teleport_to_test_target(
+    world: World, client: ClientConnection, x: int, y: int, z: int
+) -> None:
+    from .test_teleport_runtime import ControlledSleep, _wait_for_transition_end
+
+    target = world.join("destination", x=x, y=y, z=z)
+    sleep = ControlledSleep()
+    world.server.item_runtime.teleport._sleep = sleep
+    await world.server._handle_message(
+        client,
+        json.dumps(
+            {"type": "teleport_to", "targetKind": "user", "targetId": target.id}
+        ),
+    )
+    assert world.server.item_runtime.teleport.is_active(client)
+    await sleep.wait_for_call(1)
+    sleep.release_next()
+    await _wait_for_transition_end(world.server, client)
+
+
 @pytest.mark.parametrize("peer", ["172.20.0.3", "::ffff:172.20.0.3"])
 @pytest.mark.asyncio
 async def test_configured_proxy_address_is_resolved_once_per_connection(
@@ -1049,10 +1069,7 @@ async def test_all_carried_items_follow_movement_and_teleport(
     )
     assert [(item.x, item.y, item.z) for item in items] == [(6, 7, 0), (6, 7, 0)]
 
-    await server._handle_message(
-        client,
-        json.dumps({"type": "teleport_complete", "x": 10, "y": 11, "z": 0}),
-    )
+    await _teleport_to_test_target(world, client, 10, 11, 0)
     assert [(item.x, item.y, item.z) for item in items] == [(10, 11, 0), (10, 11, 0)]
 
 
@@ -2104,18 +2121,15 @@ async def test_update_position_enforces_cumulative_budget_per_tick(
 
 
 @pytest.mark.asyncio
-async def test_teleport_complete_broadcasts_spatial_event(
+async def test_target_teleport_broadcasts_spatial_event(
     make_world,
 ) -> None:
     world = make_world(grid_size=41)
-    server, transport = world.server, world.transport
+    transport = world.transport
     observer = world.join("observer", x=40, y=40)
-    client = world.join("tester", x=12, y=13, client_id="u1")
+    client = world.join("tester", x=5, y=6, client_id="u1")
 
-    await server._handle_message(
-        client,
-        json.dumps({"type": "teleport_complete", "x": 12, "y": 13, "z": 0}),
-    )
+    await _teleport_to_test_target(world, client, 12, 13, 0)
 
     position_packets = transport.packets_of_type(observer, BroadcastPositionPacket)
     teleport_packets = transport.packets_of_type(
@@ -2138,18 +2152,15 @@ async def test_teleport_complete_broadcasts_spatial_event(
 
 
 @pytest.mark.asyncio
-async def test_teleport_complete_allows_teleportable_destination_on_another_floor(
+async def test_target_teleport_allows_teleportable_destination_on_another_floor(
     make_world,
 ) -> None:
     world = make_world(grid_size=41)
-    server, transport = world.server, world.transport
+    transport = world.transport
     observer = world.join("observer", x=40, y=40)
     client = world.join("tester", x=12, y=13, z=0, client_id="u1")
 
-    await server._handle_message(
-        client,
-        json.dumps({"type": "teleport_complete", "x": 12, "y": 13, "z": 40}),
-    )
+    await _teleport_to_test_target(world, client, 12, 13, 40)
 
     assert (client.x, client.y, client.z) == (12, 13, 40)
     position = transport.last_packet_of_type(observer, BroadcastPositionPacket)
@@ -2162,14 +2173,11 @@ async def test_teleport_complete_allows_teleportable_destination_on_another_floo
 @pytest.mark.asyncio
 async def test_teleport_preserves_facing(make_world) -> None:
     world = make_world(grid_size=41)
-    server, transport = world.server, world.transport
+    transport = world.transport
     observer = world.join("observer", x=40, y=40)
     client = world.join("tester", x=12, y=13, client_id="u1", facing_deg=225)
 
-    await server._handle_message(
-        client,
-        json.dumps({"type": "teleport_complete", "x": 20, "y": 21, "z": 0}),
-    )
+    await _teleport_to_test_target(world, client, 20, 21, 0)
 
     assert client.facing_deg == 225
     position = transport.last_packet_of_type(observer, BroadcastPositionPacket)
