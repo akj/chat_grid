@@ -48,3 +48,17 @@ The desktop client uses the existing grid WebSocket under the selected URL, incl
 Web parity work includes the full item and builder menus, travelator and elevator controls, continuous item and ambiance playback, radio streams, HRTF, and device calibration. Keep the server authoritative for actions in both clients. Where the browser predicts movement for responsiveness, native input should consume a confirmed outcome before reporting it.
 
 The native window routes world and item one-shot cues through the shared positional renderer. The listener and acoustic scene follow confirmed server updates, including platform footsteps and elevator zones. Settings contains master volume and separate interface, world, item and voice switches. The grid uses the web commands `1`, `2`, `4`, `-` and `=` for these layers and master volume. Number toggles act once per keypress.
+
+Settings lists microphone and playback devices by their current friendly names,
+including System default. Saved choices use stable backend IDs, so renaming/reordering
+devices does not select a different endpoint. A missing selected device falls back
+to the current system default; the chosen ID stays saved for a later reconnection.
+Cancelling Settings leaves both devices and saved preferences untouched.
+
+Applying a microphone change keeps the current transmit mute choice and restarts
+active local monitoring through the shared capture hub. Preparing a replacement
+must succeed before the old device is interrupted. Playback replacements keep the
+same application mixer, so active voice, media and world streams keep their routing
+and current state. A failed replacement retains the working sink; device errors
+retry the selected/default output. The device fixture tests are explicitly opt-in
+because they require actual capture/playback endpoints.

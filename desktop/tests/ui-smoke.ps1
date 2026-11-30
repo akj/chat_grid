@@ -231,9 +231,13 @@ try {
     foreach ($name in @('World sounds', 'Item sounds', 'Voice', 'HRTF directional audio', 'Mono output')) {
         Find-NamedElement $settings $name -ControlType ([Windows.Automation.ControlType]::CheckBox) | Out-Null
     }
+    Find-NamedElement $settings 'Microphone' -ControlType ([Windows.Automation.ControlType]::ComboBox) | Out-Null
+    Find-NamedElement $settings 'Playback device' -ControlType ([Windows.Automation.ControlType]::ComboBox) | Out-Null
+    $beforeCancel = Get-Content -LiteralPath $preferencesFile -Raw
     $volume = Find-NamedElement $settings 'Master volume' -ControlType ([Windows.Automation.ControlType]::Slider)
     if ($volume.GetCurrentPattern([Windows.Automation.RangeValuePattern]::Pattern).Current.Value -ne 50) { throw 'Unexpected initial master volume.' }
     Invoke-Element (Find-NamedElement $settings 'Cancel' -ControlType ([Windows.Automation.ControlType]::Button))
+    if ((Get-Content -LiteralPath $preferencesFile -Raw) -ne $beforeCancel) { throw 'Cancelling device settings changed saved preferences.' }
     Wait-DialogClosed 'Settings'
     Wait-MainReady $window
     Write-Output 'PASS: native accessibility, Connect validation/cancellation, Help documents, audio settings and repeat-safe layer toggle.'

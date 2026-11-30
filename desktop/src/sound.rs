@@ -1,8 +1,10 @@
+mod output;
 use crate::audio_render::StandardSource;
 use crate::session::SessionState;
 use crate::world_audio::{AudioScene, AudioSettings, SharedAudioScene, WorldSoundCue};
+pub use output::OutputCandidate;
 use rodio::buffer::SamplesBuffer;
-use rodio::{Decoder, DeviceSinkBuilder, MixerDeviceSink, Source};
+use rodio::{Decoder, Source};
 use std::{
     cell::RefCell,
     collections::BTreeMap,
@@ -19,17 +21,20 @@ fn asset(name: &str) -> Option<&'static [u8]> {
 }
 
 pub struct SoundPlayer {
-    output: MixerDeviceSink,
+    output: RefCell<output::Output>,
     scene: SharedAudioScene,
     clips: RefCell<BTreeMap<String, (SamplesBuffer, bool)>>,
 }
 
 impl SoundPlayer {
     pub fn new() -> Result<Self, String> {
-        let mut sink = DeviceSinkBuilder::open_default_sink().map_err(|e| e.to_string())?;
-        sink.log_on_drop(false);
+        Self::with_output(None)
+    }
+
+    pub fn with_output(preferred: Option<&str>) -> Result<Self, String> {
+        let sink = output::Output::new(preferred)?;
         Ok(Self {
-            output: sink,
+            output: RefCell::new(sink),
             scene: Arc::new(RwLock::new(AudioScene::default())),
             clips: RefCell::new(BTreeMap::new()),
         })
@@ -39,13 +44,32 @@ impl SoundPlayer {
         let bytes = asset(name).ok_or_else(|| format!("Unknown bundled sound: {name}"))?;
         let decoder = Decoder::new(Cursor::new(bytes)).map_err(|e| e.to_string())?;
         self.output
-            .mixer()
+            .borrow()
+            .mixer
             .add(decoder.amplify(gain.clamp(0.0, 1.0)));
         Ok(())
     }
 
     pub fn mixer(&self) -> rodio::mixer::Mixer {
-        self.output.mixer().clone()
+        self.output.borrow().mixer.clone()
+    }
+
+    pub fn from_output(candidate: OutputCandidate) -> Self {
+        Self {
+            output: RefCell::new(output::Output::from_candidate(candidate)),
+            scene: Arc::new(RwLock::new(AudioScene::default())),
+            clips: RefCell::new(BTreeMap::new()),
+        }
+    }
+    pub fn output_matches(&self, preferred: Option<&str>) -> bool {
+        self.output.borrow().matches(preferred)
+    }
+
+    pub fn apply_output(&self, candidate: OutputCandidate) {
+        self.output.borrow_mut().apply(candidate);
+    }
+    pub fn recover_output(&self) {
+        self.output.borrow_mut().recover();
     }
 
     pub fn scene(&self) -> SharedAudioScene {
@@ -95,7 +119,7 @@ impl SoundPlayer {
             gain,
             cue.layer,
         );
-        self.output.mixer().add(
+        self.output.borrow().mixer.add(
             source.preserve_stereo_at_source(cue.source.is_none() || cue.preserve_stereo_at_source),
         );
         Ok(())
