@@ -1,4 +1,5 @@
-import { opensActionMenu, type ModeInput } from './commandTypes';
+import { isContextMenuShortcut, opensActionMenu, type ModeInput } from './commandTypes';
+import { createKeyboardContextMenuGuard, isKeyboardContextMenu } from './contextMenuController';
 import type { GameMode } from '../state/gameState';
 
 type DirectionCode = 'ArrowUp' | 'ArrowDown' | 'ArrowLeft' | 'ArrowRight';
@@ -310,16 +311,24 @@ export function setupMobileControls(deps: MobileControllerDeps): MobileControlle
     openCommandDialog(deps.getCommands(), deps.getMode() === 'listUsers' ? 'User actions' : 'Commands');
   });
   if (deps.dom.selectedUserRow) {
+    const guard = createKeyboardContextMenuGuard(deps.dom.selectedUserRow, deps.dom.commandDialog);
     const openUserActions = (event: Event) => {
       if (!deps.getRunning() || deps.getMode() !== 'listUsers') return;
       event.preventDefault();
-      openCommandDialog(deps.getCommands(), 'User actions', deps.dom.selectedUserRow);
+      if (!deps.dom.commandDialog.open) openCommandDialog(deps.getCommands(), 'User actions', deps.dom.selectedUserRow);
+      if (event instanceof KeyboardEvent && isContextMenuShortcut(event.code || event.key, event.shiftKey)) guard.arm();
     };
     deps.dom.selectedUserRow.addEventListener('click', openUserActions);
-    deps.dom.selectedUserRow.addEventListener('contextmenu', openUserActions);
+    deps.dom.selectedUserRow.addEventListener('contextmenu', (event) => {
+      if (!guard.cancelFollowUp(event)) openUserActions(event);
+    });
     deps.dom.selectedUserRow.addEventListener('keydown', (event) => {
       if (!opensActionMenu(event.code || event.key, event.shiftKey)) return;
       openUserActions(event);
+    });
+    deps.dom.commandDialog.addEventListener('contextmenu', (event) => {
+      if (guard.cancelFollowUp(event)) return;
+      if (commandOpenedFromSelectedUser && isKeyboardContextMenu(event)) event.preventDefault();
     });
   }
   deps.dom.mute.addEventListener('click', () => {

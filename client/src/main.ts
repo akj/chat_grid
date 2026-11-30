@@ -3474,6 +3474,7 @@ setupKeyboardInputHandlers({
   handleModeInput,
   canOpenCommandPaletteInMode,
   openCommandPalette,
+  onPointerContextMenu: openPointerItemMenu,
   getModeKeyUpTarget: (activeMode) => itemBehaviorRegistry.getModeKeyUpTarget(activeMode, commandPaletteReturnMode),
   onModeKeyUp: (mode, { code, shiftKey }) => {
     itemBehaviorRegistry.handleModeKeyUp(mode, {
@@ -3580,7 +3581,7 @@ setConnectionStatus(
 );
 
 // Pointer item actions use the same command palette and confirmation controls as keyboard actions.
-dom.canvas.addEventListener('contextmenu', (event) => {
+function openPointerItemMenu(event: MouseEvent): void {
   if (!state.running || !['normal', 'listItems'].includes(state.mode)) return;
   const items = renderer.itemsAtPointer(state, event.clientX, event.clientY);
   if (!items.length) return;
@@ -3590,4 +3591,4 @@ dom.canvas.addEventListener('contextmenu', (event) => {
   optionSelector.open({ title: 'Item actions', options: items.map((item) => ({ id: item.id, label: itemLabel(item) })),
     onSelect: openItemContext, onCancel: () => { state.mode = 'normal'; },
   });
-});
+}

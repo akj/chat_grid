@@ -1,6 +1,7 @@
 import type { GameMode } from '../state/gameState';
 import { WALKING_LETTERS } from './movement';
-import { opensActionMenu, type ModeInput } from './commandTypes';
+import { isContextMenuShortcut, opensActionMenu, type ModeInput } from './commandTypes';
+import { setupGridContextMenu } from './contextMenuController';
 
 type KeyboardControllerDeps = {
   dom: {
@@ -20,6 +21,7 @@ type KeyboardControllerDeps = {
   handleModeInput: (input: ModeInput) => void;
   canOpenCommandPaletteInMode: (mode: GameMode) => boolean;
   openCommandPalette: () => void;
+  onPointerContextMenu: (event: MouseEvent) => void;
   getModeKeyUpTarget: (activeMode: GameMode) => GameMode | null;
   onModeKeyUp: (mode: GameMode, input: Pick<ModeInput, 'code' | 'shiftKey'>) => void;
   onReleaseAllKeys: () => void;
@@ -34,6 +36,11 @@ type KeyboardControllerDeps = {
 export function setupKeyboardInputHandlers(deps: KeyboardControllerDeps): void {
   let internalClipboardText = '';
   const keysDown = new Set<string>();
+  const armContextMenuGuard = setupGridContextMenu(
+    deps.dom.canvas,
+    () => deps.state.running && deps.canOpenCommandPaletteInMode(deps.state.mode),
+    deps.onPointerContextMenu,
+  );
 
   function isTypingKey(code: string): boolean {
     return code.startsWith('Key') || code === 'Space' || code === 'Quote';
@@ -153,6 +160,7 @@ export function setupKeyboardInputHandlers(deps: KeyboardControllerDeps): void {
       deps.canOpenCommandPaletteInMode(deps.state.mode) &&
       opensActionMenu(code, event.shiftKey);
     if (opensCommandPalette) {
+      if (isContextMenuShortcut(code, event.shiftKey)) armContextMenuGuard();
       deps.openCommandPalette();
       deps.state.keysPressed[code] = true;
       return;

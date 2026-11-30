@@ -165,7 +165,7 @@ Applies to effect select, user/item list modes, item selection, item property li
 ## Command Palette
 
 - Available in `normal` mode and `pianoUse` mode
-- Opens with `Shift+K`, `Applications`, or `Shift+F10`
+- With the grid focused, `Shift+K`, `Applications`, or `Shift+F10` opens the ChatGrid palette without showing the browser's context menu.
 - Shows only commands available in the current mode/context
 - `ArrowUp` / `ArrowDown`: Move selection
 - `Enter`: Run selected command

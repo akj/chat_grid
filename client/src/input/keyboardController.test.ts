@@ -5,6 +5,53 @@ import type { GameMode } from '../state/gameState';
 
 afterEach(() => vi.restoreAllMocks());
 
+describe('keyboard context menu requests', () => {
+  it.each([
+    ['ContextMenu', false],
+    ['F10', true],
+  ])('handles %s while preserving the next pointer gesture', (code, shiftKey) => {
+    document.body.innerHTML = '<div class="hidden"></div><canvas tabindex="0"></canvas>';
+    const canvas = document.querySelector('canvas')!;
+    canvas.focus();
+    const state = {
+      running: true, mode: 'normal' as GameMode, keysPressed: {}, nicknameInput: '', cursorPos: 0,
+    };
+    const openCommandPalette = vi.fn(() => { state.mode = 'commandPalette'; });
+    const onPointerContextMenu = vi.fn();
+    const listeners = vi.spyOn(document, 'addEventListener');
+    const windowListeners = vi.spyOn(window, 'addEventListener');
+    setupKeyboardInputHandlers({
+      dom: { canvas, settingsModal: document.querySelector('div')! },
+      state, openCommandPalette, onPointerContextMenu,
+      handleModeInput: vi.fn(), isTextEditingMode: () => false,
+      closeSettings: vi.fn(), hasBlockedArrowTeleport: () => false,
+      canOpenCommandPaletteInMode: (mode) => mode === 'normal' || mode === 'commandPalette',
+      getModeKeyUpTarget: () => null, onModeKeyUp: vi.fn(), onReleaseAllKeys: vi.fn(),
+      pasteIntoActiveTextInput: () => false, updateStatus: vi.fn(), setReplaceTextOnNextType: vi.fn(),
+    });
+    const shortcut = () => canvas.dispatchEvent(new KeyboardEvent('keydown', { code, shiftKey, bubbles: true, cancelable: true }));
+    const contextMenu = () => canvas.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 }));
+    try {
+      expect(shortcut()).toBe(false);
+      expect(openCommandPalette).toHaveBeenCalledOnce();
+      expect(contextMenu()).toBe(false);
+      expect(onPointerContextMenu).not.toHaveBeenCalled();
+
+      expect(shortcut()).toBe(false);
+      canvas.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 2 }));
+      expect(contextMenu()).toBe(true);
+      expect(onPointerContextMenu).toHaveBeenCalledOnce();
+    } finally {
+      for (const [type, listener, options] of listeners.mock.calls) {
+        document.removeEventListener(type, listener, options);
+      }
+      for (const [type, listener, options] of windowListeners.mock.calls) {
+        window.removeEventListener(type, listener, options);
+      }
+    }
+  });
+});
+
 describe('audio shortcut key repeat', () => {
   it('toggles once per press while preserving arrows and numeric text repeat', () => {
     document.body.innerHTML = '<div class="hidden"></div><canvas tabindex="0"></canvas>';
@@ -22,6 +69,7 @@ describe('audio shortcut key repeat', () => {
       isTextEditingMode: (mode) => mode === 'chat',
       closeSettings: vi.fn(), hasBlockedArrowTeleport: () => false,
       canOpenCommandPaletteInMode: () => false, openCommandPalette: vi.fn(),
+      onPointerContextMenu: vi.fn(),
       getModeKeyUpTarget: () => null, onModeKeyUp: vi.fn(), onReleaseAllKeys: vi.fn(),
       pasteIntoActiveTextInput: () => false, updateStatus: vi.fn(), setReplaceTextOnNextType: vi.fn(),
     });
@@ -87,6 +135,7 @@ describe('held keys after focus loss', () => {
       isTextEditingMode: () => false,
       closeSettings: vi.fn(), hasBlockedArrowTeleport: () => false,
       canOpenCommandPaletteInMode: () => false, openCommandPalette: vi.fn(),
+      onPointerContextMenu: vi.fn(),
       getModeKeyUpTarget: () => null, onModeKeyUp: vi.fn(), onReleaseAllKeys,
       pasteIntoActiveTextInput: () => false, updateStatus: vi.fn(), setReplaceTextOnNextType: vi.fn(),
     });
