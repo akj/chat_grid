@@ -136,6 +136,11 @@ fn connect_socket(server_url: &str) -> Result<WebSocket<MaybeTlsStream<TcpStream
     })
     .map_err(|_| "Invalid server URL.")?;
     let host = url.host_str().ok_or("Server host is missing.")?;
+    // URL syntax brackets IPv6 literals; the socket resolver expects the bare address.
+    let host = host
+        .strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
+        .unwrap_or(host);
     let port = url
         .port_or_known_default()
         .ok_or("Server port is missing.")?;
@@ -216,7 +221,10 @@ fn run(
                     .send(SessionEvent::Packet(packet))
                     .map_err(|_| "Disconnected.")?;
             }
-            Ok(Message::Close(_)) => return Ok(()),
+            Ok(Message::Close(_)) => {
+                let _ = socket.flush();
+                return Ok(());
+            }
             Ok(Message::Ping(_)) => socket.flush().map_err(|_| "Connection was interrupted.")?,
             Ok(_) => {}
             Err(tungstenite::Error::Io(error))

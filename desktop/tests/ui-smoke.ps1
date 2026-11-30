@@ -29,9 +29,6 @@ public sealed class ChatGridTestDesktop : IDisposable {
     struct ProcessInfo { public IntPtr process, thread; public int processId, threadId; }
     [DllImport("user32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
     static extern IntPtr CreateDesktop(string name, IntPtr device, IntPtr mode, int flags, uint access, IntPtr attributes);
-    [DllImport("user32.dll", SetLastError=true)] static extern bool SetThreadDesktop(IntPtr desktop);
-    [DllImport("user32.dll")] static extern IntPtr GetThreadDesktop(uint threadId);
-    [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
     [DllImport("user32.dll")] static extern bool CloseDesktop(IntPtr desktop);
     [DllImport("user32.dll")] public static extern IntPtr GetMenu(IntPtr window);
     [DllImport("user32.dll")] public static extern IntPtr GetSubMenu(IntPtr menu, int position);
@@ -77,7 +74,7 @@ if (-not $OnTestDesktop) {
     $harness = $testDesktop.Start($hostExecutable, $arguments, $profilePath)
     try {
         if (-not $harness.WaitForExit(120000)) { throw 'Isolated UI harness did not finish within two minutes.' }
-        if (Test-Path -LiteralPath $reportPath) { Get-Content -LiteralPath $reportPath | Where-Object { $_ -match '^PASS:|^Isolated test profile:|Error|Exception|failed' } | Select-Object -Last 15 }
+        if ($harness.ExitCode -ne 0 -and (Test-Path -LiteralPath $reportPath)) { Get-Content -LiteralPath $reportPath | Where-Object { $_ -match 'Error|Exception|failed' } | Select-Object -Last 8 }
         if ($harness.ExitCode -ne 0) { throw "The isolated native UI checks failed (exit $($harness.ExitCode))." }
         exit 0
     }
@@ -107,8 +104,28 @@ function Find-NamedElement($Parent, [string]$Name, [int]$TimeoutSeconds = 10, $C
         if ($process.HasExited) { throw "ChatGrid exited with code $($process.ExitCode)." }
         Start-Sleep -Milliseconds 100
     } while ([DateTime]::UtcNow -lt $deadline)
-    $visibleNames = @($root.FindAll([Windows.Automation.TreeScope]::Children, $processCondition) | ForEach-Object { $_.Current.Name }) -join ', '
-    throw "Accessible element '$Name' was not found. Process windows: $visibleNames"
+    $visibleNames = @($root.FindAll([Windows.Automation.TreeScope]::Descendants, $processCondition) | ForEach-Object { "$($_.Current.Name) [$($_.Current.ControlType.ProgrammaticName)]" }) -join ', '
+    throw "Accessible element '$Name' was not found. Process elements: $visibleNames"
+}
+
+function Wait-DialogClosed([string]$Name) {
+    $condition = New-Object Windows.Automation.AndCondition(
+        $processCondition,
+        (New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty, $Name))
+    )
+    $deadline = [DateTime]::UtcNow.AddSeconds(5)
+    while ($null -ne $root.FindFirst([Windows.Automation.TreeScope]::Descendants, $condition)) {
+        if ([DateTime]::UtcNow -ge $deadline) { throw "Dialog '$Name' did not close." }
+        Start-Sleep -Milliseconds 50
+    }
+}
+
+function Wait-MainReady($Window) {
+    $deadline = [DateTime]::UtcNow.AddSeconds(5)
+    while (-not $Window.Current.IsEnabled) {
+        if ([DateTime]::UtcNow -ge $deadline) { throw 'Main window stayed disabled after closing a dialog.' }
+        Start-Sleep -Milliseconds 50
+    }
 }
 
 function Invoke-Element($Element) {
@@ -170,6 +187,8 @@ try {
     Invoke-Element (Find-NamedElement $dialog 'Connect')
     Find-NamedElement $dialog 'Enter a grid URL.' | Out-Null
     Invoke-Element (Find-NamedElement $dialog 'Cancel')
+    Wait-DialogClosed 'Connect to server'
+    Wait-MainReady $window
     $mainHandle = [IntPtr]$window.Current.NativeWindowHandle
     $helpMenu = [ChatGridTestDesktop]::GetSubMenu([ChatGridTestDesktop]::GetMenu($mainHandle), 1)
     if ([ChatGridTestDesktop]::GetMenuItemCount($helpMenu) -ne 4) { throw 'Help must have exactly four commands.' }
@@ -181,12 +200,16 @@ try {
         if ($text.ToString().Replace('&', '') -ne $expectedHelp[$index]) { throw "Unexpected Help command: $text" }
         if ($index -eq 2) { continue }
         $commandId = [ChatGridTestDesktop]::GetMenuItemID($helpMenu, $index)
-        [void][ChatGridTestDesktop]::PostMessage($mainHandle, 0x0111, [IntPtr]$commandId, [IntPtr]::Zero)
+        if (-not [ChatGridTestDesktop]::PostMessage($mainHandle, 0x0111, [IntPtr]$commandId, [IntPtr]::Zero)) { throw "WM_COMMAND failed: $([Runtime.InteropServices.Marshal]::GetLastWin32Error())" }
         $document = Find-NamedElement $root $dialogTitles[$index]
-        $contents = Find-NamedElement $document $dialogTitles[$index] -ControlType ([Windows.Automation.ControlType]::Edit)
-        $documentValue = $contents.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)
-        if ([string]::IsNullOrWhiteSpace($documentValue.Current.Value)) { throw 'Help document is empty.' }
+        $documentCondition = New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Document)
+        $contents = $document.FindFirst([Windows.Automation.TreeScope]::Descendants, $documentCondition)
+        if ($null -eq $contents) { throw 'Help does not expose an accessible document.' }
+        $documentText = $contents.GetCurrentPattern([Windows.Automation.TextPattern]::Pattern).DocumentRange.GetText(-1)
+        if ([string]::IsNullOrWhiteSpace($documentText)) { throw 'Help document is empty.' }
         Invoke-Element (Find-NamedElement $document 'Close' -ControlType ([Windows.Automation.ControlType]::Button))
+        Wait-DialogClosed $dialogTitles[$index]
+        Wait-MainReady $window
     }
     Write-Output 'PASS: native main window, accessible grid/history/chat, empty Connect form, validation, cancellation, four Help commands and document dismissal.'
     Write-Output "Isolated test profile: $profilePath"

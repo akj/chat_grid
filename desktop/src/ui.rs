@@ -498,19 +498,26 @@ pub fn run() {
         });
         let state = app.clone();
         frame.on_menu(move |event| {
-            let mut app = state.borrow_mut();
             match event.get_id() {
-                CONNECT => app.connect(), LOGIN => app.authenticate(false), REGISTER => app.authenticate(true),
-                DISCONNECT => app.disconnect(), SETTINGS => app.settings(), QUIT => { frame.close(false); }
-                ABOUT => forms::document(&app.frame, "About ChatGrid", &format!("ChatGrid\nAn Audio-first, Multiplayer Interactive Playground\nWindows version {}\nBy jage9", env!("CARGO_PKG_VERSION"))),
-                COMMANDS => forms::document(&app.frame, "Commands", &crate::resources::commands()),
-                CHANGELOG => forms::document(&app.frame, "Changelog", &crate::resources::changelog()),
-                UPDATES if app.update_check.is_none() => {
-                        let (tx, rx) = mpsc::channel(); app.update_check = Some(rx);
-                        app.say("Checking for updates.", false);
-                        std::thread::spawn(move || { let _ = tx.send(crate::updates::check()); });
+                ABOUT => {
+                    forms::document(&frame, "About ChatGrid", &format!("ChatGrid\nAn Audio-first, Multiplayer Interactive Playground\nWindows version {}\nBy jage9", env!("CARGO_PKG_VERSION")));
                 }
-                _ => {}
+                COMMANDS => forms::document(&frame, "Commands", &crate::resources::commands()),
+                CHANGELOG => forms::document(&frame, "Changelog", &crate::resources::changelog()),
+                QUIT => { frame.close(false); }
+                command => {
+                    let mut app = state.borrow_mut();
+                    match command {
+                        CONNECT => app.connect(), LOGIN => app.authenticate(false), REGISTER => app.authenticate(true),
+                        DISCONNECT => app.disconnect(), SETTINGS => app.settings(),
+                        UPDATES if app.update_check.is_none() => {
+                            let (tx, rx) = mpsc::channel(); app.update_check = Some(rx);
+                            app.say("Checking for updates.", false);
+                            std::thread::spawn(move || { let _ = tx.send(crate::updates::check()); });
+                        }
+                        _ => {}
+                    }
+                }
             }
         });
         let state = app.clone();
