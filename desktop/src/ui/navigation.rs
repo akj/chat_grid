@@ -35,7 +35,7 @@ impl App {
     }
 
     fn rows_for(&self, screen: &Screen) -> Vec<browser::Row> {
-        let mut rows = browser::rows(screen, &self.state);
+        let mut rows = self.navigation_rows(screen);
         if *screen == Screen::Users {
             let (grid, listener) = self.listen_scope();
             for row in &mut rows {
@@ -145,6 +145,10 @@ impl App {
         self.screen = screen;
         self.menu_rows = rows;
         self.menu_label.set_label(match self.screen {
+            Screen::Builder => "World Builder",
+            Screen::BuilderPlatforms => "Platforms",
+            Screen::BuilderPlatform { .. } => "Platform properties",
+            Screen::BuilderOptions { .. } => "Choose value",
             Screen::Admin(ref page) => page.title(),
             Screen::ElevatorFloors { .. } => "Choose floor",
             Screen::PianoCommands { .. } => "Piano commands",
@@ -222,7 +226,7 @@ impl App {
             return;
         }
         let screen = Screen::SelectItem { purpose };
-        let rows = browser::rows(&screen, &self.state);
+        let rows = self.navigation_rows(&screen);
         if rows.len() == 1 {
             self.perform_selection_row(&rows[0], purpose);
         } else {
@@ -244,6 +248,12 @@ impl App {
             }
             WXK_ESCAPE => {
                 match self.screen.clone() {
+                    Screen::BuilderOptions { .. } => {
+                        let id = self.builder_option_parent.take().flatten();
+                        self.open_screen(Screen::BuilderPlatform { id });
+                    }
+                    Screen::BuilderPlatform { .. } => self.open_screen(Screen::BuilderPlatforms),
+                    Screen::BuilderPlatforms => self.open_screen(Screen::Builder),
                     Screen::Admin(page) => self.admin_back(page),
                     Screen::PropertyOptions { item_id, .. } => {
                         self.open_screen(Screen::Properties {
@@ -265,6 +275,23 @@ impl App {
                 if let Some(id) = self.menu.selected() {
                     self.change_listen(&id, Some(if code == WXK_LEFT { -1 } else { 1 }));
                 }
+                true
+            }
+            WXK_LEFT | WXK_RIGHT | WXK_PAGEUP | WXK_PAGEDOWN
+                if matches!(self.screen, Screen::BuilderPlatform { .. }) =>
+            {
+                let code = key.get_key_code().unwrap_or_default();
+                self.adjust_builder(
+                    if matches!(code, WXK_LEFT | WXK_PAGEUP) {
+                        -1
+                    } else {
+                        1
+                    } * if matches!(code, WXK_PAGEUP | WXK_PAGEDOWN) {
+                        10
+                    } else {
+                        1
+                    },
+                );
                 true
             }
             WXK_LEFT | WXK_RIGHT | WXK_PAGEUP | WXK_PAGEDOWN
@@ -326,6 +353,9 @@ impl App {
         let Some(id) = self.menu.selected() else {
             return;
         };
+        if self.builder_select(self.screen.clone(), &id) {
+            return;
+        }
         match self.screen.clone() {
             Screen::VoiceEffects => {
                 if let Some(preset) = chatgrid::effects::PRESETS
@@ -498,7 +528,11 @@ impl App {
                     });
                 }
             }
-            Screen::Grid => {}
+            Screen::Grid
+            | Screen::Builder
+            | Screen::BuilderPlatforms
+            | Screen::BuilderPlatform { .. }
+            | Screen::BuilderOptions { .. } => {}
         }
     }
 
