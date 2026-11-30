@@ -20,8 +20,14 @@ try {
         $root = Split-Path $pkg.manifest_path
         $texts = @(Get-ChildItem -LiteralPath $root -File | Where-Object Name -Match '^(LICENSE|LICENCE|COPYING|NOTICE|COPYRIGHT)([._-]|$)')
         if ($pkg.license_file) { $texts += Get-Item -LiteralPath (Join-Path $root $pkg.license_file) }
+        if ($pkg.name -eq 'signalsmith-stretch') {
+            # The Rust wrapper bundles both C++ libraries; their notices are not at its crate root.
+            foreach ($relative in @('signalsmith-stretch/LICENSE.txt','signalsmith-linear/LICENSE.txt')) {
+                $texts += Get-Item -LiteralPath (Join-Path $root $relative) -ErrorAction Stop
+            }
+        }
         foreach ($file in $texts | Sort-Object FullName -Unique) {
-            $writer.WriteLine($file.Name)
+            $writer.WriteLine($file.FullName.Substring($root.Length + 1))
             $writer.WriteLine([IO.File]::ReadAllText($file.FullName))
         }
     }

@@ -88,7 +88,10 @@ grid sets. Custom event decoding uses two bounded background workers and the sha
 within one second and still belongs to the same live item/world/login; expired,
 removed and muted events are discarded. Footsteps are never replayed late.
 Custom item/ambiance loops use at most eight background decode feeds and the shared
-nonblocking PCM transport. Matching ambiance URLs share one decoder and clock.
+nonblocking PCM transport. Four execution workers serve all eligible item-file loops,
+including bundled recordings; this does not reduce the 64-output limit. Full queues
+never block another item. Small looping recordings cache at most 65,536 decoded
+samples each (256 KiB, or at most 16 MiB across 64 item sources). Matching ambiance URLs share one decoder and clock.
 The combined loop budget stays at 64 outputs and 128 MiB of active encoded data,
 including decoders that are still retiring. Cache entry counts are bounded even
 for empty recordings. Streaming decoders use bounded background workers,
@@ -108,11 +111,20 @@ Ordinary downloaded/cached M4A files can keep their metadata at the end.
 Ogg and WebM identify containers, not codecs: Vorbis works, while **Opus in Ogg or
 WebM is not supported by the current recording/media decoder**. Live voice uses
 LiveKit's independent WebRTC decoder. Files/streams using other codecs, encrypted
-media, and per-item DSP effect/tempo controls remain follow-up parity work.
+media remain follow-up parity work.
 `cargo test --lib encoded_media_codecs` checks actual encoded fixture PCM, cached
 loop repetition, and HTTP playback with byte-for-byte Windows curl verification.
 The small synthetic fixtures and reproduction commands are in
 [`tests/fixtures/media`](tests/fixtures/media).
+
+Item-file emitters use the same speed/tempo presentation curve as the browser.
+At default speed, tempo changes duration while preserving pitch. Changing speed
+makes the combined speed/tempo rate change pitch too. These controls update the
+current recording without restarting it; initial and between-loop pauses remain
+wall-clock durations. Use sounds, ambiances, travelators, cabin loops and radio
+streams keep their existing rates. The MIT-licensed [Signalsmith Stretch library](https://github.com/Signalsmith-Audio/signalsmith-stretch)
+handles pitch-preserving playback on background workers; audio render callbacks
+consume only bounded prepared PCM.
 
 Server teleport phases drive the same start loop and arrival recording as the web client. Item teleporters fade location audio out and back in. List travel animates the listening position while retained coordinates continue to reflect the server. Completion, cancellation, disconnection and world restores clear the listening override and stop the loop.
 

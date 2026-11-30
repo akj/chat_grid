@@ -1,5 +1,7 @@
 //! Compressed bundled loops and bounded custom PCM feeds for shared emitters.
 mod budget;
+mod item_worker;
+mod rate_loop;
 mod worker;
 use super::{SoundData, asset};
 use crate::{
@@ -25,12 +27,25 @@ struct Clock {
     started: Instant,
     item: Option<String>,
     sound: String,
+    timeline: Option<rate_loop::SharedTimeline>,
 }
 struct Feed {
-    worker: worker::Worker,
+    worker: Producer,
     pcm: Option<PcmBroadcast>,
     encoded_bytes: usize,
     sound: String,
+}
+enum Producer {
+    Custom(worker::Worker),
+    Item(item_worker::Handle),
+}
+impl Producer {
+    fn poll(&self) -> Option<Result<crate::pcm::PcmSource, String>> {
+        match self {
+            Self::Custom(worker) => worker.poll(),
+            Self::Item(worker) => worker.poll(),
+        }
+    }
 }
 fn clock_key(spec: &PlaybackSpec) -> String {
     if spec.id.starts_with("ambiance:") {
@@ -48,6 +63,7 @@ pub(super) struct EmitterPlayback {
     failed_assets: BTreeSet<String>,
     feeds: BTreeMap<String, Feed>,
     budget: budget::Budget,
+    item_pool: Option<item_worker::Pool>,
 }
 impl EmitterPlayback {
     pub fn new(mixer: Mixer, scene: SharedAudioScene) -> Self {
@@ -59,6 +75,7 @@ impl EmitterPlayback {
             failed_assets: BTreeSet::new(),
             feeds: BTreeMap::new(),
             budget: budget::Budget::default(),
+            item_pool: None,
         }
     }
     pub fn sync(&mut self, cache: &mut AssetCache) {
@@ -70,6 +87,7 @@ impl EmitterPlayback {
             .unwrap_or_default();
         let mut ordered = Vec::new();
         let mut custom_keys = BTreeSet::new();
+        let mut background_keys = BTreeSet::new();
         let mut budget_keys = BTreeSet::new();
         let mut encoded_bytes = 0;
         // Select available sources in frozen audibility order before reserving decoders.
@@ -104,9 +122,23 @@ impl EmitterPlayback {
             if custom {
                 custom_keys.insert(key);
             }
+            if custom || spec.id.starts_with("item:") {
+                background_keys.insert(clock_key(&spec));
+            }
             ordered.push((spec, data));
             if ordered.len() == 64 {
                 break;
+            }
+        }
+        let now = Instant::now();
+        for (spec, _) in &ordered {
+            if let Some(timeline) = self
+                .clocks
+                .get(&clock_key(spec))
+                .and_then(|clock| clock.timeline.as_ref())
+                && let Ok(mut timeline) = timeline.lock()
+            {
+                timeline.update(now, spec.rates, spec.loop_delay);
             }
         }
         let desired: BTreeMap<_, _> = ordered
@@ -127,9 +159,8 @@ impl EmitterPlayback {
                 false
             }
         });
-        self.feeds.retain(|key, _| custom_keys.contains(key));
+        self.feeds.retain(|key, _| background_keys.contains(key));
         let mut ambiance_clocks = BTreeSet::new();
-        let now = Instant::now();
         for (spec, data) in ordered {
             let id = spec.id.clone();
             let ambiance = id.starts_with("ambiance:");
@@ -147,9 +178,19 @@ impl EmitterPlayback {
                     started: now,
                     item: (!ambiance).then_some(id.clone()),
                     sound: spec.sound.clone(),
+                    timeline: id.starts_with("item:").then(|| {
+                        std::sync::Arc::new(std::sync::Mutex::new(rate_loop::Timeline::new(
+                            now,
+                            spec.rates,
+                            spec.initial_delay,
+                            spec.loop_delay,
+                        )))
+                    }),
                 })
                 .started;
-            let source: Box<dyn Source + Send> = if asset(&spec.sound).is_some() {
+            let source: Box<dyn Source + Send> = if asset(&spec.sound).is_some()
+                && !id.starts_with("item:")
+            {
                 let Some(data) = data else {
                     continue;
                 };
@@ -183,9 +224,17 @@ impl EmitterPlayback {
                     let Some(reservation) = self.budget.reserve(bytes) else {
                         continue;
                     };
-                    let Some(worker) =
+                    let worker = if id.starts_with("item:") {
+                        let timeline = self.clocks[&key].timeline.as_ref().unwrap().clone();
+                        self.item_pool
+                            .get_or_insert_with(item_worker::Pool::new)
+                            .start(data, &spec, self.scene.clone(), timeline, reservation)
+                            .map(Producer::Item)
+                    } else {
                         worker::Worker::start(data, &spec, origin, self.scene.clone(), reservation)
-                    else {
+                            .map(Producer::Custom)
+                    };
+                    let Some(worker) = worker else {
                         continue;
                     };
                     self.feeds.insert(
@@ -260,6 +309,7 @@ impl EmitterPlayback {
         }
         self.active.clear();
         self.feeds.clear();
+        self.item_pool = None;
         self.clocks.clear();
         self.failed_assets.clear();
     }

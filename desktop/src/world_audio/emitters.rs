@@ -1,7 +1,7 @@
 //! Server catalog defaults and geometry for generic item and ambiance emitters.
 
 use super::{AudioLayer, AudioPosition, AudioScene, HEARING_RADIUS, SpatialMix};
-use crate::{effects::Effect, session::SessionState};
+use crate::{effects::Effect, emit_rates::EmitRates, session::SessionState};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 #[derive(Clone)]
 pub(super) struct EmitterSpec {
     effect: Effect,
+    rates: EmitRates,
     stream: bool,
     channel: String,
     pub sound: String,
@@ -42,6 +43,7 @@ enum Geometry {
 #[derive(Clone, PartialEq)]
 pub(crate) struct PlaybackSpec {
     pub effect: Effect,
+    pub rates: EmitRates,
     pub stream: bool,
     pub channel: String,
     pub id: String,
@@ -122,6 +124,11 @@ pub(super) fn collect_emitters(state: &SessionState) -> BTreeMap<String, Emitter
             format!("item:{id}"),
             EmitterSpec {
                 effect: Effect::from_item(params, radio),
+                rates: if radio {
+                    EmitRates::default()
+                } else {
+                    EmitRates::from_item(params, defaults)
+                },
                 stream: radio,
                 channel: item["params"]["mediaChannel"]
                     .as_str()
@@ -194,6 +201,7 @@ pub(super) fn collect_emitters(state: &SessionState) -> BTreeMap<String, Emitter
             format!("cabin:{id}"),
             EmitterSpec {
                 effect: Effect::default(),
+                rates: EmitRates::default(),
                 stream: false,
                 channel: "stereo".into(),
                 sound: "/sounds/elevator_inside.ogg".into(),
@@ -242,6 +250,7 @@ pub(super) fn collect_emitters(state: &SessionState) -> BTreeMap<String, Emitter
             format!("rider:{id}"),
             EmitterSpec {
                 effect: Effect::default(),
+                rates: EmitRates::default(),
                 stream: false,
                 channel: "stereo".into(),
                 sound: "/sounds/travelator_slide.ogg".into(),
@@ -287,6 +296,7 @@ pub(super) fn collect_emitters(state: &SessionState) -> BTreeMap<String, Emitter
             format!("ambiance:{id}"),
             EmitterSpec {
                 effect: Effect::default(),
+                rates: EmitRates::default(),
                 stream: false,
                 channel: "stereo".into(),
                 sound: sound.into(),
@@ -396,6 +406,10 @@ impl EmitterSpec {
 }
 
 impl AudioScene {
+    pub(crate) fn emitter_rates(&self, id: &str) -> Option<EmitRates> {
+        self.emitters.get(id).map(|spec| spec.rates)
+    }
+
     pub fn emitter_position(&self, id: &str) -> Option<AudioPosition> {
         self.emitters.get(id)?.source(self)
     }
@@ -485,6 +499,7 @@ impl AudioScene {
                 }
                 Some(PlaybackSpec {
                     effect: spec.effect,
+                    rates: spec.rates,
                     stream: spec.stream,
                     channel: spec.channel.clone(),
                     id: id.clone(),

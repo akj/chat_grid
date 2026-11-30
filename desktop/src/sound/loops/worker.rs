@@ -15,11 +15,19 @@ use std::{
     time::Instant,
 };
 static WORKERS: AtomicUsize = AtomicUsize::new(0);
-struct Slot;
+pub(super) struct Slot;
 impl Drop for Slot {
     fn drop(&mut self) {
         WORKERS.fetch_sub(1, Ordering::AcqRel);
     }
+}
+pub(super) fn claim_slot() -> Option<Slot> {
+    WORKERS
+        .try_update(Ordering::AcqRel, Ordering::Acquire, |count| {
+            (count < 8).then_some(count + 1)
+        })
+        .ok()?;
+    Some(Slot)
 }
 pub(super) struct Worker {
     ready: mpsc::Receiver<Result<PcmSource, String>>,
@@ -33,12 +41,7 @@ impl Worker {
         scene: SharedAudioScene,
         reservation: Reservation,
     ) -> Option<Self> {
-        WORKERS
-            .try_update(Ordering::AcqRel, Ordering::Acquire, |count| {
-                (count < 8).then_some(count + 1)
-            })
-            .ok()?;
-        let slot = Slot;
+        let slot = claim_slot()?;
         let spec = spec.clone();
         let cancelled = Arc::new(AtomicBool::new(false));
         let stop = cancelled.clone();
