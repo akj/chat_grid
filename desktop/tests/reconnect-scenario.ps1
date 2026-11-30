@@ -32,12 +32,20 @@ New-Item -Path (Join-Path $restartDir 'request') -ItemType File | Out-Null
 Restart-Wait { (Restart-History).Contains('Reconnect attempt 2 of 8.') } 'a failed retry against the stopped server'
 New-Item -Path (Join-Path $restartDir 'retry') -ItemType File | Out-Null
 Restart-Wait { (Restart-History).Contains('Reconnected.') } 'automatic session resumption' 45
+Wait-MainReady $window
+Restart-Grid
 if ($window.Current.NativeWindowHandle -ne $originalWindow -or $window.Current.ProcessId -ne $originalProcess) {throw 'Reconnect replaced the original native window.'}
 New-Item -Path (Join-Path $restartDir 'resumed') -ItemType File | Out-Null
 Restart-Wait { (Restart-History).Contains('Restart fixture chat') } 'incoming chat on the resumed session'
 Restart-Key $gridHandle 79
 $restartList=Find-NamedElement $window 'Menu' -ControlType ([Windows.Automation.ControlType]::List)
-Find-NamedElement $restartList 'Title: Renamed Beacon' | Out-Null
+$ownedTitle=Find-NamedElement $restartList 'Title: Renamed Beacon'
+Invoke-Element $ownedTitle
+$ownerEdit=Find-NamedElement $root 'Title' -ControlType ([Windows.Automation.ControlType]::Window)
+if ((Editable-Value (Find-NamedElement $ownerEdit 'Title' -ControlType ([Windows.Automation.ControlType]::Edit))).Current.Value -ne 'Renamed Beacon') {throw 'Persisted owner edit did not retain the item title.'}
+Invoke-Element (Find-NamedElement $ownerEdit 'Cancel' -ControlType ([Windows.Automation.ControlType]::Button))
+Wait-DialogClosed 'Title'
+Wait-MainReady $window
 Restart-Grid
 $chosen=0
 foreach ($direction in @(39,38,37,40)) {

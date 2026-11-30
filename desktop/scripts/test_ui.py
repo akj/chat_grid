@@ -32,10 +32,14 @@ def main() -> None:
 
     parser.add_argument("--dialog-packets", action="store_true")
     parser.add_argument("--builder", action="store_true")
-    parser.add_argument("--restart", action="store_true")
+    parser.add_argument(
+        "--restart",
+        action="store_true",
+        help="Verify a running window across a real server stop/restart.",
+    )
     args = parser.parse_args()
-    if args.restart and (
-        args.admin or args.builder or args.doors or args.piano or args.dialog_packets
+    if args.restart and any(
+        value is True for name, value in vars(args).items() if name != "restart"
     ):
         parser.error("Run --restart as an isolated scenario.")
     desktop = Path(__file__).resolve().parents[1]
