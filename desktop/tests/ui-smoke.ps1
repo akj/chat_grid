@@ -4,6 +4,7 @@ param(
     [string]$Report,
     [string]$ServerUrl,
     [switch]$PianoScenario,
+    [switch]$WritingScenario,
     [switch]$TestBuilder,
     [switch]$TestDoors
 )
@@ -132,6 +133,7 @@ if (-not $OnTestDesktop) {
     if ($TestDoors) { $arguments += ' -TestDoors' }
     if ($ServerUrl) { $arguments += ' -ServerUrl "' + $ServerUrl + '"' }
     if ($PianoScenario) { $arguments += ' -PianoScenario' }
+    if ($WritingScenario) { $arguments += ' -WritingScenario' }
     $harness = $testDesktop.Start($hostExecutable, $arguments, $profilePath)
     try {
         if (-not $harness.WaitForExit(180000)) { throw 'Isolated UI harness did not finish within three minutes.' }
@@ -631,7 +633,11 @@ try {
         }
         Write-Output 'PASS: real-grid login, protected password, native item property list, title editing and value-only confirmation.'
         if ($env:CHGRID_UI_RESTART_DIR) { . (Join-Path $PSScriptRoot 'reconnect-scenario.ps1') }
-        if ($PianoScenario) { . (Join-Path $PSScriptRoot 'piano-scenario.ps1') } else {
+        if ($PianoScenario -or $WritingScenario) {
+            . (Join-Path $PSScriptRoot 'item-scenario.ps1')
+            if ($WritingScenario) { . (Join-Path $PSScriptRoot 'writing-scenario.ps1') }
+            else { . (Join-Path $PSScriptRoot 'piano-scenario.ps1') }
+        } else {
         if ($TestBuilder) {
             function Control-History {
                 return $history.GetCurrentPattern([Windows.Automation.TextPattern]::Pattern).DocumentRange.GetText(-1)

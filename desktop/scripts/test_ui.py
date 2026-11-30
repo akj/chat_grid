@@ -27,7 +27,9 @@ def main() -> None:
         help="Exercise administration in the temporary account database.",
     )
     parser.add_argument("--executable", required=True, type=Path)
-    parser.add_argument("--piano", action="store_true")
+    item_scenario = parser.add_mutually_exclusive_group()
+    item_scenario.add_argument("--piano", action="store_true")
+    item_scenario.add_argument("--writing", action="store_true")
     parser.add_argument("--doors", action="store_true")
 
     parser.add_argument("--dialog-packets", action="store_true")
@@ -88,6 +90,16 @@ def main() -> None:
         if args.doors:
             widget.params["useSound"] = "/sounds/chat.ogg"
         items.add_item(widget)
+        if args.writing:
+            sign = items.default_item(owner, "sign")
+            sign.title = "Studio sign"
+            sign.x = 2
+            sign.params["text"] = "Recording in progress."
+            items.add_item(sign)
+            board = items.default_item(owner, "whiteboard")
+            board.title = "Visitors board"
+            board.x = 3
+            items.add_item(board)
         owner.x = 2
         owner.user_id = scout.user.id
         owner.username = scout.user.username
@@ -110,7 +122,7 @@ def main() -> None:
         items.save_state()
         if args.piano:
             listener = auth.register("PianoObserver", "Native-Test-Password")
-            auth.set_last_position(listener.user.id, 0, 0, 40)
+            auth.set_last_position(listener.user.id, 3, 0, 40)
         if args.doors:
             from argon2 import PasswordHasher
             from app.models import WallDoor
@@ -398,6 +410,7 @@ def main() -> None:
                         "-ServerUrl",
                         f"http://127.0.0.1:{port}/native-ui/",
                         *(["-PianoScenario"] if args.piano else []),
+                        *(["-WritingScenario"] if args.writing else []),
                         *(["-TestBuilder"] if args.builder else []),
                         *(["-TestDoors"] if args.doors else []),
                     ],

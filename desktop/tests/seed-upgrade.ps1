@@ -1,4 +1,5 @@
 # Install an older fixture with the real NSIS recipe on a disposable Windows runner.
+param([Parameter(Mandatory)][string]$MakeNsis)
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') {
     throw 'This fixture requires a disposable GitHub-hosted runner'
@@ -14,7 +15,7 @@ New-Item -ItemType Directory -Path "$stage/dist/payload","$stage/installer",$pro
 Copy-Item installer/chatgrid.nsi "$stage/installer"
 Set-Content "$stage/dist/payload/chatgrid.exe" 'Older fixture payload'
 Set-Content "$stage/dist/uninstall-files.nsh" 'Delete "$INSTDIR\chatgrid.exe"' -Encoding ascii
-& "${env:ProgramFiles(x86)}/NSIS/makensis.exe" /V2 /DVERSION=0.0.0 "$stage/installer/chatgrid.nsi"
+& $MakeNsis /V2 /DVERSION=0.0.0 "$stage/installer/chatgrid.nsi"
 if ($LASTEXITCODE) { throw 'Could not build the old setup fixture' }
 $install = Start-Process "$stage/dist/ChatGrid-0.0.0-windows-x64.exe" -ArgumentList /S -WindowStyle Hidden -Wait -PassThru
 if ($install.ExitCode -or (Get-ItemProperty $registration).DisplayVersion -ne '0.0.0') { throw 'Fixture installation failed' }
