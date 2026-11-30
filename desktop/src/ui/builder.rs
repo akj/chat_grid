@@ -320,6 +320,10 @@ impl App {
                                 },
                             ),
                             maximum: entry["maxLength"].as_u64().unwrap_or_default() as usize,
+                            controls: chatgrid::property_controls::NumericEntry::from_field(
+                                &entry,
+                                value.clone(),
+                            ),
                             action: dialogs::TextAction::BuilderProperty {
                                 key: selected.into(),
                                 numeric: entry["valueType"] == "number",

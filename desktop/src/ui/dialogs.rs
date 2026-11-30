@@ -46,6 +46,7 @@ pub(super) enum Request {
         label: String,
         initial: String,
         maximum: usize,
+        controls: Option<chatgrid::property_controls::NumericEntry>,
         action: TextAction,
     },
     Confirm {
@@ -153,9 +154,41 @@ fn dispatch(state: &Rc<RefCell<App>>) {
             label,
             initial,
             maximum,
+            controls,
             action,
         } => {
-            let value = forms::text(&frame, &title, &label, &initial, maximum);
+            let preview = match &action {
+                TextAction::Property {
+                    item_id,
+                    key,
+                    numeric: true,
+                } => Some((item_id.clone(), key.clone())),
+                _ => None,
+            };
+            let feedback = state.clone();
+            let generation = pending.generation;
+            let value = forms::text(
+                &frame,
+                &title,
+                &label,
+                &initial,
+                maximum,
+                controls,
+                move |adjustment| {
+                    let app = feedback.borrow();
+                    if valid(&app, generation) {
+                        if let Some((item_id, key)) = &preview {
+                            app.preview_piano_numeric(item_id, key, &adjustment.value);
+                        }
+                        app.say(&super::browser::value_label(&adjustment.value), true);
+                        app.ui_cue(if adjustment.hit_boundary {
+                            crate::sound::UiCue::Cancel
+                        } else {
+                            crate::sound::UiCue::Blip
+                        });
+                    }
+                },
+            );
             let mut app = state.borrow_mut();
             app.dialog_active = false;
             if let Some(value) = value
