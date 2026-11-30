@@ -6,6 +6,8 @@ The first milestone covers connecting, registration, login, movement, facing, pu
 
 ## Building and checking
 
+On a voice-enabled grid, Windows joins the same LiveKit room as the browser. Press **M** to start transmitting on the default Windows microphone and press **M** again to mute. Microphone transmission starts muted on each connection. Remote voices use each speaker's confirmed grid position.
+
 Install the x64 MSVC Build Tools with the Windows SDK and redistributables, Rust via rustup, CMake and Ninja. Run these commands in `desktop`. Rustup reads the pinned version from `rust-toolchain.toml`.
 
 ```powershell
@@ -14,10 +16,12 @@ cargo fmt --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 uv run --project ../server --frozen --all-groups python scripts/test_session.py
-./tests/ui-smoke.ps1 -Executable ./target/debug/chatgrid.exe
+./tests/ui-smoke.ps1 -Executable ./target/x86_64-pc-windows-msvc/debug/chatgrid.exe
 ```
 
 The session test starts the actual signaling service with a temporary database and two independent logins. UI Automation checks native accessible controls on an interactive Windows desktop. Use headphones and a screen reader for the listening and speech checks.
+
+Run `python scripts/test_voice.py <path-to-livekit-server.exe>` for the media integration test. It starts a temporary local LiveKit server, sends a generated tone from a second participant, and checks stereo position and silence outside hearing range. CI pins the server binary and verifies its SHA-256 digest.
 
 ## World sound
 

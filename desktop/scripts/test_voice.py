@@ -1,0 +1,108 @@
+"""Test positional native PCM against the actual LiveKit SFU, without opening a microphone."""
+
+import argparse
+import base64
+import hashlib
+import hmac
+import json
+import os
+from pathlib import Path
+import secrets
+import socket
+import subprocess
+import tempfile
+import time
+
+
+def token(secret, identity):
+    def encode(value):
+        return base64.urlsafe_b64encode(value).rstrip(b"=")
+
+    claims = {
+        "iss": "chatgridtest",
+        "sub": identity,
+        "exp": int(time.time()) + 180,
+        "video": {"roomJoin": True, "room": "native-test"},
+    }
+    unsigned = b".".join(
+        encode(json.dumps(v).encode()) for v in ({"alg": "HS256", "typ": "JWT"}, claims)
+    )
+    return (
+        unsigned + b"." + encode(hmac.digest(secret.encode(), unsigned, hashlib.sha256))
+    ).decode()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("livekit_server", type=Path)
+    exe = parser.parse_args().livekit_server.resolve(strict=True)
+    desktop = Path(__file__).resolve().parents[1]
+    # Compile first so credentials and server lifetime cover only the test run.
+    subprocess.run(
+        ["cargo", "test", "--locked", "--no-run", "--bin", "chatgrid"],
+        cwd=desktop,
+        check=True,
+    )
+    with tempfile.TemporaryDirectory(prefix="chatgrid-voice-") as tmp:
+        secret = secrets.token_urlsafe(36)
+        with (
+            socket.socket() as http,
+            socket.socket() as tcp,
+            socket.socket(type=socket.SOCK_DGRAM) as udp,
+        ):
+            for s in (http, tcp, udp):
+                s.bind(("127.0.0.1", 0))
+            port, rtc_tcp, rtc_udp = (s.getsockname()[1] for s in (http, tcp, udp))
+        config = Path(tmp, "server.yaml")
+        config.write_text(
+            f"port: {port}\nbind_addresses: [127.0.0.1]\nrtc:\n  node_ip: 127.0.0.1\n  enable_loopback_candidate: true\n  tcp_port: {rtc_tcp}\n  udp_port: {rtc_udp}\nkeys:\n  chatgridtest: {secret}\n"
+        )
+        with Path(tmp, "server.log").open("w+") as log:
+            server = subprocess.Popen(
+                [str(exe), "--config", str(config)],
+                cwd=tmp,
+                stdout=log,
+                stderr=subprocess.STDOUT,
+            )
+            try:
+                for _ in range(100):
+                    if server.poll() is not None:
+                        raise RuntimeError(
+                            "Local LiveKit server exited during startup."
+                        )
+                    try:
+                        with socket.create_connection(("127.0.0.1", port), 0.1):
+                            break
+                    except OSError:
+                        time.sleep(0.1)
+                else:
+                    raise TimeoutError("Local LiveKit server did not start.")
+                env = dict(
+                    os.environ,
+                    CHATGRID_TEST_VOICE_URL=f"ws://127.0.0.1:{port}",
+                    CHATGRID_TEST_VOICE_SENDER=token(secret, "speaker"),
+                    CHATGRID_TEST_VOICE_RECEIVER=token(secret, "listener"),
+                )
+                subprocess.run(
+                    [
+                        "cargo",
+                        "test",
+                        "--locked",
+                        "--bin",
+                        "chatgrid",
+                        "real_room_positions_and_filters_remote_pcm",
+                        "--",
+                        "--ignored",
+                    ],
+                    cwd=desktop,
+                    env=env,
+                    timeout=90,
+                    check=True,
+                )
+            finally:
+                server.terminate()
+                server.wait(timeout=10)
+
+
+if __name__ == "__main__":
+    main()

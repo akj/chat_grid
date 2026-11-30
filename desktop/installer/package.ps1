@@ -15,7 +15,7 @@ try {
         Sort-Object { [version]$_.Parent.Parent.Name } -Descending | Select-Object -First 1
     if (!$crt) { throw "Missing x64 Visual C++ redistributable" }
     $payload = New-Item -ItemType Directory -Force "dist/payload"
-    $binary = Join-Path $metadata.target_directory 'release/chatgrid.exe'
+    $binary = Join-Path $metadata.target_directory 'x86_64-pc-windows-msvc/release/chatgrid.exe'
     $dlls = Get-ChildItem $crt.FullName -Filter '*.dll' -File
     $files = @((Get-Item $binary)) + @($dlls)
     $unknown = Get-ChildItem $payload.FullName | Where-Object Name -notin $files.Name
