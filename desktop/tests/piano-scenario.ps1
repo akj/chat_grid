@@ -16,9 +16,15 @@ function Piano-WaitHistory([string]$Text) {
         Start-Sleep -Milliseconds 50
     } while ($true)
 }
-$menuHandle = [IntPtr]$editor.Current.NativeWindowHandle
-Piano-Key $menuHandle 27
-Piano-Key $menuHandle 27
+$deadline = [DateTime]::UtcNow.AddSeconds(5)
+while ($grid.Current.IsOffscreen -or -not $grid.Current.IsKeyboardFocusable -or -not $grid.Current.IsEnabled) {
+    if ([DateTime]::UtcNow -ge $deadline) { throw "Grid not ready for piano: offscreen=$($grid.Current.IsOffscreen), focusable=$($grid.Current.IsKeyboardFocusable), enabled=$($grid.Current.IsEnabled)" }
+    $activeMenu = Find-NamedElement $window 'Menu' -ControlType ([Windows.Automation.ControlType]::List)
+    $menuHandle = [IntPtr]$activeMenu.Current.NativeWindowHandle
+    Write-Output "Piano setup: grid offscreen=$($grid.Current.IsOffscreen), focusable=$($grid.Current.IsKeyboardFocusable), menu handle=$menuHandle."
+    Piano-Key $menuHandle 27
+    Start-Sleep -Milliseconds 100
+}
 $grid.SetFocus()
 Piano-Key $gridHandle 39
 Start-Sleep -Milliseconds 250
