@@ -164,7 +164,7 @@ export function createAmbianceBuilderController(deps: WorldBuilderDeps & { onBac
 
   function hasPermission(): boolean {
     if (deps.hasPermission(AMBIANCE_PERMISSION)) {
-      if (!deps.state.builderActionIds) {
+      if (!deps.state.serverCapabilities.includes('builder_action_ids')) {
         deps.updateStatus('Update this server to edit ambiances.');
         deps.state.mode = 'normal';
         deps.cancel();
