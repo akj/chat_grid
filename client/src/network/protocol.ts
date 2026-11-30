@@ -391,6 +391,12 @@ export const privateRecipientResultSchema = z.object({
   error: z.string().optional(),
 });
 
+const locateResultSchema = z.object({
+  type: z.literal('locate_result'),
+  kind: z.enum(['user', 'item']),
+  target: z.object({ id: z.string(), x: z.number().int(), y: z.number().int(), z: z.number().int() }).nullable(),
+});
+
 export const pongSchema = z.object({
   type: z.literal('pong'),
   clientSentAt: z.number().int(),
@@ -675,6 +681,7 @@ export const incomingMessageSchema = z.discriminatedUnion('type', [
   chatMessageSchema,
   privateMessageSchema,
   privateRecipientResultSchema,
+  locateResultSchema,
   pongSchema,
   nicknameResultSchema,
   itemUpsertSchema,
@@ -750,6 +757,7 @@ export type OutgoingMessage =
   | { type: 'chat_message'; message: string }
   | { type: 'private_message'; targetId: string; message: string }
   | { type: 'private_recipient_lookup'; requestId: string; nickname: string }
+  | { type: 'locate'; kind: 'user' | 'item' }
   | { type: 'ping'; clientSentAt: number }
   | { type: 'item_add'; itemType: string }
   | { type: 'item_pickup'; itemId: string }

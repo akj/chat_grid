@@ -26,6 +26,26 @@ def item_bounds(item: WorldItem) -> tuple[int, int, int, int, int, int]:
     )
 
 
+def nearest_item_cell(
+    item: WorldItem, x: int, y: int, z: int
+) -> tuple[int, int] | None:
+    """Find the nearest occupied horizontal cell at z, including elevator stops."""
+    start_x, start_y, start_z, end_x, end_y, end_z = item_bounds(item)
+    stops = item.params.get("floorZs")
+    on_floor = z in stops if isinstance(stops, list) else start_z <= z <= end_z
+    if not on_floor:
+        return None
+    if any(getattr(item, field) is not None for field in END_COORDINATES):
+        return max(start_x, min(x, end_x)), max(start_y, min(y, end_y))
+    cells = (
+        (start_x + int(offset.get("x", 0)), start_y + int(offset.get("y", 0)))
+        for offset in item.occupiedOffsets
+    )
+    return min(
+        cells, key=lambda cell: (cell[0] - x) ** 2 + (cell[1] - y) ** 2, default=None
+    )
+
+
 def validate_item_bounds(item: WorldItem) -> None:
     """Reject reversed, excessive or unsupported variable bounds."""
 
