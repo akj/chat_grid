@@ -264,6 +264,12 @@ pub(super) fn properties(state: &SessionState, item: &Value, inspect: bool) -> V
             .filter(|key| property_visible(item, &definition["propertyMetadata"][key]))
             .collect()
     };
+    keys.retain(|key| {
+        matches!(
+            definition["propertyMetadata"][key]["valueType"].as_str(),
+            None | Some("boolean" | "text" | "number" | "list" | "sound")
+        )
+    });
     if inspect && let Some(display) = item["display"].as_object() {
         keys.extend(
             display
@@ -1339,8 +1345,10 @@ mod tests {
 
     #[test]
     fn canonical_editor_projection_owns_field_order_visibility_and_raw_values() {
-        let state = state();
-        let item = json!({"type":"widget","title":"old","params":{"emitSound":"","width":99},"editorFields":[{"id":"width","value":3},{"id":"emitRange","value":42},{"id":"title","value":"Canonical"}]});
+        let mut state = state();
+        let definition = &mut state.welcome.as_mut().unwrap()["uiDefinitions"]["itemTypes"][0];
+        definition["propertyMetadata"]["future"] = json!({"valueType":"gradient"});
+        let item = json!({"type":"widget","title":"old","params":{"emitSound":"","width":99},"editorFields":[{"id":"width","value":3},{"id":"future","value":0},{"id":"emitRange","value":42},{"id":"title","value":"Canonical"}]});
         assert_eq!(
             properties(&state, &item, false),
             vec!["width", "emitRange", "title"]
