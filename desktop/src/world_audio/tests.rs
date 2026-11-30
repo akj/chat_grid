@@ -246,6 +246,7 @@ fn walls_and_open_doors_share_transmission_and_corner_graze_rules() {
             AudioLayer::World
         ),
         SpatialMix {
+            output: super::OutputMode::Stereo,
             pan: -mix.pan,
             ..mix
         }
