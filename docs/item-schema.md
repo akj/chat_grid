@@ -2,7 +2,7 @@
 
 ## Independent duplication
 
-The server accepts an item_duplicate request naming a source item on the caller's square or held by the caller. It creates a new caller-owned item from the source's current saved properties and copies a piano's saved song to a fresh song ID. Each copy starts at revision 1 with fresh audit fields and no carrier or active runtime state. The item.create permission, ownership quota, placement checks and shared item creation/deletion budget apply. Ownership of the source grants no additional restriction on copying it.
+The server accepts an item_duplicate request naming a ground item anywhere in the world or an item held by the caller. It creates a new caller-owned item at the caller's position from the source's current saved properties and copies a piano's saved song to a fresh song ID. Each copy starts at revision 1 with fresh audit fields and no carrier or active runtime state. The item.create permission, ownership quota, placement checks and shared item creation/deletion budget apply. The source may belong to another user.
 
 ## World Item (server-authoritative)
 
@@ -36,7 +36,7 @@ The optional integer fields `endX`, `endY` and `endZ` give compact inclusive per
 - Top-level `emitSound` is the type default. Types with shared emitter controls support an editable, persisted `params.emitSound` override. Empty text, `none`, and `off` disable playback.
 - `capabilities`, `useSound`, and `emitSound` are derived from global item-type definitions at runtime (not stored per-instance in persisted state).
 - `carrierId`: carrying connection ID or `null` when on the grid. Several items may reference one carrier, up to the server’s `items.max_carried_items` limit (default `2`). Carrying is separate from ownership and is cleared on disconnect/restart.
-- Handing an item updates `carrierId`, position, update audit fields, and version without changing ownership. The server checks range, floor, online status, carrying capacity, and pickup permissions both when listing recipients and when handing it over. Ownership transfer applies to items on the sender’s square or held by the sender; it leaves position and carrier unchanged and does not depend on recipient carrying capacity or proximity.
+- Handing an item updates `carrierId`, position, update audit fields, and version without changing ownership. The server checks range, floor, online status, carrying capacity, and pickup permissions both when listing recipients and when handing it over. Ownership transfer applies to ground items anywhere in the world and items held by the sender. It leaves position and carrier unchanged. The recipient’s ownership quota applies independently of how many items they carry or where they are.
 - `createdBy` / `updatedBy` are stable user IDs. `item_add` is rejected once the user owns `items.max_items_per_user` items by `createdBy` (default `500`).
 - `createdByName` / `updatedByName` are display-name snapshots used for inspect/readout text.
 - `useCooldownMs`: global per item type (`radio_station=1000`, `dice=1000`, `wheel=4000`, `clock=1000`, `widget=1000`, `piano=1000`), not per-instance editable.

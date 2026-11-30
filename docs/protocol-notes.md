@@ -2,7 +2,7 @@
 
 ## Item duplication
 
-Send item_duplicate with itemId to duplicate an item available on the caller's square or held by the caller. The server broadcasts item_upsert for the independent caller-owned copy and replies with item_action_result, action duplicate, and the new itemId on success. The client announces the duplication result once and returns to normal play. Failures create neither an item nor a saved song. Duplication uses the same creation rate budget as item_add and the ordinary ownership quota.
+Send item_duplicate with itemId to duplicate a ground item anywhere in the world or an item held by the caller. The server broadcasts item_upsert for the independent caller-owned copy at the caller's position and replies with item_action_result, action duplicate, and the new itemId on success. The client announces the duplication result once and returns to normal play. Failures create neither an item nor a saved song. Duplication uses the same creation rate budget as item_add and the ordinary ownership quota.
 
 Named regions use `region_add`, `region_update` (name), `region_resize` (one edge, delta -1/+1), `region_slide` (axis, delta -1/+1) and `region_delete`. The server gates mutations with `world.structure.edit`, publishes `region_upsert`/`region_remove`, then sends `region_action_result`. Each region contains `id`, `name`, `floorZ`, `startX`, `startY`, `endX` and `endY`. Bounds are inclusive, and overlapping rectangles are valid. Welcome includes the complete `regions` collection.
 
@@ -42,8 +42,8 @@ This is a behavior guide for packet semantics beyond raw schemas.
 - `ping`: latency measurement.
 - `item_add`, `item_pickup`, `item_drop`, `item_delete`, `item_use`, `item_update`: item actions.
 - `whiteboard_action` includes the board's `itemId` and a `requestId`. Add supplies `text`. Replace supplies `entryId`, `expectedText` and the new `text`. Erase (`remove`) supplies `entryId` and the text shown in the confirmation as `expectedText`. The server checks item-use permission, current access and the expected text before applying the change. Successful changes use the normal item upsert and persistence paths.
-- `item_transfer_targets`: request active ownership-transfer accounts, including offline accounts and excluding the current owner. The item must be on the ground at the sender’s square or held by the sender.
-- `item_transfer`: transfer item ownership to another account (`targetUserId` required), without moving it or changing its carrier.
+- `item_transfer_targets`: request active ownership-transfer accounts, including offline accounts and excluding the current owner. The item must be on the ground or held by the sender, who needs transfer permission for it.
+- `item_transfer`: transfer item ownership to another account (`targetUserId` required), without moving it or changing its carrier. The server rechecks the source and transfer permission before changing ownership.
 - `item_hand_targets`: request eligible recipients for an item held by the sender: online, another user on the same floor within five grid squares (Chebyshev distance), with pickup permission for the item and a free carrying slot. The sender also needs pickup/drop permission.
 - `item_hand`: hand the held item to `targetUserId`. Recheck the sender and recipient conditions before changing carrier and position; ownership stays unchanged.
 - `item_secondary_use`: trigger type-specific secondary action when implemented.

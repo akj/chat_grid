@@ -447,7 +447,7 @@ class ItemRuntime:
     async def _handle_duplicate(
         self, client: ClientConnection, packet: ItemDuplicatePacket
     ) -> None:
-        """Copy an item on the caller's square without copying runtime state."""
+        """Copy a ground or locally held item to the caller's position with fresh runtime state."""
 
         source = self.items.get(packet.itemId)
         if source is None:
@@ -458,12 +458,13 @@ class ItemRuntime:
                 client, False, "duplicate", "Not authorized to create items."
             )
             return
-        if source.carrierId != client.id and (
-            source.carrierId is not None
-            or not self.item_is_on_client_square(source, client)
-        ):
+        if source.carrierId not in (None, client.id):
             await self.send_result(
-                client, False, "duplicate", "Item is not available on your square."
+                client,
+                False,
+                "duplicate",
+                "Item is carried by another user.",
+                source.id,
             )
             return
         max_items = self.host.max_items_per_user
@@ -803,48 +804,44 @@ class ItemRuntime:
         )
         return
 
-    async def _handle_transfer_targets(
-        self, client: ClientConnection, packet: ItemTransferTargetsPacket
-    ) -> None:
-        """Handle one transfer targets item packet."""
-
-        transfer_targets_item = self.items.get(packet.itemId)
-        if not transfer_targets_item:
+    async def _get_transfer_source(
+        self, client: ClientConnection, item_id: str
+    ) -> WorldItem | None:
+        """Validate the selected item for both transfer stages."""
+        item = self.items.get(item_id)
+        if item is None:
             await self.send_result(client, False, "transfer", "Item not found.")
-            return
-        if transfer_targets_item.carrierId not in (None, client.id):
+            return None
+        if item.carrierId not in (None, client.id):
             await self.send_result(
                 client,
                 False,
                 "transfer",
                 "Item is carried by another user.",
-                transfer_targets_item.id,
+                item.id,
             )
-            return
-        if (
-            transfer_targets_item.carrierId is None
-            and not self.item_is_on_client_square(transfer_targets_item, client)
-        ):
-            await self.send_result(
-                client,
-                False,
-                "transfer",
-                "Item is not on your square.",
-                transfer_targets_item.id,
-            )
-            return
+            return None
         can_transfer_any = self.client_has_permission(client, "item.transfer.any")
         can_transfer_own = self.client_has_permission(
             client, "item.transfer.own"
-        ) and self._owns_item(client, transfer_targets_item)
+        ) and self._owns_item(client, item)
         if not can_transfer_any and not can_transfer_own:
             await self.send_result(
                 client,
                 False,
                 "transfer",
                 "Not authorized to transfer this item.",
-                transfer_targets_item.id,
+                item.id,
             )
+            return None
+        return item
+
+    async def _handle_transfer_targets(
+        self, client: ClientConnection, packet: ItemTransferTargetsPacket
+    ) -> None:
+        """Handle one transfer targets item packet."""
+        transfer_targets_item = await self._get_transfer_source(client, packet.itemId)
+        if transfer_targets_item is None:
             return
         users = self.auth_service.list_users_for_admin()
         connected_user_ids = {
@@ -877,42 +874,8 @@ class ItemRuntime:
     ) -> None:
         """Handle one transfer item packet."""
 
-        transfer_item = self.items.get(packet.itemId)
-        if not transfer_item:
-            await self.send_result(client, False, "transfer", "Item not found.")
-            return
-        if transfer_item.carrierId not in (None, client.id):
-            await self.send_result(
-                client,
-                False,
-                "transfer",
-                "Item is carried by another user.",
-                transfer_item.id,
-            )
-            return
-        if transfer_item.carrierId is None and not self.item_is_on_client_square(
-            transfer_item, client
-        ):
-            await self.send_result(
-                client,
-                False,
-                "transfer",
-                "Item is not on your square.",
-                transfer_item.id,
-            )
-            return
-        can_transfer_any = self.client_has_permission(client, "item.transfer.any")
-        can_transfer_own = self.client_has_permission(
-            client, "item.transfer.own"
-        ) and self._owns_item(client, transfer_item)
-        if not can_transfer_any and not can_transfer_own:
-            await self.send_result(
-                client,
-                False,
-                "transfer",
-                "Not authorized to transfer this item.",
-                transfer_item.id,
-            )
+        transfer_item = await self._get_transfer_source(client, packet.itemId)
+        if transfer_item is None:
             return
         target_user_id = str(packet.targetUserId).strip()
         if not target_user_id:

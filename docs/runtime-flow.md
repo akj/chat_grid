@@ -143,10 +143,10 @@ Core incoming message effects:
 - `L` and `Shift+L` append carried item titles after the user’s location, only when carrying something. These descriptions use the current server-synchronized `carrierId` on items.
 - Pickup enforces `items.max_carried_items` from server config, default `2`. Every held item follows walking, teleport, and elevator travel. Disconnect drops all of them at the last tile (or the elevator’s last completed landing); reconnect does not restore carrying.
 - Item action menus combine held items with ground items on the current square. `Shift+D` selects a pickup or drop action by item; use, secondary use, edit, inspect, and management likewise select one target when there are several.
-- The item list and map actions can open the property editor for a selected ground item from any square. The server checks edit permission and the carrier on every update. Pickup and deletion of ground items require the player to be on the item's square.
+- The item list and map actions can edit, duplicate, or transfer ownership of a selected ground item from any square. The server checks each action's permission and the current carrier. Duplication creates the copy at the caller's position and validates placement there. Pickup and deletion of ground items require the player to be on the item's square.
 
 - Selecting “Hand to user” requests eligible recipients from the server: online, on the same floor within five grid squares (Chebyshev distance), with pickup permission and a free carrying slot. Selecting a name sends the hand request; the server rechecks eligibility before moving the item into that user’s hands, leaving ownership unchanged.
-- “Transfer ownership” works for items on your square or in your hands, including offline recipients and confirmation. Only ownership changes; carrier and position stay unchanged, with no recipient range or capacity requirement.
+- “Transfer ownership” works for ground items and items in your hands. The recipient list includes offline accounts and selecting a recipient opens a confirmation. The item keeps its carrier and position. Recipients can be anywhere and can already be holding their maximum number of items.
 
 ## Authorization Runtime
 

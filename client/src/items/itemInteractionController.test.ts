@@ -196,21 +196,25 @@ describe('item interaction controller', () => {
     ]);
   });
 
-  it('uses the same proximity, ownership permissions and metadata for contextual management actions', () => {
+  it('offers remote transfer and duplication with the same permissions as local management', () => {
     const { deps, contextActions, held, ground } = createFixture();
     expect(contextActions(held.id).map((action) => action.label)).toEqual(['Transfer ownership', 'Delete item', 'Duplicate here']);
     expect(contextActions(ground.id).map((action) => action.id)).toEqual(['transferItem', 'deleteItem', 'duplicateItem']);
     deps.state.player.x += 1;
-    expect(contextActions(ground.id)).toEqual([]);
+    expect(contextActions(ground.id).map((action) => action.id)).toEqual(['transferItem', 'duplicateItem']);
+    ground.createdBy = 'another-owner';
+    expect(contextActions(ground.id).map((action) => action.id)).toEqual(['duplicateItem']);
     held.createdBy = 'another-owner';
     expect(contextActions(held.id).map((action) => action.id)).toEqual(['duplicateItem']);
     deps.hasPermission.mockReturnValue(false);
     expect(contextActions(held.id)).toEqual([]);
+    expect(contextActions(ground.id)).toEqual([]);
   });
 
-  it('reuses the existing transfer and duplication flows from contextual entries', () => {
+  it('reuses the existing transfer and duplication flows from remote contextual entries', () => {
     const { controller, deps, contextActions, ground } = createFixture();
-    const [transfer, , duplicate] = contextActions(ground.id);
+    deps.state.player.z += 40;
+    const [transfer, duplicate] = contextActions(ground.id);
     transfer.run();
     expect(deps.signalingSend).toHaveBeenLastCalledWith({ type: 'item_transfer_targets', itemId: ground.id });
     controller.handleItemTransferTargets({
@@ -224,22 +228,22 @@ describe('item interaction controller', () => {
     expect(deps.state.mode).toBe('normal');
   });
 
-  it('rejects stale management actions before requesting recipients or confirming deletion', () => {
+  it('rechecks carrier status before remote actions and proximity before confirming deletion', () => {
     const { deps, contextActions, ground } = createFixture();
     const [transfer, remove, duplicate] = contextActions(ground.id);
-    deps.state.player.x += 1;
+    ground.carrierId = 'other-player';
     transfer.run();
     duplicate.run();
     expect(deps.signalingSend).not.toHaveBeenCalled();
     expect(deps.updateStatus).toHaveBeenLastCalledWith('This item action is no longer available.');
-    deps.state.player.x -= 1;
+    ground.carrierId = null;
     remove.run();
-    deps.hasPermission.mockReturnValue(false);
+    deps.state.player.x += 1;
     deps.openConfirmation.mock.calls[0][0].onConfirm();
     expect(deps.signalingSend).not.toHaveBeenCalled();
   });
 
-  it('rejects transfer at confirmation when the item has moved out of reach', () => {
+  it('rejects transfer at confirmation when another player picks up the item', () => {
     const { controller, deps, contextActions, ground } = createFixture();
     deps.state.mode = 'listItems';
     contextActions(ground.id)[0].run();
@@ -247,7 +251,7 @@ describe('item interaction controller', () => {
       type: 'item_transfer_targets', itemId: ground.id, targets: [{ userId: 'target', username: 'Target', online: false }],
     });
     controller.handleItemManageTransferUserModeInput('Enter', 'Enter');
-    deps.state.player.z += 1;
+    ground.carrierId = 'other-player';
     deps.openConfirmation.mock.calls[0][0].onConfirm();
     expect(deps.signalingSend).toHaveBeenCalledTimes(1);
     expect(deps.state.mode).toBe('listItems');

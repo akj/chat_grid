@@ -111,11 +111,15 @@ async def test_widget_resize_interaction_duplicate_and_restore(world):
     assert result.ok
     assert service.item_occupies_position(item, x=12, y=11, z=40)
     assert not service.item_occupies_position(item, x=13, y=11, z=40)
-    actor.x, actor.y = 12, 11
+    actor.x, actor.y = 20, 21
     result = await action(world, actor, {"type": "item_duplicate", "itemId": item.id})
     assert result.ok
     duplicate = service.items[result.itemId]
-    assert item_bounds(duplicate) == (12, 11, 0, 14, 12, 40)
+    assert item_bounds(duplicate) == (20, 21, 0, 22, 22, 40)
+    actor.x = world.server.grid_size - 1
+    result = await action(world, actor, {"type": "item_duplicate", "itemId": item.id})
+    assert not result.ok
+    assert set(service.items) == {item.id, duplicate.id}
     restored = ItemService()
     restored.restore_state(service.dump_state())
     assert item_bounds(restored.items[item.id]) == item_bounds(item)
