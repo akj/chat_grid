@@ -12,6 +12,7 @@ import { formatLandingAnnouncement } from '../state/locationReadout';
  * Dependency contract for creating a message handler without hard-coupling to `main.ts`.
  */
 type MessageHandlerDeps = {
+  handleLocalPosition?: (message: Extract<IncomingMessage, { type: 'update_position' }>) => void;
   handlePrivateRecipientResult?: (message: Extract<IncomingMessage, { type: 'private_recipient_result' }>) => void;
   handleChatSubmitResult?: (message: Extract<IncomingMessage, { type: 'chat_submit_result' }>) => void;
   handleElevatorStatus?: (message: Extract<IncomingMessage, { type: 'item_elevator_status' }>) => void;
@@ -297,6 +298,7 @@ export function createOnMessageHandler(deps: MessageHandlerDeps): (message: Inco
 
       case 'update_position': {
         if (message.id === deps.state.player.id) {
+          deps.handleLocalPosition?.(message);
           if (elevatorLanding && (message.x !== elevatorLanding.x || message.y !== elevatorLanding.y || message.z !== elevatorLanding.z)) {
             elevatorLanding = null;
           }
@@ -359,6 +361,13 @@ export function createOnMessageHandler(deps: MessageHandlerDeps): (message: Inco
         }
         break;
       }
+
+      case 'teleport_target_result':
+        if (!message.ok) {
+          deps.updateStatus(message.message);
+          deps.audioUiCancel();
+        }
+        break;
 
       case 'teleport_transition':
         deps.handleTeleportTransition(message);

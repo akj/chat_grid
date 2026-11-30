@@ -182,18 +182,21 @@ async def test_item_teleport_rejects_non_teleportable_platform(world) -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("platform_id", "z"), [("ground", 0), ("second-floor", 40)])
-async def test_direct_teleport_rejects_non_teleportable_platform(
+async def test_list_teleport_rejects_non_teleportable_platform(
     world, platform_id: str, z: int
 ) -> None:
-    """Legacy client completion cannot bypass platform teleportability."""
+    """List intents cannot bypass destination platform teleportability."""
 
     server, transport = world.server, world.transport
     server.platform_service.platforms[platform_id].teleportable = False
     client = world.join("tester", x=5, y=6, client_id="u1")
 
+    target = world.join("destination", x=10, y=11, z=z)
     await server._handle_message(
         client,
-        json.dumps({"type": "teleport_complete", "x": 10, "y": 11, "z": z}),
+        json.dumps(
+            {"type": "teleport_to", "targetKind": "user", "targetId": target.id}
+        ),
     )
 
     assert (client.x, client.y, client.z) == (5, 6, 0)
@@ -202,7 +205,7 @@ async def test_direct_teleport_rejects_non_teleportable_platform(
 
 @pytest.mark.asyncio
 async def test_transition_rejects_duplicate_use_and_client_completion(world) -> None:
-    """Movement, legacy completion, and another use cannot control an active task."""
+    """Movement, obsolete completion, and another use cannot control an active task."""
 
     server, transport = world.server, world.transport
     observer = world.join("observer", x=40, y=40)

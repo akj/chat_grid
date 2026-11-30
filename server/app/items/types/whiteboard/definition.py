@@ -14,6 +14,10 @@ DEFAULT_PARAMS: dict = {"entries": []}
 PARAM_KEYS: tuple[str, ...] = ("entries",)
 MAX_ENTRIES = 20
 MAX_MESSAGE_LENGTH = 255
+INTERACTION_METADATA = {
+    "maxEntries": MAX_ENTRIES,
+    "maxMessageLength": MAX_MESSAGE_LENGTH,
+}
 PROPERTY_METADATA: dict[str, dict[str, object]] = {
     "title": {
         "valueType": "text",

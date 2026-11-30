@@ -30,6 +30,7 @@ from websockets.typing import Origin
 
 from .auth_service import AuthError, AuthService
 from .chat_submission import parse_chat_submission
+from .teleport_targets import TeleportTargetRuntime, TeleportTargetCallbacks
 from .names import nickname_key, normalize_username
 from .acoustic_zones import (
     client_acoustic_zone_id,
@@ -66,6 +67,7 @@ from .item_catalog import (
     ITEM_TYPE_EDITABLE_PROPERTIES,
     ITEM_TYPE_LABELS,
     ITEM_TYPE_PROPERTY_METADATA,
+    get_item_interaction_metadata,
     ITEM_TYPE_SEQUENCE,
     ITEM_TYPE_TOOLTIPS,
     get_item_definition,
@@ -116,7 +118,6 @@ from .models import (
     AmbianceUpsertPacket,
     BroadcastChatMessagePacket,
     BroadcastNicknamePacket,
-    BroadcastTeleportCompletePacket,
     ChatMessagePacket,
     ChatSubmitPacket,
     ChatSubmitResultPacket,
@@ -149,7 +150,7 @@ from .models import (
     StructureSlideWallPacket,
     StructureUpdateWallPacket,
     StructureUpsertPacket,
-    TeleportCompletePacket,
+    TeleportToPacket,
     TurnPacket,
     UpdateFacingPacket,
     UpdateNicknamePacket,
@@ -359,6 +360,15 @@ class SignalingServer:
             self.travelator_service,
         )
         self.item_runtime = ItemRuntime(self)
+        self.teleport_targets = TeleportTargetRuntime(
+            TeleportTargetCallbacks(
+                delivery=self.delivery,
+                platforms=self.platform_service,
+                teleport=self.item_runtime.teleport,
+                get_user=self._find_by_id,
+                get_item=lambda item_id: self.items.get(item_id),
+            )
+        )
         self.movement_tick_ms = MOVEMENT_TICK_MS
         self.movement_max_steps_per_tick = MOVEMENT_MAX_STEPS_PER_TICK
         self.instance_id = str(uuid.uuid4())
@@ -1312,7 +1322,7 @@ class SignalingServer:
             uiDefinitions=self._build_ui_definitions(client),
             serverInfo={
                 "instanceId": self.instance_id,
-                "capabilities": ["chat_submit", "move"],
+                "capabilities": ["chat_submit", "move", "teleport_to"],
                 "releaseVersion": self.release_version,
                 "serverVersion": self.server_version,
                 "expectedClientRevision": self.expected_client_revision,
@@ -1619,6 +1629,7 @@ class SignalingServer:
                     "capabilities": list(get_item_definition(item_type).capabilities),
                     "editableProperties": editable,
                     "propertyMetadata": ITEM_TYPE_PROPERTY_METADATA.get(item_type, {}),
+                    "interactionMetadata": get_item_interaction_metadata(item_type),
                     "globalProperties": get_item_global_properties(item_type),
                 }
             )
@@ -3217,58 +3228,8 @@ class SignalingServer:
             await self.item_runtime.sync_carried_items(client)
             return
 
-        if isinstance(packet, TeleportCompletePacket):
-            if self.item_runtime.is_teleporting(client):
-                await self.delivery.send(client, client_position_packet(client))
-                return
-            if client.elevator_id is not None:
-                await self.delivery.send(
-                    client,
-                    client_position_packet(client),
-                )
-                return
-            if self.platform_service.teleport_landing_error(
-                packet.x, packet.y, packet.z
-            ):
-                PACKET_LOGGER.warning(
-                    "out-of-bounds teleport ignored id=%s x=%d y=%d grid_size=%d",
-                    client.id,
-                    packet.x,
-                    packet.y,
-                    self.grid_size,
-                )
-                await self.delivery.send(
-                    client,
-                    client_position_packet(client),
-                )
-                return
-
-            client.x = packet.x
-            client.y = packet.y
-            client.z = packet.z
-            client.last_position_update_ms = self.item_service.now_ms()
-            self._persist_client_position(client, force=True)
-            await self.delivery.send(
-                client,
-                client_position_packet(client),
-            )
-            await self.delivery.broadcast(
-                client_position_packet(client),
-                exclude=client,
-            )
-            await self.item_runtime.sync_carried_items(client)
-            await self.delivery.broadcast(
-                BroadcastTeleportCompletePacket(
-                    type="teleport_complete",
-                    id=client.id,
-                    x=client.x,
-                    y=client.y,
-                    z=client.z,
-                    facingDeg=client.facing_deg,
-                    acousticZoneId=client_acoustic_zone_id(client),
-                ),
-                exclude=client,
-            )
+        if isinstance(packet, TeleportToPacket):
+            await self.teleport_targets.handle(client, packet)
             return
 
         if isinstance(packet, UpdateNicknamePacket):
