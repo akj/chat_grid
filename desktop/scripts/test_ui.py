@@ -21,6 +21,11 @@ from typing import cast
 def main() -> None:
     """Seed one owned widget and test the normal login and editing entry points."""
     parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "--admin",
+        action="store_true",
+        help="Exercise administration in the temporary account database.",
+    )
     parser.add_argument("--executable", required=True, type=Path)
     parser.add_argument("--dialog-packets", action="store_true")
     parser.add_argument("--builder", action="store_true")
@@ -48,6 +53,9 @@ def main() -> None:
         account = auth.register("NativeUi", "Native-Test-Password")
         if args.builder:
             auth.set_user_role("NativeUi", "admin")
+        if args.admin:
+            auth.set_user_role("NativeUi", "admin")
+            auth.register("TestTarget", "Native-Test-Password")
         auth.set_last_position(account.user.id, 0, 0, 40)
         owner = ClientConnection(
             websocket=cast(ServerConnection, None),
@@ -81,6 +89,7 @@ def main() -> None:
             encoding="utf-8",
         )
         environment = os.environ.copy()
+        environment["CHATGRID_TEST_ADMIN"] = "1" if args.admin else "0"
         environment.update(
             CHGRID_AUTH_SECRET=secret,
             CHGRID_HOST_ORIGIN=f"http://127.0.0.1:{port}",

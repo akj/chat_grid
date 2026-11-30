@@ -139,6 +139,17 @@ function Editable-Value($Element) {
     return $edit.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)
 }
 
+function Find-AdminAccount($Parent, [string]$Prefix) {
+    $deadline = [DateTime]::UtcNow.AddSeconds(10)
+    do {
+        foreach ($entry in $Parent.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition)) {
+            if (([string]$entry.Current.Name).StartsWith($Prefix)) { return $entry }
+        }
+        Start-Sleep -Milliseconds 50
+    } while ([DateTime]::UtcNow -lt $deadline)
+    throw "Missing account row beginning '$Prefix'."
+}
+
 function Wait-DialogClosed([string]$Name) {
     $conditions = [Windows.Automation.Condition[]]@(
         $processCondition,
@@ -269,11 +280,20 @@ try {
     }
     $preferences = Get-Content -LiteralPath $preferencesFile -Raw | ConvertFrom-Json
     if ($preferences.item_enabled) { throw 'Holding an audio toggle key must toggle only once.' }
+    [void][ChatGridTestDesktop]::PostMessage($gridHandle, 0x0100, [IntPtr]51, [IntPtr]::Zero)
+    [void][ChatGridTestDesktop]::PostMessage($gridHandle, 0x0100, [IntPtr]51, [IntPtr]::Zero)
+    [void][ChatGridTestDesktop]::PostMessage($gridHandle, 0x0101, [IntPtr]51, [IntPtr]::Zero)
+    $deadline = [DateTime]::UtcNow.AddSeconds(5)
+    do {
+        Start-Sleep -Milliseconds 50
+        $preferences = Get-Content -LiteralPath $preferencesFile -Raw | ConvertFrom-Json
+    } while ($preferences.media_enabled -and [DateTime]::UtcNow -lt $deadline)
+    if ($preferences.media_enabled) { throw 'Holding the media key must toggle only once.' }
     $gridMenu = [ChatGridTestDesktop]::GetSubMenu([ChatGridTestDesktop]::GetMenu($mainHandle), 0)
     $settingsId = [ChatGridTestDesktop]::GetMenuItemID($gridMenu, 5)
     [void][ChatGridTestDesktop]::PostMessage($mainHandle, 0x0111, [IntPtr]$settingsId, [IntPtr]::Zero)
     $settings = Find-NamedElement $root 'Settings' -ControlType ([Windows.Automation.ControlType]::Window)
-    foreach ($name in @('World sounds', 'Item sounds', 'Voice', 'HRTF directional audio', 'Mono output')) {
+    foreach ($name in @('World sounds', 'Item sounds', 'Media', 'Voice', 'HRTF directional audio', 'Mono output')) {
         Find-NamedElement $settings $name -ControlType ([Windows.Automation.ControlType]::CheckBox) | Out-Null
     }
     $volume = Find-NamedElement $settings 'Master volume' -ControlType ([Windows.Automation.ControlType]::Slider)
@@ -360,6 +380,51 @@ try {
         Start-Sleep -Milliseconds 100
         [void][ChatGridTestDesktop]::PostMessage([IntPtr]$editor.Current.NativeWindowHandle, 0x0100, [IntPtr]38, [IntPtr]::Zero)
         Find-NamedElement $editor 'Title: Renamed Beacon' | Out-Null
+        if ($env:CHATGRID_TEST_ADMIN -eq '1') {
+            $adminId = 0
+            for ($index=0; $index -lt [ChatGridTestDesktop]::GetMenuItemCount($gridMenu); $index++) {
+                $name = New-Object Text.StringBuilder 256
+                [void][ChatGridTestDesktop]::GetMenuString($gridMenu,$index,$name,$name.Capacity,0x0400)
+                if ($name.ToString().Replace('&','') -eq 'User administration') {
+                    $adminId = [ChatGridTestDesktop]::GetMenuItemID($gridMenu,$index)
+                    break
+                }
+            }
+            if (!$adminId) { throw 'Grid menu is missing User administration.' }
+            function Open-AdminAction([string]$label) {
+                [void][ChatGridTestDesktop]::PostMessage($mainHandle, 0x0111, [IntPtr]$adminId, [IntPtr]::Zero)
+                Invoke-Element (Find-NamedElement $editor $label)
+            }
+            Open-AdminAction 'Role management'
+            Invoke-Element (Find-NamedElement $editor 'Add role')
+            $roleDialog = Find-NamedElement $root 'Add role' -ControlType ([Windows.Automation.ControlType]::Window)
+            (Editable-Value (Find-NamedElement $roleDialog 'Role name' -ControlType ([Windows.Automation.ControlType]::Edit))).SetValue('soundtester')
+            Invoke-Element (Find-NamedElement $roleDialog 'Save' -ControlType ([Windows.Automation.ControlType]::Button))
+            Wait-DialogClosed 'Add role'
+            Invoke-Element (Find-NamedElement $editor 'soundtester, 0')
+            Find-NamedElement $editor 'Delete role soundtester' | Out-Null
+            Open-AdminAction 'Change user role'
+            Invoke-Element (Find-AdminAccount $editor 'testtarget, user, active,')
+            Invoke-Element (Find-NamedElement $editor 'soundtester')
+            Find-AdminAccount $editor 'testtarget, soundtester, active,' | Out-Null
+            Open-AdminAction 'Ban user'
+            Invoke-Element (Find-AdminAccount $editor 'testtarget, soundtester, active,')
+            $deadline = [DateTime]::UtcNow.AddSeconds(10)
+            do {
+                $before = @($editor.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition) | Where-Object { $_.Current.Name -like 'testtarget,*' })
+                if ($before.Count -eq 0) { break }
+                if ([DateTime]::UtcNow -ge $deadline) { throw 'Banned user still appears in the active-account list.' }
+                Start-Sleep -Milliseconds 50
+            } while ($true)
+            Open-AdminAction 'Unban user'
+            Invoke-Element (Find-AdminAccount $editor 'testtarget, soundtester, disabled,')
+            Find-NamedElement $editor 'Delete account' | Out-Null
+            Open-AdminAction 'Delete account'
+            Invoke-Element (Find-AdminAccount $editor 'testtarget, soundtester, active,')
+            Invoke-Element (Find-NamedElement $editor 'No')
+            Find-AdminAccount $editor 'testtarget, soundtester, active,' | Out-Null
+            Write-Output 'PASS: create role, assign role, ban and unban a fixture account, and cancel account deletion.'
+        }
         Write-Output 'PASS: real-grid login, protected password, native item property list, title editing and value-only confirmation.'
         if ($TestBuilder) {
             function Edit-BuilderField([string]$Label,[string]$Current,[string]$New,$ExpectedDraft=$null) {
@@ -449,6 +514,10 @@ try {
     }
     Write-Output 'PASS: native accessibility, Connect validation/cancellation, Help documents, audio settings and repeat-safe layer toggle.'
     Write-Output "Isolated test profile: $profilePath"
+}
+catch {
+    Write-Output $_.ScriptStackTrace
+    throw
 }
 finally {
     if (-not $process.HasExited) {

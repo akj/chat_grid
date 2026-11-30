@@ -11,6 +11,7 @@ thread_local! {
 }
 
 pub(super) enum TextAction {
+    NewAdminRole,
     Nickname,
     BuilderProperty {
         key: String,
@@ -206,6 +207,7 @@ fn apply_text(app: &mut App, action: TextAction, value: String) {
             };
             app.set_builder_property(&key, value);
         }
+        TextAction::NewAdminRole => app.create_admin_role(value),
         TextAction::Nickname => {
             app.send(json!({"type":"update_nickname", "nickname":value}));
         }

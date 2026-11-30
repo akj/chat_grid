@@ -67,6 +67,7 @@ impl App {
             Screen::BuilderPlatforms => "Platforms",
             Screen::BuilderPlatform { .. } => "Platform properties",
             Screen::BuilderOptions { .. } => "Choose value",
+            Screen::Admin(ref page) => page.title(),
             Screen::ElevatorFloors { .. } => "Choose floor",
             Screen::Users => "Users",
             Screen::Items => "Items",
@@ -116,6 +117,7 @@ impl App {
     }
 
     pub(super) fn close_screen(&mut self) {
+        self.abandon_admin();
         self.screen = Screen::Grid;
         self.menu_rows.clear();
         self.menu.show(false);
@@ -161,6 +163,7 @@ impl App {
                     }
                     Screen::BuilderPlatform { .. } => self.open_screen(Screen::BuilderPlatforms),
                     Screen::BuilderPlatforms => self.open_screen(Screen::Builder),
+                    Screen::Admin(page) => self.admin_back(page),
                     Screen::PropertyOptions { item_id, .. } => {
                         self.open_screen(Screen::Properties {
                             item_id,
@@ -249,6 +252,7 @@ impl App {
             return;
         }
         match self.screen.clone() {
+            Screen::Admin(page) => self.admin_activate(page, &id),
             Screen::ElevatorFloors { item_id } => {
                 if browser::occupied_elevator(&self.state) == Some(item_id.as_str())
                     && let Ok(z) = id.parse::<i64>()
