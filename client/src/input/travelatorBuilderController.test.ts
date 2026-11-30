@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import { createInitialState, type Travelator } from '../state/gameState';
 import type { OptionSelectorRequest } from './optionSelector';
@@ -5,6 +6,7 @@ import { createTravelatorBuilderController } from './travelatorBuilderController
 
 function setup(belt: Partial<Travelator> = {}) {
   const state = createInitialState();
+  state.builderCatalog.travelator = JSON.parse(readFileSync(new URL('../../../server/app/builder_fields/travelator.json', import.meta.url), 'utf8'));
   state.player.x = 0;
   state.player.y = 0;
   state.travelators.set('belt', { id: 'belt', name: 'Belt', startX: 0, startY: 0, endX: 5, endY: 0, floorZ: 0, ...belt });
@@ -180,6 +182,54 @@ describe('travelator builder', () => {
     openSaved();
     down(6);
     controller.handleActions(secondsPerSquare === 1 ? 'ArrowRight' : 'ArrowLeft', '');
+    expect(send).not.toHaveBeenCalled();
+  });
+});
+
+describe('server travelator descriptors', () => {
+  it('uses the server speed step and formats only the adjusted value', () => {
+    const { state, controller, down, openSaved, send, acceptLastUpdate, updateStatus } = setup();
+    const speed = state.builderCatalog.travelator.find((field) => field.id === 'secondsPerSquare')!;
+    speed.range = { min: 0.05, max: 0.2, step: 0.05, anchor: 0 };
+    openSaved();
+    down(6);
+    controller.handleActions('ArrowRight', 'ArrowRight');
+    expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'travelator_update', secondsPerSquare: 0.15 }));
+    acceptLastUpdate();
+    expect(updateStatus).toHaveBeenLastCalledWith('0.15');
+  });
+
+  it('keeps geometry limits local without mutating shared server metadata', () => {
+    const { state, controller, down, openSaved } = setup();
+    const start = state.builderCatalog.travelator.find((field) => field.id === 'setStart')!;
+    const original = { ...start.range! };
+    openSaved();
+    down();
+    controller.handleActions('Space', ' ');
+    expect(start.range).toEqual(original);
+  });
+
+  it('uses server direction option labels and draft defaults', () => {
+    const { state, controller, down, openOptionSelector } = setup();
+    const name = state.builderCatalog.travelator.find((field) => field.id === 'name')!;
+    Object.assign(name, { default: 'Walkway', label: 'Belt title', maxLength: 12 });
+    const direction = state.builderCatalog.travelator.find((field) => field.id === 'direction')!;
+    direction.options![0].label = 'Northward';
+    controller.handleList('Enter', '');
+    controller.handleActions('Enter', '');
+    expect(controller.getTextEntry()).toEqual(expect.objectContaining({ label: 'Belt title', value: 'Walkway', maxLength: 12 }));
+    controller.handleEdit('Escape', '');
+    down(4);
+    controller.handleActions('Enter', '');
+    expect(openOptionSelector).toHaveBeenLastCalledWith(expect.objectContaining({ options: expect.arrayContaining([{ id: 'north', label: 'Northward' }]) }));
+  });
+
+  it('reports missing definitions without creating a second default set', () => {
+    const { state, controller, updateStatus, send } = setup();
+    state.builderCatalog = {};
+    controller.openList();
+    expect(state.mode).toBe('normal');
+    expect(updateStatus).toHaveBeenLastCalledWith('Travelator builder definitions are unavailable. Reconnect to update them.');
     expect(send).not.toHaveBeenCalled();
   });
 });
