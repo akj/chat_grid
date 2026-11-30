@@ -25,6 +25,8 @@ uv run --project ../server --frozen --all-groups python scripts/test_session.py
 
 The session test starts the actual signaling service with a temporary database and two independent logins. UI Automation checks native accessible controls on an interactive Windows desktop. Use headphones and a screen reader for the listening and speech checks.
 
+Press Shift+Z on the grid to open Users. The server supplies the actions your account can use. Administrators can manage roles and permissions, assign roles, ban or unban accounts, and confirm account deletion. To exercise these controls on a disposable grid, run `python scripts/test_ui.py --admin --executable <path-to-chatgrid.exe>`.
+
 Run `python scripts/test_voice.py <path-to-livekit-server.exe>` for the media integration test. It starts a temporary local LiveKit server, sends a generated tone from a second participant, and checks stereo position and silence outside hearing range. CI pins the server binary and verifies its SHA-256 digest.
 
 With focus on the grid, press P for the signaling server's round-trip time in milliseconds. It plays the same short cue as the browser.
@@ -32,6 +34,8 @@ With focus on the grid, press P for the signaling server's round-trip time in mi
 After a network interruption, Windows retries your last authenticated grid up to eight times. A successful reconnect restores the session using an in-memory token. Choosing Disconnect cancels retries. When the server has revoked the session, log in again.
 
 ## World sound
+
+In the user list (Shift+L), Left and Right adjust the selected person's voice from 0.5 to 4 in steps of 0.05. Press Applications or Shift+F10 and choose **Mute voice for me** to silence their voice. You can still hear the world sounds they make. Unmuting restores the volume you set.
 
 Press Enter on an elevator to call it, board, or exit. A car with more than two stops opens the floor list when you board. Use Up and Down to browse, Enter to request a floor, and Escape to stay aboard. **Grid → Choose floor** reopens the list while riding. Shift+Enter reports the elevator's status.
 

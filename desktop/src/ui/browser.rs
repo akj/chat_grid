@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Screen {
+    Admin(super::admin::Page),
     Grid,
     PianoCommands {
         item_id: String,
@@ -65,7 +66,7 @@ pub(super) struct Row {
     pub tooltip: String,
 }
 
-fn row(id: &str, label: impl Into<String>, tooltip: &str) -> Row {
+pub(super) fn row(id: &str, label: impl Into<String>, tooltip: &str) -> Row {
     Row {
         id: id.into(),
         label: label.into(),
@@ -343,6 +344,7 @@ pub(super) fn rows(screen: &Screen, state: &SessionState) -> Vec<Row> {
             })
             .collect()
         }
+        Screen::Admin(page) => page.rows(state),
         Screen::ElevatorFloors { item_id } => elevator_floors(state, item_id)
             .map(|(_, rows)| rows)
             .unwrap_or_default(),
@@ -360,7 +362,7 @@ pub(super) fn rows(screen: &Screen, state: &SessionState) -> Vec<Row> {
                             user["y"],
                             user["z"]
                         ),
-                        "Enter teleports to this user. Applications opens their actions.",
+                        "Enter teleports to this user. Left and Right adjust their voice volume. Applications opens their actions.",
                     )
                 })
                 .collect();

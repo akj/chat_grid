@@ -1,9 +1,11 @@
 //! Native accessible windows and input presentation for ChatGrid.
 
+mod admin;
 mod browser;
 mod dialogs;
 mod forms;
 mod history;
+mod listen;
 mod navigation;
 mod piano;
 mod teleport;
@@ -29,6 +31,7 @@ const LOGIN: i32 = 6011;
 const REGISTER: i32 = 6012;
 const DISCONNECT: i32 = 6013;
 const SETTINGS: i32 = 6014;
+const ADMIN: i32 = 6090;
 const CHOOSE_FLOOR: i32 = 6016;
 const QUIT: i32 = 6015;
 const ABOUT: i32 = 6020;
@@ -45,6 +48,7 @@ struct App {
     menu_label: StaticText,
     menu: Rc<QuietList<String>>,
     screen: Screen,
+    admin_request: Option<admin::Pending>,
     menu_rows: Vec<browser::Row>,
     property_requests: BTreeMap<u64, navigation::PropertyRequest>,
     property_drafts: BTreeMap<(String, String), String>,
@@ -222,9 +226,11 @@ impl App {
                 if let Some(previous) = self.session.take() {
                     previous.disconnect();
                 }
+                self.admin_request = None;
                 self.world_generation = self.world_generation.wrapping_add(1);
                 self.clear_history();
                 self.state = SessionState::default();
+                self.preferences.listen.clear_sessions();
                 self.reset_teleport();
                 self.property_requests.clear();
                 self.property_drafts.clear();
@@ -289,9 +295,11 @@ impl App {
         if let Some(session) = self.session.take() {
             session.disconnect();
         }
+        self.admin_request = None;
         self.world_generation = self.world_generation.wrapping_add(1);
         self.clear_history();
         self.state = SessionState::default();
+        self.preferences.listen.clear_sessions();
         self.chat_composer.reset();
         self.reset_teleport();
         self.property_requests.clear();
@@ -344,9 +352,11 @@ impl App {
                     self.calibration = None;
                     self.voice = None;
                     self.status.set_label("Disconnected");
+                    self.admin_request = None;
                     self.world_generation = self.world_generation.wrapping_add(1);
                     self.clear_history();
                     self.state = SessionState::default();
+                    self.preferences.listen.clear_sessions();
                     self.chat_composer.reset();
                     self.reset_teleport();
                     self.chat_target = None;
@@ -483,6 +493,7 @@ impl App {
     }
 
     fn present(&mut self, packet: &Value) {
+        self.admin_packet(packet);
         if packet["type"] == "item_elevator_status"
             && packet["event"] == "entered"
             && let Some(id) = browser::occupied_elevator(&self.state)
@@ -645,9 +656,24 @@ impl App {
             monitor.set_master(self.preferences.master_gain);
         }
         if let Some(sounds) = &self.sounds {
+            let (grid, listener) = self.listen_scope();
+            let volumes = self
+                .state
+                .users
+                .iter()
+                .filter_map(|(id, user)| {
+                    let gain = if self.preferences.listen.muted(grid, listener, user) {
+                        0.0
+                    } else {
+                        self.preferences.listen.gain(user)
+                    };
+                    (gain != 1.0).then(|| (id.clone(), gain))
+                })
+                .collect();
             sounds.set_http_context(self.session.as_ref().map(Session::http_context));
             sounds.update_world(
                 &self.state,
+                volumes,
                 AudioSettings {
                     enabled: true,
                     hrtf: self.preferences.hrtf,
@@ -817,6 +843,7 @@ impl App {
             (_, 'a', true) => self.open_screen(Screen::AddItems),
             (_, 'o', false) => self.select_here(ItemPurpose::Edit),
             (_, 'o', true) => self.select_here(ItemPurpose::Inspect),
+            (_, 'z', true) => self.open_admin(),
             (_, 'z', false) => self.select_here(ItemPurpose::Manage),
             (_, 'd', true) => self.select_here(ItemPurpose::Pickup),
             (_, 'h', false) => {
@@ -934,6 +961,11 @@ pub fn run() {
             .append_separator()
             .append_item(SETTINGS, "&Settings", "Open settings")
             .append_item(
+                ADMIN,
+                "User administration",
+                "Manage registered accounts and roles",
+            )
+            .append_item(
                 CHOOSE_FLOOR,
                 "Choose &floor",
                 "Choose a stop in the elevator you are riding",
@@ -1014,6 +1046,7 @@ pub fn run() {
             menu_label,
             menu: menu.clone(),
             screen: Screen::Grid,
+            admin_request: None,
             menu_rows: vec![],
             property_requests: BTreeMap::new(),
             property_drafts: BTreeMap::new(),
@@ -1052,6 +1085,15 @@ pub fn run() {
             update_check: None,
             update_install: None,
         }));
+        let state = app.clone();
+        frame.on_menu_opened(move |event| {
+            if let Ok(app) = state.try_borrow()
+                && let Some(bar) = app.frame.get_menu_bar()
+            {
+                bar.enable_item(ADMIN, !app.state.admin_actions.is_empty());
+            }
+            event.skip(true);
+        });
         let state = app.clone();
         connect.on_click(move |_| state.borrow_mut().connect());
         let state = app.clone();
@@ -1195,6 +1237,7 @@ pub fn run() {
                     let mut app = state.borrow_mut();
                     match command {
                         CONNECT => app.connect(), LOGIN => app.authenticate(false), REGISTER => app.authenticate(true),
+                        ADMIN => app.open_admin(),
                         DISCONNECT => app.disconnect(), SETTINGS => app.settings(),
                         CHOOSE_FLOOR => app.choose_floor(),
                         UPDATES if app.update_check.is_none() => {
@@ -1239,6 +1282,7 @@ fn profile_path() -> PathBuf {
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 struct Preferences {
+    listen: listen::Listen,
     microphone_gain: f32,
     hrtf: bool,
     mono: bool,
@@ -1254,6 +1298,7 @@ struct Preferences {
 impl Default for Preferences {
     fn default() -> Self {
         Self {
+            listen: Default::default(),
             microphone_gain: 1.0,
             hrtf: false,
             mono: false,
