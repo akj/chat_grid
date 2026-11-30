@@ -504,7 +504,7 @@ impl App {
                         self.present(&packet);
                     }
                     if let Some(notice) = crossing {
-                        self.say(&notice, false);
+                        self.chat_line(&notice);
                     }
                     self.present_navigation(&packet, &previous_items);
                 }
@@ -1131,6 +1131,14 @@ pub fn run() {
         menu.on_activate(move || {
             if let Ok(mut app) = state.try_borrow_mut() {
                 app.activate_menu();
+            }
+        });
+        let state = app.clone();
+        menu.on_selection_changed(move || {
+            if let Ok(app) = state.try_borrow()
+                && app.menu.has_focus()
+            {
+                app.ui_cue(crate::sound::UiCue::Blip);
             }
         });
         let state = app.clone();

@@ -34,8 +34,18 @@ def main() -> None:
     parser.add_argument("--map", action="store_true")
 
     parser.add_argument("--dialog-packets", action="store_true")
+    parser.add_argument("--peer-elevator", action="store_true")
     parser.add_argument("--builder", action="store_true")
+    parser.add_argument(
+        "--restart",
+        action="store_true",
+        help="Verify a running window across a real server stop/restart.",
+    )
     args = parser.parse_args()
+    if args.restart and any(
+        value is True for name, value in vars(args).items() if name != "restart"
+    ):
+        parser.error("Run --restart as an isolated scenario.")
     desktop = Path(__file__).resolve().parents[1]
     server = desktop.parent / "server"
     sys.path.insert(0, str(server))
@@ -43,6 +53,7 @@ def main() -> None:
     from app.client import ClientConnection
     from app.item_service import ItemService
     from websockets.asyncio.server import ServerConnection
+    from websockets.exceptions import ConnectionClosed
     from websockets.sync.client import connect
 
     with socket.socket() as reservation:
@@ -158,8 +169,12 @@ def main() -> None:
             ).hash("0042")
             structures.save_state()
 
-        if args.dialog_packets:
-            auth.register("Observer", "Native-Test-Password")
+        if args.dialog_packets or args.peer_elevator or args.restart:
+            observer_account = auth.register("Observer", "Native-Test-Password")
+            if args.peer_elevator:
+                auth.set_last_position(observer_account.user.id, 1, 0, 40)
+            elif args.restart:
+                auth.set_last_position(observer_account.user.id, 0, 0, 40)
         auth.close()
         config = runtime / "config.toml"
         config.write_text(
@@ -185,7 +200,11 @@ def main() -> None:
         marker = runtime / "dialog-open"
         if args.dialog_packets:
             environment["CHGRID_UI_DIALOG_MARKER"] = str(marker)
+        elevator_marker = runtime / "elevator-peer"
+        if args.peer_elevator:
+            environment["CHGRID_UI_ELEVATOR_MARKER"] = str(elevator_marker)
         stop = threading.Event()
+        expected_disconnect = threading.Event()
         failures: queue.Queue[BaseException] = queue.Queue()
 
         def receive_until_stopped(peer) -> None:
@@ -197,11 +216,23 @@ def main() -> None:
                     except TimeoutError:
                         continue
             except Exception as error:
-                if not stop.is_set():
+                expected = expected_disconnect.is_set() and isinstance(
+                    error, ConnectionClosed
+                )
+                if not stop.is_set() and not expected:
                     failures.put(error)
 
         def send_during_dialog() -> None:
             try:
+                # Keep the discovery fixture's Scout as the nearest user until
+                # this auxiliary peer is actually needed by its UI scenario.
+                first_marker = marker if args.dialog_packets else elevator_marker
+                deadline = time.monotonic() + 60
+                while not first_marker.exists():
+                    if stop.wait(0.05):
+                        return
+                    if time.monotonic() > deadline:
+                        raise RuntimeError("Native helper scenario never started")
                 with connect(
                     f"ws://127.0.0.1:{port}/native-ui/ws",
                     origin=f"http://127.0.0.1:{port}",
@@ -221,20 +252,48 @@ def main() -> None:
                         if time.monotonic() > deadline:
                             raise RuntimeError("Observer login timed out")
                     peer.send(json.dumps({"type": "welcome_ready"}))
-                    while not marker.exists():
-                        if stop.wait(0.05):
-                            return
-                        if time.monotonic() > deadline:
-                            raise RuntimeError("Native edit form never opened")
-                    peer.send(
-                        json.dumps(
-                            {
-                                "type": "chat_submit",
-                                "requestId": "dialog-packet",
-                                "message": "World packets continue while editing",
-                            }
+
+                    def drain_peer() -> None:
+                        # A synchronous peer must keep consuming broadcasts while
+                        # it waits for UI markers, or its bounded receive queue
+                        # also prevents protocol ping/pong progress.
+                        try:
+                            peer.recv(timeout=0.05)
+                        except TimeoutError:
+                            pass
+
+                    if args.dialog_packets:
+                        peer.send(
+                            json.dumps(
+                                {
+                                    "type": "chat_submit",
+                                    "requestId": "dialog-packet",
+                                    "message": "World packets continue while editing",
+                                }
+                            )
                         )
-                    )
+                    if args.peer_elevator:
+                        deadline = time.monotonic() + 180
+                        while not elevator_marker.exists():
+                            if stop.is_set():
+                                return
+                            drain_peer()
+                            if time.monotonic() > deadline:
+                                raise RuntimeError("Native elevator test never boarded")
+                        peer.send(
+                            json.dumps({"type": "item_use", "itemId": elevator.id})
+                        )
+                        while elevator_marker.read_text() != "leave":
+                            if stop.is_set():
+                                return
+                            drain_peer()
+                            if time.monotonic() > deadline:
+                                raise RuntimeError(
+                                    "Native elevator peer test never requested exit"
+                                )
+                        peer.send(
+                            json.dumps({"type": "item_use", "itemId": elevator.id})
+                        )
                     receive_until_stopped(peer)
             except BaseException as error:
                 failures.put(error)
@@ -249,8 +308,35 @@ def main() -> None:
                 stdin=subprocess.DEVNULL,
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
+            restart = None
             peer = None
             try:
+                if args.restart:
+                    from ui_restart import RestartFixture
+
+                    def spawn_again():
+                        return subprocess.Popen(
+                            [sys.executable, "main.py", "--config", str(config)],
+                            cwd=server,
+                            env=environment,
+                            stdout=log,
+                            stderr=subprocess.STDOUT,
+                            stdin=subprocess.DEVNULL,
+                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                        )
+
+                    restart_dir = runtime / "restart"
+                    environment["CHGRID_UI_RESTART_DIR"] = str(restart_dir)
+                    restart = RestartFixture(
+                        restart_dir,
+                        port,
+                        data / "items.json",
+                        widget.id,
+                        spawn_again,
+                        process,
+                        expected_disconnect,
+                    )
+                    restart.start()
                 deadline = time.monotonic() + 15
                 while True:
                     if process.poll() is not None:
@@ -366,7 +452,7 @@ def main() -> None:
                             f"Piano observer did not connect: {observer_errors}"
                         )
                 peer_thread = threading.Thread(target=send_during_dialog, daemon=True)
-                if args.dialog_packets:
+                if args.dialog_packets or args.peer_elevator:
                     peer_thread.start()
                 result = subprocess.run(
                     [
@@ -390,7 +476,7 @@ def main() -> None:
                     cwd=desktop,
                     env=environment,
                     check=True,
-                    timeout=180,
+                    timeout=240,
                     capture_output=True,
                     text=True,
                     encoding="utf-8",
@@ -399,6 +485,8 @@ def main() -> None:
                 )
                 if not failures.empty():
                     raise failures.get()
+                if restart is not None:
+                    restart.check()
                 print(result.stdout)
                 if observer is not None:
                     deadline = time.monotonic() + 2
@@ -467,12 +555,15 @@ def main() -> None:
                 stop.set()
                 if peer is not None:
                     peer.close()
-                process.terminate()
-                try:
-                    process.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    process.kill()
-                    process.wait(timeout=5)
+                if restart is not None:
+                    restart.close()
+                if process.poll() is None:
+                    process.terminate()
+                    try:
+                        process.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        process.kill()
+                        process.wait(timeout=5)
 
 
 if __name__ == "__main__":
