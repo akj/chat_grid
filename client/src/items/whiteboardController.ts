@@ -9,7 +9,9 @@ import { itemOccupiesPosition, type GameState } from '../state/gameState';
 type Entry = { id: string; text: string };
 type BoardCommand = CommandDescriptor & { run: () => void };
 type Deps = {
-  state: GameState;
+  state: Pick<GameState, 'mode' | 'items' | 'nicknameInput' | 'cursorPos'> & {
+    player: Pick<GameState['player'], 'id' | 'x' | 'y' | 'z'>;
+  };
   send: (message: OutgoingMessage) => void;
   confirm: (request: ConfirmationRequest) => void;
   closeConfirmation: (request: ConfirmationRequest) => boolean;

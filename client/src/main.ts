@@ -52,7 +52,6 @@ import { getEditSessionAction } from './input/editSession';
 import { createOptionSelector } from './input/optionSelector';
 import { createElevatorControls } from './items/types/elevator/controls';
 import { createConfirmationController } from './input/confirmationController';
-import { createWhiteboardController } from './items/whiteboardController';
 import { formatSteppedNumber, snapNumberToStep } from './input/numeric';
 import { adjustPropertyValue, applyNumericPropertyKey, announcePropertyValue } from './input/propertyControls';
 import { type IncomingMessage, type OutgoingMessage } from './network/protocol';
@@ -547,6 +546,10 @@ const itemBehaviorRegistry = new ItemBehaviorRegistry({
   openHelpViewer: (lines, returnMode) => openHelpViewer(lines, returnMode),
   withBase,
   getWallAcousticMix: (sourceX, sourceY, sourceZ) => wallAcousticMixTo(sourceX, sourceY, sourceZ),
+  confirm: (request) => confirmationController.open(request),
+  closeConfirmation: (request) => confirmationController.close(request),
+  applyTextInputEdit,
+  setReplaceTextOnNextType: (value) => { replaceTextOnNextType = value; },
 });
 
 audio.setOutputMode(outputMode);
@@ -679,17 +682,6 @@ const doorControls = createDoorControls({
   focusGrid: () => dom.canvas.focus(), hasPlatform: (x, y, z) => Boolean(platformAt(state.platforms, x, y, z)),
   cue: (success) => success ? audio.sfxUiConfirm() : audio.sfxUiCancel(),
   keypadSound: (name) => audio.playSample(resolveIncomingSoundUrl(`/sounds/${name}.ogg`), 1, 0, true),
-});
-const whiteboardController = createWhiteboardController({
-  state,
-  send: (message) => { signaling.send(message); },
-  confirm: (request) => confirmationController.open(request),
-  closeConfirmation: (request) => confirmationController.close(request),
-  status: updateStatus,
-  blip: () => audio.sfxUiBlip(),
-  cancel: () => audio.sfxUiCancel(),
-  applyTextInputEdit,
-  setReplaceTextOnNextType: (value) => { replaceTextOnNextType = value; },
 });
 const worldBuilderController = createWorldBuilderController({
   editDoors: doorControls.edit,
@@ -1274,7 +1266,8 @@ function secondaryUseItem(item: WorldItem): void {
 
 /** Returns the active text-input max length for the current UI mode, if applicable. */
 function textInputMaxLengthForMode(mode: typeof state.mode): number | null {
-  if (mode === 'whiteboardEdit') return 255;
+  const itemTextEntry = itemBehaviorRegistry.getTextEntry();
+  if (itemTextEntry && mode === state.mode) return itemTextEntry.maxLength;
   if (mode === 'doorSettingsEdit' && !doorControls.isSecretSettingsEdit()) return doorControls.getSettingsTextEntry()?.maxLength ?? null;
   if (mode === 'nickname') return NICKNAME_MAX_LENGTH;
   if (mode === 'chat') return 500;
@@ -1312,7 +1305,7 @@ function isTextEditingMode(mode: typeof state.mode): boolean {
     (mode === 'doorSettingsEdit' && !doorControls.isSecretSettingsEdit()) ||
     mode === 'nickname' ||
     mode === 'chat' ||
-    mode === 'whiteboardEdit' ||
+    (mode === state.mode && itemBehaviorRegistry.getTextEntry() !== null) ||
     mode === 'itemPropertyEdit' ||
     mode === 'micGainEdit' ||
     mode === 'adminRoleNameEdit' ||
@@ -1875,7 +1868,6 @@ function cancelReconnect(): void {
 
 /** Tears down active session state, media, peers, and UI back to pre-connect mode. */
 function disconnect(): void {
-  whiteboardController.reset();
   itemPropertyEditor.reset();
   elevatorControls.reset();
   worldBuilderController.resetPlatformEditor();
@@ -1910,8 +1902,6 @@ async function connectLiveKit(url: string, token: string): Promise<void> {
 }
 
 const onAppMessage = createOnMessageHandler({
-  openWhiteboard: (itemId, mode) => whiteboardController.open(itemId, mode),
-  handleWhiteboardResult: (message) => whiteboardController.result(message),
   getWorldGridSize: () => worldGridSize,
   setWorldGridSize: (size) => {
     worldGridSize = size;
@@ -1989,7 +1979,6 @@ const onAppMessage = createOnMessageHandler({
   handleCheckpointResult: (message) => worldBuilderController.handleCheckpointResult(message),
   handleElevatorStatus: (message) => elevatorControls.handleStatus(message),
   handleWorldRestored: () => {
-    whiteboardController.reset();
     itemPropertyEditor.reset();
     elevatorControls.reset();
     worldBuilderController.resetPlatformEditor();
@@ -2087,7 +2076,6 @@ async function onSignalingMessage(message: IncomingMessage, onWelcome?: () => vo
   }
   itemBehaviorRegistry.onUseResultMessage(message);
   itemBehaviorRegistry.onWorldUpdate();
-  whiteboardController.reconcile();
   elevatorControls.reconcile();
   worldBuilderController.reconcilePlatforms();
   applyConfiguredPeerListenGains();
@@ -2585,7 +2573,6 @@ const mainModeCommandHandlers: Record<MainModeCommand, () => void> = {
 };
 
 function getAvailableCommandPaletteEntriesForMode(mode: GameMode): Array<CommandDescriptor & { run: () => void | Promise<void> }> {
-  if (mode === 'whiteboardRead' || mode === 'whiteboardActions') return whiteboardController.commands();
   if (mode === 'listUsers') {
     return getUserActions(state.sortedPeerIds[state.listIndex], {
       getPeer: (id) => state.peers.get(id),
@@ -2626,16 +2613,16 @@ function getAvailableCommandPaletteEntriesForMode(mode: GameMode): Array<Command
   if (itemBehaviorRegistry.canOpenModeCommandPalette(mode)) {
     return itemBehaviorRegistry.getModeCommands(mode).map((descriptor) => ({
       ...descriptor,
-      run: () => {
+      run: descriptor.run ?? (() => {
         itemBehaviorRegistry.runModeCommand(mode, descriptor.id);
-      },
+      }),
     }));
   }
   return [];
 }
 
 function canOpenCommandPaletteInMode(mode: GameMode): boolean {
-  return mode === 'normal' || mode === 'listUsers' || mode === 'whiteboardRead' || mode === 'whiteboardActions' || mode === 'commandPalette' || itemBehaviorRegistry.canOpenModeCommandPalette(mode);
+  return mode === 'normal' || mode === 'listUsers' || mode === 'commandPalette' || itemBehaviorRegistry.canOpenModeCommandPalette(mode);
 }
 
 function openCommandPalette(): void {
@@ -3109,7 +3096,6 @@ function handleNicknameModeInput(code: string, key: string, ctrlKey: boolean): v
 }
 
 function handleModeInput(input: ModeInput): void {
-  if (whiteboardController.handleInput(state.mode, input)) return;
   if (state.mode === 'doorKeypad') {
     doorControls.handleKeypadInput(input.code, input.key);
     return;
@@ -3208,7 +3194,8 @@ function closeSettings(): void {
 }
 
 function getMobileTextEntry(): MobileTextEntry | null {
-  if (state.mode === 'whiteboardEdit') return whiteboardController.textEntry();
+  const itemTextEntry = itemBehaviorRegistry.getTextEntry();
+  if (itemTextEntry) return itemTextEntry;
   if (state.mode === 'doorKeypad') return doorControls.getKeypadTextEntry();
   if (state.mode === 'doorSettingsEdit') return doorControls.getSettingsTextEntry();
   const maxLength = textInputMaxLengthForMode(state.mode);

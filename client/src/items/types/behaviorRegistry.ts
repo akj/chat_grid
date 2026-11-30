@@ -2,6 +2,8 @@ import { type IncomingMessage } from '../../network/protocol';
 import { type GameMode, type WorldItem } from '../../state/gameState';
 import { type CommandDescriptor, type ModeInput } from '../../input/commandTypes';
 import { createPianoBehavior } from './piano/behavior';
+import { createWhiteboardBehavior } from './whiteboard/behavior';
+import type { MobileTextEntry } from '../../input/mobileController';
 import { type ItemBehavior, type ItemBehaviorDeps } from './runtimeShared';
 
 /** Runtime registry that composes all per-item client behavior modules. */
@@ -9,7 +11,7 @@ export class ItemBehaviorRegistry {
   private readonly behaviors: ItemBehavior[];
 
   constructor(deps: ItemBehaviorDeps) {
-    this.behaviors = [createPianoBehavior(deps)];
+    this.behaviors = [createPianoBehavior(deps), createWhiteboardBehavior(deps)];
   }
 
   /** Runs per-item initialization hooks after app bootstrap. */
@@ -106,8 +108,8 @@ export class ItemBehaviorRegistry {
   }
 
   /** Returns palette-visible commands for the active item-owned mode, if any. */
-  getModeCommands(mode: GameMode): CommandDescriptor[] {
-    const commands: CommandDescriptor[] = [];
+  getModeCommands(mode: GameMode): Array<CommandDescriptor & { run?: () => void }> {
+    const commands: Array<CommandDescriptor & { run?: () => void }> = [];
     for (const behavior of this.behaviors) {
       const next = behavior.getModeCommands?.(mode);
       if (next && next.length > 0) {
@@ -115,6 +117,15 @@ export class ItemBehaviorRegistry {
       }
     }
     return commands;
+  }
+
+  /** Return an item-owned editor for shared keyboard, paste and touch controls. */
+  getTextEntry(): MobileTextEntry | null {
+    for (const behavior of this.behaviors) {
+      const entry = behavior.getTextEntry?.();
+      if (entry) return entry;
+    }
+    return null;
   }
 
   /** Runs an item-owned mode command by id, returning true when handled. */
