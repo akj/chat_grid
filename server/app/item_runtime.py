@@ -1635,7 +1635,10 @@ class ItemRuntime:
             previous_stop is not None
             and previous_stop != update_item.params["currentZ"]
         ):
-            result_message += f" Car parked at height {update_item.params['currentZ']}."
+            relocation = f"Car parked at height {update_item.params['currentZ']}."
+            result_message += f" {relocation}"
+            if accepted_field:
+                accepted_field["displayValue"] += f". {relocation}"
         await self.broadcast_item(update_item)
         self.request_state_save()
         await send_result(

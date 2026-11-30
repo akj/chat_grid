@@ -78,3 +78,30 @@ async def test_remote_field_intents_validate_visibility_versions_and_permissions
     guest = world.join("guest", permissions=set())
     assert not (await edit(guest, field="width", operation="next")).ok
     assert fields()["width"] == 3
+
+
+async def test_relocating_a_parked_car_returns_one_canonical_edit_notice(world):
+    actor = world.join("owner")
+    grid = world.server
+    car = grid.item_service.default_item(actor, "elevator")
+    car.params.update(floorZs=[0, 40], currentZ=40)
+    grid.item_service.add_item(car)
+    await grid._handle_message(
+        actor,
+        json.dumps(
+            {
+                "type": "item_update",
+                "itemId": car.id,
+                "fieldEdit": {
+                    "field": "floorZs",
+                    "operation": "set",
+                    "expectedVersion": car.version,
+                    "value": "0,20",
+                },
+            }
+        ),
+    )
+    reply = world.transport.last_packet_of_type(actor, ItemActionResultPacket)
+    assert reply.ok
+    notice = f"Car parked at height {car.params['currentZ']}."
+    assert reply.acceptedField["displayValue"].count(notice) == 1

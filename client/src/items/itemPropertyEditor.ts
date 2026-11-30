@@ -176,7 +176,7 @@ export function createItemPropertyEditor(deps: EditorDeps): {
       change.context.onAccepted(item, value);
       deps.sfxUiBlip();
     } else if (deps.state.mode === 'itemProperties' && selectedKey === change.key) {
-      const parked = item.type === 'elevator' && change.key === 'floorZs'
+      const parked = !accepted && item.type === 'elevator' && change.key === 'floorZs'
         && item.params.currentZ !== change.previousStop;
       const metadata = {
         ...deps.getItemPropertyMetadata(item.type, change.key),
