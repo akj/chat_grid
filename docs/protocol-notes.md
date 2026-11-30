@@ -268,3 +268,29 @@ The server runs belt motion independently of each rider's manual walking budget.
 Welcome users/player and every canonical `update_position` include nullable `ridingTravelatorId`. Clients use that server state to present start/slide audio, including already-riding peers when joining. Outbound `travelatorId` identifies an automatic belt step and suppresses normal footsteps; manual walking still plays footsteps. The browser keeps its existing entrance, tile-discovery and other-rider cues without owning a second motion clock. The optional `travelator_motion` server capability advertises this behavior.
 
 Deploy client and server together and reload cached browsers. Legacy inbound positions tagged with `travelatorId` receive a canonical correction and cannot add a second automatic step. Elevator passengers, active teleports, clients waiting for the world, and revoked sessions do not ride. Teleport reservations reset boarding even when a very short trip completes between periodic observations. Deleting/editing a belt and restoring the world reconcile boarding without requiring user input. No data migration is needed.
+
+
+### Travelator authoring projections
+
+Servers advertise `travelator_authoring` explicitly. Clients send correlated
+`travelator_authoring` requests with `action` `new`, `inspect`, `set`, or `create`.
+`new` seeds a draft at the actor; `inspect` accepts `travelatorId`. `set` accepts
+`field` and a scalar `value`, plus either an actor-owned `draft` or an existing
+`travelatorId` and `expectedRevision`. `create` accepts a complete draft.
+
+`travelator_authoring_result` echoes `action` and `requestId` and returns `ok`,
+`message`, and when available canonical `draft` values (the live schema without
+`id`), ordered `fields`, persisted `travelatorId`, and an opaque `revision`.
+Fields extend the welcome BuilderField contract with scalar `value` and optional
+`displayValue`. The server computes axis-specific limits, endpoint presentation,
+slide labels, direction changes and initial placement. Clients render and adjust
+these fields through shared property controls, serializing edits behind replies.
+
+Existing edits require the revision from the last projection. Concurrent changes
+reject stale edits and return refreshed projection/revision; clients retain typed
+text for review, discard queued arrow steps and ignore replies from closed editors.
+Preview drafts are stateless, private to the requesting client, and may temporarily
+lack platform support; create/persist validate full platform coverage and overlap.
+Preview and inspect do not consume mutation budgets. Existing correlated
+`travelator_delete` remains the deletion operation. Older clients' absolute add and
+update packets remain validated by the same canonical service.
