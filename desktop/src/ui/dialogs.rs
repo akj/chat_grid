@@ -35,6 +35,7 @@ pub(super) enum TextAction {
         numeric: bool,
     },
     Property {
+        expected_version: Option<u64>,
         item_id: String,
         key: String,
         numeric: bool,
@@ -203,6 +204,7 @@ fn dispatch(state: &Rc<RefCell<App>>) {
                     item_id,
                     key,
                     numeric: true,
+                    ..
                 } => Some((item_id.clone(), key.clone())),
                 _ => None,
             };
@@ -316,12 +318,18 @@ fn apply_text(app: &mut App, action: TextAction, value: String) {
             app.send(json!({"type":"update_nickname", "nickname":value}));
         }
         TextAction::Property {
+            expected_version,
             item_id,
             key,
             numeric,
         } => {
-            app.property_drafts
-                .insert((item_id.clone(), key.clone()), value.clone());
+            app.property_drafts.insert(
+                (item_id.clone(), key.clone()),
+                super::item_fields::Draft {
+                    text: value.clone(),
+                    version: expected_version,
+                },
+            );
             let value = match parse_property_text(&value, numeric) {
                 Ok(value) => value,
                 Err(error) => {
@@ -329,7 +337,7 @@ fn apply_text(app: &mut App, action: TextAction, value: String) {
                     return;
                 }
             };
-            app.queue_property(&item_id, &key, value);
+            app.queue_property_at_version(&item_id, &key, value, expected_version);
         }
         TextAction::Whiteboard {
             item_id,

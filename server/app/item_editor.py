@@ -51,6 +51,26 @@ def editor_fields(item: WorldItem) -> list[dict]:
     return rows
 
 
+def _stepped_number(
+    value: int | float, limits: dict, step_count: int = 0
+) -> int | float:
+    """Snap to the declared anchor using decimal arithmetic, including at the bounds."""
+    scale = Decimal(str(limits.get("step", 1)))
+    anchor = Decimal(str(limits.get("anchor", limits.get("min", 0))))
+    amount = Decimal(str(value))
+    low = Decimal(str(limits.get("min", "-Infinity")))
+    high = Decimal(str(limits.get("max", "Infinity")))
+    if not amount.is_finite() or not low <= amount <= high:
+        raise ValueError("Value is outside the field range.")
+    steps = ((amount - anchor) / scale + Decimal("0.5")).to_integral_value(
+        rounding=ROUND_FLOOR
+    )
+    result = anchor + scale * (steps + step_count)
+    if not low <= result <= high:
+        raise ValueError("End of range.")
+    return int(result) if result == result.to_integral_value() else float(result)
+
+
 def resolve_edit(item: WorldItem, edit: ItemFieldEdit) -> str | bool | int | float:
     """Resolve one visible field before the ordinary item validators and mutation run."""
     field = next((row for row in editor_fields(item) if row["id"] == edit.field), None)
@@ -79,11 +99,9 @@ def resolve_edit(item: WorldItem, edit: ItemFieldEdit) -> str | bool | int | flo
         ):
             raise ValueError("Text is too long.")
         if kind == "number":
-            bounds = metadata.get("range", {})
-            if type(value) not in (int, float) or not bounds.get(
-                "min", float("-inf")
-            ) <= value <= bounds.get("max", float("inf")):
-                raise ValueError("Value is outside the field range.")
+            if not isinstance(value, (float, int)) or isinstance(value, bool):
+                raise ValueError("Enter a number for this field.")
+            return _stepped_number(value, metadata.get("range", {}))
         return value
     page = edit.operation in ("pageUp", "pageDown")
     if options:
@@ -96,19 +114,7 @@ def resolve_edit(item: WorldItem, edit: ItemFieldEdit) -> str | bool | int | flo
         return not current
     if kind != "number":
         raise ValueError("This field has no stepped adjustment.")
-    limits = metadata.get("range", {})
-    scale = Decimal(str(limits.get("step", 1)))
-    anchor = Decimal(str(limits.get("anchor", limits.get("min", 0))))
-    value_decimal = Decimal(str(current))
     direction = -1 if edit.operation in ("previous", "pageDown") else 1
-    steps = ((value_decimal - anchor) / scale + Decimal("0.5")).to_integral_value(
-        rounding=ROUND_FLOOR
+    return _stepped_number(
+        current, metadata.get("range", {}), direction * (10 if page else 1)
     )
-    result = anchor + scale * (steps + direction * (10 if page else 1))
-    if (
-        not limits.get("min", float("-inf"))
-        <= result
-        <= limits.get("max", float("inf"))
-    ):
-        raise ValueError("End of range.")
-    return int(result) if result == result.to_integral_value() else float(result)

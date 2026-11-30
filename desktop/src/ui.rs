@@ -12,6 +12,7 @@ mod entity_builder;
 mod forms;
 mod grid_map;
 mod history;
+mod item_fields;
 mod listen;
 mod locate;
 mod mic_gain;
@@ -65,7 +66,7 @@ struct App {
     admin_request: Option<admin::Pending>,
     menu_rows: Vec<browser::Row>,
     property_requests: BTreeMap<u64, navigation::PropertyRequest>,
-    property_drafts: BTreeMap<(String, String), String>,
+    property_drafts: BTreeMap<(String, String), item_fields::Draft>,
     board_requests: BTreeMap<String, navigation::BoardRequest>,
     board_drafts: BTreeMap<(String, String), String>,
     board_expected: BTreeMap<(String, String), String>,

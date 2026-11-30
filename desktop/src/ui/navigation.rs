@@ -530,6 +530,7 @@ impl App {
                 }
             }
             Screen::PropertyOptions {
+                expected_version,
                 item_id,
                 key,
                 options,
@@ -539,7 +540,7 @@ impl App {
                     .ok()
                     .and_then(|index| options.get(index))
                 {
-                    self.queue_property(&item_id, &key, value.clone());
+                    self.queue_property_at_version(&item_id, &key, value.clone(), expected_version);
                     self.open_screen_key(
                         Screen::Properties {
                             item_id,
@@ -747,18 +748,49 @@ impl App {
     }
 
     pub(super) fn queue_property(&mut self, item_id: &str, key: &str, value: Value) {
-        self.queue_property_feedback(item_id, key, value, crate::sound::UiCue::Confirm);
+        let version = self
+            .state
+            .items
+            .get(item_id)
+            .and_then(|item| item["version"].as_u64());
+        self.queue_property_at_version(item_id, key, value, version);
     }
 
-    fn queue_property_feedback(
+    pub(super) fn queue_property_at_version(
         &mut self,
         item_id: &str,
         key: &str,
         value: Value,
+        version: Option<u64>,
+    ) {
+        self.queue_field_operation(
+            item_id,
+            key,
+            "set",
+            value,
+            version,
+            crate::sound::UiCue::Confirm,
+        );
+    }
+
+    fn queue_field_operation(
+        &mut self,
+        item_id: &str,
+        key: &str,
+        operation: &str,
+        value: Value,
+        version: Option<u64>,
         feedback: crate::sound::UiCue,
     ) {
         let request_id = self.next_request_id("property");
-        let packet = if key == "title" {
+        let managed = self
+            .state
+            .items
+            .get(item_id)
+            .is_some_and(super::item_fields::managed);
+        let packet = if managed {
+            super::item_fields::packet(item_id, &request_id, key, operation, &value, version)
+        } else if key == "title" {
             json!({"type":"item_update","itemId":item_id,"requestId":request_id,"title":value})
         } else {
             json!({"type":"item_update","itemId":item_id,"requestId":request_id,"params":{key:value}})
@@ -775,9 +807,60 @@ impl App {
                     draft_text: self
                         .property_drafts
                         .get(&(item_id.into(), key.into()))
-                        .cloned(),
+                        .map(|draft| draft.text.clone()),
                 },
             );
+        }
+    }
+
+    pub(super) fn step_item_field(
+        &mut self,
+        item_id: &str,
+        key: &str,
+        keypress: browser::PropertyKey,
+        feedback: crate::sound::UiCue,
+    ) {
+        let Some(item) = self.state.items.get(item_id) else {
+            return;
+        };
+        let Some(definition) = browser::item_type(&self.state, item) else {
+            return;
+        };
+        let metadata = &definition["propertyMetadata"][key];
+        if super::item_fields::managed(item) {
+            if !matches!(metadata["valueType"].as_str(), Some("number" | "boolean"))
+                && !metadata["options"]
+                    .as_array()
+                    .is_some_and(|options| !options.is_empty())
+            {
+                return;
+            }
+            self.property_drafts.remove(&(item_id.into(), key.into()));
+            self.queue_field_operation(
+                item_id,
+                key,
+                super::item_fields::operation(keypress),
+                Value::Null,
+                None,
+                feedback,
+            );
+            return;
+        }
+        // Older grids do not provide semantic fields; keep their existing adapter.
+        let current = self
+            .property_requests
+            .values()
+            .rev()
+            .find(|request| request.item_id == item_id && request.key == key)
+            .map(|request| request.value.clone())
+            .unwrap_or_else(|| browser::property_value(item, key));
+        if let Some(adjustment) = browser::adjust(&current, metadata, keypress) {
+            if adjustment.hit_boundary {
+                self.ui_cue(crate::sound::UiCue::Cancel);
+                return;
+            }
+            self.property_drafts.remove(&(item_id.into(), key.into()));
+            self.queue_field_operation(item_id, key, "set", adjustment.value, None, feedback);
         }
     }
 
@@ -792,30 +875,8 @@ impl App {
         let Some(key) = self.menu.selected() else {
             return;
         };
-        let Some(item) = self.state.items.get(item_id) else {
-            return;
-        };
-        let Some(definition) = browser::item_type(&self.state, item) else {
-            return;
-        };
-        let metadata = &definition["propertyMetadata"][&key];
-        let current = self
-            .property_requests
-            .values()
-            .rev()
-            .find(|request| request.item_id == *item_id && request.key == key)
-            .map(|request| request.value.clone())
-            .unwrap_or_else(|| browser::property_value(item, &key));
-        if let Some(adjustment) = browser::adjust(&current, metadata, keypress) {
-            if adjustment.hit_boundary {
-                self.ui_cue(crate::sound::UiCue::Cancel);
-                return;
-            }
-            let value = adjustment.value;
-            let item_id = item_id.clone();
-            self.property_drafts.remove(&(item_id.clone(), key.clone()));
-            self.queue_property_feedback(&item_id, &key, value, crate::sound::UiCue::Blip);
-        }
+        let item_id = item_id.clone();
+        self.step_item_field(&item_id, &key, keypress, crate::sound::UiCue::Blip);
     }
 
     fn edit_property(&mut self, item_id: &str, key: &str) {
@@ -832,16 +893,20 @@ impl App {
             .filter(|options| !options.is_empty())
         {
             self.open_screen(Screen::PropertyOptions {
+                expected_version: item["version"].as_u64(),
                 item_id: item_id.into(),
                 key: key.into(),
                 options: options.clone(),
             });
             return;
         }
-        if metadata["valueType"] == "boolean"
-            && let Some(value) = browser::adjust(&current, metadata, browser::PropertyKey::Right)
-        {
-            self.queue_property(item_id, key, value.value);
+        if metadata["valueType"] == "boolean" {
+            self.step_item_field(
+                item_id,
+                key,
+                browser::PropertyKey::Right,
+                crate::sound::UiCue::Confirm,
+            );
             return;
         }
         let label = browser::property_label(key, metadata);
@@ -849,17 +914,17 @@ impl App {
             .as_u64()
             .and_then(|maximum| usize::try_from(maximum).ok())
             .unwrap_or_default();
-        let initial = self
-            .property_drafts
-            .get(&(item_id.into(), key.into()))
-            .cloned()
-            .unwrap_or_else(|| {
-                if current.is_null() {
-                    String::new()
-                } else {
-                    browser::value_label(&current)
-                }
-            });
+        let draft = self.property_drafts.get(&(item_id.into(), key.into()));
+        let expected_version = draft
+            .and_then(|draft| draft.version)
+            .or_else(|| item["version"].as_u64());
+        let initial = draft.map(|draft| draft.text.clone()).unwrap_or_else(|| {
+            if current.is_null() {
+                String::new()
+            } else {
+                browser::value_label(&current)
+            }
+        });
         self.request_dialog(dialogs::Request::Text {
             title: label.clone(),
             label,
@@ -870,6 +935,7 @@ impl App {
                 current.clone(),
             ),
             action: dialogs::TextAction::Property {
+                expected_version,
                 item_id: item_id.into(),
                 key: key.into(),
                 numeric: metadata["valueType"] == "number",
@@ -945,14 +1011,14 @@ impl App {
                 let request = self.property_requests.remove(&sequence).unwrap();
                 if packet["ok"] == true {
                     let key = (request.item_id.clone(), request.key.clone());
-                    if request
-                        .draft_text
-                        .as_ref()
-                        .is_some_and(|draft| self.property_drafts.get(&key) == Some(draft))
-                    {
+                    if request.draft_text.as_ref().is_some_and(|draft| {
+                        self.property_drafts
+                            .get(&key)
+                            .is_some_and(|saved| &saved.text == draft)
+                    }) {
                         self.property_drafts.remove(&key);
                     }
-                    self.say(&browser::value_label(&request.value), true);
+                    self.say(&super::item_fields::feedback(packet, &request.value), true);
                     self.ui_cue(request.feedback);
                 } else if let Some(message) = packet["message"].as_str() {
                     self.say(message, true);

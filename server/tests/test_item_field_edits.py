@@ -1,8 +1,21 @@
 """Exercise authoring through the same packet route used by both clients."""
 
 import json
+import pytest
 
 from app.models import ItemActionResultPacket
+from app.models import ItemFieldEdit
+from app.item_editor import resolve_edit
+
+
+def test_decimal_adjustment_can_reach_the_lower_bound(world):
+    car = world.server.item_service.default_item(world.join("builder"), "elevator")
+    car.params["speed"] = 0.2
+    step = ItemFieldEdit(field="speed", operation="previous")
+    assert resolve_edit(car, step) == 0.1
+    car.params["speed"] = 0.1
+    with pytest.raises(ValueError, match="End of range"):
+        resolve_edit(car, step)
 
 
 async def test_remote_field_intents_validate_visibility_versions_and_permissions(world):
