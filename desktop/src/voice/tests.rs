@@ -111,6 +111,7 @@ async fn real_room_positions_and_filters_remote_pcm() {
         hear_side(&mut pcm, false).await,
         "Returning voice should resubscribe on the left"
     );
+    check_cabin_voice(&mut state, &scene, &mut pcm).await;
     let (replacement, replacement_output) = input.simulate_device(48000);
     tone_output.send_replace(replacement_output);
     device.disconnect_device();
@@ -147,6 +148,64 @@ async fn real_room_positions_and_filters_remote_pcm() {
     drop(voice);
     tone.abort();
     drop(sender);
+}
+
+async fn check_cabin_voice(
+    state: &mut SessionState,
+    scene: &Arc<RwLock<AudioScene>>,
+    pcm: &mut impl Iterator<Item = f32>,
+) {
+    let position = |id: &str, x: i32, z: i32, zone: &str| json!({"type":"update_position","id":id,"x":x,"y":0,"z":z,"facingDeg":0,"acousticZoneId":zone});
+    let cabin = |status: &str| {
+        json!({"type":"item_upsert","item":{
+            "id":"car","type":"elevator","x":0,"y":0,"z":0,"params":{"state":status}
+        }})
+    };
+    let mut apply = |packets: &[serde_json::Value]| {
+        for packet in packets {
+            state.apply(packet).unwrap();
+        }
+        scene
+            .write()
+            .unwrap()
+            .update(state, AudioSettings::default());
+    };
+
+    apply(&[cabin("moving"), position("listener", 0, 0, "elevator:car")]);
+    expect_silence(pcm, "Outside speaker heard through a closed cabin").await;
+    apply(&[position("speaker", 0, 0, "elevator:car")]);
+    let centered = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+            let (l, r) = energy(pcm);
+            if l > 0.2 && r > 0.2 && (l - r).abs() < 0.05 * l {
+                break;
+            }
+        }
+    })
+    .await;
+    assert!(
+        centered.is_ok(),
+        "Two occupants must hear centered voice in a moving car"
+    );
+
+    apply(&[
+        position("speaker", 0, 40, "elevator:car"),
+        position("listener", 0, 40, "elevator:car"),
+        cabin("opening"),
+        position("speaker", -8, 40, "floor:40"),
+    ]);
+    assert!(
+        hear_side(pcm, false).await,
+        "Opening the cabin should reveal the speaker outside"
+    );
+    apply(&[position("listener", 0, 0, "floor:0")]);
+    expect_silence(pcm, "Voice forty squares above the landing").await;
+    apply(&[position("speaker", -8, 0, "floor:0")]);
+    assert!(
+        hear_side(pcm, false).await,
+        "Voice should return after both users land"
+    );
 }
 
 async fn wait_until_joined(voice: &Voice) {
