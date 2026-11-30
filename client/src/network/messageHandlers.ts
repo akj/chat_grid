@@ -1,4 +1,5 @@
 import { type IncomingMessage } from './protocol';
+import type { BuilderCatalog } from '../state/builderCatalog';
 import { legacyPlatforms, type FootstepSet, type Platform } from '../state/platformGeometry';
 import { getFacingDirection, type NamedRegion, type Travelator, type AmbianceRegion, type AmbianceType, type StructurePreset, type WallStructure, type WorldItem } from '../state/gameState';
 import { WORLD_FOOTSTEP_GAIN, type WorldSoundSource } from '../audio/worldAudio';
@@ -27,6 +28,7 @@ type MessageHandlerDeps = {
   rendererSetGridSize: (size: number) => void;
   applyServerItemUiDefinitions: (defs: unknown) => boolean;
   state: {
+    builderCatalog: BuilderCatalog;
     addItemTypeIndex: number;
     player: { id: string | null; nickname: string; x: number; y: number; z: number; facingDeg: number; acousticZoneId: string };
     running: boolean;
