@@ -7,6 +7,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'Native UI checks require PowerShell 7. Run this script with pwsh.' }
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
 
@@ -38,6 +39,12 @@ public sealed class ChatGridTestDesktop : IDisposable {
     [DllImport("user32.dll")] public static extern uint GetMenuItemID(IntPtr menu, int position);
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetMenuString(IntPtr menu, uint item, StringBuilder text, int maximum, uint flags);
     [DllImport("user32.dll", SetLastError=true)] public static extern bool PostMessage(IntPtr window, uint message, IntPtr wparam, IntPtr lparam);
+    [DllImport("user32.dll", SetLastError=true)]
+    static extern IntPtr SendMessageTimeout(IntPtr window, uint message, IntPtr wparam, IntPtr lparam, uint flags, uint timeout, out IntPtr result);
+    public static bool IsResponsive(IntPtr window) {
+        IntPtr result;
+        return SendMessageTimeout(window, 0, IntPtr.Zero, IntPtr.Zero, 2, 10000, out result) != IntPtr.Zero;
+    }
     [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
     [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
     static extern bool CreateProcess(string application, StringBuilder command, IntPtr processAttributes,
@@ -108,7 +115,7 @@ function Find-NamedElement($Parent, [string]$Name, [int]$TimeoutSeconds = 10, $C
         if ($process.HasExited) { throw "ChatGrid exited with code $($process.ExitCode)." }
         Start-Sleep -Milliseconds 100
     } while ([DateTime]::UtcNow -lt $deadline)
-    $visibleNames = @($root.FindAll([Windows.Automation.TreeScope]::Descendants, $processCondition) | ForEach-Object { "$($_.Current.Name) [$($_.Current.ControlType.ProgrammaticName)]" }) -join ', '
+    $visibleNames = @($root.FindAll([Windows.Automation.TreeScope]::Descendants, $processCondition) | ForEach-Object { "$($_.Current.Name) [$($_.Current.ControlType.ProgrammaticName); class=$($_.Current.ClassName); framework=$($_.Current.FrameworkId)]" }) -join ', '
     throw "Accessible element '$Name' was not found. Process elements: $visibleNames"
 }
 
@@ -160,6 +167,18 @@ function Invoke-Element($Element) {
 }
 
 try {
+    # Discover the frame through Win32 first. A WM_NULL roundtrip waits for the
+    # startup callback to finish before UIA can cache fallback HWND proxies.
+    $startupDeadline=[DateTime]::UtcNow.AddSeconds(20)
+    do {
+        $process.Refresh()
+        $nativeFrame=$process.MainWindowHandle
+        if ($nativeFrame -ne [IntPtr]::Zero) { break }
+        if ($process.HasExited) { throw "ChatGrid exited with code $($process.ExitCode)." }
+        if ([DateTime]::UtcNow -ge $startupDeadline) { throw 'ChatGrid did not create its native frame.' }
+        Start-Sleep -Milliseconds 50
+    } while ($true)
+    if (-not [ChatGridTestDesktop]::IsResponsive($nativeFrame)) { throw 'ChatGrid did not finish native startup within 10 seconds.' }
     $processCondition = New-Object Windows.Automation.PropertyCondition(
         [Windows.Automation.AutomationElement]::ProcessIdProperty, $process.Id
     )
@@ -168,6 +187,12 @@ try {
     )
     $windowCondition = New-Object Windows.Automation.AndCondition($processCondition, $titleCondition)
     $root = [Windows.Automation.AutomationElement]::RootElement
+    # Standard Win32 controls require the managed client's default proxy table.
+    # Its exported namespace uses "side", even when the assembly's name uses "Side".
+    [Windows.Automation.ClientSettings]::RegisterClientSideProviderAssembly([Reflection.AssemblyName]::new('UIAutomationClientsideProviders'))
+    Write-Output ("UIA host: PowerShell " + $PSVersionTable.PSVersion + "; " + [Windows.Automation.AutomationElement].Assembly.FullName + "; " + [Windows.Automation.AutomationElement].Assembly.Location)
+    $proxyAssembly=[Reflection.Assembly]::Load('UIAutomationClientsideProviders')
+    Write-Output ("UIA proxies: " + $proxyAssembly.FullName + "; " + $proxyAssembly.Location)
     $deadline = [DateTime]::UtcNow.AddSeconds(20)
     do {
         $window = $root.FindFirst([Windows.Automation.TreeScope]::Children, $windowCondition)
