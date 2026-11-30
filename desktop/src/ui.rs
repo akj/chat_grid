@@ -312,14 +312,17 @@ impl App {
                     if matches!(
                         packet["type"].as_str(),
                         Some("welcome" | "world_restored" | "auth_required")
+                    ) {
+                        self.world_generation = self.world_generation.wrapping_add(1);
+                    }
+                    if matches!(
+                        packet["type"].as_str(),
+                        Some("welcome" | "world_restored" | "auth_required")
                     ) && let Some(sounds) = &self.sounds
                     {
                         sounds.reset_world();
                     }
                     let could_send_voice = self.can_send_voice();
-                    if packet["type"] == "world_restored" {
-                        self.world_generation = self.world_generation.wrapping_add(1);
-                    }
                     let mut cues = self.world_audio.handle_packet(&self.state, &packet);
                     if self.teleport.is_active()
                         && packet["type"] == "update_position"
