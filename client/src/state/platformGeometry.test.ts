@@ -30,6 +30,16 @@ describe('flat platform geometry', () => {
     expect(nearestLanding(restricted, { startX: -2, endX: 1, startY: 1, endY: 1 }, 0, -3, 1)).toEqual({ x: 0, y: 1 });
   });
 
+  it('uses the destination elevation for user-list travel, even directly overhead', () => {
+    const start = { x: 5, y: 5, z: 0 };
+    const restrictedGround = new Map(platforms).set(ground.id, { ...ground, teleportable: false });
+    expect(listTeleportTravel(restrictedGround, start, 5, 5, 40)).toEqual({
+      durationMs: 2000, syncIntermediatePositions: false,
+    });
+    expect(listTeleportTravel(restrictedGround, { ...start, z: 40 }, 5, 5, 0)).toHaveProperty('error', 'Teleporting to this platform is disabled.');
+    expect(listTeleportTravel(platforms, start, 5, 5, 20)).toHaveProperty('error', 'No platform at that destination.');
+  });
+
   it('checks both sides of a diagonal step', () => {
     expect(canWalkTo(platforms, 1, 1, 0, 0, 0)).toBe(true);
     expect(canWalkTo(platforms, 0, 0, 0, -1, 1)).toBe(false);

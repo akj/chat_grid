@@ -181,16 +181,19 @@ async def test_item_teleport_rejects_non_teleportable_platform(world) -> None:
 
 
 @pytest.mark.asyncio
-async def test_direct_teleport_rejects_non_teleportable_platform(world) -> None:
+@pytest.mark.parametrize(("platform_id", "z"), [("ground", 0), ("second-floor", 40)])
+async def test_direct_teleport_rejects_non_teleportable_platform(
+    world, platform_id: str, z: int
+) -> None:
     """Legacy client completion cannot bypass platform teleportability."""
 
     server, transport = world.server, world.transport
-    server.platform_service.platforms["ground"].teleportable = False
+    server.platform_service.platforms[platform_id].teleportable = False
     client = world.join("tester", x=5, y=6, client_id="u1")
 
     await server._handle_message(
         client,
-        json.dumps({"type": "teleport_complete", "x": 10, "y": 11, "z": 0}),
+        json.dumps({"type": "teleport_complete", "x": 10, "y": 11, "z": z}),
     )
 
     assert (client.x, client.y, client.z) == (5, 6, 0)
