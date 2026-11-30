@@ -61,7 +61,7 @@ export function createRegionBuilderController(deps: WorldBuilderDeps, onBack: ()
         deps.cancel();
         return false;
       }
-      if (builderField(deps.state.builderCatalog, 'region', 'add') && actionRows().length) return true;
+      if (builderField(deps.state.builderCatalog, 'region', 'add') && builderRows(deps.state.builderCatalog, 'region', 'existing').length) return true;
       deps.state.mode = 'normal';
       deps.updateStatus('Region builder definitions are unavailable. Reconnect to update them.');
       deps.cancel();

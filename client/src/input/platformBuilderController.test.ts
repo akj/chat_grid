@@ -351,4 +351,18 @@ describe('platform coordinate editing', () => {
     controller.handleActionResult({ ok: true, requestId: send.mock.lastCall![0].requestId, platformId: 'ground', message: '' });
     expect(updateStatus).toHaveBeenLastCalledWith('101');
   });
+  it('keeps the displayed revision while a typed edit is open', () => {
+    const { controller, state, send } = setup();
+    controller.openList();
+    controller.handleList('ArrowDown', 'ArrowDown');
+    controller.handleList('Enter', 'Enter');
+    controller.handleActions('Enter', 'Enter');
+    const revision = state.platforms.get('ground')!.editor!.revision;
+    state.platforms.set('ground', { ...state.platforms.get('ground')!, name: 'Another builder' });
+    state.nicknameInput = 'My draft';
+    controller.handleEdit('Enter', 'Enter');
+    expect(send.mock.lastCall![0]).toMatchObject({ field: 'name', value: 'My draft', expectedRevision: revision });
+    expect(state.platforms.get('ground')!.name).toBe('Another builder');
+  });
+
 });
