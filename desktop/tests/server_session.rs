@@ -10,7 +10,10 @@ fn wait_for(session: &Session, state: &mut SessionState, kind: &str) -> Value {
         match session.try_recv() {
             Some(SessionEvent::Packet(packet)) => {
                 state.apply(&packet).unwrap();
-                if packet["type"] == kind {
+                let own_position = kind != "update_position"
+                    || packet["id"].as_str()
+                        == state.player.as_ref().map(|player| player.id.as_str());
+                if packet["type"] == kind && own_position {
                     return packet;
                 }
             }
@@ -67,11 +70,11 @@ fn real_server_registration_login_movement_and_chat() {
         (initial.facing_deg + 45) % 360
     );
     let chat_request = session.chat("Hello from the native client").unwrap();
-    let chat = wait_for(&session, &mut state, "chat_message");
-    // The welcome/join notice can precede the chat broadcast.
-    if chat["message"] != "Hello from the native client" {
+    loop {
         let chat = wait_for(&session, &mut state, "chat_message");
-        assert_eq!(chat["message"], "Hello from the native client");
+        if chat["senderId"] == initial.id && chat["message"] == "Hello from the native client" {
+            break;
+        }
     }
     let acknowledgement = wait_for(&session, &mut state, "chat_submit_result");
     assert_eq!(acknowledgement["requestId"], chat_request);
