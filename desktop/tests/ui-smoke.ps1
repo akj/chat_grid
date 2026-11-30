@@ -354,6 +354,13 @@ try {
         Invoke-Element (Find-NamedElement $connection 'Connect' -ControlType ([Windows.Automation.ControlType]::Button))
         Wait-DialogClosed 'Connect to server'
         Find-NamedElement $window 'Connected. Log in or register.' | Out-Null
+        $deadline = [DateTime]::UtcNow.AddSeconds(8)
+        $history = Find-NamedElement $window 'History' -ControlType ([Windows.Automation.ControlType]::Document)
+        $transcript = $history.GetCurrentPattern([Windows.Automation.TextPattern]::Pattern)
+        while ($window.Current.Name -ne 'Studio grid | ChatGrid' -or !$transcript.DocumentRange.GetText(-1).Contains('Welcome to the studio.')) {
+            if ([DateTime]::UtcNow -ge $deadline) { throw 'The grid name or welcome message did not reach the native window.' }
+            Start-Sleep -Milliseconds 50
+        }
         $registerId=[ChatGridTestDesktop]::GetMenuItemID($gridMenu,2)
         [void][ChatGridTestDesktop]::PostMessage($mainHandle,0x0111,[IntPtr]$registerId,[IntPtr]::Zero)
         $registration=Find-NamedElement $root 'Register' -ControlType ([Windows.Automation.ControlType]::Window)
@@ -376,6 +383,7 @@ try {
         $disconnectId=[ChatGridTestDesktop]::GetMenuItemID($gridMenu,3)
         [void][ChatGridTestDesktop]::PostMessage($mainHandle,0x0111,[IntPtr]$disconnectId,[IntPtr]::Zero)
         Find-NamedElement $window 'Disconnected' -ControlType ([Windows.Automation.ControlType]::Text) | Out-Null
+        if ($window.Current.Name -ne 'ChatGrid') { throw 'Disconnected window retained the previous grid name.' }
         Invoke-Element (Find-NamedElement $window 'Connect to server...' -ControlType ([Windows.Automation.ControlType]::Button))
         $connection=Find-NamedElement $root 'Connect to server'
         $savedAddress=Find-NamedElement $connection 'Grid URL' -ControlType ([Windows.Automation.ControlType]::ComboBox)
