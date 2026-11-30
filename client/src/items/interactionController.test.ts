@@ -1,4 +1,4 @@
-import reusableView from '../../../tests/fixtures/ordinary-interaction.json';
+import reusableView from './fixtures/ordinary-interaction.json';
 import { describe, it, expect, vi } from 'vitest';
 import { createInitialState, type WorldItem } from '../state/gameState';
 import { itemInteractionViewSchema } from '../network/protocol';

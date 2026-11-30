@@ -4,7 +4,6 @@ on:
   pull_request:
     paths:
       - "desktop/**"
-      - "tests/fixtures/**"
       - "client/public/**"
       - "client/src/**/*.json"
       - "server/**"

@@ -1334,7 +1334,7 @@ mod tests {
     fn ordinary_interactions_render_server_rows_without_item_rules() {
         let state = state();
         let view: Value = serde_json::from_str(include_str!(
-            "../../../tests/fixtures/ordinary-interaction.json"
+            "../../../client/src/items/fixtures/ordinary-interaction.json"
         ))
         .unwrap();
         let rows = rows(&Screen::Interaction { view }, &state);

@@ -266,5 +266,5 @@ opaque actions. `ItemRuntime` rechecks permission and current item access for
 every request and persists validated plugin mutations through the normal item
 path. Read-only navigation does not consume the edit budget. Message conflict
 context stays unchanged while a text or confirmation view is open. The shared
-`tests/fixtures/ordinary-interaction.json` and a test-only review-note plugin
+`client/src/items/fixtures/ordinary-interaction.json` and a test-only review-note plugin
 exercise a second interaction without another production client mode.

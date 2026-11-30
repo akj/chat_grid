@@ -20,7 +20,8 @@ def note_plugin(monkeypatch):
     view = ItemInteractionView.model_validate(
         json.loads(
             (
-                Path(__file__).parents[2] / "tests/fixtures/ordinary-interaction.json"
+                Path(__file__).parents[2]
+                / "client/src/items/fixtures/ordinary-interaction.json"
             ).read_text()
         )
     )
