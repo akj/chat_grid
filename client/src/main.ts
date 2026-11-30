@@ -109,6 +109,7 @@ import { SettingsStore } from './settings/settingsStore';
 import { VoiceMutePreferences } from './settings/voiceMutePreferences';
 import { getUserActions } from './input/userActions';
 import { CHAT_COMPOSE_MAX_LENGTH, PRIVATE_MESSAGE_MAX_LENGTH, parseChatSubmission } from './input/privateMessages';
+import { PrivateRecipientLookup } from './input/privateRecipientLookup';
 import { createAuthController } from './session/authController';
 import { runConnectFlow, runDisconnectFlow, type ConnectFlowDeps } from './session/connectionFlow';
 import { RECONNECT_MAX_ATTEMPTS, runReconnectAttempts } from './session/reconnect';
@@ -483,6 +484,22 @@ let activeTeleport:
 const signalingProtocol = window.location.protocol === 'https:' ? 'wss' : 'ws';
 const signalingUrl = `${signalingProtocol}://${window.location.host}${withBase('ws')}`;
 const signaling = new SignalingClient(signalingUrl, handleSignalingStatus);
+const privateRecipientLookup = new PrivateRecipientLookup({
+  getDraft: () => state.mode === 'chat' && privateChatTarget === null ? state.nicknameInput : null,
+  getPeers: () => state.peers.values(),
+  sendLookup: (requestId, nickname) => sendPrivateChatPacket({ type: 'private_recipient_lookup', requestId, nickname }),
+  sendMessage: (targetId, message) => sendPrivateChatPacket({ type: 'private_message', targetId, message }),
+  complete: () => {
+    state.mode = 'normal';
+    privateNicknameCompose = false;
+    state.nicknameInput = '';
+    state.cursorPos = 0;
+  },
+  error: (message) => {
+    updateStatus(message);
+    audio.sfxUiCancel();
+  },
+});
 
 const peerManager = new PeerManager(audio, updateStatus, {
   isSessionRunning: () => state.running,
@@ -633,6 +650,7 @@ const authController = createAuthController({
   updateStatus,
   pushChatMessage,
   clearChatHistory: () => {
+    privateRecipientLookup.reset();
     messageBuffer.length = 0;
     messageCursor = -1;
     chatHistoryGeneration += 1;
@@ -1302,6 +1320,7 @@ function pasteIntoActiveTextInput(raw: string): boolean {
   }
   const result = applyPastedText(raw, state.nicknameInput, state.cursorPos, maxLength, replaceTextOnNextType);
   if (!result.handled) return false;
+  if (state.mode === 'chat' && result.newString !== state.nicknameInput) privateRecipientLookup.reset();
   state.nicknameInput = result.newString;
   state.cursorPos = result.newCursorPos;
   replaceTextOnNextType = result.replaceTextOnNextType;
@@ -1359,6 +1378,7 @@ function applyTextInputEdit(code: string, key: string, maxLength: number, ctrlKe
   }
 
   const result = applyTextInput(mappedKey, state.nicknameInput, state.cursorPos, maxLength);
+  if (state.mode === 'chat' && result.newString !== state.nicknameInput) privateRecipientLookup.reset();
   state.nicknameInput = result.newString;
   state.cursorPos = result.newCursorPos;
   if (code === 'Backspace') {
@@ -1876,6 +1896,7 @@ function cancelReconnect(): void {
 
 /** Tears down active session state, media, peers, and UI back to pre-connect mode. */
 function disconnect(): void {
+  privateRecipientLookup.reset();
   privateChatTarget = null;
   privateNicknameCompose = false;
   itemPropertyEditor.reset();
@@ -1912,6 +1933,10 @@ async function connectLiveKit(url: string, token: string): Promise<void> {
 }
 
 const onAppMessage = createOnMessageHandler({
+  handlePrivateRecipientResult: (message) => privateRecipientLookup.handleResult({
+    ...message,
+    peerNickname: message.peerNickname === undefined ? undefined : sanitizeName(message.peerNickname),
+  }),
   getWorldGridSize: () => worldGridSize,
   setWorldGridSize: (size) => {
     worldGridSize = size;
@@ -2519,6 +2544,7 @@ function openHelpCommand(): void {
 }
 
 function startChat(label: string, input = ''): void {
+  privateRecipientLookup.reset();
   privateChatTarget = null;
   privateNicknameCompose = false;
   state.mode = 'chat';
@@ -2761,6 +2787,14 @@ function handleCommandPaletteModeInput(code: string, key: string): void {
   }
 }
 
+/** Keep the private draft open if the socket cannot accept the request. */
+function sendPrivateChatPacket(packet: Extract<OutgoingMessage, { type: 'private_message' | 'private_recipient_lookup' }>): boolean {
+  if (signaling.send(packet)) return true;
+  updateStatus('Disconnected. Your private message was not sent.');
+  audio.sfxUiCancel();
+  return false;
+}
+
 /** Handles chat compose mode including submit/cancel and inline editing keys. */
 function handleChatModeInput(code: string, key: string, ctrlKey: boolean): void {
   const editAction = getEditSessionAction(code);
@@ -2768,7 +2802,7 @@ function handleChatModeInput(code: string, key: string, ctrlKey: boolean): void 
     const rawMessage = state.nicknameInput;
     const submission = privateChatTarget
       ? { kind: 'private' as const, targetId: privateChatTarget.id, message: rawMessage }
-      : parseChatSubmission(rawMessage, state.peers.values(), privateNicknameCompose);
+      : parseChatSubmission(rawMessage, privateNicknameCompose);
     if (submission.kind === 'error') {
       updateStatus(submission.message);
       audio.sfxUiCancel();
@@ -2785,12 +2819,16 @@ function handleChatModeInput(code: string, key: string, ctrlKey: boolean): void 
         audio.sfxUiCancel();
         return;
       }
+      if ('nickname' in submission) {
+        privateRecipientLookup.begin(submission.nickname, submission.message);
+        return;
+      }
       if (!state.peers.has(submission.targetId)) {
         updateStatus('That user has left.');
         audio.sfxUiCancel();
         return;
       }
-      signaling.send({ type: 'private_message', targetId: submission.targetId, message: submission.message });
+      if (!sendPrivateChatPacket({ type: 'private_message', targetId: submission.targetId, message: submission.message })) return;
       state.mode = privateChatTarget ? 'listUsers' : 'normal';
       privateChatTarget = null;
       privateNicknameCompose = false;
@@ -2815,6 +2853,7 @@ function handleChatModeInput(code: string, key: string, ctrlKey: boolean): void 
   }
 
   if (editAction === 'cancel') {
+    privateRecipientLookup.reset();
     state.mode = privateChatTarget ? 'listUsers' : 'normal';
     privateChatTarget = null;
     privateNicknameCompose = false;
@@ -3391,6 +3430,7 @@ mobileControls = setupMobileControls({
   pressDirection: pressMobileDirection,
   releaseDirection: releaseMobileDirection,
   openChat: openChatCommand,
+  focusGrid: () => dom.canvas.focus({ preventScroll: true }),
   toggleMute,
   getTextEntry: getMobileTextEntry,
   setTextEntry: (value, cursor) => {
@@ -3402,6 +3442,7 @@ mobileControls = setupMobileControls({
       doorControls.setSettingsText(value, cursor);
       return;
     }
+    if (state.mode === 'chat' && value !== state.nicknameInput) privateRecipientLookup.reset();
     state.nicknameInput = value;
     state.cursorPos = cursor;
     replaceTextOnNextType = false;

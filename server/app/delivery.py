@@ -18,8 +18,8 @@ T = TypeVar("T")
 class Transport(Protocol):
     """Adapter that delivers one packet object to one client."""
 
-    async def deliver(self, client: ClientConnection, packet: object) -> None:
-        """Deliver a packet to the given client."""
+    async def deliver(self, client: ClientConnection, packet: object) -> bool:
+        """Return whether the packet was written to the given client."""
         ...
 
 
@@ -31,8 +31,8 @@ class WebsocketTransport:
 
         self.send_timeout_seconds = send_timeout_seconds
 
-    async def deliver(self, client: ClientConnection, packet: object) -> None:
-        """Send JSON, logging and ignoring missing sockets or send failures.
+    async def deliver(self, client: ClientConnection, packet: object) -> bool:
+        """Send JSON and report whether the socket write completed.
 
         A send that cannot finish within the timeout means the client has
         stopped reading. Its connection is aborted so that broadcasts, which
@@ -41,7 +41,7 @@ class WebsocketTransport:
 
         if client.websocket is None:
             LOGGER.debug("send skipped: client %s has no websocket", client.id)
-            return
+            return False
         try:
             if hasattr(packet, "model_dump"):
                 data = packet.model_dump(exclude_none=True)
@@ -49,11 +49,13 @@ class WebsocketTransport:
                 data = packet
             async with asyncio.timeout(self.send_timeout_seconds):
                 await client.websocket.send(json.dumps(data))
+            return True
         except TimeoutError:
             LOGGER.warning("send timed out; dropping stalled client %s", client.id)
             client.websocket.transport.abort()
         except Exception as exc:
             LOGGER.debug("send failure: %s", exc)
+        return False
 
 
 class RecordingTransport:
@@ -65,11 +67,12 @@ class RecordingTransport:
         self._packets: dict[str, list[object]] = {}
         self._deliveries: list[tuple[ClientConnection, object]] = []
 
-    async def deliver(self, client: ClientConnection, packet: object) -> None:
-        """Append the original packet to the recipient and global records."""
+    async def deliver(self, client: ClientConnection, packet: object) -> bool:
+        """Record the packet as a successful write to the given client."""
 
         self._packets.setdefault(client.id, []).append(packet)
         self._deliveries.append((client, packet))
+        return True
 
     def packets_to(self, client: ClientConnection) -> list[object]:
         """Return the client's packets in delivery order."""
@@ -124,6 +127,11 @@ class Delivery:
         """Deliver one packet, including to clients outside the roster."""
 
         await self.transport.deliver(client, packet)
+
+    async def try_send(self, client: ClientConnection, packet: object) -> bool:
+        """Report whether a targeted packet's socket write completed."""
+
+        return await self.transport.deliver(client, packet)
 
     async def broadcast(
         self, packet: object, exclude: ClientConnection | None = None

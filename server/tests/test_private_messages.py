@@ -1,17 +1,123 @@
 """Private messages stay within the two intended connections."""
 
+import asyncio
 import json
 import logging
+from typing import cast
 
 import pytest
+from websockets.asyncio.server import ServerConnection
 
+from app.delivery import WebsocketTransport
 from app.models import (
     AuthResultPacket,
     BroadcastChatMessagePacket,
     PrivateMessageDeliveryPacket,
+    PrivateRecipientResultPacket,
 )
 
 from .conftest import World
+
+
+async def lookup(world: World, sender, nickname: str) -> PrivateRecipientResultPacket:
+    await world.server._handle_message(
+        sender,
+        json.dumps(
+            {
+                "type": "private_recipient_lookup",
+                "requestId": "lookup-1",
+                "nickname": nickname,
+            }
+        ),
+    )
+    return world.transport.last_packet_of_type(sender, PrivateRecipientResultPacket)
+
+
+@pytest.mark.asyncio
+async def test_unicode_lookup_pins_online_recipient_and_keeps_message_quota(world):
+    sender = world.join("Sender")
+    recipient = world.join("Straße")
+    observer = world.join("Other")
+    for _ in range(5):
+        result = await lookup(world, sender, "STRASSE")
+        assert result.targetId == recipient.id
+        assert result.peerNickname == "Straße"
+        assert result.requestId == "lookup-1"
+    assert (await lookup(world, sender, "STRASSE")).error
+    assert not world.transport.packets_to(recipient)
+    assert not world.transport.packets_to(observer)
+    for _ in range(5):
+        await send(world, sender, recipient.id, "hi")
+    assert (
+        len(world.transport.packets_of_type(recipient, PrivateMessageDeliveryPacket))
+        == 5
+    )
+
+
+@pytest.mark.asyncio
+async def test_lookup_requires_one_eligible_full_name_and_chat_permission(world):
+    sender = world.join("Sender")
+    one = world.join("Straße")
+    two = world.join("STRASSE")
+    assert (await lookup(world, sender, "Stra")).error
+    assert (await lookup(world, sender, "Straße")).error
+    two.revoked = True
+    assert (await lookup(world, sender, "strasse")).targetId == one.id
+    one.world_ready = False
+    assert (await lookup(world, sender, "Straße")).error
+    sender.permissions.discard("chat.send")
+    assert (
+        await lookup(world, sender, "Sender")
+    ).error == "You are not allowed to send chat messages."
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", ["missing", "closed", "timeout"])
+async def test_failed_socket_write_reports_error_without_success_copy(world, failure):
+    sender = world.join("Alex")
+    recipient = world.join("Sam")
+    observer = world.join("Observer")
+
+    class SenderSocket:
+        def __init__(self):
+            self.messages = []
+
+        async def send(self, data):
+            self.messages.append(json.loads(data))
+
+    class RecipientSocket:
+        def __init__(self):
+            self.transport = self
+            self.aborted = False
+
+        async def send(self, data):
+            if failure == "closed":
+                raise ConnectionError("closed during send")
+            await asyncio.Event().wait()
+
+        def abort(self):
+            self.aborted = True
+
+    sender_socket = SenderSocket()
+    observer_socket = SenderSocket()
+    recipient_socket = RecipientSocket()
+    sender.websocket = cast(ServerConnection, sender_socket)
+    observer.websocket = cast(ServerConnection, observer_socket)
+    recipient.websocket = cast(
+        ServerConnection, None if failure == "missing" else recipient_socket
+    )
+    world.server.delivery.transport = WebsocketTransport(send_timeout_seconds=0.01)
+
+    await send(world, sender, recipient.id, "secret")
+
+    assert len(sender_socket.messages) == 1
+    response = sender_socket.messages[0]
+    assert response["type"] == "chat_message"
+    assert response["system"] is True
+    assert "could not receive" in response["message"]
+    assert "secret" not in response["message"]
+    assert observer_socket.messages == []
+    assert recipient_socket.aborted is (failure == "timeout")
 
 
 async def send(world: World, sender, target_id: str, message: str) -> None:

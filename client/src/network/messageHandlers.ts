@@ -10,6 +10,7 @@ import { worldItemAcousticZoneId } from '../audio/acousticZones';
  * Dependency contract for creating a message handler without hard-coupling to `main.ts`.
  */
 type MessageHandlerDeps = {
+  handlePrivateRecipientResult?: (message: Extract<IncomingMessage, { type: 'private_recipient_result' }>) => void;
   handleElevatorStatus?: (message: Extract<IncomingMessage, { type: 'item_elevator_status' }>) => void;
   getWorldGridSize: () => number;
   setWorldGridSize: (size: number) => void;
@@ -360,6 +361,10 @@ export function createOnMessageHandler(deps: MessageHandlerDeps): (message: Inco
         break;
       }
 
+      case 'private_recipient_result': {
+        deps.handlePrivateRecipientResult?.(message);
+        break;
+      }
       case 'private_message': {
         deps.pushChatMessage(`Private ${message.direction === 'incoming' ? 'from' : 'to'} ${message.peerNickname}: ${message.message}`);
         deps.playSample(deps.PRIVATE_SOUND_URL, 1);

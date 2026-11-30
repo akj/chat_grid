@@ -57,6 +57,14 @@ class ChatMessagePacket(BasePacket):
     message: str = Field(min_length=1, max_length=500)
 
 
+class PrivateRecipientLookupPacket(BasePacket):
+    """Resolve a displayed nickname before submitting a targeted message."""
+
+    type: Literal["private_recipient_lookup"]
+    requestId: str = Field(min_length=1, max_length=128)
+    nickname: str = Field(min_length=1, max_length=128)
+
+
 class PrivateMessagePacket(BasePacket):
     """Send text to one currently connected recipient."""
 
@@ -474,6 +482,7 @@ ClientPacket = (
     | UpdateNicknamePacket
     | ChatMessagePacket
     | PrivateMessagePacket
+    | PrivateRecipientLookupPacket
     | AuthRegisterPacket
     | AuthLoginPacket
     | AuthResumePacket
@@ -647,6 +656,16 @@ class BroadcastChatMessagePacket(BasePacket):
     senderNickname: str | None = None
     system: bool = False
     action: bool = False
+
+
+class PrivateRecipientResultPacket(BasePacket):
+    """Report the matching connection or a lookup error only to the requester."""
+
+    type: Literal["private_recipient_result"] = "private_recipient_result"
+    requestId: str
+    targetId: str | None = None
+    peerNickname: str | None = None
+    error: str | None = None
 
 
 class PrivateMessageDeliveryPacket(BasePacket):

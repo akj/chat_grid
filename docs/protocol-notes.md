@@ -37,6 +37,7 @@ This is a behavior guide for packet semantics beyond raw schemas.
 - `teleport_complete`: client signals an `x`, `y`, `z` teleport landing; server rejects direct floor changes and rebroadcasts the spatial cue.
 - `update_nickname`: nickname change request (server enforces uniqueness).
 - `chat_message`: player chat.
+- `private_recipient_lookup` sends a typed nickname and a `requestId`. The server uses the same Unicode case-folded key as nickname uniqueness checks. Lookup has its own rate counter with the chat limit so a lookup and its message consume one message slot. Account usernames retain their stored lowercase keys. Both rules live in `server/app/names.py`.
 - `private_message` carries the recipient's live connection ID in `targetId` and the text in `message`. The server checks the sender's `chat.send` permission, uses the same rate limit as public chat, and accepts a nonblank body of up to 500 characters.
 - `ping`: latency measurement.
 - `item_add`, `item_pickup`, `item_drop`, `item_delete`, `item_use`, `item_update`: item actions.
@@ -75,7 +76,8 @@ This is a behavior guide for packet semantics beyond raw schemas.
 - `teleport_complete`: peer teleport landing event with spatial coordinates, preserved `facingDeg`, and source `acousticZoneId`.
 - `teleport_transition`: actor-only server transition with `phase` (`start`, `arrive`, `complete`, or `cancel`), destination `x`, `y`, `z`, and `durationMs` (2000). The server publishes the authoritative position before `arrive`, halfway through the transition. The browser fades location audio and blocks movement until completion or cancellation; it does not send a destination or completion response for this flow.
 - `chat_message`: system and user chat stream.
-- `private_message` carries `direction`, `peerNickname` and `message`. Only the recipient gets the incoming copy and only the sender gets the outgoing copy. If the target has disconnected, the sender receives a private error.
+- `private_recipient_result` returns the request ID and either the exact displayed nickname and live connection ID or an error. Before sending the text, the client checks that the draft is still current and the recipient is the same connection it saw when submitting. The user-menu action already has that connection ID.
+- `private_message` carries `direction`, `peerNickname` and `message`. Only the recipient gets the incoming copy. The sender gets an outgoing copy after the recipient's socket write succeeds, or a private error if delivery fails.
 - `pong`: ping response.
 - `nickname_result`: accepted/rejected nickname result.
 - `item_upsert`: full item replacement after mutation.

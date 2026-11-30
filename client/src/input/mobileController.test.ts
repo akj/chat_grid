@@ -2,6 +2,8 @@
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { setupMobileControls, type MobileTextEntry } from './mobileController';
+import { setupKeyboardInputHandlers } from './keyboardController';
+import { getUserActions } from './userActions';
 import type { GameMode } from '../state/gameState';
 
 function element<T extends HTMLElement>(id: string): T {
@@ -10,8 +12,10 @@ function element<T extends HTMLElement>(id: string): T {
   return found as T;
 }
 
-function setupHarness() {
+function setupHarness(privateMessageAction = false) {
   document.body.innerHTML = `
+    <canvas id="canvas" tabindex="0"></canvas>
+    <div id="settingsModal" class="hidden"></div>
     <input id="enabled" type="checkbox">
     <section id="container" class="hidden">
       <button id="toggle" type="button"></button>
@@ -46,6 +50,7 @@ function setupHarness() {
   let textValue = '';
   let customTextEntry: MobileTextEntry | null = null;
   let selectedUserLabel: string | null = null;
+  const peer = { id: 'alex', nickname: 'Alex', x: 0, y: 0, z: 0, facingDeg: 0, acousticZoneId: 'floor:0' };
   const dispatched: string[] = [];
   const savedEnabled: boolean[] = [];
   const savedExpanded: boolean[] = [];
@@ -94,7 +99,13 @@ function setupHarness() {
             },
           ]
         : mode === 'listUsers'
-          ? [{
+          ? privateMessageAction ? getUserActions(peer.id, {
+              getPeer: () => peer,
+              isMuted: () => false,
+              toggleMute: vi.fn(),
+              announce: vi.fn(),
+              sendPrivateMessage: () => { mode = 'chat'; },
+            }) : [{
               id: 'mute-user',
               label: 'Mute voice for me',
               section: 'User actions',
@@ -112,6 +123,7 @@ function setupHarness() {
     openChat: () => {
       mode = 'chat';
     },
+    focusGrid: () => element('canvas').focus(),
     toggleMute: () => {
       muted = !muted;
     },
@@ -258,6 +270,65 @@ describe('mobile controls', () => {
     element('selectedUserRow').dispatchEvent(event);
     expect(event.defaultPrevented).toBe(true);
     expect(element<HTMLDialogElement>('commandDialog').open).toBe(true);
+  });
+
+  it('accepts desktop typing after opening private chat from the context menu with touch controls disabled', () => {
+    const harness = setupHarness(true);
+    harness.setMode('listUsers');
+    harness.setSelectedUser('Alex');
+    const enabled = element<HTMLInputElement>('enabled');
+    enabled.checked = false;
+    enabled.dispatchEvent(new Event('change', { bubbles: true }));
+    harness.controller.sync();
+
+    const handleModeInput = vi.fn();
+    const documentListeners = vi.spyOn(document, 'addEventListener');
+    const windowListeners = vi.spyOn(window, 'addEventListener');
+    setupKeyboardInputHandlers({
+      dom: { canvas: element<HTMLCanvasElement>('canvas'), settingsModal: element('settingsModal') },
+      state: {
+        running: true,
+        get mode() { return harness.getMode(); },
+        keysPressed: {},
+        nicknameInput: '',
+        cursorPos: 0,
+      },
+      handleModeInput,
+      isTextEditingMode: (mode) => mode === 'chat',
+      closeSettings: vi.fn(),
+      hasBlockedArrowTeleport: () => false,
+      canOpenCommandPaletteInMode: () => false,
+      openCommandPalette: vi.fn(),
+      getModeKeyUpTarget: () => null,
+      onModeKeyUp: vi.fn(),
+      onReleaseAllKeys: vi.fn(),
+      pasteIntoActiveTextInput: () => false,
+      updateStatus: vi.fn(),
+      setReplaceTextOnNextType: vi.fn(),
+    });
+
+    try {
+      const row = element('selectedUserRow');
+      row.focus();
+      row.dispatchEvent(new Event('contextmenu', { bubbles: true, cancelable: true }));
+      element('commandList').querySelector<HTMLButtonElement>('[data-command-id="sendPrivateMessage"]')!.click();
+      expect(harness.getMode()).toBe('chat');
+      expect(document.activeElement).toBe(element('canvas'));
+      expect(element('container').classList.contains('hidden')).toBe(true);
+
+      document.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyH', key: 'h' }));
+      document.dispatchEvent(new KeyboardEvent('keydown', { code: 'Enter', key: 'Enter' }));
+      expect(handleModeInput.mock.calls.map(([input]) => input.code)).toEqual(['KeyH', 'Enter']);
+    } finally {
+      for (const [type, listener, options] of documentListeners.mock.calls) {
+        document.removeEventListener(type, listener, options);
+      }
+      for (const [type, listener, options] of windowListeners.mock.calls) {
+        window.removeEventListener(type, listener, options);
+      }
+      documentListeners.mockRestore();
+      windowListeners.mockRestore();
+    }
   });
 
   it('opens selected-user actions from the focused row Applications key', () => {
