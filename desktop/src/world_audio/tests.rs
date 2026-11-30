@@ -311,3 +311,49 @@ fn bounded_item_use_plays_at_the_nearest_square_and_teleport_cues_are_explicit()
     let cue = runtime.handle_packet(&state,&json!({"type":"teleport_complete","id":"peer","x":4,"y":5,"z":40,"acousticZoneId":"floor:40"})).pop().unwrap();
     assert_eq!(cue.sound, "/sounds/teleport.ogg");
 }
+
+#[test]
+fn presentation_listener_moves_hearing_without_mutating_canonical_coordinates() {
+    let mut state = world();
+    let mut scene = AudioScene::default();
+    scene.update(&state, AudioSettings::default());
+    let initial = scene.mix_user("peer", 20.0, 1.0, AudioLayer::Voice);
+    scene.set_presentation_listener(Some(source(10.0, 0.0, 0.0, "floor:0")));
+    let moved = scene.mix_user("peer", 20.0, 1.0, AudioLayer::Voice);
+    assert!(moved.gain < initial.gain && moved.pan < 0.0);
+    assert_eq!(state.player.as_ref().unwrap().x, 0);
+    state.player.as_mut().unwrap().x = 1;
+    scene.update(&state, AudioSettings::default());
+    assert_eq!(scene.mix_user("peer", 20.0, 1.0, AudioLayer::Voice), moved);
+    scene.set_presentation_listener(None);
+    assert!(scene.mix_user("peer", 20.0, 1.0, AudioLayer::Voice).gain > initial.gain);
+    scene.set_presentation_listener(Some(source(10.0, 0.0, 0.0, "floor:0")));
+    scene.update(&SessionState::default(), AudioSettings::default());
+    assert!(scene.presentation_listener.is_none());
+}
+
+#[test]
+fn transition_envelope_uses_linear_time_and_bypasses_interface_feedback() {
+    let mut scene = AudioScene::default();
+    scene.update(&world(), AudioSettings::default());
+    let now = Instant::now();
+    scene.set_transition_gain_at(0.0, Duration::from_secs(1), now);
+    assert_eq!(scene.transition_gain_at(AudioLayer::World, now), 1.0);
+    let half = now + Duration::from_millis(500);
+    assert_eq!(scene.transition_gain_at(AudioLayer::Item, half), 0.5);
+    assert_eq!(
+        scene.transition_gain_at(AudioLayer::Voice, now + Duration::from_secs(1)),
+        0.0
+    );
+    assert_eq!(
+        scene.transition_gain_at(AudioLayer::Feedback, now + Duration::from_secs(1)),
+        1.0
+    );
+    scene.set_transition_gain_at(1.0, Duration::from_secs(1), half);
+    assert_eq!(
+        scene.transition_gain_at(AudioLayer::World, now + Duration::from_secs(1)),
+        0.75
+    );
+    scene.reset_presentation();
+    assert_eq!(scene.transition_gain(AudioLayer::World), 1.0);
+}

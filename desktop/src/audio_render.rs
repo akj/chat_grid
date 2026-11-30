@@ -20,6 +20,7 @@ pub struct StandardSource<I: Source> {
     frames: usize,
     target: SpatialMix,
     gain: f32,
+    transition_gain: f32,
     pan: f32,
 }
 
@@ -58,6 +59,7 @@ impl<I: Source> StandardSource<I> {
             frames: 0,
             target,
             gain,
+            transition_gain: 1.0,
             pan: target.pan,
         }
     }
@@ -75,19 +77,20 @@ impl<I: Source> StandardSource<I> {
         source
     }
 
-    fn resolve_mix(&self) -> SpatialMix {
+    fn resolve_mix(&self) -> (SpatialMix, f32) {
         self.scene
             .read()
             .map(|scene| {
-                if let Some(user) = &self.user {
+                let mix = if let Some(user) = &self.user {
                     scene.mix_user(user, self.range, self.base_gain, self.layer)
                 } else if let Some(position) = &self.position {
                     scene.mix(position, self.range, self.base_gain, self.layer)
                 } else {
                     scene.local_mix(self.base_gain, self.layer)
-                }
+                };
+                (mix, scene.transition_gain(self.layer))
             })
-            .unwrap_or_default()
+            .unwrap_or((SpatialMix::default(), 0.0))
     }
 }
 
@@ -106,7 +109,7 @@ impl<I: Source> Iterator for StandardSource<I> {
             (sample, self.input.next().unwrap_or(0.0))
         };
         if self.frames.is_multiple_of(128) {
-            self.target = self.resolve_mix();
+            (self.target, self.transition_gain) = self.resolve_mix();
             let smoothing = 1.0 - (-128.0 / (self.input.sample_rate().get() as f32 * 0.02)).exp();
             self.cutoff += (self.target.lowpass_hz - self.cutoff) * smoothing;
             for filter in &mut self.filters {
@@ -120,8 +123,8 @@ impl<I: Source> Iterator for StandardSource<I> {
         let left = self.filters[0].sample(left);
         let right = self.filters[1].sample(right);
         let [left, right] = stereo_balance(left, right, self.pan);
-        self.right = Some(right * self.gain);
-        Some(left * self.gain)
+        self.right = Some(right * self.gain * self.transition_gain);
+        Some(left * self.gain * self.transition_gain)
     }
 }
 

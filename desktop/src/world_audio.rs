@@ -8,7 +8,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::sync::{Arc, RwLock};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 pub const HEARING_RADIUS: f64 = 20.0;
 pub const FOOTSTEP_GAIN: f32 = 0.7;
@@ -89,6 +89,13 @@ impl Default for SpatialMix {
     }
 }
 
+struct TransitionGain {
+    from: f32,
+    target: f32,
+    started: Instant,
+    duration: Duration,
+}
+
 struct Cabin {
     state: String,
     started: Instant,
@@ -98,6 +105,9 @@ struct Cabin {
 #[derive(Default)]
 pub struct AudioScene {
     listener: Option<AudioPosition>,
+    listener_id: Option<String>,
+    presentation_listener: Option<AudioPosition>,
+    transition: Option<TransitionGain>,
     settings: AudioSettings,
     cabins: BTreeMap<String, Cabin>,
     users: BTreeMap<String, AudioPosition>,
@@ -112,6 +122,11 @@ impl AudioScene {
     }
 
     pub fn update_at(&mut self, state: &SessionState, settings: AudioSettings, now: Instant) {
+        let listener_id = state.player.as_ref().map(|player| player.id.clone());
+        if listener_id != self.listener_id {
+            self.reset_presentation();
+        }
+        self.listener_id = listener_id;
         self.listener = state.player.as_ref().map(AudioPosition::from);
         self.settings = settings;
         self.users = state
@@ -167,7 +182,7 @@ impl AudioScene {
         layer: AudioLayer,
         now: Instant,
     ) -> SpatialMix {
-        let Some(listener) = &self.listener else {
+        let Some(listener) = self.listener() else {
             return SpatialMix::default();
         };
         let enabled = self.settings.enabled
@@ -220,10 +235,72 @@ impl AudioScene {
     }
 
     pub fn local_mix(&self, gain: f32, layer: AudioLayer) -> SpatialMix {
-        self.listener
-            .as_ref()
+        self.listener()
             .map(|listener| self.mix(listener, HEARING_RADIUS, gain, layer))
             .unwrap_or_default()
+    }
+
+    fn listener(&self) -> Option<&AudioPosition> {
+        self.presentation_listener
+            .as_ref()
+            .or(self.listener.as_ref())
+    }
+
+    /// Animate hearing independently from the retained server-owned player position.
+    pub fn set_presentation_listener(&mut self, listener: Option<AudioPosition>) {
+        self.presentation_listener = listener.filter(|position| {
+            self.listener.is_some()
+                && position.x.is_finite()
+                && position.y.is_finite()
+                && position.z.is_finite()
+        });
+    }
+
+    /// Apply a timed world/item/voice envelope after each source's spatial smoothing.
+    pub fn set_transition_gain(&mut self, target: f32, duration: Duration) {
+        self.set_transition_gain_at(target, duration, Instant::now());
+    }
+
+    fn set_transition_gain_at(&mut self, target: f32, duration: Duration, now: Instant) {
+        let from = self.transition_gain_at(AudioLayer::World, now);
+        let target = if target.is_finite() {
+            target.clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+        self.transition = Some(TransitionGain {
+            from,
+            target,
+            started: now,
+            duration,
+        });
+    }
+
+    pub fn transition_gain(&self, layer: AudioLayer) -> f32 {
+        self.transition_gain_at(layer, Instant::now())
+    }
+
+    fn transition_gain_at(&self, layer: AudioLayer, now: Instant) -> f32 {
+        if layer == AudioLayer::Feedback {
+            return 1.0;
+        }
+        let Some(transition) = &self.transition else {
+            return 1.0;
+        };
+        let progress = if transition.duration.is_zero() {
+            1.0
+        } else {
+            (now.saturating_duration_since(transition.started)
+                .as_secs_f32()
+                / transition.duration.as_secs_f32())
+            .min(1.0)
+        };
+        transition.from + (transition.target - transition.from) * progress
+    }
+
+    pub fn reset_presentation(&mut self) {
+        self.presentation_listener = None;
+        self.transition = None;
     }
 
     fn zone_gain(&self, zone: &str, now: Instant) -> f32 {
