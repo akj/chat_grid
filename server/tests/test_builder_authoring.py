@@ -268,3 +268,21 @@ async def test_malformed_builder_packets_do_not_log_secret_or_raise(authoring, c
             ),
         )
     assert "987654321" not in caplog.text
+
+
+async def test_door_names_share_the_web_trim_and_nonblank_rule(authoring):
+    world, actor, wall_id, _ = authoring
+    wall = await request(world, actor, kind="wall", targetId=wall_id)
+    door = await request(
+        world,
+        actor,
+        kind="door",
+        parentId=wall_id,
+        action="create",
+        expectedRevision=wall.revision,
+        value=4,
+    )
+    rejected = await edit(world, actor, door, "title", "   ")
+    assert not rejected.ok and rejected.entity["title"] == "Door"
+    named = await edit(world, actor, door, "title", "  Studio  ")
+    assert named.ok and named.entity["title"] == "Studio"
