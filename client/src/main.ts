@@ -1,6 +1,6 @@
 import { formatCoordinate, formatLocationReadout } from './state/locationReadout';
 import './styles.css';
-import { resolveArrowMovement } from './input/movement';
+import { MOVEMENT_KEYS, resolveArrowMovement, WALKING_LETTERS } from './input/movement';
 import { AudioEngine, type SpatialAudioPosition } from './audio/audioEngine';
 import { resolveWorldItemSourcePosition } from './audio/worldItemPosition';
 import {
@@ -514,7 +514,7 @@ const teleportTransition = new TeleportTransitionController({
     activeTeleport = null;
     stopTeleportLoopAudio();
     const token = ++activeTeleportLoopToken;
-    for (const key of ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']) state.keysPressed[key] = false;
+    for (const key of MOVEMENT_KEYS) state.keysPressed[key] = false;
     lastWallCollisionDirection = null;
     void audio.startLoopingSample(TELEPORT_START_SOUND_URL, TELEPORT_START_GAIN).then((stop) => {
       if (teleportTransition.isActive() && token === activeTeleportLoopToken) activeTeleportLoopStop = stop;
@@ -1473,10 +1473,7 @@ function startTeleportTo(targetX: number, targetY: number, completionStatus: str
     ],
     true,
   );
-  state.keysPressed.ArrowUp = false;
-  state.keysPressed.ArrowDown = false;
-  state.keysPressed.ArrowLeft = false;
-  state.keysPressed.ArrowRight = false;
+  for (const key of MOVEMENT_KEYS) state.keysPressed[key] = false;
   lastWallCollisionDirection = null;
 }
 
@@ -3387,7 +3384,8 @@ setupKeyboardInputHandlers({
   state,
   isTextEditingMode,
   closeSettings,
-  hasBlockedArrowTeleport: (code) => Boolean((activeTeleport || teleportTransition.isActive()) && code.startsWith('Arrow')),
+  hasBlockedArrowTeleport: (code, shiftKey) => Boolean((activeTeleport || teleportTransition.isActive())
+    && (code.startsWith('Arrow') || (state.mode === 'normal' && !shiftKey && WALKING_LETTERS.has(code)))),
   handleModeInput,
   canOpenCommandPaletteInMode,
   openCommandPalette,

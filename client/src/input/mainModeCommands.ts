@@ -212,7 +212,7 @@ const MAIN_MODE_COMMANDS: MainModeCommandDescriptor[] = [
   {
     id: 'addItem',
     label: 'Add item',
-    shortcut: 'A',
+    shortcut: 'Shift+A',
     tooltip: 'Open the add-item menu.',
     section: 'Items',
     isAvailable: (context) => context.itemTypeCount > 0,
@@ -236,7 +236,7 @@ const MAIN_MODE_COMMANDS: MainModeCommandDescriptor[] = [
   {
     id: 'pickupDropItem',
     label: 'Pick up or drop item',
-    shortcut: 'D',
+    shortcut: 'Shift+D',
     tooltip: 'Pick up or drop item.',
     section: 'Items',
     isAvailable: (context) => context.hasCarriedItem || context.squareItemCount > 0,
@@ -324,7 +324,7 @@ const MAIN_MODE_COMMANDS: MainModeCommandDescriptor[] = [
   {
     id: 'openWorldBuilder',
     label: 'Open World Builder',
-    shortcut: 'W',
+    shortcut: 'Shift+W',
     tooltip: 'Create and manage world structures when permitted.',
     section: 'World Builder',
     isAvailable: (context) => context.hasWorldBuilder,

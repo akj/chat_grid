@@ -25,4 +25,22 @@ describe('facing-relative arrows', () => {
     expect(resolveArrowMovement({ ArrowRight: true }, 315, false)).toEqual({ dx: 1, dy: 0 });
     expect(resolveArrowMovement({}, 45, true)).toEqual({ dx: 0, dy: 0 });
   });
+
+  it.each([0, 45, 90, 135, 180, 225, 270, 315])('matches arrows for every WASD combination at heading %i', (heading) => {
+    const aliases = ['KeyW', 'KeyS', 'KeyA', 'KeyD'];
+    const arrows = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'];
+    for (let mask = 0; mask < 16; mask++) {
+      const keys = Object.fromEntries(aliases.map((key, index) => [key, Boolean(mask & (1 << index))]));
+      const arrowKeys = Object.fromEntries(arrows.map((key, index) => [key, Boolean(mask & (1 << index))]));
+      for (const relative of [false, true]) {
+        expect(resolveArrowMovement(keys, heading, relative)).toEqual(resolveArrowMovement(arrowKeys, heading, relative));
+      }
+    }
+  });
+
+  it('combines arrows and WASD without doubling movement or releasing another held key', () => {
+    expect(resolveArrowMovement({ ArrowUp: true, KeyW: true, KeyD: true }, 0, false)).toEqual({ dx: 1, dy: 1 });
+    expect(resolveArrowMovement({ ArrowUp: false, KeyW: true }, 0, false)).toEqual({ dx: 0, dy: 1 });
+    expect(resolveArrowMovement({ KeyW: true, ArrowDown: true }, 0, false)).toEqual({ dx: 0, dy: -1 });
+  });
 });

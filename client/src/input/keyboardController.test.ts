@@ -97,6 +97,27 @@ describe('held keys after focus loss', () => {
       document.dispatchEvent(new Event('visibilitychange'));
       expect(state.keysPressed.ArrowUp).toBe(false);
       expect(onReleaseAllKeys).toHaveBeenCalledTimes(2);
+
+      for (const code of ['KeyW', 'KeyA', 'KeyS', 'KeyD']) {
+        document.dispatchEvent(new KeyboardEvent('keydown', { code, key: code.slice(-1).toLowerCase() }));
+        expect(state.keysPressed[code]).toBe(true);
+        document.dispatchEvent(new KeyboardEvent('keyup', { code }));
+        expect(state.keysPressed[code]).toBe(false);
+        document.dispatchEvent(new KeyboardEvent('keydown', { code, shiftKey: true }));
+        expect(state.keysPressed[code]).toBe(false);
+        document.dispatchEvent(new KeyboardEvent('keyup', { code }));
+      }
+      state.mode = 'chat';
+      document.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyD', key: 'd' }));
+      expect(state.keysPressed.KeyD).toBe(false);
+      state.mode = 'normal';
+      document.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyD', key: 'd', repeat: true }));
+      expect(state.keysPressed.KeyD).toBe(false);
+      document.dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyD' }));
+      document.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyD', key: 'd' }));
+      expect(state.keysPressed.KeyD).toBe(true);
+      window.dispatchEvent(new Event('blur'));
+      expect(state.keysPressed.KeyD).toBe(false);
     } finally {
       for (const [type, listener, options] of listeners.mock.calls) {
         document.removeEventListener(type, listener, options);

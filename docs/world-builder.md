@@ -29,7 +29,7 @@ For same-floor positional audio, the client traces the center-to-center listener
 
 Structures persist in `structures.json` beside the configured item state file. They are included in the initial welcome snapshot and broadcast as full upserts/removals when edited live.
 
-The `world.structure.edit` permission gates every server mutation and World Builder visibility. It is granted by default to the built-in `editor` and `admin` roles. `W` opens World Builder, and the same menu flow is available through touch controls and the command palette.
+The `world.structure.edit` permission gates every server mutation and World Builder visibility. It is granted by default to the built-in `editor` and `admin` roles. `Shift+W` opens World Builder, and the same menu flow is available through touch controls and the command palette.
 
 Adding a wall selects its preset and the north, south, east, or west edge of the builder's current square, then opens that new wall in the same editor used for existing walls. Side is only a creation concept; orientation, inclusive start/end anchors, and perpendicular slide controls fully describe later placement. Type is a top-level wall action, while the properties submenu contains the detailed acoustic fields.
 

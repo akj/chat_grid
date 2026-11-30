@@ -20,6 +20,8 @@ def test_ui_definitions_are_complete_for_all_item_types() -> None:
     assert len(item_types) == len(item_type_order)
     assert [entry.get("type") for entry in item_types] == item_type_order
     assert {"sign", "whiteboard"}.issubset(item_type_order)
+    labels = [entry["label"] for entry in item_types]
+    assert labels == sorted(labels, key=str.casefold)
 
     required_global_property_keys = {
         "useSound",
