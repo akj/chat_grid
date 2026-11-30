@@ -189,6 +189,10 @@ impl App {
                             .cloned()
                             .unwrap_or_else(|| browser::value_label(&entry["value"])),
                         maximum: entry["maxLength"].as_u64().unwrap_or_default() as usize,
+                        controls: chatgrid::property_controls::NumericEntry::from_field(
+                            &entry,
+                            entry["value"].clone(),
+                        ),
                         action: dialogs::TextAction::TravelatorProperty {
                             key: key.into(),
                             numeric: entry["valueType"] == "number",
