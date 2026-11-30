@@ -1,0 +1,219 @@
+{
+  "keys": {
+    "KeyA": 60,
+    "KeyS": 62,
+    "KeyD": 64,
+    "KeyF": 65,
+    "KeyG": 67,
+    "KeyH": 69,
+    "KeyJ": 71,
+    "KeyK": 72,
+    "KeyL": 74,
+    "Semicolon": 76,
+    "Quote": 77,
+    "KeyW": 61,
+    "KeyE": 63,
+    "KeyT": 66,
+    "KeyY": 68,
+    "KeyU": 70,
+    "KeyO": 73,
+    "KeyP": 75,
+    "BracketRight": 78
+  },
+  "commands": [
+    {
+      "code": "Slash",
+      "shift": true,
+      "id": "openHelp",
+      "label": "Open piano help",
+      "shortcut": "?",
+      "tooltip": "Open piano help."
+    },
+    {
+      "code": "Escape",
+      "shift": false,
+      "id": "stopUseMode",
+      "label": "Exit piano mode",
+      "shortcut": "Escape",
+      "tooltip": "Stop using the current piano."
+    },
+    {
+      "code": "Enter",
+      "shift": false,
+      "id": "playDemo",
+      "disabledRecordingStates": [
+        "recording",
+        "paused"
+      ],
+      "label": "Play demo",
+      "shortcut": "Enter",
+      "tooltip": "Play the piano demo melody."
+    },
+    {
+      "code": "KeyZ",
+      "shift": false,
+      "id": "toggleRecord",
+      "label": "Toggle recording",
+      "shortcut": "Z",
+      "tooltip": "Start, pause, or resume piano recording."
+    },
+    {
+      "code": "KeyX",
+      "shift": false,
+      "id": "playbackRecording",
+      "disabledRecordingStates": [
+        "recording",
+        "paused"
+      ],
+      "label": "Play recording",
+      "shortcut": "X",
+      "tooltip": "Play the saved piano recording."
+    },
+    {
+      "code": "KeyC",
+      "shift": false,
+      "id": "stopPlaybackAndRecording",
+      "label": "Stop playback or recording",
+      "shortcut": "C",
+      "tooltip": "Stop demo playback, recording playback, and active recording."
+    },
+    {
+      "code": "Minus",
+      "shift": false,
+      "id": "octaveDown",
+      "repeat": true,
+      "label": "Lower octave",
+      "shortcut": "-",
+      "tooltip": "Shift the piano octave down."
+    },
+    {
+      "code": "Equal",
+      "shift": false,
+      "id": "octaveUp",
+      "repeat": true,
+      "label": "Raise octave",
+      "shortcut": "=",
+      "tooltip": "Shift the piano octave up."
+    },
+    {
+      "code": "Digit1",
+      "shift": false,
+      "id": "instrumentPreset1",
+      "label": "Switch to {instrument} preset",
+      "shortcut": "1",
+      "tooltip": "Switch to instrument preset {slot}: {instrument}."
+    },
+    {
+      "code": "Digit2",
+      "shift": false,
+      "id": "instrumentPreset2",
+      "label": "Switch to {instrument} preset",
+      "shortcut": "2",
+      "tooltip": "Switch to instrument preset {slot}: {instrument}."
+    },
+    {
+      "code": "Digit3",
+      "shift": false,
+      "id": "instrumentPreset3",
+      "label": "Switch to {instrument} preset",
+      "shortcut": "3",
+      "tooltip": "Switch to instrument preset {slot}: {instrument}."
+    },
+    {
+      "code": "Digit4",
+      "shift": false,
+      "id": "instrumentPreset4",
+      "label": "Switch to {instrument} preset",
+      "shortcut": "4",
+      "tooltip": "Switch to instrument preset {slot}: {instrument}."
+    },
+    {
+      "code": "Digit5",
+      "shift": false,
+      "id": "instrumentPreset5",
+      "label": "Switch to {instrument} preset",
+      "shortcut": "5",
+      "tooltip": "Switch to instrument preset {slot}: {instrument}."
+    },
+    {
+      "code": "Digit6",
+      "shift": false,
+      "id": "instrumentPreset6",
+      "label": "Switch to {instrument} preset",
+      "shortcut": "6",
+      "tooltip": "Switch to instrument preset {slot}: {instrument}."
+    },
+    {
+      "code": "Digit7",
+      "shift": false,
+      "id": "instrumentPreset7",
+      "label": "Switch to {instrument} preset",
+      "shortcut": "7",
+      "tooltip": "Switch to instrument preset {slot}: {instrument}."
+    },
+    {
+      "code": "Digit8",
+      "shift": false,
+      "id": "instrumentPreset8",
+      "label": "Switch to {instrument} preset",
+      "shortcut": "8",
+      "tooltip": "Switch to instrument preset {slot}: {instrument}."
+    },
+    {
+      "code": "Digit9",
+      "shift": false,
+      "id": "instrumentPreset9",
+      "label": "Switch to {instrument} preset",
+      "shortcut": "9",
+      "tooltip": "Switch to instrument preset {slot}: {instrument}."
+    },
+    {
+      "code": "Digit0",
+      "shift": false,
+      "id": "instrumentPreset10",
+      "label": "Switch to {instrument} preset",
+      "shortcut": "0",
+      "tooltip": "Switch to instrument preset {slot}: {instrument}."
+    }
+  ],
+  "nativeKeyCodes": {
+    "93": "BracketRight",
+    "48": "Digit0",
+    "49": "Digit1",
+    "50": "Digit2",
+    "51": "Digit3",
+    "52": "Digit4",
+    "53": "Digit5",
+    "54": "Digit6",
+    "55": "Digit7",
+    "56": "Digit8",
+    "57": "Digit9",
+    "13": "Enter",
+    "61": "Equal",
+    "27": "Escape",
+    "65": "KeyA",
+    "67": "KeyC",
+    "68": "KeyD",
+    "69": "KeyE",
+    "70": "KeyF",
+    "71": "KeyG",
+    "72": "KeyH",
+    "74": "KeyJ",
+    "75": "KeyK",
+    "76": "KeyL",
+    "79": "KeyO",
+    "80": "KeyP",
+    "83": "KeyS",
+    "84": "KeyT",
+    "85": "KeyU",
+    "87": "KeyW",
+    "88": "KeyX",
+    "89": "KeyY",
+    "90": "KeyZ",
+    "45": "Minus",
+    "39": "Quote",
+    "59": "Semicolon",
+    "47": "Slash",
+    "63": "Slash"
+  }
+}

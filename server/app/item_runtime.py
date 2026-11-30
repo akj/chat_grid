@@ -1246,7 +1246,7 @@ class ItemRuntime:
                 client,
                 item_id=use_item.id,
                 event="use_mode_entered",
-                recording_state="idle",
+                recording_state=self.piano.recording_state_for(use_item.id),
             )
         await self.send_result(
             client, True, "use", use_result.self_message, use_item.id

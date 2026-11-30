@@ -161,6 +161,7 @@ impl App {
             Screen::BuilderOptions { .. } => "Choose value",
             Screen::Admin(ref page) => page.title(),
             Screen::ElevatorFloors { .. } => "Choose floor",
+            Screen::PianoCommands { .. } => "Piano commands",
             Screen::Users => "Users",
             Screen::Items => "Items",
             Screen::AddItems => "Add item",
@@ -360,6 +361,10 @@ impl App {
             return;
         }
         match self.screen.clone() {
+            Screen::PianoCommands { .. } => {
+                self.close_screen();
+                self.piano_command(&id);
+            }
             Screen::Admin(page) => self.admin_activate(page, &id),
             Screen::ElevatorFloors { item_id } => {
                 if browser::occupied_elevator(&self.state) == Some(item_id.as_str())
