@@ -204,6 +204,7 @@ impl Opus {
             (Duration::from_secs(time.seconds).saturating_add(Duration::from_secs_f64(time.frac)))
                 .saturating_sub(Duration::from_secs_f64(f64::from(pre_skip) / 48_000.0))
         });
+        let duration = duration.filter(|value| !value.is_zero());
         let codec =
             OpusDecoder::try_new(&params, &DecoderOptions::default()).map_err(|e| e.to_string())?;
         let mut source = Self {
@@ -421,6 +422,20 @@ mod tests {
                     .all(|(a, b)| (a - b).abs() < 0.00001)
             );
         }
+    }
+    #[test]
+    fn live_webm_zero_duration_does_not_silence_its_opus_track() {
+        // Streaming WebM may advertise Duration=0 before the producer finishes.
+        let mut bytes = WEBM.to_vec();
+        let start = bytes
+            .windows(3)
+            .position(|window| window == [0x44, 0x89, 0x88])
+            .expect("fixture Duration element")
+            + 3;
+        bytes[start..start + 8].fill(0);
+        let source = Decoder::new(Cursor::new(bytes), None, false, Some("audio/webm")).unwrap();
+        assert_eq!(source.total_duration(), None);
+        crate::media::codec_fixtures::assert_pcm(source, "live WebM Opus");
     }
     struct Fragmented {
         bytes: Cursor<&'static [u8]>,
