@@ -18,6 +18,10 @@ try {
     $binary = Join-Path $metadata.target_directory 'release/chatgrid.exe'
     $dlls = Get-ChildItem $crt.FullName -Filter '*.dll' -File
     $files = @((Get-Item $binary)) + @($dlls)
+    $notices = Join-Path (Resolve-Path dist) 'Third-party notices.txt'
+    $wx = if ($env:WXWIDGETS_DIR) { $env:WXWIDGETS_DIR } else { Join-Path (Split-Path $binary) 'wxWidgets' }
+    & "$PSScriptRoot/notices.ps1" -Destination $notices -WxSource $wx
+    $files += Get-Item -LiteralPath $notices
     $unknown = Get-ChildItem $payload.FullName | Where-Object Name -notin $files.Name
     if ($unknown) { throw "Unexpected files in installer staging directory: $($unknown.Name)" }
     foreach ($file in $files) { Copy-Item -LiteralPath $file.FullName -Destination $payload.FullName -Force }
