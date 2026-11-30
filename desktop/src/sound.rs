@@ -52,9 +52,15 @@ impl SoundPlayer {
         Arc::clone(&self.scene)
     }
 
-    pub fn update_world(&self, state: &SessionState, settings: AudioSettings) {
+    pub fn update_world(
+        &self,
+        state: &SessionState,
+        volumes: BTreeMap<String, f32>,
+        settings: AudioSettings,
+    ) {
         if let Ok(mut scene) = self.scene.write() {
             scene.update(state, settings);
+            scene.set_voice_gains(volumes);
         }
     }
 

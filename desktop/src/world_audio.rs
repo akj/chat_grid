@@ -97,6 +97,7 @@ struct Cabin {
 /// Reusable acoustic state for positional recordings and remote voice tracks.
 #[derive(Default)]
 pub struct AudioScene {
+    voice_gains: BTreeMap<String, f32>,
     listener: Option<AudioPosition>,
     settings: AudioSettings,
     cabins: BTreeMap<String, Cabin>,
@@ -212,7 +213,16 @@ impl AudioScene {
         }
     }
 
+    pub fn set_voice_gains(&mut self, gains: BTreeMap<String, f32>) {
+        self.voice_gains = gains;
+    }
+
     pub fn mix_user(&self, id: &str, range: f64, gain: f32, layer: AudioLayer) -> SpatialMix {
+        let gain = if layer == AudioLayer::Voice {
+            gain * self.voice_gains.get(id).copied().unwrap_or(1.0)
+        } else {
+            gain
+        };
         self.users
             .get(id)
             .map(|source| self.mix(source, range, gain, layer))

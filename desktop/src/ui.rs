@@ -2,6 +2,7 @@
 
 mod browser;
 mod forms;
+mod listen;
 mod navigation;
 
 use browser::{ItemPurpose, Screen};
@@ -101,6 +102,7 @@ impl App {
                     previous.disconnect();
                 }
                 self.state = SessionState::default();
+                self.preferences.listen.clear_sessions();
                 self.property_requests.clear();
                 self.property_drafts.clear();
                 self.board_requests.clear();
@@ -150,6 +152,7 @@ impl App {
             session.disconnect();
         }
         self.state = SessionState::default();
+        self.preferences.listen.clear_sessions();
         self.property_requests.clear();
         self.property_drafts.clear();
         self.board_requests.clear();
@@ -173,6 +176,7 @@ impl App {
                 SessionEvent::Disconnected(reason) => {
                     self.status.set_label("Disconnected");
                     self.state = SessionState::default();
+                    self.preferences.listen.clear_sessions();
                     self.session = None;
                     self.update_audio_scene();
                     self.say(&format!("Disconnected. {reason}"), true);
@@ -313,8 +317,23 @@ impl App {
 
     fn update_audio_scene(&self) {
         if let Some(sounds) = &self.sounds {
+            let (grid, listener) = self.listen_scope();
+            let volumes = self
+                .state
+                .users
+                .iter()
+                .filter_map(|(id, user)| {
+                    let gain = if self.preferences.listen.muted(grid, listener, user) {
+                        0.0
+                    } else {
+                        self.preferences.listen.gain(user)
+                    };
+                    (gain != 1.0).then(|| (id.clone(), gain))
+                })
+                .collect();
             sounds.update_world(
                 &self.state,
+                volumes,
                 AudioSettings {
                     enabled: true,
                     world_enabled: self.preferences.world_enabled,
@@ -763,6 +782,7 @@ fn profile_path() -> PathBuf {
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 struct Preferences {
+    listen: listen::Listen,
     speech_enabled: bool,
     sounds_enabled: bool,
     world_enabled: bool,
@@ -774,6 +794,7 @@ struct Preferences {
 impl Default for Preferences {
     fn default() -> Self {
         Self {
+            listen: Default::default(),
             speech_enabled: true,
             sounds_enabled: true,
             world_enabled: true,

@@ -19,6 +19,86 @@ pub(super) struct BoardRequest {
 }
 
 impl App {
+    pub(super) fn listen_scope(&self) -> (&str, &str) {
+        let grid = self
+            .session
+            .as_ref()
+            .map(|s| s.server_url.as_str())
+            .unwrap_or_default();
+        let listener = self
+            .state
+            .welcome
+            .as_ref()
+            .and_then(|w| w["auth"]["userId"].as_str())
+            .unwrap_or_default();
+        (grid, listener)
+    }
+
+    fn rows_for(&self, screen: &Screen) -> Vec<browser::Row> {
+        let mut rows = browser::rows(screen, &self.state);
+        if *screen == Screen::Users {
+            let (grid, listener) = self.listen_scope();
+            for row in &mut rows {
+                if let Some(user) = self.state.users.get(&row.id) {
+                    if self.preferences.listen.muted(grid, listener, user) {
+                        row.label.push_str(", voice muted for you");
+                    }
+                    row.label.push_str(&format!(
+                        ", volume {}",
+                        self.preferences.listen.gain(user)
+                    ));
+                }
+            }
+        }
+        if let Screen::UserActions { user_id } = screen {
+            let Some(user) = self.state.users.get(user_id) else {
+                return Vec::new();
+            };
+            let (grid, listener) = self.listen_scope();
+            let label = if self.preferences.listen.muted(grid, listener, user) {
+                "Unmute voice for me"
+            } else {
+                "Mute voice for me"
+            };
+            rows.insert(
+                0,
+                browser::Row {
+                    id: "listen-mute".into(),
+                    label: label.into(),
+                    tooltip: "Change whether you hear this person's voice.".into(),
+                },
+            );
+        }
+        rows
+    }
+
+    fn change_listen(&mut self, id: &str, delta: Option<i32>) {
+        let Some(user) = self.state.users.get(id) else {
+            return;
+        };
+        let text = if let Some(delta) = delta {
+            self.preferences.listen.adjust(user, delta).to_string()
+        } else {
+            let (grid, listener) = self.listen_scope();
+            let (grid, listener) = (grid.to_owned(), listener.to_owned());
+            let muted = self.preferences.listen.toggle(&grid, &listener, user);
+            format!(
+                "{}'s voice {} for you.",
+                browser::text(user, "nickname"),
+                if muted { "muted" } else { "unmuted" }
+            )
+        };
+        self.update_audio_scene();
+        if delta.is_none() {
+            self.close_screen();
+        } else {
+            self.refresh_screen();
+        }
+        self.say(&text, true);
+        if let Err(error) = self.preferences.save() {
+            self.say(&error, true);
+        }
+    }
     pub(super) fn advance_movement(&mut self) {
         if self.screen != Screen::Grid || !self.grid.has_focus() {
             return;
@@ -51,7 +131,7 @@ impl App {
     }
 
     pub(super) fn open_screen(&mut self, screen: Screen) {
-        let rows = browser::rows(&screen, &self.state);
+        let rows = self.rows_for(&screen);
         if rows.is_empty() {
             self.say("No available entries.", true);
             return;
@@ -89,7 +169,7 @@ impl App {
         if self.screen == Screen::Grid {
             return;
         }
-        let rows = browser::rows(&self.screen, &self.state);
+        let rows = self.rows_for(&self.screen);
         if rows.is_empty() {
             self.close_screen();
             return;
@@ -152,6 +232,12 @@ impl App {
                     }
                     _ => self.close_screen(),
                 };
+                true
+            }
+            code @ (WXK_LEFT | WXK_RIGHT) if self.screen == Screen::Users => {
+                if let Some(id) = self.menu.selected() {
+                    self.change_listen(&id, Some(if code == WXK_LEFT { -1 } else { 1 }));
+                }
                 true
             }
             WXK_LEFT | WXK_RIGHT | WXK_PAGEUP | WXK_PAGEDOWN
@@ -286,6 +372,7 @@ impl App {
                 if self.send(json!({"type":if action=="transfer"{"item_transfer"}else{"item_hand"},"itemId":item_id,"targetUserId":id})){self.close_screen();}
             }
             Screen::UserActions { user_id } => match id.as_str() {
+                "listen-mute" => self.change_listen(&user_id, None),
                 "teleport" => self.teleport_to("user", &user_id),
                 "message" => {
                     if let Some(user) = self.state.users.get(&user_id) {

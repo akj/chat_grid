@@ -226,6 +226,7 @@ pub(super) fn settings(parent: &Frame, current: &super::Preferences) -> Option<s
     dialog.set_sizer_and_fit(layout, true);
     speech.set_focus();
     let result = (dialog.show_modal() == ID_OK).then(|| super::Preferences {
+        listen: current.listen.clone(),
         speech_enabled: speech.get_value(),
         sounds_enabled: sounds.get_value(),
         world_enabled: world.get_value(),
