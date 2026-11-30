@@ -1,0 +1,105 @@
+[
+  {
+    "id": "add",
+    "label": "Add platform",
+    "tooltip": "Enter the name, two corners and elevation for a new platform.",
+    "valueType": "action",
+    "context": "list"
+  },
+  {
+    "id": "name",
+    "label": "Name",
+    "tooltip": "Name this platform.",
+    "valueType": "text",
+    "maxLength": 100,
+    "default": "Platform"
+  },
+  {
+    "id": "startX",
+    "label": "Start X",
+    "tooltip": "Set the west corner coordinate. Enter a signed integer. Opposite corners are normalized when saved.",
+    "valueType": "number",
+    "range": {
+      "min": -1000000,
+      "max": 1000000,
+      "step": 1,
+      "anchor": 0
+    }
+  },
+  {
+    "id": "startY",
+    "label": "Start Y",
+    "tooltip": "Set the south corner coordinate. Enter a signed integer. Opposite corners are normalized when saved.",
+    "valueType": "number",
+    "range": {
+      "min": -1000000,
+      "max": 1000000,
+      "step": 1,
+      "anchor": 0
+    }
+  },
+  {
+    "id": "endX",
+    "label": "End X",
+    "tooltip": "Set the east corner coordinate. Enter a signed integer. Opposite corners are normalized when saved.",
+    "valueType": "number",
+    "range": {
+      "min": -1000000,
+      "max": 1000000,
+      "step": 1,
+      "anchor": 0
+    }
+  },
+  {
+    "id": "endY",
+    "label": "End Y",
+    "tooltip": "Set the north corner coordinate. Enter a signed integer. Opposite corners are normalized when saved.",
+    "valueType": "number",
+    "range": {
+      "min": -1000000,
+      "max": 1000000,
+      "step": 1,
+      "anchor": 0
+    }
+  },
+  {
+    "id": "z",
+    "label": "Elevation",
+    "tooltip": "Set the height of this flat platform. Enter a signed integer. Opposite corners are normalized when saved.",
+    "valueType": "number",
+    "range": {
+      "min": -1000000,
+      "max": 1000000,
+      "step": 1,
+      "anchor": 0
+    }
+  },
+  {
+    "id": "footstepSet",
+    "label": "Footsteps",
+    "tooltip": "Choose the footstep sounds heard when someone walks on this platform.",
+    "valueType": "list",
+    "default": "default"
+  },
+  {
+    "id": "teleportable",
+    "label": "Teleportable",
+    "tooltip": "Whether list travel and item teleports may land on this platform.",
+    "valueType": "boolean",
+    "default": true
+  },
+  {
+    "id": "create",
+    "label": "Create platform",
+    "tooltip": "Validate these coordinates and add the platform.",
+    "valueType": "action",
+    "context": "draft"
+  },
+  {
+    "id": "delete",
+    "label": "Delete platform",
+    "tooltip": "Delete this platform after confirmation. People move to 0, 0, 0, or the lowest corner of the first remaining platform. Required item support and a remaining platform are needed.",
+    "valueType": "action",
+    "context": "existing"
+  }
+]

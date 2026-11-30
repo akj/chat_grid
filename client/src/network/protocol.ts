@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { builderFieldSchema } from '../state/builderCatalog';
 import { TRAVELATOR_SPEED } from '../state/travelators';
 
 export const facingDegSchema = z.union([
@@ -204,6 +205,7 @@ export const welcomeMessageSchema = z.object({
   uiDefinitions: z
     .object({
       itemTypeOrder: z.array(z.string().min(1)),
+      builderCatalog: z.record(z.string(), z.array(builderFieldSchema)).optional(),
       itemTypes: z.array(
         z.object({
           type: z.string().min(1),
