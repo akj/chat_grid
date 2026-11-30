@@ -5,3 +5,5 @@ pub mod session;
 pub mod world_audio;
 
 pub mod audio_render;
+
+pub mod sound;

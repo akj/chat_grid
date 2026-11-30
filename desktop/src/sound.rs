@@ -1,6 +1,6 @@
-use chatgrid::audio_render::StandardSource;
-use chatgrid::session::SessionState;
-use chatgrid::world_audio::{AudioScene, AudioSettings, SharedAudioScene, WorldSoundCue};
+use crate::audio_render::StandardSource;
+use crate::session::SessionState;
+use crate::world_audio::{AudioScene, AudioSettings, SharedAudioScene, WorldSoundCue};
 use rodio::buffer::SamplesBuffer;
 use rodio::{Decoder, DeviceSinkBuilder, MixerDeviceSink, Source};
 use std::{

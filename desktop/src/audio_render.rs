@@ -5,7 +5,7 @@ use rodio::Source;
 use std::time::Duration;
 
 /// Smooth gain and equal-power stereo balance without browser distance attenuation.
-/// The input must already have two channels at a fixed sample rate.
+/// Mono input uses equal-power stereo gains; stereo input preserves its center balance.
 pub struct StandardSource<I: Source> {
     input: I,
     scene: SharedAudioScene,
@@ -32,10 +32,9 @@ impl<I: Source> StandardSource<I> {
         base_gain: f32,
         layer: AudioLayer,
     ) -> Self {
-        assert_eq!(
-            input.channels().get(),
-            2,
-            "StandardSource requires stereo PCM"
+        assert!(
+            input.channels().get() <= 2,
+            "StandardSource requires mono or stereo PCM"
         );
         let target = scene
             .read()
@@ -99,8 +98,13 @@ impl<I: Source> Iterator for StandardSource<I> {
         if let Some(right) = self.right.take() {
             return Some(right);
         }
-        let left = self.input.next()?;
-        let right = self.input.next().unwrap_or(0.0);
+        let sample = self.input.next()?;
+        let (left, right) = if self.input.channels().get() == 1 {
+            let sample = sample * std::f32::consts::FRAC_1_SQRT_2;
+            (sample, sample)
+        } else {
+            (sample, self.input.next().unwrap_or(0.0))
+        };
         if self.frames.is_multiple_of(128) {
             self.target = self.resolve_mix();
             let smoothing = 1.0 - (-128.0 / (self.input.sample_rate().get() as f32 * 0.02)).exp();
@@ -123,10 +127,12 @@ impl<I: Source> Iterator for StandardSource<I> {
 
 impl<I: Source> Source for StandardSource<I> {
     fn current_span_len(&self) -> Option<usize> {
-        self.input.current_span_len()
+        self.input.current_span_len().map(|len| {
+            len * (2 / self.input.channels().get() as usize) + usize::from(self.right.is_some())
+        })
     }
     fn channels(&self) -> std::num::NonZeroU16 {
-        self.input.channels()
+        std::num::NonZeroU16::new(2).unwrap()
     }
     fn sample_rate(&self) -> std::num::NonZeroU32 {
         self.input.sample_rate()
@@ -167,6 +173,7 @@ impl Lowpass {
     fn configure(&mut self, cutoff: f32, sample_rate: f32) {
         if cutoff >= 19_999.0 {
             self.coefficients = [1.0, 0.0, 0.0, 0.0, 0.0];
+            self.history = [0.0; 2];
             return;
         }
         let frequency =
@@ -238,6 +245,33 @@ mod tests {
         );
         let last = source.by_ref().last().unwrap();
         assert!(last.abs() < 0.0001, "{last}");
+    }
+
+    #[test]
+    fn mono_pcm_expands_to_two_channels_without_losing_the_last_sample() {
+        let mut state = SessionState::default();
+        state.apply(&json!({"type":"welcome","player":{"id":"self","x":0,"y":0,"z":0,"facingDeg":0,"acousticZoneId":"floor:0"}})).unwrap();
+        let scene = Arc::new(RwLock::new(AudioScene::default()));
+        scene
+            .write()
+            .unwrap()
+            .update(&state, AudioSettings::default());
+        let input = SamplesBuffer::new(
+            NonZero::new(1).unwrap(),
+            NonZero::new(48_000).unwrap(),
+            vec![1.0, 0.5],
+        );
+        let mut source = StandardSource::new(input, scene, None, 20.0, 1.0, AudioLayer::World);
+        assert_eq!(source.channels().get(), 2);
+        assert_eq!(source.current_span_len(), Some(4));
+        let left = source.next().unwrap();
+        assert!((left - std::f32::consts::FRAC_1_SQRT_2).abs() < 0.0001);
+        source.next().unwrap();
+        source.next().unwrap();
+        assert_eq!(source.current_span_len(), Some(1));
+        let final_right = source.next().unwrap();
+        assert!((final_right - std::f32::consts::FRAC_1_SQRT_2 * 0.5).abs() < 0.0001);
+        assert!(source.next().is_none());
     }
 
     #[test]

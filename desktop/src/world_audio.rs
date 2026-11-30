@@ -276,10 +276,36 @@ impl WorldAudioRuntime {
     pub fn handle_packet(&mut self, state: &SessionState, packet: &Value) -> Vec<WorldSoundCue> {
         match packet["type"].as_str().unwrap_or_default() {
             "update_position" => self.step(state, packet).into_iter().collect(),
+            "teleport_complete" => AudioPosition::from_packet(packet)
+                .map(|source| WorldSoundCue {
+                    sound: "/sounds/teleport.ogg".into(),
+                    source: Some(source),
+                    gain: 1.0,
+                    range: HEARING_RADIUS,
+                    layer: AudioLayer::World,
+                })
+                .into_iter()
+                .collect(),
             "world_sound" | "item_use_sound" => {
                 let Some(mut source) = AudioPosition::from_packet(packet) else {
                     return vec![];
                 };
+                if packet["type"] == "item_use_sound"
+                    && let Some(item) = packet["itemId"].as_str().and_then(|id| state.items.get(id))
+                    && item["carrierId"].is_null()
+                    && item["type"] != "elevator"
+                    && let Some(listener) = &state.player
+                    && let (Some(x), Some(y), Some(z)) =
+                        (item["x"].as_f64(), item["y"].as_f64(), item["z"].as_f64())
+                {
+                    source.x =
+                        (listener.x as f64).clamp(x, item["endX"].as_f64().unwrap_or(x).max(x));
+                    source.y =
+                        (listener.y as f64).clamp(y, item["endY"].as_f64().unwrap_or(y).max(y));
+                    source.z =
+                        (listener.z as f64).clamp(z, item["endZ"].as_f64().unwrap_or(z).max(z));
+                    source.acoustic_zone_id = format!("floor:{}", source.z);
+                }
                 if let Some(listener) = &state.player {
                     match packet["doorOrientation"].as_str() {
                         Some("horizontal") if (listener.y as f64) < source.y => source.y -= 1.0,
@@ -316,15 +342,17 @@ impl WorldAudioRuntime {
         }?;
         let position = AudioPosition::from_packet(packet)?;
         let distance = (position.x - previous.x).hypot(position.y - previous.y);
-        if distance == 0.0
-            || distance > 1.5
-            || position.z != previous.z
-            || position.acoustic_zone_id != previous.acoustic_zone_id
-            || packet["travelatorId"].is_string()
+        let entered = (distance > 0.0 || position.z != previous.z)
+            && on_travelator_entrance(state, &position);
+        if !entered
+            && (distance == 0.0
+                || distance > 1.5
+                || position.z != previous.z
+                || packet["travelatorId"].is_string())
         {
             return None;
         }
-        let sound = if on_travelator_entrance(state, &position) {
+        let sound = if entered {
             "/sounds/travelator_entrance.ogg".into()
         } else {
             self.footstep(state, &position)
