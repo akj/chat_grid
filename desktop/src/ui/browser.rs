@@ -486,13 +486,7 @@ pub(super) fn rows(screen: &Screen, state: &SessionState) -> Vec<Row> {
                 .map(|user| {
                     row(
                         text(user, "id"),
-                        format!(
-                            "{}, {}, {}, {}",
-                            text(user, "nickname"),
-                            user["x"],
-                            user["y"],
-                            user["z"]
-                        ),
+                        user_list_label(state,user,1.0,false),
                         "Enter teleports to this user. Left and Right adjust their voice volume. Applications opens their actions.",
                     )
                 })
@@ -508,7 +502,8 @@ pub(super) fn rows(screen: &Screen, state: &SessionState) -> Vec<Row> {
                 "Write a private message to this user.",
             ),
         ],
-        Screen::Items | Screen::SelectItem { .. } | Screen::MapItems { .. } => {
+        Screen::Items => item_list_rows(state),
+        Screen::SelectItem { .. } | Screen::MapItems { .. } => {
             let mut rows: Vec<Row> = state
                 .items
                 .values()
@@ -735,6 +730,114 @@ pub(super) fn rows(screen: &Screen, state: &SessionState) -> Vec<Row> {
 
 fn sort(rows: &mut [Row]) {
     rows.sort_by_key(|row| (row.label.to_lowercase(), row.id.clone()));
+}
+
+pub(super) fn item_label(state: &SessionState, item: &Value) -> String {
+    let kind = item_type(state, item)
+        .and_then(|definition| definition["label"].as_str())
+        .unwrap_or_else(|| text(item, "type"));
+    format!("{} ({kind})", text(item, "title"))
+}
+
+pub(super) fn carrying_suffix(state: &SessionState, carrier: &str) -> String {
+    let titles = state
+        .items
+        .values()
+        .filter(|item| item["carrierId"] == carrier)
+        .filter_map(|item| item["title"].as_str())
+        .collect::<Vec<_>>();
+    if titles.is_empty() {
+        String::new()
+    } else {
+        format!(", carrying {}", format_titles(&titles))
+    }
+}
+
+pub(super) fn user_list_label(
+    state: &SessionState,
+    user: &Value,
+    gain: f32,
+    muted: bool,
+) -> String {
+    let (x, y, z) = (
+        user["x"].as_i64().unwrap_or_default() as i32,
+        user["y"].as_i64().unwrap_or_default() as i32,
+        user["z"].as_i64().unwrap_or_default() as i32,
+    );
+    let direction = state
+        .player
+        .as_ref()
+        .filter(|player| player.z == z)
+        .map_or_else(
+            || "different floor".into(),
+            |player| {
+                super::locate::distance_direction(
+                    f64::from(x) - f64::from(player.x),
+                    f64::from(y) - f64::from(player.y),
+                )
+            },
+        );
+    format!(
+        "{}{}, last seen now, volume {gain}, {direction}, {}{}",
+        text(user, "nickname"),
+        if muted { ", voice muted for you" } else { "" },
+        location_at(state, x, y, z),
+        carrying_suffix(state, text(user, "id"))
+    )
+}
+
+fn nearest_item_position(item: &Value, x: i32, y: i32) -> Option<(i32, i32)> {
+    let (x, y) = (f64::from(x), f64::from(y));
+    let mut nearest = None;
+    let mut distance = f64::INFINITY;
+    for (x0, y0, x1, y1) in super::grid_map::item_shapes(item) {
+        if x1 < x0 || y1 < y0 {
+            continue;
+        }
+        let position = (x.clamp(x0, x1), y.clamp(y0, y1));
+        let candidate = (position.0 - x).hypot(position.1 - y);
+        if candidate < distance {
+            distance = candidate;
+            nearest = Some((position.0 as i32, position.1 as i32));
+        }
+    }
+    nearest
+}
+
+fn item_list_rows(state: &SessionState) -> Vec<Row> {
+    let Some(player) = &state.player else {
+        return vec![];
+    };
+    let mut entries = state
+        .items
+        .values()
+        .filter(|item| item_on_floor(item, player.z))
+        .filter_map(|item| {
+            nearest_item_position(item, player.x, player.y).map(|position| (item, position))
+        })
+        .collect::<Vec<_>>();
+    let distance = |(x, y): (i32, i32)| {
+        (f64::from(x) - f64::from(player.x)).hypot(f64::from(y) - f64::from(player.y))
+    };
+    entries.sort_by(|a, b| distance(a.1).total_cmp(&distance(b.1)));
+    entries
+        .into_iter()
+        .map(|(item, (x, y))| {
+            row(
+                text(item, "id"),
+                format!(
+                    "{}, {}, {}",
+                    item_label(state, item),
+                    super::locate::distance_direction(
+                        f64::from(x) - f64::from(player.x),
+                        f64::from(y) - f64::from(player.y)
+                    ),
+                    location_at(state, x, y, player.z)
+                ),
+                "Enter teleports to this item. Applications opens item actions.",
+            )
+        })
+        .collect()
 }
 
 pub(super) fn format_titles(titles: &[&str]) -> String {
@@ -1281,5 +1384,105 @@ mod tests {
             .id,
             "add"
         );
+    }
+    #[test]
+    fn user_list_readout_keeps_volume_direction_places_and_carried_items() {
+        let mut state = SessionState {
+            player: Some(Player {
+                id: "self".into(),
+                x: 10,
+                y: 10,
+                z: 40,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let user = json!({"id":"peer","nickname":"Alex","x":13,"y":14,"z":40});
+        state.platforms.insert(
+            "platform".into(),
+            json!({"name":"Studio","startX":0,"startY":0,"endX":40,"endY":40,"z":40}),
+        );
+        state.regions.insert(
+            "region".into(),
+            json!({"name":"Closet","startX":13,"startY":14,"endX":13,"endY":14,"floorZ":40}),
+        );
+        state
+            .items
+            .insert("1".into(), json!({"title":"Lantern","carrierId":"peer"}));
+        state
+            .items
+            .insert("2".into(), json!({"title":"Map","carrierId":"peer"}));
+        assert_eq!(
+            user_list_label(&state, &user, 1.25, true),
+            "Alex, voice muted for you, last seen now, volume 1.25, 5 squares northeast, 13, 14, 40, Closet, Studio, carrying Lantern and Map"
+        );
+        let mut lower = user.clone();
+        lower["z"] = json!(0);
+        assert_eq!(
+            user_list_label(&state, &lower, 1.0, false),
+            "Alex, last seen now, volume 1, different floor, 13, 14, 0, carrying Lantern and Map"
+        );
+    }
+
+    #[test]
+    fn item_list_filters_carried_and_other_floors_and_orders_by_nearest_footprint() {
+        let mut state = SessionState {
+            player: Some(Player {
+                id: "self".into(),
+                x: 10,
+                y: 10,
+                z: 40,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        for (id, item) in [
+            (
+                "wide",
+                json!({"id":"wide","title":"Wide","type":"widget","x":0,"y":10,"z":40,"endX":10,"endY":10}),
+            ),
+            (
+                "point",
+                json!({"id":"point","title":"Point","type":"widget","x":11,"y":10,"z":40}),
+            ),
+            (
+                "offset",
+                json!({"id":"offset","title":"Offset","type":"elevator","x":8,"y":8,"z":0,"params":{"floorZs":[0,40]},"occupiedOffsets":[{"x":3,"y":3}]}),
+            ),
+            (
+                "above",
+                json!({"id":"above","title":"Above","type":"widget","x":10,"y":10,"z":41}),
+            ),
+            (
+                "held",
+                json!({"id":"held","title":"Held","type":"widget","x":10,"y":10,"z":40,"carrierId":"peer"}),
+            ),
+            (
+                "between",
+                json!({"id":"between","title":"Between","type":"elevator","x":10,"y":10,"z":0,"params":{"floorZs":[0,20]}}),
+            ),
+        ] {
+            state.items.insert(id.into(), item);
+        }
+        let entries = rows(&Screen::Items, &state);
+        assert_eq!(
+            entries
+                .iter()
+                .map(|row| row.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["wide", "point", "offset"]
+        );
+        assert_eq!(entries[0].label, "Wide (widget), here, 10, 10, 40");
+        assert_eq!(
+            entries[1].label,
+            "Point (widget), 1 square directly east, 11, 10, 40"
+        );
+        assert_eq!(
+            entries[2].label,
+            "Offset (elevator), 1 square northeast, 11, 11, 40"
+        );
+        assert!(entries.iter().all(|row| row.target.is_none()));
+        state.player.as_mut().unwrap().z = 99;
+        assert!(rows(&Screen::Items, &state).is_empty());
     }
 }

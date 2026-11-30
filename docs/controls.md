@@ -60,7 +60,7 @@ For saved platforms and items, you can press adjustment keys again or move to an
 ### Items
 - `H`: What are you holding?
 - `I`: Locate nearest item
-- `Shift+I`: List items and teleport to selected item with `Enter`
+- `Shift+I`: List unheld items on your current elevation, nearest occupied footprint first, and teleport to the selected item with `Enter`
 - `Shift+A`: Add item. Browse item types alphabetically or type the first letter of a name.
 - `O`: Edit item properties
 - `Shift+O`: Inspect all item properties
@@ -291,3 +291,5 @@ Pick up appears when your character stands on a square the item occupies.
 In Windows, U includes your own nickname and announces the connected-user count. Shift+Escape has no disconnect action. World Builder and user administration in the Grid menu are disabled when your current server permissions provide no actions.
 
 Windows C reads nearby wall titles and door direction/open/lock state after your current location. Its higher blip indicates an adjacent structure. Command feedback uses interface audio independently of voice, item, media and world layers; master-volume feedback uses the newly selected volume.
+
+Windows user-list rows include current listen volume, distance/direction (or different floor), named regions/platform and carried items. Item-list rows include the item type and nearest occupied-square location; both lists retain stable entity selection through updates.
