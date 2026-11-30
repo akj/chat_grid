@@ -5,6 +5,7 @@ mod browser;
 mod dialogs;
 mod forms;
 mod history;
+mod listen;
 mod navigation;
 mod teleport;
 
@@ -226,6 +227,7 @@ impl App {
                 self.world_generation = self.world_generation.wrapping_add(1);
                 self.clear_history();
                 self.state = SessionState::default();
+                self.preferences.listen.clear_sessions();
                 self.reset_teleport();
                 self.property_requests.clear();
                 self.property_drafts.clear();
@@ -293,6 +295,7 @@ impl App {
         self.world_generation = self.world_generation.wrapping_add(1);
         self.clear_history();
         self.state = SessionState::default();
+        self.preferences.listen.clear_sessions();
         self.chat_composer.reset();
         self.reset_teleport();
         self.property_requests.clear();
@@ -348,6 +351,7 @@ impl App {
                     self.world_generation = self.world_generation.wrapping_add(1);
                     self.clear_history();
                     self.state = SessionState::default();
+                    self.preferences.listen.clear_sessions();
                     self.chat_composer.reset();
                     self.reset_teleport();
                     self.chat_target = None;
@@ -640,9 +644,24 @@ impl App {
             monitor.set_master(self.preferences.master_gain);
         }
         if let Some(sounds) = &self.sounds {
+            let (grid, listener) = self.listen_scope();
+            let volumes = self
+                .state
+                .users
+                .iter()
+                .filter_map(|(id, user)| {
+                    let gain = if self.preferences.listen.muted(grid, listener, user) {
+                        0.0
+                    } else {
+                        self.preferences.listen.gain(user)
+                    };
+                    (gain != 1.0).then(|| (id.clone(), gain))
+                })
+                .collect();
             sounds.set_http_context(self.session.as_ref().map(Session::http_context));
             sounds.update_world(
                 &self.state,
+                volumes,
                 AudioSettings {
                     enabled: true,
                     hrtf: self.preferences.hrtf,
@@ -1232,6 +1251,7 @@ fn profile_path() -> PathBuf {
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 struct Preferences {
+    listen: listen::Listen,
     microphone_gain: f32,
     hrtf: bool,
     mono: bool,
@@ -1247,6 +1267,7 @@ struct Preferences {
 impl Default for Preferences {
     fn default() -> Self {
         Self {
+            listen: Default::default(),
             microphone_gain: 1.0,
             hrtf: false,
             mono: false,
