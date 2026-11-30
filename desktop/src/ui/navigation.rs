@@ -20,7 +20,7 @@ pub(super) struct BoardRequest {
 
 impl App {
     pub(super) fn advance_movement(&mut self) {
-        if self.dialog_active || self.screen != Screen::Grid || !self.grid.has_focus() {
+        if self.dialog_active || self.teleport.is_active() || self.screen != Screen::Grid || !self.grid.has_focus() {
             return;
         }
         let (dx, dy) = walking_delta(&self.walking_keys);

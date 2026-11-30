@@ -1,14 +1,15 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import { createInitialState } from '../state/gameState';
 import { createPlatformBuilderController } from './platformBuilderController';
 import { parseCoordinate } from './coordinateControls';
 
-import catalog from '../../../server/app/builder_fields/platform.json';
 import { builderFieldSchema } from '../state/builderCatalog';
 
 function setup() {
   const state = createInitialState();
-  state.builderCatalog.platform = builderFieldSchema.array().parse(catalog);
+  const fixture = new URL('../../../server/app/builder_fields/platform.json', import.meta.url);
+  state.builderCatalog.platform = builderFieldSchema.array().parse(JSON.parse(readFileSync(fixture, 'utf8')));
   state.builderCatalog.platform.find((row) => row.id === 'footstepSet')!.options = [
     { id: 'default', label: 'Default' }, { id: 'wood', label: 'Wood' },
   ];

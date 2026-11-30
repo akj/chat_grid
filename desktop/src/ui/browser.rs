@@ -694,6 +694,7 @@ mod tests {
             z: 0,
             facing_deg: 0,
             acoustic_zone_id: "floor:0".into(),
+            ..Player::default()
         });
         let welcome = Some(
             json!({"auth":{"userId":"owner"},"uiDefinitions":{"itemTypes":[{"type":"widget","editableProperties":["title","emitSound","emitRange"],"propertyMetadata":{"emitRange":{"visibleWhen":{"emitSound":"!"}}}},{"type":"whiteboard","interactionMetadata":{"maxEntries":2,"maxMessageLength":17}}],"itemManagement":{"actions":[{"id":"duplicate","label":"Duplicate here","anyPermission":"item.create","ownPermission":"item.create"},{"id":"transfer","label":"Transfer ownership","anyPermission":"item.transfer.any","ownPermission":"item.transfer.own"},{"id":"delete","label":"Delete","anyPermission":"item.delete.any","ownPermission":"item.delete.own"}]}}}),

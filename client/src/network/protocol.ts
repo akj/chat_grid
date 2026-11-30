@@ -137,6 +137,7 @@ export const welcomeMessageSchema = z.object({
     z: z.number().int(),
     facingDeg: facingDegSchema,
     acousticZoneId: z.string().min(1),
+    ridingTravelatorId: z.string().nullable().optional(),
   }),
   users: z.array(
     z.object({
@@ -148,6 +149,7 @@ export const welcomeMessageSchema = z.object({
       z: z.number().int(),
       facingDeg: facingDegSchema,
       acousticZoneId: z.string().min(1),
+      ridingTravelatorId: z.string().nullable().optional(),
     }),
   ),
   items: z.array(itemSchema).optional(),
@@ -324,6 +326,7 @@ export const updatePositionSchema = z.object({
   z: z.number().int(),
   facingDeg: facingDegSchema,
   acousticZoneId: z.string().min(1),
+  ridingTravelatorId: z.string().nullable().optional(),
   travelatorId: z.string().nullable().optional(),
 });
 
@@ -386,6 +389,12 @@ export const privateRecipientResultSchema = z.object({
   targetId: z.string().optional(),
   peerNickname: z.string().optional(),
   error: z.string().optional(),
+});
+
+const locateResultSchema = z.object({
+  type: z.literal('locate_result'),
+  kind: z.enum(['user', 'item']),
+  target: z.object({ id: z.string(), x: z.number().int(), y: z.number().int(), z: z.number().int() }).nullable(),
 });
 
 export const pongSchema = z.object({
@@ -568,6 +577,7 @@ export const structureRemoveSchema = z.object({
 export const structureActionResultSchema = z.object({
   type: z.literal('structure_action_result'),
   ok: z.boolean(),
+  requestId: z.string().optional(),
   action: z.enum(['add', 'resize', 'slide', 'rotate', 'update', 'delete']),
   message: z.string(),
   structureId: z.string().optional(),
@@ -584,6 +594,7 @@ export const ambianceRemoveSchema = z.object({
 export const ambianceActionResultSchema = z.object({
   type: z.literal('ambiance_action_result'),
   ok: z.boolean(),
+  requestId: z.string().optional(),
   action: z.enum(['add', 'resize', 'slide', 'update', 'delete']),
   message: z.string(),
   ambianceId: z.string().optional(),
@@ -612,6 +623,7 @@ export const regionRemoveSchema = z.object({
 export const regionActionResultSchema = z.object({
   type: z.literal('region_action_result'),
   ok: z.boolean(),
+  requestId: z.string().optional(),
   action: z.enum(['add', 'resize', 'slide', 'update', 'delete']),
   message: z.string(),
   regionId: z.string().optional(),
@@ -672,6 +684,7 @@ export const incomingMessageSchema = z.discriminatedUnion('type', [
   chatMessageSchema,
   privateMessageSchema,
   privateRecipientResultSchema,
+  locateResultSchema,
   pongSchema,
   nicknameResultSchema,
   itemUpsertSchema,
@@ -738,7 +751,7 @@ export type OutgoingMessage =
   | { type: 'admin_user_unban'; username: string }
   | { type: 'admin_user_delete'; username: string }
   | { type: 'move'; dx: -1 | 0 | 1; dy: -1 | 0 | 1; relativeToFacing?: boolean }
-  | { type: 'update_position'; x: number; y: number; z: number; travelatorId?: string }
+  | { type: 'update_position'; x: number; y: number; z: number }
   | { type: 'update_facing'; facingDeg: FacingDeg }
   | { type: 'turn'; direction: 'left' | 'right' }
   | { type: 'teleport_to'; targetKind: 'user' | 'item'; targetId: string; requestId?: string }
@@ -747,6 +760,7 @@ export type OutgoingMessage =
   | { type: 'chat_message'; message: string }
   | { type: 'private_message'; targetId: string; message: string }
   | { type: 'private_recipient_lookup'; requestId: string; nickname: string }
+  | { type: 'locate'; kind: 'user' | 'item' }
   | { type: 'ping'; clientSentAt: number }
   | { type: 'item_add'; itemType: string }
   | { type: 'item_pickup'; itemId: string }
@@ -762,32 +776,33 @@ export type OutgoingMessage =
   | { type: 'travelator_add'; name: string; startX: number; startY: number; endX: number; endY: number; floorZ: number; secondsPerSquare?: number; requestId?: string }
   | { type: 'travelator_update'; travelatorId: string; name?: string; startX?: number; startY?: number; endX?: number; endY?: number; floorZ?: number; secondsPerSquare?: number; requestId?: string }
   | { type: 'travelator_delete'; travelatorId: string; requestId?: string }
-  | { type: 'region_add' }
+  | { type: 'region_add'; requestId?: string }
   | { type: 'platform_add'; requestId?: string; name: string; startX: number; startY: number; endX: number; endY: number; z: number; footstepSet?: string; teleportable?: boolean }
   | { type: 'platform_update'; platformId: string; requestId?: string; name?: string; startX?: number; startY?: number; endX?: number; endY?: number; z?: number; footstepSet?: string; teleportable?: boolean }
   | { type: 'platform_delete'; platformId: string; requestId?: string }
-  | { type: 'region_update'; regionId: string; name?: string }
-  | { type: 'region_resize'; regionId: string; edge: 'west' | 'east' | 'south' | 'north'; delta: -1 | 1 }
-  | { type: 'region_slide'; regionId: string; axis: 'x' | 'y'; delta: -1 | 1 }
-  | { type: 'region_delete'; regionId: string }
-  | { type: 'ambiance_add' }
-  | { type: 'ambiance_update'; ambianceId: string; name?: string; soundId?: string; volume?: number; fadeDistance?: number }
-  | { type: 'ambiance_resize'; ambianceId: string; edge: 'west' | 'east' | 'south' | 'north'; delta: -1 | 1 }
-  | { type: 'ambiance_slide'; ambianceId: string; axis: 'x' | 'y'; delta: -1 | 1 }
-  | { type: 'ambiance_delete'; ambianceId: string }
-  | { type: 'structure_add_wall'; preset: string; direction: 'north' | 'south' | 'east' | 'west' }
-  | { type: 'structure_resize_wall'; structureId: string; endpoint: 'start' | 'end'; delta: -1 | 1 }
-  | { type: 'structure_slide_wall'; structureId: string; delta: -1 | 1 }
-  | { type: 'structure_rotate_wall'; structureId: string; orientation: 'horizontal' | 'vertical' }
+  | { type: 'region_update'; regionId: string; name?: string; requestId?: string }
+  | { type: 'region_resize'; regionId: string; edge: 'west' | 'east' | 'south' | 'north'; delta: -1 | 1; requestId?: string }
+  | { type: 'region_slide'; regionId: string; axis: 'x' | 'y'; delta: -1 | 1; requestId?: string }
+  | { type: 'region_delete'; regionId: string; requestId?: string }
+  | { type: 'ambiance_add'; requestId?: string }
+  | { type: 'ambiance_update'; ambianceId: string; name?: string; soundId?: string; volume?: number; fadeDistance?: number; requestId?: string }
+  | { type: 'ambiance_resize'; ambianceId: string; edge: 'west' | 'east' | 'south' | 'north'; delta: -1 | 1; requestId?: string }
+  | { type: 'ambiance_slide'; ambianceId: string; axis: 'x' | 'y'; delta: -1 | 1; requestId?: string }
+  | { type: 'ambiance_delete'; ambianceId: string; requestId?: string }
+  | { type: 'structure_add_wall'; preset: string; direction: 'north' | 'south' | 'east' | 'west'; requestId?: string }
+  | { type: 'structure_resize_wall'; structureId: string; endpoint: 'start' | 'end'; delta: -1 | 1; requestId?: string }
+  | { type: 'structure_slide_wall'; structureId: string; delta: -1 | 1; requestId?: string }
+  | { type: 'structure_rotate_wall'; structureId: string; orientation: 'horizontal' | 'vertical'; requestId?: string }
   | {
       type: 'structure_update_wall';
+      requestId?: string;
       structureId: string;
       preset?: string;
       soundTransmission?: number;
       occlusionLowpassHz?: number;
       contactSound?: string;
     }
-  | { type: 'structure_delete'; structureId: string }
+  | { type: 'structure_delete'; structureId: string; requestId?: string }
   | { type: 'item_piano_note'; itemId: string; keyId: string; midi: number; on: boolean }
   | { type: 'item_piano_recording'; itemId: string; action: 'toggle_record' | 'playback' | 'stop_playback' | 'stop_record' }
   | {
