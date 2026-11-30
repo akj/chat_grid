@@ -46,6 +46,15 @@ describe('audio shortcut key repeat', () => {
       expect(handleModeInput).toHaveBeenCalledTimes(2);
       key('keyup', 'ArrowUp');
       handleModeInput.mockClear();
+      key('keydown', 'Quote');
+      state.mode = 'chat';
+      key('keydown', 'Quote', false, true);
+      expect(handleModeInput).toHaveBeenCalledTimes(1);
+      key('keyup', 'Quote');
+      key('keydown', 'Quote');
+      expect(handleModeInput).toHaveBeenCalledTimes(2);
+      key('keyup', 'Quote');
+      handleModeInput.mockClear();
       state.mode = 'chat';
       key('keydown', 'Digit4');
       key('keydown', 'Digit4', false, true);

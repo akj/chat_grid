@@ -36,7 +36,7 @@ export function setupKeyboardInputHandlers(deps: KeyboardControllerDeps): void {
   const keysDown = new Set<string>();
 
   function isTypingKey(code: string): boolean {
-    return code.startsWith('Key') || code === 'Space';
+    return code.startsWith('Key') || code === 'Space' || code === 'Quote';
   }
 
   function codeFromKey(key: string, location: number): string | null {

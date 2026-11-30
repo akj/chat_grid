@@ -2588,13 +2588,13 @@ function openHelpCommand(): void {
   openHelpViewer(mainHelpViewerLines);
 }
 
-function startChat(label: string, input = ''): void {
+function startChat(label: string): void {
   privateRecipientLookup.reset();
   privateChatTarget = null;
   privateNicknameCompose = false;
   state.mode = 'chat';
-  state.nicknameInput = input;
-  state.cursorPos = input.length;
+  state.nicknameInput = '';
+  state.cursorPos = 0;
   replaceTextOnNextType = false;
   updateStatus(label);
   audio.sfxUiBlip();
@@ -2605,7 +2605,7 @@ function openChatCommand(): void {
 }
 
 function openPrivateChatCommand(): void {
-  startChat('Private message. Enter the full nickname, then your message.', "'");
+  startChat('Private message. Enter the full nickname, then your message.');
   privateNicknameCompose = true;
 }
 
