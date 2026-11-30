@@ -103,14 +103,17 @@ starvation and retains the existing six-frame voice queue behavior.
 Radios sharing a stream URL use one live decoder and clock, with separate positional
 station outputs and stereo/mono/left/right routing. `3` toggles media independently
 of item/world sound. Bundled and cached recordings support PCM WAV, FLAC, MP3,
-AAC-LC (ADTS AAC and MP4/M4A), ALAC in M4A, and Vorbis in Ogg or WebM. The same
+AAC-LC (ADTS AAC and MP4/M4A), ALAC in M4A, and Vorbis or Opus in Ogg or WebM. The same
 bundled decoders serve custom item/use/ambiance sounds and network media; no system
 codec installation is needed. Network MP4/M4A must have its metadata before the
 audio data (often called faststart), because live streams are not randomly seekable.
 Ordinary downloaded/cached M4A files can keep their metadata at the end.
 
-Ogg and WebM identify containers, not codecs: Vorbis works, while **Opus in Ogg or
-WebM is not supported by the current recording/media decoder**. Live voice uses
+Ogg and WebM identify containers, not codecs: both Vorbis and mono/stereo Opus
+are decoded in the application. The maintained libopus adapter is bundled and
+statically linked; it needs no DLL or installed Windows codec. Existing HTTP,
+cache, worker and PCM queue limits still apply. Cached Opus supports seeking with
+an 80 ms decoder preroll; live network streams remain nonseekable. Live voice uses
 LiveKit's independent WebRTC decoder. Files/streams using other codecs, encrypted
 media, and per-item DSP effect/tempo controls remain follow-up parity work.
 `cargo test --lib encoded_media_codecs` checks actual encoded fixture PCM, cached

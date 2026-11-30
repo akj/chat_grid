@@ -251,10 +251,4 @@ fn encoded_media_codecs_prepare_bundled_and_cached_event_pcm() {
             assert_pcm(clip, name);
         }
     }
-    for bytes in [
-        include_bytes!("../../../tests/fixtures/media/opus.ogg").as_slice(),
-        include_bytes!("../../../tests/fixtures/media/opus.webm").as_slice(),
-    ] {
-        assert!(decode(SoundData::Bundled(bytes), &AtomicBool::new(false)).is_err());
-    }
 }

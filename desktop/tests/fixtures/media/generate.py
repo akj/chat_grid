@@ -3,6 +3,7 @@
 from pathlib import Path
 import shutil
 import subprocess
+import tempfile
 
 ROOT = Path(__file__).resolve().parent
 FORMATS = {
@@ -14,6 +15,7 @@ FORMATS = {
     "mpeg.mp3": ["-c:a", "libmp3lame", "-b:a", "96k"],
     "vorbis.ogg": ["-c:a", "libvorbis", "-q:a", "3"],
     "opus.ogg": ["-c:a", "libopus", "-b:a", "64k"],
+    "opus120.ogg": ["-c:a", "libopus", "-b:a", "64k", "-frame_duration", "120"],
     "vorbis.webm": ["-c:a", "libvorbis", "-q:a", "3"],
     "opus.webm": ["-c:a", "libopus", "-b:a", "64k"],
 }
@@ -57,3 +59,53 @@ for codec in ("aac", "alac"):
         ],
         check=True,
     )
+
+for suffix in ("ogg", "webm"):
+    subprocess.run(
+        [
+            ffmpeg,
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "aevalsrc=0.1*sin(2*PI*(300*t+200*t*t)):s=48000:d=2",
+            "-ac",
+            "2",
+            "-c:a",
+            "libopus",
+            "-b:a",
+            "64k",
+            str(ROOT / f"seek-opus.{suffix}"),
+        ],
+        check=True,
+    )
+
+# A large real comment catches decoder probing that exceeds HTTP read-ahead.
+with tempfile.TemporaryDirectory() as scratch:
+    metadata = Path(scratch) / "metadata.txt"
+    metadata.write_text(
+        ";FFMETADATA1\ncomment=" + "x" * 200_000 + "\n", encoding="utf-8"
+    )
+    for suffix in ("ogg", "webm"):
+        subprocess.run(
+            [
+                ffmpeg,
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-y",
+                "-i",
+                str(ROOT / f"vorbis.{suffix}"),
+                "-i",
+                str(metadata),
+                "-map_metadata",
+                "1",
+                "-c:a",
+                "copy",
+                str(ROOT / f"metadata-vorbis.{suffix}"),
+            ],
+            check=True,
+        )

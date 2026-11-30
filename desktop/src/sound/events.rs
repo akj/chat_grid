@@ -1,11 +1,12 @@
 //! Bounded custom-event preparation and short-lived item-use requests.
 use super::{SoundData, asset};
 use crate::media::AssetCache;
+use crate::media::decoder::Decoder;
 use crate::session::SessionState;
 use crate::world_audio::{
     AudioPosition, AudioScene, HEARING_RADIUS, WorldSoundCue, platform_distance,
 };
-use rodio::{Decoder, Source, buffer::SamplesBuffer};
+use rodio::{Source, buffer::SamplesBuffer};
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
     io::Cursor,
@@ -78,12 +79,7 @@ pub(super) struct Events {
 pub(super) fn decode(data: SoundData, cancelled: &AtomicBool) -> Result<Clip, String> {
     // Cached/bundled bytes are seekable, including MP4 files with trailing metadata.
     let length = data.as_ref().len() as u64;
-    let decoder = Decoder::builder()
-        .with_data(Cursor::new(data))
-        .with_byte_len(length)
-        .with_seekable(true)
-        .build()
-        .map_err(|error| error.to_string())?;
+    let decoder = Decoder::new(Cursor::new(data), Some(length), true, None)?;
     decode_source(decoder, cancelled)
 }
 
