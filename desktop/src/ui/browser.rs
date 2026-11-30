@@ -101,17 +101,36 @@ pub(super) fn on_item(player: &Player, item: &Value) -> bool {
     if !item["carrierId"].is_null() {
         return false;
     }
-    [
-        ("x", "endX", player.x),
-        ("y", "endY", player.y),
-        ("z", "endZ", player.z),
-    ]
-    .iter()
-    .all(|(start, end, position)| {
-        let start = item[start].as_i64().unwrap_or(i64::MAX);
-        let end = item[end].as_i64().unwrap_or(start);
-        (*position as i64) >= start && (*position as i64) <= end
-    })
+    let within = |start: &str, end: &str, pos: i32| {
+        item[start]
+            .as_i64()
+            .is_some_and(|min| (min..=item[end].as_i64().unwrap_or(min)).contains(&i64::from(pos)))
+    };
+    let on_floor = match item["params"]["floorZs"].as_array() {
+        Some(stops) => stops
+            .iter()
+            .any(|stop| stop.as_i64() == Some(i64::from(player.z))),
+        None => within("z", "endZ", player.z),
+    };
+    if !on_floor {
+        return false;
+    }
+    if ["endX", "endY", "endZ"]
+        .iter()
+        .all(|key| item[*key].is_null())
+        && let Some(offsets) = item["occupiedOffsets"].as_array()
+    {
+        let dx = item["x"]
+            .as_i64()
+            .and_then(|x| i64::from(player.x).checked_sub(x));
+        let dy = item["y"]
+            .as_i64()
+            .and_then(|y| i64::from(player.y).checked_sub(y));
+        return offsets.iter().any(|offset| {
+            dx.is_some() && dy.is_some() && dx == offset["x"].as_i64() && dy == offset["y"].as_i64()
+        });
+    }
+    within("x", "endX", player.x) && within("y", "endY", player.y)
 }
 
 pub(super) fn available_here(state: &SessionState, item: &Value) -> bool {
@@ -860,6 +879,22 @@ mod tests {
         assert!(!on_item(player, &item));
         player.x = 2;
         item["carrierId"] = json!("other");
+        assert!(!on_item(player, &item));
+    }
+
+    #[test]
+    fn discovery_uses_authoritative_stops_and_occupied_offsets() {
+        let mut state = state();
+        let player = state.player.as_mut().unwrap();
+        let item = json!({"x":1,"y":1,"z":0,"params":{"floorZs":[-5,40]},"occupiedOffsets":[{"x":1,"y":0}]});
+        player.x = 2;
+        player.y = 1;
+        player.z = 40;
+        assert!(on_item(player, &item));
+        player.z = 0;
+        assert!(!on_item(player, &item));
+        player.z = -5;
+        player.x = 1;
         assert!(!on_item(player, &item));
     }
 

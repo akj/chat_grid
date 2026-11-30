@@ -310,7 +310,7 @@ try {
         }
         [void][ChatGridTestDesktop]::PostMessage($gridHandle, 0x0100, [IntPtr]39, [IntPtr]::Zero)
         [void][ChatGridTestDesktop]::PostMessage($gridHandle, 0x0101, [IntPtr]39, [IntPtr]::Zero)
-        $stopName = New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty, 'open air, 20, up')
+        $stopName = New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty, 'open air, 20, down')
         $deadline = [DateTime]::UtcNow.AddSeconds(15)
         do {
             [void][ChatGridTestDesktop]::PostMessage($gridHandle, 0x0100, [IntPtr]13, [IntPtr]::Zero)
@@ -327,7 +327,7 @@ try {
             if ([DateTime]::UtcNow -ge $deadline) { throw 'The server did not acknowledge the native elevator floor selection.' }
             Start-Sleep -Milliseconds 50
         } while ($true)
-        Write-Output 'PASS: native grid movement, elevator boarding, accessible stop selection, and server confirmation.'
+        Write-Output 'PASS: call and board an elevator from its upper stop, select a lower destination, and receive server confirmation.'
     }
     Write-Output 'PASS: native accessibility, Connect validation/cancellation, Help documents, audio settings and repeat-safe layer toggle.'
     Write-Output "Isolated test profile: $profilePath"

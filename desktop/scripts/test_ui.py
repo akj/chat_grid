@@ -41,6 +41,7 @@ def main() -> None:
         secret = secrets.token_urlsafe(32)
         auth = AuthService(data / "chatgrid.db", secret, 8, 32, 2, 32)
         account = auth.register("NativeUi", "Native-Test-Password")
+        auth.set_last_position(account.user.id, 0, 0, 40)
         owner = ClientConnection(
             websocket=cast(ServerConnection, None),
             id="fixture",
@@ -49,7 +50,7 @@ def main() -> None:
             nickname="NativeUi",
             x=0,
             y=0,
-            z=0,
+            z=40,
         )
         items = ItemService(data / "items.json")
         widget = items.default_item(owner, "widget")
@@ -57,6 +58,7 @@ def main() -> None:
         widget.params["emitSound"] = "/sounds/chat.ogg"
         items.add_item(widget)
         owner.x = 1
+        owner.z = 0
         elevator = items.default_item(owner, "elevator")
         elevator.title = "Test lift"
         elevator.params.update(floorZs=[0, 20, 40], doorOpenSeconds=10)
