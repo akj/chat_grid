@@ -111,8 +111,7 @@ import { SettingsStore } from './settings/settingsStore';
 import { VoiceMutePreferences } from './settings/voiceMutePreferences';
 import { getItemActions } from './input/itemActions';
 import { getUserActions } from './input/userActions';
-import { CHAT_COMPOSE_MAX_LENGTH, PRIVATE_MESSAGE_MAX_LENGTH, parseChatSubmission } from './input/privateMessages';
-import { PrivateRecipientLookup } from './input/privateRecipientLookup';
+import { CHAT_COMPOSE_MAX_LENGTH, PRIVATE_MESSAGE_MAX_LENGTH, ChatSubmissionController } from './input/chatSubmission';
 import { createAuthController } from './session/authController';
 import { runConnectFlow, runDisconnectFlow, type ConnectFlowDeps } from './session/connectionFlow';
 import { RECONNECT_MAX_ATTEMPTS, runReconnectAttempts } from './session/reconnect';
@@ -507,13 +506,12 @@ let activeTeleport:
 const signalingProtocol = window.location.protocol === 'https:' ? 'wss' : 'ws';
 const signalingUrl = `${signalingProtocol}://${window.location.host}${withBase('ws')}`;
 const signaling = new SignalingClient(signalingUrl, handleSignalingStatus);
-const privateRecipientLookup = new PrivateRecipientLookup({
-  getDraft: () => state.mode === 'chat' && privateChatTarget === null ? state.nicknameInput : null,
-  getPeers: () => state.peers.values(),
-  sendLookup: (requestId, nickname) => sendPrivateChatPacket({ type: 'private_recipient_lookup', requestId, nickname }),
-  sendMessage: (targetId, message) => sendPrivateChatPacket({ type: 'private_message', targetId, message }),
+const chatSubmission = new ChatSubmissionController({
+  getDraft: () => state.mode === 'chat' ? state.nicknameInput : null,
+  send: (packet) => signaling.send(packet),
   complete: () => {
-    state.mode = 'normal';
+    state.mode = privateChatTarget ? 'listUsers' : 'normal';
+    privateChatTarget = null;
     privateNicknameCompose = false;
     state.nicknameInput = '';
     state.cursorPos = 0;
@@ -522,6 +520,7 @@ const privateRecipientLookup = new PrivateRecipientLookup({
     updateStatus(message);
     audio.sfxUiCancel();
   },
+  confirm: () => audio.sfxUiConfirm(),
 });
 
 const peerManager = new PeerManager(audio, updateStatus, {
@@ -679,7 +678,7 @@ const authController = createAuthController({
   updateStatus,
   pushChatMessage,
   clearChatHistory: () => {
-    privateRecipientLookup.reset();
+    chatSubmission.reset();
     messageBuffer.length = 0;
     messageCursor = -1;
     chatHistoryGeneration += 1;
@@ -1350,7 +1349,7 @@ function pasteIntoActiveTextInput(raw: string): boolean {
   }
   const result = applyPastedText(raw, state.nicknameInput, state.cursorPos, maxLength, replaceTextOnNextType);
   if (!result.handled) return false;
-  if (state.mode === 'chat' && result.newString !== state.nicknameInput) privateRecipientLookup.reset();
+  if (state.mode === 'chat' && result.newString !== state.nicknameInput) chatSubmission.reset();
   state.nicknameInput = result.newString;
   state.cursorPos = result.newCursorPos;
   replaceTextOnNextType = result.replaceTextOnNextType;
@@ -1410,7 +1409,7 @@ function applyTextInputEdit(code: string, key: string, maxLength: number, ctrlKe
   }
 
   const result = applyTextInput(mappedKey, state.nicknameInput, state.cursorPos, maxLength);
-  if (state.mode === 'chat' && result.newString !== state.nicknameInput) privateRecipientLookup.reset();
+  if (state.mode === 'chat' && result.newString !== state.nicknameInput) chatSubmission.reset();
   state.nicknameInput = result.newString;
   state.cursorPos = result.newCursorPos;
   if (code === 'Backspace') {
@@ -1952,7 +1951,7 @@ function cancelReconnect(): void {
 
 /** Tears down active session state, media, peers, and UI back to pre-connect mode. */
 function disconnect(): void {
-  privateRecipientLookup.reset();
+  chatSubmission.reset();
   privateChatTarget = null;
   privateNicknameCompose = false;
   itemPropertyEditor.reset();
@@ -1990,10 +1989,7 @@ async function connectLiveKit(url: string, token: string): Promise<void> {
 }
 
 const onAppMessage = createOnMessageHandler({
-  handlePrivateRecipientResult: (message) => privateRecipientLookup.handleResult({
-    ...message,
-    peerNickname: message.peerNickname === undefined ? undefined : sanitizeName(message.peerNickname),
-  }),
+  handleChatSubmitResult: (message) => chatSubmission.handleResult(message),
   getWorldGridSize: () => worldGridSize,
   setWorldGridSize: (size) => {
     worldGridSize = size;
@@ -2613,7 +2609,7 @@ function openHelpCommand(): void {
 }
 
 function startChat(label: string): void {
-  privateRecipientLookup.reset();
+  chatSubmission.reset();
   privateChatTarget = null;
   privateNicknameCompose = false;
   state.mode = 'chat';
@@ -2882,63 +2878,16 @@ function handleCommandPaletteModeInput(code: string, key: string): void {
   }
 }
 
-/** Keep the private draft open if the socket cannot accept the request. */
-function sendPrivateChatPacket(packet: Extract<OutgoingMessage, { type: 'private_message' | 'private_recipient_lookup' }>): boolean {
-  if (signaling.send(packet)) return true;
-  updateStatus('Disconnected. Your private message was not sent.');
-  audio.sfxUiCancel();
-  return false;
-}
-
 /** Handles chat compose mode including submit/cancel and inline editing keys. */
 function handleChatModeInput(code: string, key: string, ctrlKey: boolean): void {
   const editAction = getEditSessionAction(code);
   if (editAction === 'submit') {
     const rawMessage = state.nicknameInput;
-    const submission = privateChatTarget
-      ? { kind: 'private' as const, targetId: privateChatTarget.id, message: rawMessage }
-      : parseChatSubmission(rawMessage, privateNicknameCompose);
-    if (submission.kind === 'error') {
-      updateStatus(submission.message);
-      audio.sfxUiCancel();
-      return;
-    }
-    if (submission.kind === 'private') {
-      if (!submission.message.trim()) {
-        updateStatus('Enter a private message.');
-        audio.sfxUiCancel();
-        return;
-      }
-      if (submission.message.length > PRIVATE_MESSAGE_MAX_LENGTH) {
-        updateStatus('Private messages can have up to 500 characters.');
-        audio.sfxUiCancel();
-        return;
-      }
-      if ('nickname' in submission) {
-        privateRecipientLookup.begin(submission.nickname, submission.message);
-        return;
-      }
-      if (!state.peers.has(submission.targetId)) {
-        updateStatus('That user has left.');
-        audio.sfxUiCancel();
-        return;
-      }
-      if (!sendPrivateChatPacket({ type: 'private_message', targetId: submission.targetId, message: submission.message })) return;
-      state.mode = privateChatTarget ? 'listUsers' : 'normal';
-      privateChatTarget = null;
-      privateNicknameCompose = false;
-      state.nicknameInput = '';
-      state.cursorPos = 0;
-      return;
-    }
-    if (rawMessage.trim().length > 0) {
-      signaling.send({ type: 'chat_message', message: rawMessage });
-      state.mode = 'normal';
-      state.nicknameInput = '';
-      state.cursorPos = 0;
-      if (!/^\/me(?:\s|$)/i.test(rawMessage)) {
-        audio.sfxUiConfirm();
-      }
+    if (rawMessage.trim().length > 0 || privateChatTarget || privateNicknameCompose) {
+      chatSubmission.begin(rawMessage, {
+        ...(privateChatTarget ? { targetId: privateChatTarget.id } : {}),
+        ...(privateNicknameCompose ? { privateOnly: true } : {}),
+      });
     } else {
       state.mode = 'normal';
       audio.sfxUiCancel();
@@ -2948,7 +2897,7 @@ function handleChatModeInput(code: string, key: string, ctrlKey: boolean): void 
   }
 
   if (editAction === 'cancel') {
-    privateRecipientLookup.reset();
+    chatSubmission.reset();
     state.mode = privateChatTarget ? 'listUsers' : 'normal';
     privateChatTarget = null;
     privateNicknameCompose = false;
@@ -3542,7 +3491,7 @@ mobileControls = setupMobileControls({
       doorControls.setSettingsText(value, cursor);
       return;
     }
-    if (state.mode === 'chat' && value !== state.nicknameInput) privateRecipientLookup.reset();
+    if (state.mode === 'chat' && value !== state.nicknameInput) chatSubmission.reset();
     state.nicknameInput = value;
     state.cursorPos = cursor;
     replaceTextOnNextType = false;
