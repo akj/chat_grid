@@ -590,6 +590,7 @@ const itemBehaviorRegistry = new ItemBehaviorRegistry({
   state,
   audio,
   signalingSend: (message) => signaling.send(message),
+  requestPropertyChange: (change) => itemPropertyEditor.requestPropertyChange(change),
   updateStatus,
   openHelpViewer: (lines, returnMode) => openHelpViewer(lines, returnMode),
   withBase,
@@ -730,6 +731,7 @@ const confirmationController = createConfirmationController({
   cancel: () => audio.sfxUiCancel(),
 });
 const doorControls = createDoorControls({
+  getFields: () => state.builderCatalog.door ?? [],
   blip: () => audio.sfxUiBlip(),
   textState: state,
   applyTextInputEdit,

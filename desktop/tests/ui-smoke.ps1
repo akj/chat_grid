@@ -359,6 +359,33 @@ try {
         Invoke-Element (Find-NamedElement $login 'Log in' -ControlType ([Windows.Automation.ControlType]::Button))
         Wait-DialogClosed 'Log in'
         Find-NamedElement $window 'Logged in' -ControlType ([Windows.Automation.ControlType]::Text) | Out-Null
+        [void][ChatGridTestDesktop]::PostMessage($gridHandle,0x0100,[IntPtr]86,[IntPtr]::Zero)
+        $gainDialog = Find-NamedElement $root 'Microphone gain' -ControlType ([Windows.Automation.ControlType]::Window)
+        $gainField = Find-NamedElement $gainDialog 'Gain' -ControlType ([Windows.Automation.ControlType]::Edit)
+        $gainValue = Editable-Value $gainField
+        $gainValue.SetValue('5')
+        $saveGain = Find-NamedElement $gainDialog 'Save' -ControlType ([Windows.Automation.ControlType]::Button)
+        Invoke-Element $saveGain
+        $deadline = [DateTime]::UtcNow.AddSeconds(5)
+        $gainHistory = Find-NamedElement $window 'History' -ControlType ([Windows.Automation.ControlType]::Document)
+        do {
+            $gainFeedback = $gainHistory.GetCurrentPattern([Windows.Automation.TextPattern]::Pattern).DocumentRange.GetText(-1)
+            if ($gainFeedback.Contains('Volume must be between 0.5 and 4.')) { break }
+            if ([DateTime]::UtcNow -ge $deadline) { throw 'Invalid microphone gain was not rejected.' }
+            Start-Sleep -Milliseconds 50
+        } while ($true)
+        $gainValue.SetValue('1.25')
+        [void][ChatGridTestDesktop]::PostMessage([IntPtr]$gainField.Current.NativeWindowHandle,0x0100,[IntPtr]38,[IntPtr]::Zero)
+        $deadline = [DateTime]::UtcNow.AddSeconds(5)
+        while ($gainValue.Current.Value -ne '1.3') {
+            if ([DateTime]::UtcNow -ge $deadline) { throw 'Up did not preview the next microphone gain value.' }
+            Start-Sleep -Milliseconds 50
+        }
+        Invoke-Element $saveGain
+        Wait-DialogClosed 'Microphone gain'
+        $preferences = Get-Content -LiteralPath $preferencesFile -Raw | ConvertFrom-Json
+        if ([Math]::Abs($preferences.microphone_gain - 1.3) -gt 0.0001) { throw 'Microphone gain did not persist.' }
+        Write-Output 'PASS: V opens microphone gain, rejects invalid input, previews one step, and saves the adjusted value.'
         $chat = Find-NamedElement $window 'Chat' -ControlType ([Windows.Automation.ControlType]::Edit)
         $chatHandle = [IntPtr]$chat.Current.NativeWindowHandle
         $history = Find-NamedElement $window 'History' -ControlType ([Windows.Automation.ControlType]::Document)
@@ -477,6 +504,40 @@ try {
         }
         Write-Output 'PASS: property selector returns to the edited row without a duplicate item-name announcement.'
         if ($PianoScenario) { . (Join-Path $PSScriptRoot 'piano-scenario.ps1') } else {
+        if ($TestBuilder) {
+            function Control-History {
+                return $history.GetCurrentPattern([Windows.Automation.TextPattern]::Pattern).DocumentRange.GetText(-1)
+            }
+            function Wait-ControlValue([string]$Value,[int]$After) {
+                $deadline=[DateTime]::UtcNow.AddSeconds(10)
+                do {
+                    $text=Control-History
+                    if ($text.Length -gt $After -and ($text.Substring($After).Split("`n").Trim() -contains $Value)) {return}
+                    if ([DateTime]::UtcNow -ge $deadline) {throw "No accepted property value $Value after page key: $text"}
+                    Start-Sleep -Milliseconds 50
+                } while($true)
+            }
+            function Control-Key($List,[int]$Code) {
+                [void][ChatGridTestDesktop]::PostMessage([IntPtr]$List.Current.NativeWindowHandle,0x0100,[IntPtr]$Code,[IntPtr]0x01000001)
+                [void][ChatGridTestDesktop]::PostMessage([IntPtr]$List.Current.NativeWindowHandle,0x0101,[IntPtr]$Code,[IntPtr]0xC1000001)
+            }
+            $propertyList=Find-NamedElement $window 'Menu' -ControlType ([Windows.Automation.ControlType]::List)
+            $widthRow=Find-NamedElement $propertyList 'Width: 1'
+            $widthRow.SetFocus()
+            $deadline=[DateTime]::UtcNow.AddSeconds(5)
+            while (-not $widthRow.Current.HasKeyboardFocus) {
+                if ([DateTime]::UtcNow -ge $deadline) {throw 'Width row did not gain focus.'}
+                Start-Sleep -Milliseconds 50
+            }
+            # Quiet-list intentionally keeps the focused accessibility label stable; accepted feedback is value-only.
+            $before=(Control-History).Length
+            Control-Key $propertyList 33
+            Wait-ControlValue '11' $before
+            $before=(Control-History).Length
+            Control-Key $propertyList 34
+            Wait-ControlValue '1' $before
+            Write-Output 'PASS: real item Page Up increases ten steps and Page Down decreases ten.'
+        }
         if ($TestBuilder -or $TestRegions) {
             function Edit-BuilderField([string]$Label,[string]$Current,[string]$New,$ExpectedDraft=$null) {
                 $list=Find-NamedElement $window 'Menu' -ControlType ([Windows.Automation.ControlType]::List)
@@ -494,6 +555,22 @@ try {
             $builderId=Find-MenuCommand $gridMenu 'World Builder'
             [void][ChatGridTestDesktop]::PostMessage($mainHandle,0x0111,[IntPtr]$builderId,[IntPtr]::Zero)
             $list=Find-NamedElement $window 'Menu' -ControlType ([Windows.Automation.ControlType]::List)
+            Invoke-Element (Find-NamedElement $list 'World checkpoints')
+            Invoke-Element (Find-NamedElement $list 'Save checkpoint')
+            $checkpointDialog=Find-NamedElement $root 'Save checkpoint' -ControlType ([Windows.Automation.ControlType]::Window)
+            (Editable-Value (Find-NamedElement $checkpointDialog 'Checkpoint label' -ControlType ([Windows.Automation.ControlType]::Edit))).SetValue('Before island')
+            Invoke-Element (Find-NamedElement $checkpointDialog 'Save' -ControlType ([Windows.Automation.ControlType]::Button))
+            Wait-DialogClosed 'Save checkpoint'
+            function Wait-HistoryContains([string]$expected) {
+                $deadline=[DateTime]::UtcNow.AddSeconds(12)
+                do {
+                    if ($history.GetCurrentPattern([Windows.Automation.TextPattern]::Pattern).DocumentRange.GetText(-1).Contains($expected)) {return}
+                    Start-Sleep -Milliseconds 50
+                } while ([DateTime]::UtcNow -lt $deadline)
+                throw "Missing history text: $expected"
+            }
+            Wait-HistoryContains 'Checkpoint saved.'
+            [void][ChatGridTestDesktop]::PostMessage($mainHandle,0x0111,[IntPtr]$builderId,[IntPtr]::Zero)
             Invoke-Element (Find-NamedElement $list 'Platforms')
             Invoke-Element (Find-NamedElement $list 'Add platform')
             Edit-BuilderField 'Name' 'Platform' 'Native test island'
@@ -524,6 +601,13 @@ try {
                 if ([DateTime]::UtcNow -ge $deadline) {throw "Queued arrow adjustments did not reach the server: $text"}
                 Start-Sleep -Milliseconds 50
             } while($true)
+            $before=(Control-History).Length
+            Control-Key $list 33
+            Wait-ControlValue '122' $before
+            $before=(Control-History).Length
+            Control-Key $list 34
+            Wait-ControlValue '112' $before
+            Write-Output 'PASS: real platform Page Up increases ten steps and Page Down decreases ten.'
             Edit-BuilderField 'Start Y' '100' '0'
             Edit-BuilderField 'Start X' '100' '0'
             $deadline=[DateTime]::UtcNow.AddSeconds(10)
@@ -534,10 +618,25 @@ try {
                 Start-Sleep -Milliseconds 50
             } while($true)
             Write-Output 'PASS: server-authored platform controls, disconnected platform creation and authoritative overlap validation.'
-            foreach($escape in 1..3) {
-                [void][ChatGridTestDesktop]::PostMessage([IntPtr]$list.Current.NativeWindowHandle,0x0100,[IntPtr]27,[IntPtr]::Zero)
+            [void][ChatGridTestDesktop]::PostMessage($mainHandle,0x0111,[IntPtr]$builderId,[IntPtr]::Zero)
+            Invoke-Element (Find-NamedElement $list 'World checkpoints')
+            Invoke-Element (Find-NamedElement $list 'Browse checkpoints')
+            $deadline=[DateTime]::UtcNow.AddSeconds(8)
+            do {
+                $entry=$list.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition) | Where-Object {([string]$_.Current.Name).StartsWith('Before island,')} | Select-Object -First 1
+                if ($entry) {break}
                 Start-Sleep -Milliseconds 50
-            }
+            } while ([DateTime]::UtcNow -lt $deadline)
+            if (!$entry) {throw 'Saved checkpoint missing from the native list'}
+            Invoke-Element $entry
+            Wait-HistoryContains 'platforms: 0 added, 1 removed'
+            Invoke-Element (Find-NamedElement $list 'Restore this checkpoint')
+            Invoke-Element (Find-NamedElement $list 'No')
+            Find-NamedElement $list 'Restore this checkpoint' | Out-Null
+            [void][ChatGridTestDesktop]::PostMessage([IntPtr]$list.Current.NativeWindowHandle,0x0100,[IntPtr]13,[IntPtr]::Zero)
+            Invoke-Element (Find-NamedElement $list 'Yes, restore for everyone')
+            Wait-HistoryContains 'Restored checkpoint Before island.'
+            Write-Output 'PASS: saved a checkpoint, previewed removal of the new platform, cancelled once, and completed a revision-bound restore.'
         }
         if ($TestRegions) {
             function Wait-RegionFeedback([string]$Expected,[switch]$Contains) {
