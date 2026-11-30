@@ -253,6 +253,12 @@ pub(super) fn properties(state: &SessionState, item: &Value, inspect: bool) -> V
         .flatten()
         .filter_map(Value::as_str)
         .map(str::to_owned)
+        .filter(|key| {
+            matches!(
+                definition["propertyMetadata"][key]["valueType"].as_str(),
+                None | Some("boolean" | "text" | "number" | "list" | "sound")
+            )
+        })
         .filter(|key| property_visible(item, &definition["propertyMetadata"][key]))
         .collect();
     if inspect && let Some(display) = item["display"].as_object() {
@@ -1170,6 +1176,18 @@ mod tests {
             welcome,
             ..SessionState::default()
         }
+    }
+
+    #[test]
+    fn an_unknown_optional_control_cannot_be_edited() {
+        let mut state = state();
+        let definition = &mut state.welcome.as_mut().unwrap()["uiDefinitions"]["itemTypes"][0];
+        definition["editableProperties"] = json!(["title", "future"]);
+        definition["propertyMetadata"]["future"] = json!({"valueType":"gradient"});
+        assert_eq!(
+            properties(&state, &json!({"type":"widget"}), false),
+            vec!["title"]
+        );
     }
 
     #[test]

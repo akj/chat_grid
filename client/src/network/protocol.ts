@@ -126,6 +126,27 @@ const structurePresetSchema = z.object({
   contactSound: z.string(),
 });
 
+const itemControlType = z.enum(['boolean', 'text', 'number', 'list', 'sound']);
+
+// Future controls may have a different options/range shape. Remove just those
+// fields before validating the rest of the welcome packet as usual.
+function omitUnknownItemControls(input: unknown): unknown {
+  if (!input || typeof input !== 'object' || !('propertyMetadata' in input)) return input;
+  const metadata = input.propertyMetadata;
+  if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) return input;
+  const unknown = new Set(Object.entries(metadata)
+    .filter(([, field]) => field && typeof field.valueType === 'string'
+      && field.valueType.length > 0 && !itemControlType.safeParse(field.valueType).success)
+    .map(([key]) => key));
+  if (!unknown.size) return input;
+  return {
+    ...input,
+    ...('editableProperties' in input && Array.isArray(input.editableProperties)
+      ? { editableProperties: input.editableProperties.filter(key => !unknown.has(key)) } : {}),
+    propertyMetadata: Object.fromEntries(Object.entries(metadata).filter(([key]) => !unknown.has(key))),
+  };
+}
+
 export const welcomeMessageSchema = z.object({
   type: z.literal('welcome'),
   id: z.string(),
@@ -210,7 +231,7 @@ export const welcomeMessageSchema = z.object({
       itemTypeOrder: z.array(z.string().min(1)),
       builderCatalog: z.record(z.string(), z.array(builderFieldSchema)).optional(),
       itemTypes: z.array(
-        z.object({
+        z.preprocess(omitUnknownItemControls, z.object({
           type: z.string().min(1),
           label: z.string().optional(),
           tooltip: z.string().optional(),
@@ -225,7 +246,7 @@ export const welcomeMessageSchema = z.object({
             .record(
               z.string(),
               z.object({
-                valueType: z.enum(['boolean', 'text', 'number', 'list', 'sound']).optional(),
+                valueType: itemControlType.optional(),
                 label: z.string().optional(),
                 tooltip: z.string().optional(),
                 maxLength: z.number().int().positive().optional(),
@@ -242,7 +263,7 @@ export const welcomeMessageSchema = z.object({
             )
             .optional(),
           globalProperties: z.record(z.string(), z.unknown()).optional(),
-        }),
+        })),
       ),
       adminMenu: z
         .object({
