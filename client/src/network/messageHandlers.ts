@@ -10,6 +10,8 @@ import { worldItemAcousticZoneId } from '../audio/acousticZones';
  * Dependency contract for creating a message handler without hard-coupling to `main.ts`.
  */
 type MessageHandlerDeps = {
+  handleWhiteboardResult?: (message: Extract<IncomingMessage, { type: 'whiteboard_result' }>) => void;
+  openWhiteboard?: (itemId: string, mode: 'read' | 'add') => void;
   handleElevatorStatus?: (message: Extract<IncomingMessage, { type: 'item_elevator_status' }>) => void;
   getWorldGridSize: () => number;
   setWorldGridSize: (size: number) => void;
@@ -444,7 +446,17 @@ export function createOnMessageHandler(deps: MessageHandlerDeps): (message: Inco
         break;
       }
 
+      case 'whiteboard_result': {
+        deps.handleWhiteboardResult?.(message);
+        break;
+      }
+
       case 'item_action_result': {
+        if (message.ok && message.itemId && (message.action === 'use' || message.action === 'secondary_use')
+          && deps.getItemById(message.itemId)?.type === 'whiteboard') {
+          deps.openWhiteboard?.(message.itemId, message.action === 'use' ? 'read' : 'add');
+          break;
+        }
         const handledByItemBehavior = deps.handleItemActionResultStatus(message);
         if (handledByItemBehavior) {
           break;

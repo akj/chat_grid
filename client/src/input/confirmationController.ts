@@ -51,5 +51,13 @@ export function createConfirmationController(deps: ConfirmationDeps) {
     }
   }
 
-  return { open, handleInput };
+  /** Close an owned confirmation without dismissing another feature's request. */
+  function close(active: ConfirmationRequest): boolean {
+    if (request !== active) return false;
+    request = null;
+    if (deps.state.mode === 'confirmYesNo') deps.state.mode = 'normal';
+    return true;
+  }
+
+  return { open, handleInput, close };
 }

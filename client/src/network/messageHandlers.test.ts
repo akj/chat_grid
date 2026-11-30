@@ -47,6 +47,7 @@ function setupRemoteMovement() {
   }) as unknown as Parameters<typeof createOnMessageHandler>[0];
 
   return {
+    deps,
     handler: createOnMessageHandler(deps),
     playWorldSound,
     updateStatus,
@@ -71,6 +72,26 @@ describe('remote account identity', () => {
     expect(state.peers.get('placeholder')?.userId).toBeNull();
     await handler(incomingMessageSchema.parse({ ...position, id: 'placeholder', userId: 'late-account' }));
     expect(state.peers.get('placeholder')?.userId).toBe('late-account');
+  });
+});
+
+describe('whiteboard interaction routing', () => {
+  it.each(['use', 'secondary_use'] as const)('opens authorized %s without a generic announcement or locate cue', async (action) => {
+    const { state, updateStatus, pushChatMessage, deps } = setupRemoteMovement();
+    const board: WorldItem = {
+      id: 'board', type: 'whiteboard', title: 'Notes', x: 0, y: 0, z: 0,
+      params: { entries: [] }, capabilities: ['usable'], occupiedOffsets: [{ x: 0, y: 0 }],
+      createdBy: 'owner', updatedBy: 'owner', createdAt: 0, updatedAt: 0, version: 1,
+    };
+    state.items.set(board.id, board);
+    const openWhiteboard = vi.fn();
+    const playLocateToneAt = vi.fn();
+    const handler = createOnMessageHandler({ ...deps, getItemById: (id) => state.items.get(id), openWhiteboard, playLocateToneAt });
+    await handler({ type: 'item_action_result', ok: true, action, itemId: board.id, message: '' });
+    expect(openWhiteboard).toHaveBeenCalledWith(board.id, action === 'use' ? 'read' : 'add');
+    expect(pushChatMessage).not.toHaveBeenCalled();
+    expect(updateStatus).not.toHaveBeenCalled();
+    expect(playLocateToneAt).not.toHaveBeenCalled();
   });
 });
 

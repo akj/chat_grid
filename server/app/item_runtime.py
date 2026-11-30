@@ -39,6 +39,7 @@ from .items.types.elevator.runtime import ElevatorRuntime, ElevatorRuntimeCallba
 from .items.types.piano.runtime import PianoRuntime
 from .items.types.radio_station.runtime import RadioRuntime
 from .items.types.teleporter.validator import parse_destination
+from .items.types.whiteboard.actions import change_entries
 from .teleport_runtime import (
     TeleportDestination,
     TeleportRuntime,
@@ -70,6 +71,8 @@ from .models import (
     ItemUsePacket,
     ItemUseSoundPacket,
     WorldItem,
+    WhiteboardActionPacket,
+    WhiteboardResultPacket,
 )
 
 LOGGER = logging.getLogger("chgrid.server")
@@ -339,6 +342,9 @@ class ItemRuntime:
             return True
         if isinstance(packet, ItemUsePacket):
             await self._handle_use(client, packet)
+            return True
+        if isinstance(packet, WhiteboardActionPacket):
+            await self._handle_whiteboard_action(client, packet)
             return True
         if isinstance(packet, ItemSecondaryUsePacket):
             await self._handle_secondary_use(client, packet)
@@ -1266,22 +1272,8 @@ class ItemRuntime:
                 ),
                 exclude=client,
             )
-        use_sound = self._resolve_item_use_sound(use_item)
-        if use_sound:
-            sound_x, sound_y, sound_z, sound_zone_id = self.get_sound_source(use_item)
-            sound_range = self.get_emit_range(use_item)
-            await self.delivery.broadcast(
-                ItemUseSoundPacket(
-                    type="item_use_sound",
-                    itemId=use_item.id,
-                    sound=use_sound,
-                    x=sound_x,
-                    y=sound_y,
-                    z=sound_z,
-                    acousticZoneId=sound_zone_id,
-                    range=sound_range,
-                )
-            )
+        if use_result.play_use_sound:
+            await self._play_item_use_sound(use_item)
         if use_item.type == "clock":
             await self.clock.broadcast_announcement(
                 use_item, top_of_hour=False, alarm=False
@@ -1424,6 +1416,55 @@ class ItemRuntime:
             secondary_item.id,
         )
         return
+
+    async def _handle_whiteboard_action(
+        self, client: ClientConnection, packet: WhiteboardActionPacket
+    ) -> None:
+        """Apply one authorized shared message change against the latest board state."""
+
+        item = self.items.get(packet.itemId)
+        error = None
+        if not self.client_has_permission(client, "item.use"):
+            error = "Not authorized to use items."
+        elif item is None or item.type != "whiteboard":
+            error = "Whiteboard not found."
+        elif item.carrierId not in (None, client.id):
+            error = "Item is not available."
+        elif item.carrierId is None and not self.item_is_on_client_square(item, client):
+            error = "Item is not on your square."
+        elif self.is_teleporting(client):
+            error = "You are already in a teleport transition."
+        elif not self.consume_rate_limit(client, "item_updates"):
+            error = "You are changing items too quickly. Please wait a moment."
+        else:
+            try:
+                entries = change_entries(
+                    item, packet.action, packet.text, packet.entryId
+                )
+            except ValueError as exc:
+                error = str(exc)
+            else:
+                item.params = {"entries": entries}
+                item.updatedAt = self.item_service.now_ms()
+                actor_id, actor_name = self._item_updated_actor(client)
+                item.updatedBy = actor_id
+                item.updatedByName = actor_name
+                item.version += 1
+                self.request_state_save()
+                await self.broadcast_item(item)
+                if packet.action == "add":
+                    await self._play_item_use_sound(item)
+        await self.delivery.send(
+            client,
+            WhiteboardResultPacket(
+                type="whiteboard_result",
+                itemId=packet.itemId,
+                requestId=packet.requestId,
+                ok=error is None,
+                message=error
+                or ("Message added." if packet.action == "add" else "Message removed."),
+            ),
+        )
 
     async def _handle_piano_note(
         self, client: ClientConnection, packet: ItemPianoNotePacket
@@ -1617,6 +1658,25 @@ class ItemRuntime:
         """Return user-facing item type wording for chat/status strings."""
 
         return "radio" if item.type == "radio_station" else item.type
+
+    async def _play_item_use_sound(self, item: WorldItem) -> None:
+        """Play the configured one-shot sound from the item's current location."""
+
+        sound = self._resolve_item_use_sound(item)
+        if sound:
+            x, y, z, zone = self.get_sound_source(item)
+            await self.delivery.broadcast(
+                ItemUseSoundPacket(
+                    type="item_use_sound",
+                    itemId=item.id,
+                    sound=sound,
+                    x=x,
+                    y=y,
+                    z=z,
+                    acousticZoneId=zone,
+                    range=self.get_emit_range(item),
+                )
+            )
 
     @staticmethod
     def _resolve_item_use_sound(item: WorldItem) -> str | None:

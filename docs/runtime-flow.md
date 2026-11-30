@@ -193,7 +193,7 @@ If saved platform geometry is corrupt, startup stops so the remaining files can 
 - `Delivery`: routes typed packets to one client or the authenticated roster through a transport. Production uses the websocket transport; server tests use a recording transport so delivery and fanout assertions do not patch server internals. A websocket send that cannot finish within 5 seconds means the client stopped reading; the server aborts that connection so broadcasts, which wait for every recipient, keep flowing.
 - `PeerManager`: LiveKit room lifecycle and remote track attach.
 - `RadioStationRuntime`: shared stream sources + per-item output/effects/spatialization.
-- `ItemEmitRuntime`: per-item looping emit source + spatialization for all types except radio stations. The server composes editable emitter properties and validation into item plugins; the client uses those metadata rules in the shared editor. Empty, `none`, and `off` sound references disable generic playback.
+- `ItemEmitRuntime` handles looping and spatialization for item emitters. The server composes editable emitter properties and validation into eligible item plugins. Radio stations have their own playback path. Signs and whiteboards have no emitter.
 - `AudioEngine`: shared audio context, sample playback, effects, and voice graph.
 - `WorldAudioRouter`: shared policy and playback entry point for sampled positional world events.
 - `AcousticZoneRuntime`: shared zone connectivity and opening/closing transmission gain.

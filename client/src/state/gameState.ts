@@ -87,6 +87,8 @@ export type GameMode =
   | 'helpView'
   | 'nickname'
   | 'chat'
+  | 'whiteboardRead'
+  | 'whiteboardEdit'
   | 'micGainEdit'
   | 'effectSelect'
   | 'listUsers'

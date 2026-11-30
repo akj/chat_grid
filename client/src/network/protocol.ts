@@ -599,7 +599,12 @@ const worldRestoredSchema = z.object({
 export type CheckpointSummary = z.infer<typeof checkpointSummarySchema>;
 export type CheckpointPreview = z.infer<typeof checkpointPreviewSchema>;
 
+export const whiteboardResultSchema = z.object({
+  type: z.literal('whiteboard_result'), itemId: z.string(), requestId: z.string(), ok: z.boolean(), message: z.string(),
+});
+
 export const incomingMessageSchema = z.discriminatedUnion('type', [
+  whiteboardResultSchema,
   authRequiredSchema,
   authResultSchema,
   welcomeMessageSchema,
@@ -653,6 +658,7 @@ export type DoorAction = {
   pinRequiredFor?: 'lock' | 'unlock' | 'both'; unlockTimeoutSeconds?: number;
 };
 export type OutgoingMessage =
+  | { type: 'whiteboard_action'; itemId: string; requestId: string; action: 'add' | 'remove'; text?: string; entryId?: string }
   | { type: 'elevator_select_floor'; itemId: string; z: number }
   | DoorAction
   | { type: 'checkpoint_action'; action: 'capture' | 'list' | 'preview' | 'restore'; requestId?: string; label?: string; checkpointId?: string; page?: number; worldRevision?: string }
