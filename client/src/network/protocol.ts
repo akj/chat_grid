@@ -136,6 +136,7 @@ export const welcomeMessageSchema = z.object({
     z: z.number().int(),
     facingDeg: facingDegSchema,
     acousticZoneId: z.string().min(1),
+    ridingTravelatorId: z.string().nullable().optional(),
   }),
   users: z.array(
     z.object({
@@ -147,6 +148,7 @@ export const welcomeMessageSchema = z.object({
       z: z.number().int(),
       facingDeg: facingDegSchema,
       acousticZoneId: z.string().min(1),
+      ridingTravelatorId: z.string().nullable().optional(),
     }),
   ),
   items: z.array(itemSchema).optional(),
@@ -317,6 +319,7 @@ export const updatePositionSchema = z.object({
   z: z.number().int(),
   facingDeg: facingDegSchema,
   acousticZoneId: z.string().min(1),
+  ridingTravelatorId: z.string().nullable().optional(),
   travelatorId: z.string().nullable().optional(),
 });
 
@@ -731,7 +734,7 @@ export type OutgoingMessage =
   | { type: 'admin_user_unban'; username: string }
   | { type: 'admin_user_delete'; username: string }
   | { type: 'move'; dx: -1 | 0 | 1; dy: -1 | 0 | 1; relativeToFacing?: boolean }
-  | { type: 'update_position'; x: number; y: number; z: number; travelatorId?: string }
+  | { type: 'update_position'; x: number; y: number; z: number }
   | { type: 'update_facing'; facingDeg: FacingDeg }
   | { type: 'turn'; direction: 'left' | 'right' }
   | { type: 'teleport_to'; targetKind: 'user' | 'item'; targetId: string; requestId?: string }
