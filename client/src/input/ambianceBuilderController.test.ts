@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import { createInitialState, type AmbianceRegion, type AmbianceType } from '../state/gameState';
 import { createWorldBuilderController } from './worldBuilderController';
@@ -30,6 +31,9 @@ function ambiance(overrides: Partial<AmbianceRegion> = {}): AmbianceRegion {
 
 function setup(options: { permission?: boolean; regions?: AmbianceRegion[]; types?: AmbianceType[] } = {}) {
   const state = createInitialState();
+  state.serverCapabilities = ['builder_action_ids'];
+  state.builderCatalog.ambiance = JSON.parse(readFileSync(new URL('../../../server/app/builder_fields/ambiance.json', import.meta.url), 'utf8'));
+  state.builderCatalog.ambiance.find((field) => field.id === 'type')!.options = (options.types ?? types).map((entry) => ({ id: entry.id, label: entry.title }));
   state.player.x = 4;
   state.player.y = 4;
   for (const region of options.regions ?? [ambiance()]) state.ambiances.set(region.id, region);
@@ -57,7 +61,16 @@ function setup(options: { permission?: boolean; regions?: AmbianceRegion[]; type
     openConfirmation,
   });
   controller.setAmbianceTypes(options.types ?? types);
+  const acknowledged = new Set<string>();
+  function acknowledge(result: Parameters<typeof controller.handleAmbianceActionResult>[0]) {
+    const packet = send.mock.calls.map((call) => call[0]).find((entry) => !acknowledged.has(entry.requestId)
+      && entry.type === `ambiance_${result.action === 'update' || result.action === 'delete' || 'ambiance' === 'ambiance' ? result.action : result.action + '_wall'}`);
+    expect(packet?.requestId).toEqual(expect.any(String));
+    acknowledged.add(packet.requestId);
+    controller.handleAmbianceActionResult({ ...result, requestId: packet.requestId });
+  }
   return {
+    acknowledge,
     announceMenuEntry,
     blip,
     confirm,
@@ -103,7 +116,7 @@ describe('World Builder ambiance controls', () => {
   });
 
   it('announces one server-confirmed value and plays one sound for an arrow adjustment', () => {
-    const { controller, state, updateStatus, blip, confirm, cancel } = setup();
+    const { acknowledge, controller, state, updateStatus, blip, confirm, cancel } = setup();
     openAmbianceActions(controller, state);
     for (let index = 0; index < 8; index += 1) controller.handleAmbianceActions('ArrowDown', '');
     updateStatus.mockClear();
@@ -116,7 +129,7 @@ describe('World Builder ambiance controls', () => {
     expect(confirm).not.toHaveBeenCalled();
     expect(cancel).not.toHaveBeenCalled();
     state.ambiances.set('ambiance-1', { ...state.ambiances.get('ambiance-1')!, volume: 30 });
-    controller.handleAmbianceActionResult({
+    acknowledge({
       ok: true, action: 'update', ambianceId: 'ambiance-1', message: '30 percent',
     });
     expect(updateStatus).toHaveBeenCalledTimes(1);
@@ -137,18 +150,18 @@ describe('World Builder ambiance controls', () => {
   });
 
   it('plays only the server confirmation when cycling ambiance type', () => {
-    const { controller, state, blip, confirm, cancel } = setup();
+    const { acknowledge, controller, state, blip, confirm, cancel } = setup();
     openAmbianceActions(controller, state);
     blip.mockClear();
     controller.handleAmbianceActions('ArrowRight', '');
     expect(blip).not.toHaveBeenCalled();
-    controller.handleAmbianceActionResult({ ok: true, action: 'update', message: 'Wind', ambianceId: 'ambiance-1' });
+    acknowledge({ ok: true, action: 'update', message: 'Wind', ambianceId: 'ambiance-1' });
     expect(confirm).toHaveBeenCalledOnce();
     expect(cancel).not.toHaveBeenCalled();
   });
 
   it('keeps volume adjustments cumulative across an interleaved upsert and result', () => {
-    const { controller, send, state } = setup();
+    const { acknowledge, controller, send, state } = setup();
     openAmbianceActions(controller, state);
     const initial = ambiance();
 
@@ -156,21 +169,21 @@ describe('World Builder ambiance controls', () => {
     controller.handleAmbianceActions('ArrowRight', 'ArrowRight');
     controller.handleAmbianceActions('ArrowRight', 'ArrowRight');
     expect(send.mock.calls.map(([message]) => message)).toEqual([
-      { type: 'ambiance_update', ambianceId: 'ambiance-1', volume: 30 },
-      { type: 'ambiance_update', ambianceId: 'ambiance-1', volume: 35 },
+      { requestId: expect.any(String), type: 'ambiance_update', ambianceId: 'ambiance-1', volume: 30 },
+      { requestId: expect.any(String), type: 'ambiance_update', ambianceId: 'ambiance-1', volume: 35 },
     ]);
     expect(state.ambiances.get('ambiance-1')).toEqual(initial);
 
     state.ambiances.set('ambiance-1', { ...initial, volume: 30 });
-    controller.handleAmbianceActionResult({ ok: true, action: 'update', message: '30 percent', ambianceId: 'ambiance-1' });
+    acknowledge({ ok: true, action: 'update', message: '30 percent', ambianceId: 'ambiance-1' });
     controller.handleAmbianceActions('ArrowRight', 'ArrowRight');
 
-    expect(send).toHaveBeenLastCalledWith({ type: 'ambiance_update', ambianceId: 'ambiance-1', volume: 40 });
+    expect(send).toHaveBeenLastCalledWith({ requestId: expect.any(String), type: 'ambiance_update', ambianceId: 'ambiance-1', volume: 40 });
     expect(state.ambiances.get('ambiance-1')?.volume).toBe(30);
   });
 
   it('preserves a pending fade adjustment while acknowledging a volume update', () => {
-    const { controller, send, state } = setup();
+    const { acknowledge, controller, send, state } = setup();
     openAmbianceActions(controller, state);
     for (let step = 0; step < 8; step += 1) controller.handleAmbianceActions('ArrowDown', 'ArrowDown');
     controller.handleAmbianceActions('ArrowRight', 'ArrowRight');
@@ -178,19 +191,19 @@ describe('World Builder ambiance controls', () => {
     controller.handleAmbianceActions('ArrowRight', 'ArrowRight');
 
     state.ambiances.set('ambiance-1', { ...state.ambiances.get('ambiance-1')!, volume: 30 });
-    controller.handleAmbianceActionResult({ ok: true, action: 'update', message: '30 percent', ambianceId: 'ambiance-1' });
+    acknowledge({ ok: true, action: 'update', message: '30 percent', ambianceId: 'ambiance-1' });
     controller.handleAmbianceActions('ArrowRight', 'ArrowRight');
 
     expect(send.mock.calls.map(([message]) => message)).toEqual([
-      { type: 'ambiance_update', ambianceId: 'ambiance-1', volume: 30 },
-      { type: 'ambiance_update', ambianceId: 'ambiance-1', fadeDistance: 4 },
-      { type: 'ambiance_update', ambianceId: 'ambiance-1', fadeDistance: 5 },
+      { requestId: expect.any(String), type: 'ambiance_update', ambianceId: 'ambiance-1', volume: 30 },
+      { requestId: expect.any(String), type: 'ambiance_update', ambianceId: 'ambiance-1', fadeDistance: 4 },
+      { requestId: expect.any(String), type: 'ambiance_update', ambianceId: 'ambiance-1', fadeDistance: 5 },
     ]);
     expect(state.ambiances.get('ambiance-1')).toMatchObject({ volume: 30, fadeDistance: 3 });
   });
 
   it('keeps type cycling cumulative across an interleaved upsert and result', () => {
-    const { controller, send, state } = setup({ types: cyclingTypes });
+    const { acknowledge, controller, send, state } = setup({ types: cyclingTypes });
     openAmbianceActions(controller, state);
     const initial = ambiance();
 
@@ -199,26 +212,26 @@ describe('World Builder ambiance controls', () => {
     expect(state.ambiances.get('ambiance-1')).toEqual(initial);
 
     state.ambiances.set('ambiance-1', { ...initial, soundId: 'wind' });
-    controller.handleAmbianceActionResult({ ok: true, action: 'update', message: 'Wind', ambianceId: 'ambiance-1' });
+    acknowledge({ ok: true, action: 'update', message: 'Wind', ambianceId: 'ambiance-1' });
     controller.handleAmbianceActions('ArrowRight', 'ArrowRight');
 
     expect(send.mock.calls.map(([message]) => message)).toEqual([
-      { type: 'ambiance_update', ambianceId: 'ambiance-1', soundId: 'wind' },
-      { type: 'ambiance_update', ambianceId: 'ambiance-1', soundId: 'water' },
-      { type: 'ambiance_update', ambianceId: 'ambiance-1', soundId: 'fire' },
+      { requestId: expect.any(String), type: 'ambiance_update', ambianceId: 'ambiance-1', soundId: 'wind' },
+      { requestId: expect.any(String), type: 'ambiance_update', ambianceId: 'ambiance-1', soundId: 'water' },
+      { requestId: expect.any(String), type: 'ambiance_update', ambianceId: 'ambiance-1', soundId: 'fire' },
     ]);
     expect(state.ambiances.get('ambiance-1')?.soundId).toBe('wind');
   });
 
   it('clears a pending adjustment when an update is rejected without an ambiance id', () => {
-    const { controller, send, state } = setup();
+    const { acknowledge, controller, send, state } = setup();
     openAmbianceActions(controller, state);
     for (let step = 0; step < 8; step += 1) controller.handleAmbianceActions('ArrowDown', 'ArrowDown');
     controller.handleAmbianceActions('ArrowRight', 'ArrowRight');
-    controller.handleAmbianceActionResult({ ok: false, action: 'update', message: 'Rejected.' });
+    acknowledge({ ok: false, action: 'update', message: 'Rejected.' });
     controller.handleAmbianceActions('ArrowRight', 'ArrowRight');
 
-    expect(send).toHaveBeenLastCalledWith({ type: 'ambiance_update', ambianceId: 'ambiance-1', volume: 30 });
+    expect(send).toHaveBeenLastCalledWith({ requestId: expect.any(String), type: 'ambiance_update', ambianceId: 'ambiance-1', volume: 30 });
   });
 
   it('clears pending adjustments when ambiance types are hydrated again', () => {
@@ -229,7 +242,7 @@ describe('World Builder ambiance controls', () => {
     controller.setAmbianceTypes(types);
     controller.handleAmbianceActions('ArrowRight', 'ArrowRight');
 
-    expect(send).toHaveBeenLastCalledWith({ type: 'ambiance_update', ambianceId: 'ambiance-1', volume: 30 });
+    expect(send).toHaveBeenLastCalledWith({ requestId: expect.any(String), type: 'ambiance_update', ambianceId: 'ambiance-1', volume: 30 });
   });
 
   it('adds from the first row in the ambiance list', () => {
@@ -241,7 +254,7 @@ describe('World Builder ambiance controls', () => {
     expect(updateStatus).toHaveBeenLastCalledWith('Create a one-square ambiance at your current position.');
     controller.handleAmbianceList('Enter', 'Enter');
 
-    expect(send).toHaveBeenLastCalledWith({ type: 'ambiance_add' });
+    expect(send).toHaveBeenLastCalledWith({ requestId: expect.any(String), type: 'ambiance_add' });
     expect(state.mode).toBe('worldBuilderAmbianceList');
   });
 
@@ -268,12 +281,13 @@ describe('World Builder ambiance controls', () => {
     controller.handleAmbianceActions('Space', ' ');
     expect(updateStatus).toHaveBeenLastCalledWith(expect.stringContaining('Type: list. Options: Rain, Wind.'));
     controller.handleAmbianceActions('ArrowRight', 'ArrowRight');
-    expect(send).toHaveBeenLastCalledWith({ type: 'ambiance_update', ambianceId: 'ambiance-1', soundId: 'wind' });
+    expect(send).toHaveBeenLastCalledWith({ requestId: expect.any(String), type: 'ambiance_update', ambianceId: 'ambiance-1', soundId: 'wind' });
 
     controller.handleAmbianceActions('ArrowDown', 'ArrowDown');
     controller.handleAmbianceActions('ArrowDown', 'ArrowDown');
     controller.handleAmbianceActions('ArrowRight', 'ArrowRight');
     expect(send).toHaveBeenLastCalledWith({
+      requestId: expect.any(String),
       type: 'ambiance_resize',
       ambianceId: 'ambiance-1',
       edge: 'west',
@@ -283,7 +297,7 @@ describe('World Builder ambiance controls', () => {
 
     for (let step = 0; step < 6; step += 1) controller.handleAmbianceActions('ArrowDown', 'ArrowDown');
     controller.handleAmbianceActions('ArrowRight', 'ArrowRight');
-    expect(send).toHaveBeenLastCalledWith({ type: 'ambiance_update', ambianceId: 'ambiance-1', volume: 30 });
+    expect(send).toHaveBeenLastCalledWith({ requestId: expect.any(String), type: 'ambiance_update', ambianceId: 'ambiance-1', volume: 30 });
     expect(state.ambiances.get('ambiance-1')?.volume).toBe(25);
 
     controller.handleAmbianceActions('ArrowUp', 'ArrowUp');
@@ -292,7 +306,7 @@ describe('World Builder ambiance controls', () => {
   });
 
   it('edits the name through the shared text session and opens a new region after add', () => {
-    const { announceMenuEntry, controller, send, state } = setup();
+    const { acknowledge, announceMenuEntry, controller, send, state } = setup();
     openAmbianceActions(controller, state);
 
     controller.handleAmbianceActions('ArrowDown', 'ArrowDown');
@@ -301,13 +315,13 @@ describe('World Builder ambiance controls', () => {
     state.nicknameInput = 'Garden';
     state.cursorPos = state.nicknameInput.length;
     controller.handleAmbianceEdit('Enter', 'Enter');
-    expect(send).toHaveBeenLastCalledWith({ type: 'ambiance_update', ambianceId: 'ambiance-1', name: 'Garden' });
+    expect(send).toHaveBeenLastCalledWith({ requestId: expect.any(String), type: 'ambiance_update', ambianceId: 'ambiance-1', name: 'Garden' });
 
     controller.handleAmbianceActions('Escape', 'Escape');
     controller.handleAmbianceList('ArrowUp', 'ArrowUp');
     controller.handleAmbianceList('Enter', 'Enter');
     state.ambiances.set('ambiance-new', ambiance({ id: 'ambiance-new', name: 'New area' }));
-    controller.handleAmbianceActionResult({
+    acknowledge({
       ok: true,
       action: 'add',
       message: 'Added ambiance.',
@@ -345,18 +359,18 @@ describe('World Builder ambiance controls', () => {
   });
 
   it('returns to the next ambiance after the confirmed removal', () => {
-    const { announceMenuEntry, controller, openConfirmation, send, state } = setup({
+    const { acknowledge, announceMenuEntry, controller, openConfirmation, send, state } = setup({
       regions: [ambiance(), ambiance({ id: 'garden', name: 'Garden' })],
     });
     openAmbianceActions(controller, state);
     controller.handleAmbianceActions('KeyD', 'd');
     controller.handleAmbianceActions('Enter', 'Enter');
     openConfirmation.mock.calls[0][0].onConfirm();
-    expect(send).toHaveBeenLastCalledWith({ type: 'ambiance_delete', ambianceId: 'ambiance-1' });
+    expect(send).toHaveBeenLastCalledWith({ requestId: expect.any(String), type: 'ambiance_delete', ambianceId: 'ambiance-1' });
 
     state.ambiances.delete('ambiance-1');
     controller.reconcileAmbiances();
-    controller.handleAmbianceActionResult({ ok: true, action: 'delete', ambianceId: 'ambiance-1', message: 'Deleted Courtyard.' });
+    acknowledge({ ok: true, action: 'delete', ambianceId: 'ambiance-1', message: 'Deleted Courtyard.' });
     expect(state.mode).toBe('worldBuilderAmbianceList');
     expect(announceMenuEntry).toHaveBeenLastCalledWith('Ambiances', 'Garden, 4, 4 to 4, 4, elevation 0');
   });
@@ -383,5 +397,57 @@ describe('World Builder ambiance controls', () => {
     expect(send).not.toHaveBeenCalled();
     expect(state.ambiances.get('ambiance-1')?.soundId).toBe('rain');
     expect(state.mode).toBe('normal');
+  });
+});
+
+describe('ambiance authoring sessions', () => {
+  it('preserves a newer arrow draft when an earlier write is rejected', () => {
+    const { controller, send, state, updateStatus } = setup();
+    openAmbianceActions(controller, state);
+    for (let i = 0; i < 8; i++) controller.handleAmbianceActions('ArrowDown', '');
+    controller.handleAmbianceActions('ArrowRight', '');
+    controller.handleAmbianceActions('ArrowRight', '');
+    const [first, second] = send.mock.calls.map(([packet]) => packet);
+    controller.handleAmbianceActionResult({ ok: false, action: 'update', requestId: first.requestId, message: 'Old failure' });
+    controller.handleAmbianceActions('ArrowDown', '');
+    controller.handleAmbianceActions('ArrowUp', '');
+    expect(updateStatus).toHaveBeenLastCalledWith('Volume: 35 percent');
+    expect(state.ambiances.get('ambiance-1')!.volume).toBe(25);
+    state.ambiances.set('ambiance-1', { ...state.ambiances.get('ambiance-1')!, volume: 35 });
+    controller.handleAmbianceActionResult({ ok: true, action: 'update', requestId: second.requestId, ambianceId: 'ambiance-1', message: '35 percent' });
+    controller.handleAmbianceActions('ArrowRight', '');
+    expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ volume: 40 }));
+  });
+
+  it('does not reopen a builder after a cancelled add receives its reply', () => {
+    const { controller, send, state, announceMenuEntry } = setup();
+    openAmbianceList(controller);
+    controller.handleAmbianceList('Enter', '');
+    const packet = send.mock.lastCall![0];
+    controller.handleAmbianceList('Escape', '');
+    announceMenuEntry.mockClear();
+    state.ambiances.set('new', ambiance({ id: 'new' }));
+    controller.handleAmbianceActionResult({ ok: true, action: 'add', requestId: packet.requestId, ambianceId: 'new', message: 'Added' });
+    expect(state.mode).toBe('worldBuilder');
+    expect(announceMenuEntry).not.toHaveBeenCalled();
+  });
+});
+
+describe('shared ambiance field controls', () => {
+  it('uses the server numeric step and keeps confirmations on the selected field', () => {
+    const { acknowledge, controller, send, state, updateStatus, confirm } = setup({ regions: [ambiance({ volume: 20 })] });
+    const volume = state.builderCatalog.ambiance.find((field) => field.id === 'volume')!;
+    Object.assign(volume, { label: 'Ambient level', range: { min: 0, max: 50, step: 10, anchor: 0 } });
+    openAmbianceActions(controller, state);
+    for (let i = 0; i < 8; i++) controller.handleAmbianceActions('ArrowDown', '');
+    expect(updateStatus).toHaveBeenLastCalledWith('Ambient level: 20 percent');
+    controller.handleAmbianceActions('ArrowRight', '');
+    expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ volume: 30 }));
+    controller.handleAmbianceActions('ArrowDown', '');
+    updateStatus.mockClear();
+    state.ambiances.set('ambiance-1', { ...state.ambiances.get('ambiance-1')!, volume: 30 });
+    acknowledge({ ok: true, action: 'update', ambianceId: 'ambiance-1', message: '30 percent' });
+    expect(updateStatus).not.toHaveBeenCalled();
+    expect(confirm).toHaveBeenCalledOnce();
   });
 });

@@ -166,6 +166,7 @@ export type PeerState = {
 };
 
 export type GameState = {
+  serverCapabilities: string[];
   builderCatalog: import('./builderCatalog').BuilderCatalog;
   running: boolean;
   mode: GameMode;
@@ -234,6 +235,7 @@ export function createInitialState(): GameState {
     items: new Map(),
     structures: new Map(),
     builderCatalog: {},
+    serverCapabilities: [],
     platforms: new Map(),
     ambiances: new Map(),
     regions: new Map(),
