@@ -54,13 +54,44 @@ function setup() {
   });
   controller.setPresets([brick, curtain]);
   controller.open();
-  controller.handleRoot('ArrowDown', 'ArrowDown');
   controller.handleRoot('Enter', 'Enter');
+  controller.handleWallList('ArrowDown', 'ArrowDown');
   controller.handleWallList('Enter', 'Enter');
   return { announceMenuEntry, controller, openOptionSelector, send, state, updateStatus };
 }
 
 describe('World Builder wall controls', () => {
+  it('offers Add wall first even in an empty world and returns there from the preset list', () => {
+    const { controller, state, announceMenuEntry, updateStatus } = setup();
+    state.structures.clear();
+    controller.open();
+    expect(announceMenuEntry).toHaveBeenLastCalledWith('World Builder', 'Walls');
+    controller.handleRoot('Enter', 'Enter');
+    expect(announceMenuEntry).toHaveBeenLastCalledWith('Walls', 'Add wall');
+    controller.handleWallList('Space', ' ');
+    expect(updateStatus).toHaveBeenLastCalledWith(expect.stringContaining('current position'));
+    controller.handleWallList('Enter', 'Enter');
+    expect(state.mode).toBe('worldBuilderPreset');
+    controller.handlePreset('Escape', 'Escape');
+    expect(announceMenuEntry).toHaveBeenLastCalledWith('Walls', 'Add wall');
+  });
+
+  it('keeps a different-floor wall selected after another wall is inserted', () => {
+    const { controller, state, updateStatus, send, announceMenuEntry } = setup();
+    const upper = { ...state.structures.get('wall-1')!, id: 'upper', floorZ: 40 };
+    state.structures.set(upper.id, upper);
+    controller.open();
+    controller.handleRoot('Enter', 'Enter');
+    controller.handleWallList('ArrowUp', 'ArrowUp');
+    expect(updateStatus).toHaveBeenLastCalledWith(expect.stringContaining('elevation 40'));
+    state.structures.set('lower', { ...upper, id: 'lower', floorZ: -2 });
+    controller.reconcileWalls();
+    controller.handleWallList('Enter', 'Enter');
+    controller.handleWallActions('ArrowRight', 'ArrowRight');
+    expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ structureId: 'upper', type: 'structure_update_wall' }));
+    controller.handleWallActions('Escape', 'Escape');
+    expect(announceMenuEntry).toHaveBeenLastCalledWith('Walls', expect.stringContaining('elevation 40'));
+  });
   it('reads shared metadata help for the selected acoustic property', () => {
     const { controller, send, updateStatus } = setup();
     for (let step = 0; step < 5; step++) controller.handleWallActions('ArrowDown', 'ArrowDown');

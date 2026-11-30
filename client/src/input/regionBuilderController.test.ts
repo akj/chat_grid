@@ -7,13 +7,25 @@ function setup() {
   const send = vi.fn();
   const updateStatus = vi.fn();
   const openConfirmation = vi.fn();
+  const announceMenuEntry = vi.fn();
   const controller = createWorldBuilderController({
     state, send, hasPermission: () => true, openConfirmation,
-    updateStatus, announceMenuEntry: vi.fn(), blip: vi.fn(), confirm: vi.fn(), cancel: vi.fn(),
+    updateStatus, announceMenuEntry, blip: vi.fn(), confirm: vi.fn(), cancel: vi.fn(),
     applyTextInputEdit: vi.fn(), setReplaceTextOnNextType: vi.fn(), openOptionSelector: vi.fn(),
   });
   controller.open();
-  return { controller, state, send, openConfirmation, updateStatus };
+  return { announceMenuEntry, controller, state, send, openConfirmation, updateStatus };
+}
+
+function openRegionList(controller: ReturnType<typeof createWorldBuilderController>) {
+  controller.handleRoot('KeyR', 'r');
+  controller.handleRoot('Enter', 'Enter');
+}
+
+function editFirstRegion(controller: ReturnType<typeof createWorldBuilderController>) {
+  openRegionList(controller);
+  controller.handleRegionList('ArrowDown', 'ArrowDown');
+  controller.handleRegionList('Enter', 'Enter');
 }
 
 describe('named region builder', () => {
@@ -21,7 +33,7 @@ describe('named region builder', () => {
     const { controller, state, send, updateStatus } = setup();
     const region: NamedRegion = { id: 'new', name: 'Studio', floorZ: 0, startX: 1, startY: 1, endX: 2, endY: 2 };
     state.regions.set(region.id, region);
-    controller.handleRegionActionResult({ ok: true, action: 'add', regionId: region.id, message: 'Added Studio.' });
+    editFirstRegion(controller);
     controller.handleRegionActions('Space', ' ');
     expect(updateStatus).toHaveBeenLastCalledWith(
       'Set the name announced when someone checks their region. Type: text. Max length: 100 characters. Editable.',
@@ -42,7 +54,7 @@ describe('named region builder', () => {
     const { controller, state, updateStatus } = setup();
     const region: NamedRegion = { id: 'new', name: 'Studio', floorZ: 0, startX: 1, startY: 1, endX: 2, endY: 2 };
     state.regions.set(region.id, region);
-    controller.handleRegionActionResult({ ok: true, action: 'add', regionId: region.id, message: 'Added Studio.' });
+    editFirstRegion(controller);
     controller.handleRegionActions('Enter', '');
     state.nicknameInput = 'Closet';
     updateStatus.mockClear();
@@ -54,12 +66,12 @@ describe('named region builder', () => {
   });
 
   it('creates, renames and adjusts canonical geometry through the existing builder', () => {
-    const { controller, state, send, updateStatus } = setup();
-    controller.handleRoot('KeyA', 'a');
-    expect(updateStatus).toHaveBeenLastCalledWith('Add ambiance');
-    controller.handleRoot('KeyA', 'a');
-    expect(updateStatus).toHaveBeenLastCalledWith('Add region');
-    controller.handleRoot('Enter', 'Enter');
+    const { announceMenuEntry, controller, state, send, updateStatus } = setup();
+    openRegionList(controller);
+    expect(announceMenuEntry).toHaveBeenLastCalledWith('Regions', 'Add region');
+    controller.handleRegionList('Space', ' ');
+    expect(updateStatus).toHaveBeenLastCalledWith('Create a one-square named region at your current position.');
+    controller.handleRegionList('Enter', 'Enter');
     expect(send).toHaveBeenLastCalledWith({ type: 'region_add' });
     const region: NamedRegion = { id: 'new', name: 'Region', floorZ: 0, startX: 1, startY: 1, endX: 1, endY: 1 };
     state.regions.set(region.id, region);
@@ -79,14 +91,51 @@ describe('named region builder', () => {
     const { controller, state, send, openConfirmation } = setup();
     const region: NamedRegion = { id: 'new', name: 'Studio', floorZ: 0, startX: 1, startY: 1, endX: 1, endY: 1 };
     state.regions.set(region.id, region);
-    controller.handleRegionActionResult({ ok: true, action: 'add', regionId: region.id, message: 'Added.' });
+    editFirstRegion(controller);
     controller.handleRegionActions('KeyD', 'd');
     controller.handleRegionActions('Enter', 'Enter');
     expect(openConfirmation).toHaveBeenCalledOnce();
     expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'region_delete' }));
     state.regions.delete(region.id);
     openConfirmation.mock.calls[0][0].onConfirm();
-    expect(state.mode).toBe('worldBuilder');
+    expect(state.mode).toBe('worldBuilderRegionList');
     expect(send).not.toHaveBeenCalled();
+  });
+
+  it('lists every elevation and preserves focus across a rename and editor exit', () => {
+    const { announceMenuEntry, controller, state, updateStatus } = setup();
+    const lower: NamedRegion = { id: 'lower', name: 'Studio', floorZ: -2, startX: 1, startY: 1, endX: 1, endY: 1 };
+    const upper: NamedRegion = { ...lower, id: 'upper', name: 'Gallery', floorZ: 7 };
+    state.regions.set(upper.id, upper);
+    state.regions.set(lower.id, lower);
+    openRegionList(controller);
+    controller.handleRegionList('ArrowDown', 'ArrowDown');
+    expect(updateStatus).toHaveBeenLastCalledWith('Studio, 1, 1 to 1, 1, elevation -2');
+    controller.handleRegionList('ArrowDown', 'ArrowDown');
+    expect(updateStatus).toHaveBeenLastCalledWith('Gallery, 1, 1 to 1, 1, elevation 7');
+
+    state.regions.set(upper.id, { ...upper, name: 'Atrium', floorZ: lower.floorZ });
+    controller.reconcileRegions();
+    controller.handleRegionList('Enter', 'Enter');
+    expect(announceMenuEntry).toHaveBeenLastCalledWith('Atrium', 'Name: Atrium');
+    controller.handleRegionActions('Escape', 'Escape');
+    expect(announceMenuEntry).toHaveBeenLastCalledWith('Regions', 'Atrium, 1, 1 to 1, 1, elevation -2');
+  });
+
+  it('returns to Add region after deleting the only region', () => {
+    const { announceMenuEntry, controller, state, send, openConfirmation } = setup();
+    const region: NamedRegion = { id: 'new', name: 'Studio', floorZ: 0, startX: 1, startY: 1, endX: 1, endY: 1 };
+    state.regions.set(region.id, region);
+    editFirstRegion(controller);
+    controller.handleRegionActions('KeyD', 'd');
+    controller.handleRegionActions('Enter', 'Enter');
+    openConfirmation.mock.calls[0][0].onConfirm();
+    expect(send).toHaveBeenLastCalledWith({ type: 'region_delete', regionId: region.id });
+
+    state.regions.delete(region.id);
+    controller.reconcileRegions();
+    controller.handleRegionActionResult({ ok: true, action: 'delete', regionId: region.id, message: 'Deleted Studio.' });
+    expect(state.mode).toBe('worldBuilderRegionList');
+    expect(announceMenuEntry).toHaveBeenLastCalledWith('Regions', 'Add region');
   });
 });

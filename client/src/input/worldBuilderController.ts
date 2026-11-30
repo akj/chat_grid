@@ -1,5 +1,5 @@
-import { handleMenuRowKey } from './listController';
-import { nearbyWalls, wallEdgeAnchor } from '../state/structureGeometry';
+import { handleMenuRowKey, restoreMenuRowIndex } from './listController';
+import { wallEdgeAnchor } from '../state/structureGeometry';
 import type { GameState, StructurePreset, WallStructure } from '../state/gameState';
 import type { OutgoingMessage } from '../network/protocol';
 import { getEditSessionAction } from './editSession';
@@ -43,12 +43,9 @@ export type WorldBuilderDeps = {
 };
 
 const ROOT_ACTIONS = [
-  { id: 'add', label: 'Add wall', tooltip: 'Create a one-square wall beside your current position.' },
-  { id: 'edit', label: 'Edit walls', tooltip: 'Choose a wall on this floor to resize, edit, or delete.' },
-  { id: 'addAmbiance', label: 'Add ambiance', tooltip: 'Create a one-square ambiance at your current position.' },
-  { id: 'editAmbiances', label: 'Edit ambiances', tooltip: 'Choose an ambiance on this floor to resize, edit, or delete.' },
-  { id: 'addRegion', label: 'Add region', tooltip: 'Create a one-square named region at your current position.' },
-  { id: 'editRegions', label: 'Edit regions', tooltip: 'Choose a named region on this floor to edit.' },
+  { id: 'walls', label: 'Walls', tooltip: 'Add a wall or edit walls at any elevation.' },
+  { id: 'ambiances', label: 'Ambiances', tooltip: 'Add an ambiance or edit ambiances at any elevation.' },
+  { id: 'regions', label: 'Regions', tooltip: 'Add a named region or edit regions at any elevation.' },
   { id: 'checkpoints', label: 'World checkpoints', tooltip: 'Save the authored world, preview checkpoints, or restore one.' },
   { id: 'travelators', label: 'Travelators', tooltip: 'Create or edit a moving sidewalk. Choose its direction, set its edges or slide the whole belt.' },
   { id: 'platforms', label: 'Platforms', tooltip: 'Create or edit flat platforms, including disconnected islands.' },
@@ -124,7 +121,7 @@ export function createWorldBuilderController(deps: WorldBuilderDeps) {
   let presets: StructurePreset[] = [];
   let index = 0;
   let selectedPreset: StructurePreset | null = null;
-  let walls: WallStructure[] = [];
+  let wallRows: MenuEntry[] = [];
   let selectedWallId: string | null = null;
   let editingProperty: PropertyId | null = null;
   const pendingSettings: {
@@ -171,7 +168,7 @@ export function createWorldBuilderController(deps: WorldBuilderDeps) {
   }
 
   function wallLabel(wall: WallStructure): string {
-    return `${wall.title}, ${wall.length} squares, ${wall.orientation}, start ${wall.startX}, ${wall.startY}`;
+    return `${wall.title}, ${wall.length} squares, ${wall.orientation}, start ${wall.startX}, ${wall.startY}, elevation ${wall.floorZ}`;
   }
 
   function wallActionEntries(wall: WallStructure | null): MenuEntry<typeof WALL_ACTIONS[number]['id']>[] {
@@ -238,20 +235,29 @@ export function createWorldBuilderController(deps: WorldBuilderDeps) {
     deps.announceMenuEntry(wall.title, wallActionEntries(wall)[0].label);
   }
 
-  function openWallList(): void {
-    walls = nearbyWalls(
-      deps.state.structures.values(),
-      deps.state.player.x,
-      deps.state.player.y,
-      deps.state.player.z,
-    );
-    if (walls.length === 0) {
-      open();
-      return;
-    }
-    index = 0;
+  function refreshWallRows(selectedId?: string, previousIndex = 0): void {
+    const walls = [...deps.state.structures.values()].sort((a, b) =>
+      a.floorZ - b.floorZ || a.title.localeCompare(b.title) || a.id.localeCompare(b.id));
+    wallRows = [
+      { id: 'add', label: 'Add wall', tooltip: 'Create a one-square wall beside your current position.' },
+      ...walls.map((wall) => ({
+        id: wall.id, label: wallLabel(wall),
+        tooltip: `${wallLabel(wall)}. ${Math.round(wall.soundTransmission * 100)} percent sound transmission, ${wall.occlusionLowpassHz} hertz low-pass.`,
+      })),
+    ];
+    index = restoreMenuRowIndex(wallRows, selectedId, previousIndex);
+  }
+
+  function openWallList(focusId?: string): void {
+    refreshWallRows(focusId, wallRows.findIndex((row) => row.id === focusId));
     deps.state.mode = 'worldBuilderWallList';
-    deps.announceMenuEntry('Walls', wallLabel(walls[0]));
+    deps.announceMenuEntry('Walls', wallRows[index].label);
+  }
+
+  function reconcileWalls(): void {
+    if (deps.state.mode === 'worldBuilderWallList') refreshWallRows(wallRows[index]?.id, index);
+    else if (['worldBuilderWallActions', 'worldBuilderPropertyList', 'worldBuilderPropertyEdit'].includes(deps.state.mode)
+      && selectedWallId && !deps.state.structures.has(selectedWallId)) openWallList(selectedWallId);
   }
 
   function handleList<T extends string>(
@@ -282,42 +288,9 @@ export function createWorldBuilderController(deps: WorldBuilderDeps) {
       if (entry === 'checkpoints') { checkpointController.open(); return; }
       if (entry === 'travelators') { travelatorBuilderController.openList(); return; }
       if (entry === 'platforms') { platformBuilderController.openList(); return; }
-      if (entry === 'addRegion') {
-        regionBuilderController.requestAdd();
-        return;
-      }
-      if (entry === 'editRegions') {
-        regionBuilderController.openList();
-        return;
-      }
-      if (entry === 'add') {
-        if (presets.length === 0) {
-          deps.updateStatus('No wall presets are configured.');
-          deps.cancel();
-          return;
-        }
-        index = 0;
-        deps.state.mode = 'worldBuilderPreset';
-        deps.announceMenuEntry('Wall presets', presets[0].title);
-        return;
-      }
-      if (entry === 'addAmbiance') {
-        ambianceBuilderController.requestAdd();
-        return;
-      }
-      if (entry === 'editAmbiances') {
-        ambianceBuilderController.openList();
-        return;
-      }
-      walls = nearbyWalls(deps.state.structures.values(), deps.state.player.x, deps.state.player.y, deps.state.player.z);
-      if (walls.length === 0) {
-        deps.updateStatus('No walls on this floor.');
-        deps.cancel();
-        return;
-      }
-      index = 0;
-      deps.state.mode = 'worldBuilderWallList';
-      deps.announceMenuEntry('Walls', wallLabel(walls[0]));
+      if (entry === 'regions') regionBuilderController.openList();
+      if (entry === 'ambiances') ambianceBuilderController.openList();
+      if (entry === 'walls') openWallList();
     }, 'World Builder', () => { deps.state.mode = 'normal'; });
   }
 
@@ -332,7 +305,7 @@ export function createWorldBuilderController(deps: WorldBuilderDeps) {
       index = 0;
       deps.state.mode = 'worldBuilderDirection';
       deps.announceMenuEntry('Wall side', DIRECTIONS[0].label);
-    }, 'Wall presets', () => open());
+    }, 'Wall presets', openWallList);
   }
 
   function handleDirection(code: string, key: string): void {
@@ -348,9 +321,17 @@ export function createWorldBuilderController(deps: WorldBuilderDeps) {
   }
 
   function handleWallList(code: string, key: string): void {
-    const entries = walls.map((wall) => ({ id: wall.id, label: wallLabel(wall), tooltip: `${wallLabel(wall)}. ${Math.round(wall.soundTransmission * 100)} percent sound transmission, ${wall.occlusionLowpassHz} hertz low-pass.` }));
-    handleList(code, key, entries, () => {
-      openWallActions(walls[index]);
+    handleList(code, key, wallRows, (id) => {
+      if (id === 'add') {
+        if (!presets.length) { deps.updateStatus('No wall presets are configured.'); deps.cancel(); return; }
+        index = 0;
+        deps.state.mode = 'worldBuilderPreset';
+        deps.announceMenuEntry('Wall presets', presets[0].title);
+        return;
+      }
+      const wall = deps.state.structures.get(id);
+      if (wall) openWallActions(wall);
+      else openWallList(id);
     }, 'Walls', () => open());
   }
 
@@ -444,7 +425,7 @@ export function createWorldBuilderController(deps: WorldBuilderDeps) {
           prompt: `Delete ${wall.title}${wall.doors?.length ? " and its " + wall.doors.length + " attached doors" : ""}?`,
           onConfirm: () => {
             deps.send({ type: 'structure_delete', structureId: wall.id });
-            deps.state.mode = 'normal';
+            openWallList(wall.id);
           },
           onCancel: () => {
             index = 0;
@@ -472,7 +453,7 @@ export function createWorldBuilderController(deps: WorldBuilderDeps) {
         return;
       }
       deps.updateStatus(entries[index].tooltip ?? 'No tooltip available.');
-    }, 'Wall actions', openWallList, (entry) => {
+    }, 'Wall actions', () => openWallList(selectedWallId ?? undefined), (entry) => {
       if (entry.id === 'type') return describePropertyHelp('Type', typeMetadata(presets), true);
       if (entry.id === 'orientation') return describePropertyHelp('Orientation', ORIENTATION_METADATA, true);
       return entry.tooltip;
@@ -583,6 +564,9 @@ export function createWorldBuilderController(deps: WorldBuilderDeps) {
     handlePreset,
     handleDirection,
     handleWallList,
+    reconcileWalls,
+    reconcileAmbiances: ambianceBuilderController.reconcileWorld,
+    reconcileRegions: regionBuilderController.reconcileWorld,
     handleWallActions,
     handlePropertyList,
     handlePropertyEdit,

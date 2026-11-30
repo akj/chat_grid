@@ -72,12 +72,15 @@ function setup(options: { permission?: boolean; regions?: AmbianceRegion[]; type
   };
 }
 
-function openAmbianceActions(controller: ReturnType<typeof createWorldBuilderController>, state: ReturnType<typeof createInitialState>) {
+function openAmbianceList(controller: ReturnType<typeof createWorldBuilderController>) {
   controller.open();
-  controller.handleRoot('ArrowDown', 'ArrowDown');
-  controller.handleRoot('ArrowDown', 'ArrowDown');
-  controller.handleRoot('ArrowDown', 'ArrowDown');
+  controller.handleRoot('KeyA', 'a');
   controller.handleRoot('Enter', 'Enter');
+}
+
+function openAmbianceActions(controller: ReturnType<typeof createWorldBuilderController>, state: ReturnType<typeof createInitialState>) {
+  openAmbianceList(controller);
+  controller.handleAmbianceList('ArrowDown', 'ArrowDown');
   controller.handleAmbianceList('Enter', 'Enter');
   expect(state.mode).toBe('worldBuilderAmbianceActions');
 }
@@ -229,26 +232,33 @@ describe('World Builder ambiance controls', () => {
     expect(send).toHaveBeenLastCalledWith({ type: 'ambiance_update', ambianceId: 'ambiance-1', volume: 30 });
   });
 
-  it('adds directly from the root menu without type or direction menus', () => {
-    const { controller, send, state } = setup();
+  it('adds from the first row in the ambiance list', () => {
+    const { announceMenuEntry, controller, send, state, updateStatus } = setup({ regions: [] });
 
-    controller.open();
-    controller.handleRoot('ArrowDown', 'ArrowDown');
-    controller.handleRoot('ArrowDown', 'ArrowDown');
-    controller.handleRoot('Enter', 'Enter');
+    openAmbianceList(controller);
+    expect(announceMenuEntry).toHaveBeenLastCalledWith('Ambiances', 'Add ambiance');
+    controller.handleAmbianceList('Space', ' ');
+    expect(updateStatus).toHaveBeenLastCalledWith('Create a one-square ambiance at your current position.');
+    controller.handleAmbianceList('Enter', 'Enter');
 
     expect(send).toHaveBeenLastCalledWith({ type: 'ambiance_add' });
-    expect(state.mode).toBe('normal');
+    expect(state.mode).toBe('worldBuilderAmbianceList');
   });
 
-  it('lists only the current floor by rectangle distance and opens Type first', () => {
-    const near = ambiance({ id: 'near', name: 'Near', startX: 8, endX: 8 });
-    const far = ambiance({ id: 'far', name: 'Far', startX: 15, endX: 15 });
-    const { announceMenuEntry, controller, state } = setup({ regions: [far, near, ambiance({ id: 'other-floor', floorZ: 1 })] });
+  it('lists all elevations and retains the selected ambiance after it moves in the list', () => {
+    const lower = ambiance({ id: 'lower', name: 'Courtyard', floorZ: -1 });
+    const upper = ambiance({ id: 'upper', name: 'Garden', floorZ: 1 });
+    const { announceMenuEntry, controller, state, updateStatus } = setup({ regions: [upper, lower] });
 
-    openAmbianceActions(controller, state);
-
-    expect(announceMenuEntry).toHaveBeenLastCalledWith('Near', 'Type: Rain');
+    openAmbianceList(controller);
+    controller.handleAmbianceList('ArrowDown', 'ArrowDown');
+    expect(updateStatus).toHaveBeenLastCalledWith('Courtyard, 4, 4 to 4, 4, elevation -1');
+    state.ambiances.set(lower.id, { ...lower, floorZ: 2 });
+    controller.reconcileAmbiances();
+    controller.handleAmbianceList('Enter', 'Enter');
+    expect(announceMenuEntry).toHaveBeenLastCalledWith('Courtyard', 'Type: Rain');
+    controller.handleAmbianceActions('Escape', 'Escape');
+    expect(announceMenuEntry).toHaveBeenLastCalledWith('Ambiances', 'Courtyard, 4, 4 to 4, 4, elevation 2');
   });
 
   it('uses sound options, sends relative edge edits, and previews numeric changes safely', () => {
@@ -293,8 +303,10 @@ describe('World Builder ambiance controls', () => {
     controller.handleAmbianceEdit('Enter', 'Enter');
     expect(send).toHaveBeenLastCalledWith({ type: 'ambiance_update', ambianceId: 'ambiance-1', name: 'Garden' });
 
+    controller.handleAmbianceActions('Escape', 'Escape');
+    controller.handleAmbianceList('ArrowUp', 'ArrowUp');
+    controller.handleAmbianceList('Enter', 'Enter');
     state.ambiances.set('ambiance-new', ambiance({ id: 'ambiance-new', name: 'New area' }));
-    state.mode = 'normal';
     controller.handleAmbianceActionResult({
       ok: true,
       action: 'add',
@@ -305,40 +317,48 @@ describe('World Builder ambiance controls', () => {
     expect(announceMenuEntry).toHaveBeenLastCalledWith('New area', 'Type: Rain');
   });
 
-  it('handles missing permission, empty lists, and deleted selections safely', () => {
+  it('handles missing permission and deleted selections safely', () => {
     const denied = setup({ permission: false });
     denied.controller.open();
     expect(denied.state.mode).toBe('normal');
     expect(denied.send).not.toHaveBeenCalled();
 
-    const empty = setup({ regions: [] });
-    empty.controller.open();
-    for (let step = 0; step < 3; step += 1) empty.controller.handleRoot('ArrowDown', 'ArrowDown');
-    empty.controller.handleRoot('Enter', 'Enter');
-    expect(empty.state.mode).toBe('worldBuilder');
-    expect(empty.updateStatus).toHaveBeenLastCalledWith('No ambiances on this floor.');
-
     const stale = setup();
     openAmbianceActions(stale.controller, stale.state);
     stale.state.ambiances.clear();
     stale.controller.handleAmbianceActions('Enter', 'Enter');
-    expect(stale.state.mode).toBe('worldBuilder');
+    expect(stale.state.mode).toBe('worldBuilderAmbianceList');
     expect(stale.updateStatus).toHaveBeenLastCalledWith('Ambiance no longer exists.');
   });
 
   it('returns from the ambiance list to the World Builder root and from actions to the list', () => {
     const list = setup();
-    list.controller.open();
-    for (let step = 0; step < 3; step += 1) list.controller.handleRoot('ArrowDown', 'ArrowDown');
-    list.controller.handleRoot('Enter', 'Enter');
+    openAmbianceList(list.controller);
     list.controller.handleAmbianceList('Escape', 'Escape');
     expect(list.state.mode).toBe('worldBuilder');
-    expect(list.announceMenuEntry).toHaveBeenLastCalledWith('World Builder', 'Add wall');
+    expect(list.announceMenuEntry).toHaveBeenLastCalledWith('World Builder', 'Walls');
 
     const actions = setup();
     openAmbianceActions(actions.controller, actions.state);
     actions.controller.handleAmbianceActions('Escape', 'Escape');
     expect(actions.state.mode).toBe('worldBuilderAmbianceList');
+  });
+
+  it('returns to the next ambiance after the confirmed removal', () => {
+    const { announceMenuEntry, controller, openConfirmation, send, state } = setup({
+      regions: [ambiance(), ambiance({ id: 'garden', name: 'Garden' })],
+    });
+    openAmbianceActions(controller, state);
+    controller.handleAmbianceActions('KeyD', 'd');
+    controller.handleAmbianceActions('Enter', 'Enter');
+    openConfirmation.mock.calls[0][0].onConfirm();
+    expect(send).toHaveBeenLastCalledWith({ type: 'ambiance_delete', ambianceId: 'ambiance-1' });
+
+    state.ambiances.delete('ambiance-1');
+    controller.reconcileAmbiances();
+    controller.handleAmbianceActionResult({ ok: true, action: 'delete', ambianceId: 'ambiance-1', message: 'Deleted Courtyard.' });
+    expect(state.mode).toBe('worldBuilderAmbianceList');
+    expect(announceMenuEntry).toHaveBeenLastCalledWith('Ambiances', 'Garden, 4, 4 to 4, 4, elevation 0');
   });
 
   it('rechecks permission before submitting a text edit', () => {

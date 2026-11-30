@@ -225,18 +225,6 @@ export function blockingWallForMove(
     .find((wall) => wall.movementBlocked) ?? null;
 }
 
-/** Return walls on the current floor ordered by distance from a cell. */
-export function nearbyWalls(
-  structures: Iterable<WallStructure>,
-  x: number,
-  y: number,
-  floorZ: number,
-): WallStructure[] {
-  return Array.from(structures)
-    .filter((wall) => wall.floorZ === floorZ)
-    .sort((left, right) => wallDistance(left, x, y) - wallDistance(right, x, y));
-}
-
 export type NearbyDoor = { wall: WallStructure; door: WallDoor; direction: string; freeSide: boolean };
 
 export function adjacentDoors(structures: Iterable<WallStructure>, x: number, y: number, z: number): NearbyDoor[] {
@@ -287,12 +275,4 @@ export function adjacentWallDescriptions(
     const wall = walls.find((candidate) => wallContainsEdge(candidate, orientation, lineX, lineY));
     return wall ? [`${wall.title} ${direction}`] : [];
   });
-}
-
-function wallDistance(wall: WallStructure, x: number, y: number): number {
-  const endX = wall.startX + (wall.orientation === 'horizontal' ? wall.length : 0);
-  const endY = wall.startY + (wall.orientation === 'vertical' ? wall.length : 0);
-  const centerX = (wall.startX + endX) / 2;
-  const centerY = (wall.startY + endY) / 2;
-  return Math.hypot(centerX - (x + 0.5), centerY - (y + 0.5));
 }
