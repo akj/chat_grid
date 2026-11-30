@@ -261,3 +261,84 @@ fn hrtf_tracks_the_nearest_footprint_and_preserves_inside_stereo_pcm() {
             .all(|frame| (frame[0] - frame[1]).abs() < 0.00001)
     );
 }
+
+#[test]
+fn cabin_ambience_is_centered_for_riders_and_fades_through_real_door_phases() {
+    let mut state = world();
+    state.items.clear();
+    state.items.insert("lift".into(),json!({"id":"lift","type":"elevator","x":0,"y":0,"z":0,"params":{"currentZ":1,"state":"idle","emitRange":20}}));
+    let mut scene = scene(&state);
+    assert!(scene.playback_specs(&BTreeSet::new()).is_empty());
+    state.items.get_mut("lift").unwrap()["params"]["state"] = json!("opening");
+    let now = Instant::now();
+    scene.update_at(&state, AudioSettings::default(), now);
+    assert!(scene.mix_emitter("cabin:lift").gain < 0.001);
+    let spec = &scene.emitters["cabin:lift"];
+    let source = spec.source(&scene).unwrap();
+    let halfway = scene.apply_acoustics(
+        &source,
+        1.0,
+        0.0,
+        AudioLayer::Item,
+        now + Duration::from_secs_f32(super::super::OPEN_SECONDS / 2.0),
+    );
+    assert!((halfway.gain - 0.5).abs() < 0.001);
+    state.items.get_mut("lift").unwrap()["params"]["state"] = json!("moving");
+    state.player.as_mut().unwrap().acoustic_zone_id = "elevator:lift".into();
+    scene.update(&state, AudioSettings::default());
+    assert_eq!(scene.mix_emitter("cabin:lift").gain, 1.0);
+    assert_eq!(scene.mix_emitter("cabin:lift").pan, 0.0);
+    assert_eq!(
+        scene.playback_specs(&BTreeSet::new())[0].sound,
+        "/sounds/elevator_inside.ogg"
+    );
+    scene.update(
+        &state,
+        AudioSettings {
+            item_enabled: false,
+            ..Default::default()
+        },
+    );
+    assert_eq!(scene.mix_emitter("cabin:lift").gain, 0.0);
+    assert!(scene.playback_specs(&BTreeSet::new()).is_empty());
+    state.player.as_mut().unwrap().acoustic_zone_id = "floor:1".into();
+    scene.update(&state, AudioSettings::default());
+    assert!(scene.playback_specs(&BTreeSet::new()).is_empty());
+}
+
+#[test]
+fn canonical_riders_have_moving_shared_world_sources_and_stop_on_departure() {
+    let mut state = world();
+    state.items.clear();
+    state.travelators.insert(
+        "belt".into(),
+        json!({"id":"belt","startX":0,"startY":1,"endX":5,"endY":1,"floorZ":1,"direction":"east"}),
+    );
+    state.player.as_mut().unwrap().riding_travelator_id = Some("belt".into());
+    state.users.insert("peer".into(),json!({"id":"peer","x":3,"y":1,"z":1,"acousticZoneId":"floor:1","ridingTravelatorId":"belt"}));
+    let mut scene = scene(&state);
+    assert_eq!(
+        scene.mix_emitter("rider:self").gain,
+        super::super::FOOTSTEP_GAIN
+    );
+    assert_eq!(scene.mix_emitter("rider:self").pan, 0.0);
+    assert!(scene.mix_emitter("rider:peer").gain > 0.0);
+    assert!(scene.mix_emitter("rider:peer").pan > 0.0);
+    assert_eq!(scene.emitter_position("rider:peer").unwrap().x, 3.0);
+    state.users.get_mut("peer").unwrap()["x"] = json!(4);
+    scene.update(&state, AudioSettings::default());
+    assert_eq!(scene.emitter_position("rider:peer").unwrap().x, 4.0);
+    scene.update(
+        &state,
+        AudioSettings {
+            world_enabled: false,
+            ..Default::default()
+        },
+    );
+    assert!(scene.playback_specs(&BTreeSet::new()).is_empty());
+    state.player.as_mut().unwrap().riding_travelator_id = None;
+    state.users.get_mut("peer").unwrap()["ridingTravelatorId"] = Value::Null;
+    scene.update(&state, AudioSettings::default());
+    assert!(scene.emitter_position("rider:self").is_none());
+    assert!(scene.emitter_position("rider:peer").is_none());
+}
