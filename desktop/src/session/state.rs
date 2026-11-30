@@ -1,0 +1,180 @@
+//! Retained world state changes only in response to server messages.
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::BTreeMap;
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Player {
+    pub id: String,
+    #[serde(default)]
+    pub nickname: String,
+    pub x: i32,
+    pub y: i32,
+    pub z: i32,
+    pub facing_deg: i32,
+    pub acoustic_zone_id: String,
+}
+
+#[derive(Default, Debug)]
+pub struct SessionState {
+    pub player: Option<Player>,
+    pub users: BTreeMap<String, Value>,
+    pub items: BTreeMap<String, Value>,
+    pub platforms: BTreeMap<String, Value>,
+    pub structures: BTreeMap<String, Value>,
+    pub ambiances: BTreeMap<String, Value>,
+    pub regions: BTreeMap<String, Value>,
+    pub travelators: BTreeMap<String, Value>,
+    pub welcome: Option<Value>,
+    pub authenticated: bool,
+    pub permissions: Vec<String>,
+}
+
+impl SessionState {
+    pub fn apply(&mut self, packet: &Value) -> Result<(), String> {
+        match packet["type"]
+            .as_str()
+            .ok_or("Server message has no type.")?
+        {
+            "welcome" | "world_restored" => {
+                let welcome = packet["type"] == "welcome";
+                if welcome {
+                    let player: Player = serde_json::from_value(packet["player"].clone())
+                        .map_err(|_| "Server sent an invalid player.")?;
+                    self.player = Some(player);
+                }
+                for (name, map) in [
+                    ("users", &mut self.users),
+                    ("items", &mut self.items),
+                    ("platforms", &mut self.platforms),
+                    ("structures", &mut self.structures),
+                    ("ambiances", &mut self.ambiances),
+                    ("regions", &mut self.regions),
+                    ("travelators", &mut self.travelators),
+                ] {
+                    map.clear();
+                    if let Some(values) = packet[name].as_array() {
+                        for value in values {
+                            upsert(map, value)?;
+                        }
+                    }
+                }
+                if welcome {
+                    self.authenticated = packet["auth"]["authenticated"].as_bool().unwrap_or(true);
+                    self.permissions = permissions(&packet["auth"]);
+                    self.welcome = Some(packet.clone());
+                }
+            }
+            "auth_required" => {
+                *self = Self::default();
+            }
+            "auth_result" => {
+                self.authenticated = packet["ok"].as_bool().unwrap_or(false);
+                self.permissions = permissions(packet);
+            }
+            "auth_permissions" => {
+                self.permissions = permissions(packet);
+            }
+            "update_position" | "teleport_complete" => {
+                let id = packet["id"].as_str().ok_or("Position has no player ID.")?;
+                if self.player.as_ref().is_some_and(|player| player.id == id) {
+                    let mut position: Player = serde_json::from_value(packet.clone())
+                        .map_err(|_| "Server sent an invalid position.")?;
+                    position.nickname = self.player.as_ref().unwrap().nickname.clone();
+                    self.player = Some(position);
+                } else {
+                    let user = self
+                        .users
+                        .entry(id.to_owned())
+                        .or_insert_with(|| serde_json::json!({ "id": id, "nickname": "user..." }));
+                    if let Some(fields) = packet.as_object() {
+                        for (key, value) in fields {
+                            if key != "type" {
+                                user[key] = value.clone();
+                            }
+                        }
+                    }
+                }
+            }
+            "update_nickname" => {
+                let id = packet["id"].as_str().ok_or("Nickname has no player ID.")?;
+                if let Some(player) = &mut self.player
+                    && player.id == id
+                {
+                    player.nickname = packet["nickname"]
+                        .as_str()
+                        .unwrap_or(&player.nickname)
+                        .to_owned();
+                }
+                if let Some(user) = self.users.get_mut(id) {
+                    user["nickname"] = packet["nickname"].clone();
+                }
+            }
+            "user_left" => {
+                if let Some(id) = packet["id"].as_str() {
+                    self.users.remove(id);
+                }
+            }
+            "item_upsert" => upsert(&mut self.items, &packet["item"])?,
+            "platform_upsert" => upsert(&mut self.platforms, &packet["platform"])?,
+            "structure_upsert" => upsert(&mut self.structures, &packet["structure"])?,
+            "ambiance_upsert" => upsert(&mut self.ambiances, &packet["ambiance"])?,
+            "region_upsert" => upsert(&mut self.regions, &packet["region"])?,
+            "travelator_upsert" => upsert(&mut self.travelators, &packet["travelator"])?,
+            "item_remove" => remove(&mut self.items, packet, "itemId"),
+            "platform_remove" => remove(&mut self.platforms, packet, "platformId"),
+            "structure_remove" => remove(&mut self.structures, packet, "structureId"),
+            "ambiance_remove" => remove(&mut self.ambiances, packet, "ambianceId"),
+            "region_remove" => remove(&mut self.regions, packet, "regionId"),
+            "travelator_remove" => remove(&mut self.travelators, packet, "travelatorId"),
+            _ => {}
+        }
+        Ok(())
+    }
+}
+
+fn permissions(packet: &Value) -> Vec<String> {
+    packet["permissions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::to_owned)
+        .collect()
+}
+
+fn upsert(map: &mut BTreeMap<String, Value>, value: &Value) -> Result<(), String> {
+    let id = value["id"].as_str().ok_or("Server entity has no ID.")?;
+    map.insert(id.to_owned(), value.clone());
+    Ok(())
+}
+
+fn remove(map: &mut BTreeMap<String, Value>, packet: &Value, field: &str) {
+    if let Some(id) = packet[field].as_str() {
+        map.remove(id);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn snapshots_and_corrections_replace_authoritative_state() {
+        let mut state = SessionState::default();
+        state.apply(&json!({"type":"welcome","player":{"id":"self","nickname":"You","x":1,"y":2,"z":40,"facingDeg":90,"acousticZoneId":"floor:40"}, "items":[{"id":"old"}]})).unwrap();
+        state.apply(&json!({"type":"update_position","id":"self","x":5,"y":2,"z":0,"facingDeg":45,"acousticZoneId":"floor:0"})).unwrap();
+        let player = state.player.as_ref().unwrap();
+        assert_eq!((player.x, player.z, player.facing_deg), (5, 0, 45));
+        assert_eq!(player.nickname, "You");
+        state
+            .apply(&json!({"type":"item_remove","itemId":"old"}))
+            .unwrap();
+        assert!(state.items.is_empty());
+        state.apply(&json!({"type":"auth_required"})).unwrap();
+        assert!(state.player.is_none());
+    }
+}

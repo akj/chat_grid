@@ -1,0 +1,117 @@
+use crate::audio_render::StandardSource;
+use crate::session::SessionState;
+use crate::world_audio::{AudioScene, AudioSettings, SharedAudioScene, WorldSoundCue};
+use rodio::buffer::SamplesBuffer;
+use rodio::{Decoder, DeviceSinkBuilder, MixerDeviceSink, Source};
+use std::{
+    cell::RefCell,
+    collections::BTreeMap,
+    io::Cursor,
+    sync::{Arc, RwLock},
+};
+
+include!(concat!(env!("OUT_DIR"), "/sounds.rs"));
+
+fn asset(name: &str) -> Option<&'static [u8]> {
+    let name = name.strip_prefix("/sounds/").unwrap_or(name);
+    let index = SOUNDS.binary_search_by_key(&name, |(key, _)| key).ok()?;
+    Some(SOUNDS[index].1)
+}
+
+pub struct SoundPlayer {
+    output: MixerDeviceSink,
+    scene: SharedAudioScene,
+    clips: RefCell<BTreeMap<String, (SamplesBuffer, bool)>>,
+}
+
+impl SoundPlayer {
+    pub fn new() -> Result<Self, String> {
+        let mut sink = DeviceSinkBuilder::open_default_sink().map_err(|e| e.to_string())?;
+        sink.log_on_drop(false);
+        Ok(Self {
+            output: sink,
+            scene: Arc::new(RwLock::new(AudioScene::default())),
+            clips: RefCell::new(BTreeMap::new()),
+        })
+    }
+
+    pub fn play(&self, name: &str, gain: f32) -> Result<(), String> {
+        let bytes = asset(name).ok_or_else(|| format!("Unknown bundled sound: {name}"))?;
+        let decoder = Decoder::new(Cursor::new(bytes)).map_err(|e| e.to_string())?;
+        self.output
+            .mixer()
+            .add(decoder.amplify(gain.clamp(0.0, 1.0)));
+        Ok(())
+    }
+
+    pub fn mixer(&self) -> rodio::mixer::Mixer {
+        self.output.mixer().clone()
+    }
+
+    pub fn scene(&self) -> SharedAudioScene {
+        Arc::clone(&self.scene)
+    }
+
+    pub fn update_world(&self, state: &SessionState, settings: AudioSettings) {
+        if let Ok(mut scene) = self.scene.write() {
+            scene.update(state, settings);
+        }
+    }
+
+    pub fn play_world(&self, cue: &WorldSoundCue) -> Result<(), String> {
+        let mut clips = self.clips.borrow_mut();
+        if !clips.contains_key(&cue.sound) {
+            let bytes =
+                asset(&cue.sound).ok_or_else(|| format!("Unknown bundled sound: {}", cue.sound))?;
+            let decoder = Decoder::new(Cursor::new(bytes)).map_err(|error| error.to_string())?;
+            let sample_rate = decoder.sample_rate();
+            let channels = decoder.channels().get();
+            if channels > 2 {
+                return Err("World recordings must be mono or stereo.".into());
+            }
+            let mut data = Vec::new();
+            if channels == 1 {
+                for sample in decoder {
+                    data.extend([sample * std::f32::consts::FRAC_1_SQRT_2; 2]);
+                }
+            } else {
+                data.extend(decoder);
+            }
+            let buffer =
+                SamplesBuffer::new(std::num::NonZeroU16::new(2).unwrap(), sample_rate, data);
+            clips.insert(cue.sound.clone(), (buffer, channels == 1));
+        }
+        let (clip, mono) = clips.get(&cue.sound).unwrap();
+        let gain = if *mono && cue.source.is_none() {
+            cue.gain * std::f32::consts::SQRT_2
+        } else {
+            cue.gain
+        };
+        let source = StandardSource::new(
+            clip.clone(),
+            self.scene(),
+            cue.source.clone(),
+            cue.range,
+            gain,
+            cue.layer,
+        );
+        self.output.mixer().add(source);
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn bundled_web_cues_decode_without_a_playback_device() {
+        assert_eq!(asset("chat.ogg"), asset("/sounds/chat.ogg"));
+        assert!(asset("../chat.ogg").is_none());
+        for (name, bytes) in SOUNDS {
+            assert!(
+                Decoder::new(Cursor::new(*bytes)).unwrap().next().is_some(),
+                "{name}"
+            );
+        }
+    }
+}
