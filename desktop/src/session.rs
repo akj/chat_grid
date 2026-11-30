@@ -8,7 +8,7 @@ pub(crate) use http_context::Snapshot as HttpSnapshot;
 mod state;
 
 pub use saved_servers::{SavedServer, SavedServers, normalize_server_url};
-pub use state::{Player, SessionState};
+pub use state::{AuthPolicy, Player, SessionState};
 
 use serde_json::{Value, json};
 use std::net::{TcpStream, ToSocketAddrs};
