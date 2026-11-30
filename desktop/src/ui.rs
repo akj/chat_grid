@@ -99,7 +99,7 @@ struct App {
     servers: SavedServers,
     servers_path: PathBuf,
     preferences: Preferences,
-    update_check: Option<mpsc::Receiver<Result<Option<crate::updates::Release>, String>>>,
+    update_check: Option<crate::updates::UpdateCheck>,
     update_install: Option<mpsc::Receiver<Result<(), String>>>,
 }
 
@@ -519,15 +519,21 @@ impl App {
             }
         }
         self.advance_movement();
-        let result = self.update_check.as_ref().and_then(|rx| rx.try_recv().ok());
-        if let Some(result) = result {
+        if !self.dialog_active
+            && let Some(check) = &self.update_check
+            && let Some(result) = check.poll(self.session.is_none())
+        {
+            let manual = check.manual;
             self.update_check = None;
             match result {
-                Err(error) => self.say(&format!("Could not check for updates. {error}"), true),
-                Ok(None) => self.say("ChatGrid is up to date.", true),
+                Err(error) if manual => {
+                    self.say(&format!("Could not check for updates. {error}"), true)
+                }
+                Ok(None) if manual => self.say("ChatGrid is up to date.", true),
                 Ok(Some(release)) => {
                     self.request_dialog(dialogs::Request::Update(release));
                 }
+                _ => {}
             }
         }
     }
@@ -1076,7 +1082,7 @@ pub fn run() {
             servers,
             servers_path,
             preferences,
-            update_check: None,
+            update_check: Some(crate::updates::UpdateCheck::start(false)),
             update_install: None,
         }));
         let state = app.clone();
@@ -1243,10 +1249,9 @@ pub fn run() {
                         DISCONNECT => app.disconnect(), SETTINGS => app.settings(), BUILDER => app.open_builder(),
                         ADMIN => app.open_admin(),
                         CHOOSE_FLOOR => app.choose_floor(),
-                        UPDATES if app.update_check.is_none() => {
-                            let (tx, rx) = mpsc::channel(); app.update_check = Some(rx);
+                        UPDATES if app.update_install.is_none() => {
+                            app.update_check.get_or_insert_with(|| crate::updates::UpdateCheck::start(true)).manual = true;
                             app.say("Checking for updates.", false);
-                            std::thread::spawn(move || { let _ = tx.send(crate::updates::check()); });
                         }
                         _ => {}
                     }
