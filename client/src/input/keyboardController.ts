@@ -1,4 +1,5 @@
 import type { GameMode } from '../state/gameState';
+import { WALKING_LETTERS } from './movement';
 import { opensActionMenu, type ModeInput } from './commandTypes';
 
 type KeyboardControllerDeps = {
@@ -15,7 +16,7 @@ type KeyboardControllerDeps = {
   };
   isTextEditingMode: (mode: GameMode) => boolean;
   closeSettings: () => void;
-  hasBlockedArrowTeleport: (code: string) => boolean;
+  hasBlockedArrowTeleport: (code: string, shiftKey: boolean) => boolean;
   handleModeInput: (input: ModeInput) => void;
   canOpenCommandPaletteInMode: (mode: GameMode) => boolean;
   openCommandPalette: () => void;
@@ -32,9 +33,10 @@ type KeyboardControllerDeps = {
  */
 export function setupKeyboardInputHandlers(deps: KeyboardControllerDeps): void {
   let internalClipboardText = '';
+  const keysDown = new Set<string>();
 
   function isTypingKey(code: string): boolean {
-    return code.startsWith('Key') || code === 'Space';
+    return code.startsWith('Key') || code === 'Space' || code === 'Quote';
   }
 
   function codeFromKey(key: string, location: number): string | null {
@@ -109,7 +111,7 @@ export function setupKeyboardInputHandlers(deps: KeyboardControllerDeps): void {
     if (document.activeElement !== deps.dom.canvas) return;
     if (event.altKey) return;
     if (hasShortcutModifier && !deps.isTextEditingMode(deps.state.mode)) return;
-    if (deps.hasBlockedArrowTeleport(code)) {
+    if (deps.hasBlockedArrowTeleport(code, event.shiftKey)) {
       event.preventDefault();
       return;
     }
@@ -144,7 +146,8 @@ export function setupKeyboardInputHandlers(deps: KeyboardControllerDeps): void {
 
     const isAudioToggle = deps.state.mode === 'normal' && /^Digit[1-4]$/.test(code);
     if (isAudioToggle && event.repeat) return;
-    if ((isTypingKey(code) || isAudioToggle) && deps.state.keysPressed[code]) return;
+    if ((isTypingKey(code) || isAudioToggle) && keysDown.has(code)) return;
+    keysDown.add(code);
 
     const opensCommandPalette =
       deps.canOpenCommandPaletteInMode(deps.state.mode) &&
@@ -155,12 +158,15 @@ export function setupKeyboardInputHandlers(deps: KeyboardControllerDeps): void {
       return;
     }
 
+    const walkingAlias = WALKING_LETTERS.has(code);
+    const canWalk = deps.state.mode === 'normal' && !event.shiftKey && !hasShortcutModifier;
     deps.handleModeInput(input);
-    deps.state.keysPressed[code] = true;
+    deps.state.keysPressed[code] = !walkingAlias || (canWalk && deps.state.mode === 'normal');
   });
 
   document.addEventListener('keyup', (event) => {
     const code = normalizeInputCode(event);
+    keysDown.delete(code);
     const keyUpMode = deps.getModeKeyUpTarget(deps.state.mode);
     if (code && keyUpMode) {
       deps.onModeKeyUp(keyUpMode, {
@@ -177,6 +183,7 @@ export function setupKeyboardInputHandlers(deps: KeyboardControllerDeps): void {
   });
 
   function releaseAllKeys(): void {
+    keysDown.clear();
     for (const code of Object.keys(deps.state.keysPressed)) {
       deps.state.keysPressed[code] = false;
     }

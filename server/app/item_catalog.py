@@ -40,7 +40,12 @@ __all__ = [
 ]
 
 ItemType: TypeAlias = str
-ITEM_TYPE_SEQUENCE: tuple[ItemType, ...] = ITEM_TYPE_ORDER
+ITEM_TYPE_SEQUENCE: tuple[ItemType, ...] = tuple(
+    sorted(
+        ITEM_TYPE_ORDER,
+        key=lambda item_type: (ITEM_MODULES[item_type].LABEL.casefold(), item_type),
+    )
+)
 ITEM_TYPE_LABELS: dict[ItemType, str] = {
     item_type: ITEM_MODULES[item_type].LABEL for item_type in ITEM_TYPE_SEQUENCE
 }

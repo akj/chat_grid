@@ -4,7 +4,7 @@
       "title": "Chat Grid Help",
       "items": [
         {
-          "keys": "Arrow Keys",
+          "keys": "Arrow keys or W/A/S/D",
           "description": "Move on the grid"
         },
         {
@@ -82,7 +82,7 @@
           "description": "List items; Enter teleports to that item"
         },
         {
-          "keys": "A",
+          "keys": "Shift+A",
           "description": "Add item"
         },
         {
@@ -94,7 +94,7 @@
           "description": "Read all item properties"
         },
         {
-          "keys": "D",
+          "keys": "Shift+D",
           "description": "Pick up or drop item"
         },
         {
@@ -110,7 +110,7 @@
           "description": "Secondary item action"
         },
         {
-          "keys": "W",
+          "keys": "Shift+W",
           "description": "World Builder"
         }
       ]

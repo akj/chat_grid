@@ -3,6 +3,7 @@
     {
       "date": "November 29, 2026",
       "items": [
+        "Use WASD or the arrow keys to walk. Shift+A opens the alphabetized Add item list, Shift+D picks up or drops an item, and Shift+W opens World Builder.",
         "Added travelators to World Builder. They carry you in one direction and can run through walls or doors. A solid wall or closed door stops you until the way is clear.",
         "Added private messages. Use /msg or the apostrophe shortcut to send one.",
         "Added signs and whiteboards. Signs have a single message set by the owner. Whiteboards have up to 20 messages, which anyone can write or erase."

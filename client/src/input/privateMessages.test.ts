@@ -39,7 +39,8 @@ describe('private chat submission', () => {
     expect(parseChatSubmission('/msg ' + 'a'.repeat(129) + ' secret').kind).toBe('error');
   });
 
-  it('keeps the apostrophe shortcut composer private after the prefix is removed', () => {
+  it('sends a private draft without a command prefix and preserves typed punctuation', () => {
+    expect(parseChatSubmission("Alex 'tis fine", true)).toEqual({ kind: 'private', nickname: 'Alex', message: "'tis fine" });
     expect(parseChatSubmission('Alex secret', true)).toEqual({ kind: 'private', nickname: 'Alex', message: 'secret' });
     expect(parseChatSubmission('hello everyone', true)).toEqual({ kind: 'private', nickname: 'hello', message: 'everyone' });
     expect(parseChatSubmission('', true).kind).toBe('error');

@@ -24,7 +24,7 @@ For saved platforms and items, you can press adjustment keys again or move to an
 ## Normal Mode
 
 ### Movement
-- `Arrow Keys`: In standard mode, move using compass directions. In HRTF mode, `ArrowUp` moves forward, `ArrowDown` moves backward, and `ArrowLeft`/`ArrowRight` strafe relative to your facing; moves advance at most one square per axis. Arrows do not change facing.
+- Use the arrow keys or WASD to walk. W, A, S and D act like Up, Left, Down and Right respectively, including for diagonals. Standard mode uses compass directions. In HRTF mode, movement is relative to your facing.
 - `Q` / `E`: Turn facing left/right by 45 degrees in standard or HRTF mode; confirmed turns announce the new compass direction
 - `Shift+K`, `Applications`, or `Shift+F10`: Open the command palette in supported modes
 - `?`: Open help viewer
@@ -55,10 +55,10 @@ For saved platforms and items, you can press adjustment keys again or move to an
 - `H`: What are you holding?
 - `I`: Locate nearest item
 - `Shift+I`: List items and teleport to selected item with `Enter`
-- `A`: Add item
+- `Shift+A`: Add item. Browse item types alphabetically or type the first letter of a name.
 - `O`: Edit item properties
 - `Shift+O`: Inspect all item properties
-- `D`: Pick up or drop item
+- `Shift+D`: Pick up or drop item
 - `Z`: Manage items
 - `Duplicate here` in item management creates a separate copy on your square, owned by you, and returns you to the grid after a single confirmation. Anyone with item creation permission can duplicate another user's item. The usual creation quota and rate limit apply.
 - `Hand to user`: Select an eligible nearby user to receive a held item without changing ownership.
@@ -82,14 +82,14 @@ The keypad beeps once per digit. The success or failure sound plays after the fo
 
 ### World Builder
 
-Open **World Builder** with W or through Commands. **World checkpoints** offers these actions according to your permissions:
+Open **World Builder** with Shift+W or through Commands. **World checkpoints** offers these actions according to your permissions:
 
 - **Save checkpoint** takes an optional label. Press Enter or touch Save checkpoint. The server confirms after writing the checkpoint.
 - **Browse checkpoints** lists the newest first, 25 per page. Enter or Select previews a checkpoint with the changes it would make to the current world. Space reads help. Back returns to the selected row.
 - **Restore this checkpoint** replaces the shared authored world for everyone. The confirmation starts on No. If the world changed after preview, review the new comparison and confirm again. A successful restore leaves a recovery checkpoint labeled **Before restore**.
 
 
-- `W`: Open World Builder when the account has `world.structure.edit`.
+- `Shift+W`: Open World Builder when the account has `world.structure.edit`.
 - `Add wall`: Select a server-configured type, then select the north, south, east, or west edge of the current square. Successful creation opens the new wall directly in the shared wall editor.
 - `Edit walls`: List current-floor walls nearest first, then change type, orientation, occupied edge anchors, slide, detailed properties, or delete the complete wall.
 - `Set start edge` / `Set end edge`: Each entry shows its current `x, y, z` unit-edge anchor. Start and end are inclusive, so a one-square wall reports the same coordinate for both. `ArrowLeft` decreases that anchor's run-axis coordinate by one; `ArrowRight` increases it. The result announces only the authoritative new coordinate.

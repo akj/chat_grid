@@ -162,7 +162,7 @@ This is a behavior guide for packet semantics beyond raw schemas.
   - `gridName`: server-owned user-facing grid name
   - `welcomeMessage`: server-owned pre-login welcome string
 - `welcome.uiDefinitions`: server-provided item UI definitions:
-  - `itemTypeOrder`: add-item menu order
+  - `itemTypeOrder`: add-item menu order, alphabetical by displayed type label
   - `itemTypes[].tooltip`: item-level tooltip/help text
   - `itemTypes[].capabilities`: server-declared actions supported by the type
   - `itemTypes[].editableProperties`: editable property keys by item type

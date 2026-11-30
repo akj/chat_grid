@@ -1,6 +1,6 @@
 import { formatCoordinate, formatLocationReadout } from './state/locationReadout';
 import './styles.css';
-import { resolveArrowMovement } from './input/movement';
+import { MOVEMENT_KEYS, resolveArrowMovement, WALKING_LETTERS } from './input/movement';
 import { TravelatorMovement, isTravelatorEntrance, travelatorAt } from './input/travelatorMovement';
 import { AudioEngine, type SpatialAudioPosition } from './audio/audioEngine';
 import { resolveWorldItemSourcePosition } from './audio/worldItemPosition';
@@ -525,7 +525,7 @@ const teleportTransition = new TeleportTransitionController({
     activeTeleport = null;
     stopTeleportLoopAudio();
     const token = ++activeTeleportLoopToken;
-    for (const key of ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']) state.keysPressed[key] = false;
+    for (const key of MOVEMENT_KEYS) state.keysPressed[key] = false;
     lastWallCollisionDirection = null;
     void audio.startLoopingSample(TELEPORT_START_SOUND_URL, TELEPORT_START_GAIN).then((stop) => {
       if (teleportTransition.isActive() && token === activeTeleportLoopToken) activeTeleportLoopStop = stop;
@@ -1489,10 +1489,7 @@ function startTeleportTo(targetX: number, targetY: number, completionStatus: str
     ],
     true,
   );
-  state.keysPressed.ArrowUp = false;
-  state.keysPressed.ArrowDown = false;
-  state.keysPressed.ArrowLeft = false;
-  state.keysPressed.ArrowRight = false;
+  for (const key of MOVEMENT_KEYS) state.keysPressed[key] = false;
   lastWallCollisionDirection = null;
 }
 
@@ -2591,13 +2588,13 @@ function openHelpCommand(): void {
   openHelpViewer(mainHelpViewerLines);
 }
 
-function startChat(label: string, input = ''): void {
+function startChat(label: string): void {
   privateRecipientLookup.reset();
   privateChatTarget = null;
   privateNicknameCompose = false;
   state.mode = 'chat';
-  state.nicknameInput = input;
-  state.cursorPos = input.length;
+  state.nicknameInput = '';
+  state.cursorPos = 0;
   replaceTextOnNextType = false;
   updateStatus(label);
   audio.sfxUiBlip();
@@ -2608,7 +2605,7 @@ function openChatCommand(): void {
 }
 
 function openPrivateChatCommand(): void {
-  startChat('Private message. Enter the full nickname, then your message.', "'");
+  startChat('Private message. Enter the full nickname, then your message.');
   privateNicknameCompose = true;
 }
 
@@ -3428,7 +3425,8 @@ setupKeyboardInputHandlers({
   state,
   isTextEditingMode,
   closeSettings,
-  hasBlockedArrowTeleport: (code) => Boolean((activeTeleport || teleportTransition.isActive()) && code.startsWith('Arrow')),
+  hasBlockedArrowTeleport: (code, shiftKey) => Boolean((activeTeleport || teleportTransition.isActive())
+    && (code.startsWith('Arrow') || (state.mode === 'normal' && !shiftKey && WALKING_LETTERS.has(code)))),
   handleModeInput,
   canOpenCommandPaletteInMode,
   openCommandPalette,
