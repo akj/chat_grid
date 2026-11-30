@@ -104,7 +104,7 @@ impl SessionState {
                     self.welcome = Some(packet.clone());
                 }
             }
-            "auth_required" => {
+            "auth_required" | "session_replaced" => {
                 *self = Self::default();
                 self.auth_policy = serde_json::from_value(packet["authPolicy"].clone()).ok();
             }
@@ -222,6 +222,31 @@ fn remove(map: &mut BTreeMap<String, Value>, packet: &Value, field: &str) {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn replacement_clears_identity_permissions_and_every_world_projection() {
+        let mut state = SessionState::default();
+        state.apply(&json!({"type":"welcome","player":{"id":"self","x":0,"y":0,"z":0,"facingDeg":0,"acousticZoneId":"floor:0"},"auth":{"authenticated":true,"permissions":["voice.send"]},"users":[{"id":"peer"}],"items":[{"id":"item"}],"platforms":[{"id":"platform"}],"structures":[{"id":"wall"}],"ambiances":[{"id":"ambiance"}],"regions":[{"id":"region"}],"travelators":[{"id":"belt"}]})).unwrap();
+        state
+            .apply(&json!({"type":"session_replaced","message":"Signed out."}))
+            .unwrap();
+        assert!(!state.authenticated);
+        assert!(state.player.is_none());
+        assert!(state.permissions.is_empty());
+        assert!(state.admin_actions.is_empty());
+        assert!(state.welcome.is_none());
+        for map in [
+            &state.users,
+            &state.items,
+            &state.platforms,
+            &state.structures,
+            &state.ambiances,
+            &state.regions,
+            &state.travelators,
+        ] {
+            assert!(map.is_empty());
+        }
+    }
 
     #[test]
     fn authored_world_restore_preserves_peer_identity_and_voice_positions() {

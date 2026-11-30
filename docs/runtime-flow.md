@@ -56,6 +56,10 @@ Each travelator sets its own time per square, from 0.05 to 1.00 seconds in incre
    - starts signaling heartbeat monitor
    - starts game loop
 
+### Windows session replacement
+
+`session_replaced` is terminal for the native signaling worker. It revokes the old HTTP credential scope before delivering the notice, disables chat submission, and closes the socket without processing later world packets. The GUI clears voice, world state, pending actions and automatic-resume credentials. It speaks the supplied reason once and opens a fresh unauthenticated connection to the same grid. The normal accessible login form waits for the new auth policy and for any existing modal to close; stale world forms cannot submit into the new session. A connection failure does not resume the displaced account.
+
 ## Main Loop
 
 Each frame:

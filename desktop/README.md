@@ -41,6 +41,8 @@ Press I for the closest item or L for the closest other user on your level. Wind
 
 After a network interruption, Windows retries your last authenticated grid up to eight times. A successful reconnect restores the session using an in-memory token. Choosing Disconnect cancels retries. When the server has revoked the session, log in again.
 
+If the account signs in elsewhere, the old window stops voice and world playback, forgets its sign-in token, and reads the server's signed-out reason once. It opens a fresh login for the same grid without automatically resuming the displaced session. If a form is already open, close it to continue to login; its old world edits cannot be submitted.
+
 ## World sound
 
 In the user list (Shift+L), Left and Right adjust the selected person's voice from 0.5 to 4 in steps of 0.05. Press Applications or Shift+F10 and choose **Mute voice for me** to silence their voice. You can still hear the world sounds they make. Unmuting restores the volume you set.

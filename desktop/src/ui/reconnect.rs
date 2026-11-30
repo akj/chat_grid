@@ -7,6 +7,7 @@ pub(super) struct Reconnect {
     pub token: String,
     pub attempts: u8,
     next: Option<Instant>,
+    login_requested: bool,
 }
 
 impl Reconnect {
@@ -18,6 +19,28 @@ impl Reconnect {
     pub fn joined(&mut self) {
         self.attempts = 0;
         self.next = None;
+        self.login_requested = false;
+    }
+
+    /// A replacement may open a new visitor connection, but never resume its old identity.
+    pub fn replaced(&mut self) {
+        *self = Self {
+            login_requested: true,
+            ..Self::default()
+        };
+    }
+
+    pub fn needs_login(&self) -> bool {
+        self.login_requested
+    }
+
+    /// Keep the accessible login request until policy is available and no modal is open.
+    pub fn take_login_request(&mut self, auth_ready: bool, modal_open: bool) -> bool {
+        if !self.login_requested || !auth_ready || modal_open {
+            return false;
+        }
+        self.login_requested = false;
+        true
     }
 
     pub fn schedule(&mut self, now: Instant) -> bool {
@@ -47,6 +70,25 @@ impl Reconnect {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn replacement_forgets_old_identity_and_cancels_every_scheduled_retry() {
+        let mut state = Reconnect::default();
+        let now = Instant::now();
+        state.remember("https://example.invalid/grid/", "old-token");
+        assert!(state.schedule(now));
+        state.replaced();
+        assert!(state.token.is_empty());
+        assert!(state.url.is_empty());
+        assert_eq!(state.attempts, 0);
+        assert!(!state.due(now + Duration::from_secs(300)));
+        assert!(!state.schedule(now));
+        assert!(state.needs_login());
+        assert!(!state.take_login_request(false, false));
+        assert!(!state.take_login_request(true, true));
+        assert!(state.take_login_request(true, false));
+        assert!(!state.take_login_request(true, false));
+    }
 
     #[test]
     fn retries_only_authenticated_grids_and_stops_after_eight_attempts() {

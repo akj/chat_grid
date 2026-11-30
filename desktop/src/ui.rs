@@ -242,10 +242,17 @@ impl App {
     }
 
     fn connect_to(&mut self, url: &str) {
+        self.connect_to_mode(url, false);
+    }
+
+    fn connect_to_mode(&mut self, url: &str, login_required: bool) {
         match Session::connect(url) {
             Ok(session) => {
                 self.frame.set_title("ChatGrid");
                 self.reconnect = Default::default();
+                if login_required {
+                    self.reconnect.replaced();
+                }
                 self.voice = None;
                 self.stop_piano(true, false);
                 if let Some(previous) = self.session.take() {
@@ -286,7 +293,9 @@ impl App {
                     self.say(&format!("Could not save this grid. {error}"), true);
                 }
                 self.status.set_label(&format!("Connecting to {url}"));
-                self.say("Connecting.", false);
+                if !login_required {
+                    self.say("Connecting.", false);
+                }
             }
             Err(error) => self.say(&error, true),
         }
@@ -297,6 +306,8 @@ impl App {
             self.say("Connect to a grid first.", true);
             return;
         }
+        // An explicit login also satisfies a pending replacement prompt.
+        self.reconnect.take_login_request(true, self.dialog_active);
         self.request_dialog(dialogs::Request::Credentials(register));
     }
 
@@ -320,6 +331,11 @@ impl App {
     }
 
     fn disconnect(&mut self) {
+        self.clear_connection();
+        self.say("Disconnected.", true);
+    }
+
+    fn clear_connection(&mut self) {
         self.frame.set_title("ChatGrid");
         self.stop_piano(true, false);
         self.monitor = None;
@@ -356,7 +372,37 @@ impl App {
         self.update_audio_scene();
         self.status.set_label("Disconnected");
         self.grid.change_value("Connect to a grid to begin.");
-        self.say("Disconnected.", true);
+    }
+
+    fn session_replaced(&mut self, packet: &Value) {
+        // The old transport is terminal; stop local notes without sending cleanup
+        // commands that could announce connection errors during the sign-out.
+        self.stop_piano(false, false);
+        self.world_audio = WorldAudioRuntime::default();
+        self.disconnect_armed = false;
+        self.pressed_audio_keys.clear();
+        let url = self
+            .session
+            .as_ref()
+            .map(|session| session.server_url.clone());
+        if let Some(sounds) = &self.sounds {
+            sounds.reset_world();
+        }
+        // A queued form belongs to the old generation; an already-open modal
+        // remains usable, but cannot submit its stale world action.
+        if self.pending_dialog.take().is_some() {
+            self.dialog_active = false;
+        }
+        self.clear_connection();
+        if let Some(url) = url {
+            self.connect_to_mode(&url, true);
+        }
+        let reason = packet["message"]
+            .as_str()
+            .map(str::trim)
+            .filter(|message| !message.is_empty())
+            .unwrap_or("You were signed out because this account logged in elsewhere.");
+        self.say(reason, true);
     }
 
     fn poll(&mut self) {
@@ -387,8 +433,12 @@ impl App {
                         );
                         continue;
                     }
-                    self.status.set_label("Connected. Log in or register.");
-                    self.say("Connected. Choose Log in or Register.", true);
+                    if self.reconnect.needs_login() {
+                        self.status.set_label("Connected. Log in again.");
+                    } else {
+                        self.status.set_label("Connected. Log in or register.");
+                        self.say("Connected. Choose Log in or Register.", true);
+                    }
                 }
                 SessionEvent::Disconnected(reason) => {
                     self.stop_piano(false, false);
@@ -423,6 +473,10 @@ impl App {
                     self.connection_lost(&reason);
                 }
                 SessionEvent::Packet(packet) => {
+                    if packet["type"] == "session_replaced" {
+                        self.session_replaced(&packet);
+                        continue;
+                    }
                     let crossing = browser::elevator_notice(&self.state, &packet);
                     if matches!(
                         packet["type"].as_str(),
@@ -536,6 +590,13 @@ impl App {
                 }
             }
         }
+        if self.reconnect.take_login_request(
+            self.session.is_some() && self.state.auth_policy.is_some(),
+            self.dialog_active,
+        ) {
+            self.status.set_label("Connected. Log in again.");
+            self.authenticate(false);
+        }
         self.tick_teleport();
         self.tick_builder_pin();
 
@@ -638,6 +699,7 @@ impl App {
                     self.frame.set_title(&format!("{name} | ChatGrid"));
                 }
                 if self.reconnect.attempts == 0
+                    && !self.reconnect.needs_login()
                     && let Some(greeting) = packet["welcomeMessage"]
                         .as_str()
                         .map(str::trim)
