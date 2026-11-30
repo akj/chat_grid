@@ -14,6 +14,7 @@ use std::{
 };
 
 struct Output {
+    effect: super::effect_stream::Control,
     spec: PlaybackSpec,
     player: Player,
 }
@@ -104,10 +105,13 @@ impl RadioPlayback {
             .map(|spec| (spec.id.clone(), spec))
             .collect();
         self.outputs.retain(|id, output| {
-            if desired.get(id).is_some_and(|next| {
-                next.sound == output.spec.sound && next.channel == output.spec.channel
-            }) && !output.player.empty()
+            if let Some(next) = desired.get(id)
+                && next.sound == output.spec.sound
+                && next.channel == output.spec.channel
+                && !output.player.empty()
             {
+                output.effect.set(next.effect);
+                output.spec.effect = next.effect;
                 true
             } else {
                 output.player.stop();
@@ -175,13 +179,21 @@ impl RadioPlayback {
                 mode: spec.channel.clone(),
                 right: None,
             };
+            let (source, effect) = super::effect_stream::Stream::new(source, spec.effect);
             player.append(StandardSource::for_emitter(
                 source,
                 self.scene.clone(),
                 id.clone(),
                 spec.layer,
             ));
-            self.outputs.insert(id, Output { spec, player });
+            self.outputs.insert(
+                id,
+                Output {
+                    spec,
+                    player,
+                    effect,
+                },
+            );
         }
     }
 }

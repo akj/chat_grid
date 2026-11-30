@@ -11,6 +11,7 @@ pub enum UiCue {
     Confirm,
     Cancel,
     TileDiscovery { has_item: bool, has_door: bool },
+    EffectLevel { at_default: bool },
 }
 
 pub(super) fn render(cue: UiCue, master: f32) -> SamplesBuffer {
@@ -19,6 +20,11 @@ pub(super) fn render(cue: UiCue, master: f32) -> SamplesBuffer {
         UiCue::Blip => tones.push((Box::new(TriangleWave::new(660.0)), 50, 0.35)),
         UiCue::Confirm => tones.push((Box::new(SineWave::new(880.0)), 100, 0.5)),
         UiCue::Cancel => tones.push((Box::new(SawtoothWave::new(440.0)), 100, 0.3)),
+        UiCue::EffectLevel { at_default } => tones.push((
+            Box::new(SineWave::new(if at_default { 659.25 } else { 440.0 })),
+            100,
+            0.35,
+        )),
         UiCue::TileDiscovery { has_item, has_door } => {
             if has_item {
                 tones.push((Box::new(SineWave::new(1320.0)), 120, 0.45));
@@ -103,6 +109,15 @@ mod tests {
     }
 
     #[test]
+    fn effect_levels_keep_their_distinct_default_and_adjustment_tones() {
+        for (at_default, frequency, other) in [(true, 659.25, 440.0), (false, 440.0, 659.25)] {
+            let (rate, samples) = pcm(UiCue::EffectLevel { at_default }, 1.0);
+            assert_eq!(samples.len(), rate as usize / 10);
+            assert!(energy(&samples, rate, frequency) > energy(&samples, rate, other) * 100.0);
+        }
+    }
+
+    #[test]
     fn confirmation_matches_the_browser_tone_and_master_gain_applies_to_all_cues() {
         let (rate, full) = pcm(UiCue::Confirm, 1.0);
         assert_eq!(full.len(), rate as usize / 10);
@@ -111,6 +126,8 @@ mod tests {
             UiCue::Blip,
             UiCue::Confirm,
             UiCue::Cancel,
+            UiCue::EffectLevel { at_default: false },
+            UiCue::EffectLevel { at_default: true },
             UiCue::TileDiscovery {
                 has_item: true,
                 has_door: true,

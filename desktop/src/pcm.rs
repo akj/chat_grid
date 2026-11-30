@@ -7,6 +7,27 @@ use std::{
     time::Duration,
 };
 
+/// Backpressure for background decoders only; cancellation never depends on a mixer consumer.
+pub(crate) fn send_cancellable(
+    sender: &mpsc::SyncSender<Vec<f32>>,
+    mut samples: Vec<f32>,
+    cancelled: impl Fn() -> bool,
+) -> bool {
+    loop {
+        if cancelled() {
+            return false;
+        }
+        match sender.try_send(samples) {
+            Ok(()) => return true,
+            Err(mpsc::TrySendError::Disconnected(_)) => return false,
+            Err(mpsc::TrySendError::Full(frame)) => {
+                samples = frame;
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+    }
+}
+
 /// The render thread never waits for producers: temporary starvation yields silence.
 pub struct PcmSource {
     frames: mpsc::Receiver<Vec<f32>>,
@@ -214,5 +235,33 @@ mod tests {
         let b = broadcast.subscribe();
         assert_eq!(b.collect::<Vec<_>>(), [0.1, 0.2]);
         assert_eq!(a.collect::<Vec<_>>(), [0.2]);
+    }
+    #[test]
+    fn a_full_decoder_queue_cancels_without_a_render_consumer() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        };
+        let (sender, mut source) =
+            PcmSource::bounded(2.try_into().unwrap(), 48000.try_into().unwrap(), 1);
+        sender.send(vec![0.1, 0.2]).unwrap();
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let stop = cancelled.clone();
+        let (started, waiting) = mpsc::sync_channel(1);
+        let (done, finished) = mpsc::sync_channel(1);
+        let worker = std::thread::spawn(move || {
+            started.send(()).unwrap();
+            done.send(send_cancellable(&sender, vec![0.3, 0.4], || {
+                stop.load(Ordering::Acquire)
+            }))
+            .unwrap();
+        });
+        waiting.recv_timeout(Duration::from_secs(1)).unwrap();
+        std::thread::sleep(Duration::from_millis(10));
+        cancelled.store(true, Ordering::Release);
+        assert!(!finished.recv_timeout(Duration::from_secs(1)).unwrap());
+        worker.join().unwrap();
+        assert_eq!(source.by_ref().take(2).collect::<Vec<_>>(), [0.1, 0.2]);
+        assert_eq!(source.next(), None);
     }
 }
