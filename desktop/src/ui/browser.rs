@@ -326,7 +326,7 @@ pub(super) fn rows(screen: &Screen, state: &SessionState) -> Vec<Row> {
                             user["y"],
                             user["z"]
                         ),
-                        "Enter teleports to this user. Applications opens their actions.",
+                        "Enter teleports to this user. Left and Right adjust their voice volume. Applications opens their actions.",
                     )
                 })
                 .collect();

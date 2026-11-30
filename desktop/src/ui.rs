@@ -1,11 +1,13 @@
 //! Native accessible windows and input presentation for ChatGrid.
 
 mod admin;
+mod audio_settings;
 mod browser;
 mod dialogs;
 mod doors;
 mod forms;
 mod history;
+mod listen;
 mod navigation;
 mod teleport;
 
@@ -230,6 +232,9 @@ impl App {
                 self.clear_history();
                 self.state = SessionState::default();
                 self.reset_door_context();
+                self.monitor = None;
+                self.calibration = None;
+                self.preferences.listen.clear_sessions();
                 self.reset_teleport();
                 self.property_requests.clear();
                 self.property_drafts.clear();
@@ -237,8 +242,7 @@ impl App {
                 self.board_drafts.clear();
                 self.board_expected.clear();
                 self.close_screen();
-                self.monitor = None;
-                self.calibration = None;
+
                 self.update_audio_scene();
 
                 self.chat_composer.reset();
@@ -298,6 +302,7 @@ impl App {
         self.clear_history();
         self.state = SessionState::default();
         self.reset_door_context();
+        self.preferences.listen.clear_sessions();
         self.chat_composer.reset();
         self.reset_teleport();
         self.property_requests.clear();
@@ -317,6 +322,9 @@ impl App {
     }
 
     fn poll(&mut self) {
+        if let Some(sounds) = &self.sounds {
+            sounds.recover_output();
+        }
         if self.reconnect.due(std::time::Instant::now()) {
             match Session::connect(&self.reconnect.url) {
                 Ok(session) => self.session = Some(session),
@@ -353,6 +361,7 @@ impl App {
                     self.world_generation = self.world_generation.wrapping_add(1);
                     self.clear_history();
                     self.state = SessionState::default();
+                    self.preferences.listen.clear_sessions();
                     self.chat_composer.reset();
                     self.reset_teleport();
                     self.chat_target = None;
@@ -658,9 +667,24 @@ impl App {
             monitor.set_master(self.preferences.master_gain);
         }
         if let Some(sounds) = &self.sounds {
+            let (grid, listener) = self.listen_scope();
+            let volumes = self
+                .state
+                .users
+                .iter()
+                .filter_map(|(id, user)| {
+                    let gain = if self.preferences.listen.muted(grid, listener, user) {
+                        0.0
+                    } else {
+                        self.preferences.listen.gain(user)
+                    };
+                    (gain != 1.0).then(|| (id.clone(), gain))
+                })
+                .collect();
             sounds.set_http_context(self.session.as_ref().map(Session::http_context));
             sounds.update_world(
                 &self.state,
+                volumes,
                 AudioSettings {
                     enabled: true,
                     hrtf: self.preferences.hrtf,
@@ -1032,8 +1056,15 @@ pub fn run() {
         let servers_path = profile_path().join("servers.json");
         let servers = SavedServers::load(&servers_path).unwrap_or_default();
         let preferences = Preferences::load();
+        let input = crate::input_audio::InputAudio::new(preferences.microphone_gain);
+        input.set_initial_device(preferences.input_device.clone());
+        let sounds =
+            crate::sound::SoundPlayer::with_output(preferences.output_device.as_deref()).ok();
+        if let Some(sounds) = &sounds {
+            sounds.set_mono(preferences.mono);
+        }
         let app = Rc::new(RefCell::new(App {
-            input: crate::input_audio::InputAudio::new(preferences.microphone_gain),
+            input,
             calibration: None,
             monitor: None,
             frame,
@@ -1073,7 +1104,7 @@ pub fn run() {
 
             pressed_audio_keys: HashSet::new(),
             speech,
-            sounds: crate::sound::SoundPlayer::new().ok(),
+            sounds,
             voice: None,
             servers,
             servers_path,
@@ -1263,6 +1294,9 @@ fn profile_path() -> PathBuf {
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 struct Preferences {
+    input_device: Option<String>,
+    output_device: Option<String>,
+    listen: listen::Listen,
     microphone_gain: f32,
     hrtf: bool,
     mono: bool,
@@ -1278,6 +1312,9 @@ struct Preferences {
 impl Default for Preferences {
     fn default() -> Self {
         Self {
+            input_device: None,
+            output_device: None,
+            listen: Default::default(),
             microphone_gain: 1.0,
             hrtf: false,
             mono: false,
