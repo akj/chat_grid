@@ -1,3 +1,4 @@
+import { resolveEmitRates as resolveRates } from './emitRates';
 import { HEARING_RADIUS, type WorldItem } from '../state/gameState';
 import { getItemTypeGlobalProperties } from '../items/itemRegistry';
 import { AudioEngine } from './audioEngine';
@@ -64,16 +65,6 @@ const STREAM_PLAY_RETRY_MS = 5000;
 const STREAM_PLAY_MAX_RETRIES = 6;
 const STREAM_PLAY_RESET_COOLDOWN_MS = 60000;
 
-/** Maps a 0-100 speed control to playback-rate range used by emitted audio. */
-function resolveEmitPlaybackRate(raw: unknown): number {
-  const speed = Number(raw);
-  const clamped = Number.isFinite(speed) ? Math.max(0, Math.min(100, speed)) : 50;
-  if (clamped <= 50) {
-    return 0.5 + (clamped / 50) * 0.5;
-  }
-  return 1 + ((clamped - 50) / 50) * 1;
-}
-
 /** Sets browser-specific preserve-pitch flags when changing element playback rate. */
 function setElementPreservesPitch(element: HTMLAudioElement, enabled: boolean): void {
   const target = element as HTMLAudioElement & {
@@ -88,12 +79,7 @@ function setElementPreservesPitch(element: HTMLAudioElement, enabled: boolean): 
 
 /** Resolves effective emit playback/pitch settings from item params with global fallbacks. */
 function resolveEmitRates(item: WorldItem): { playbackRate: number; preservePitch: boolean } {
-  const globals = getItemTypeGlobalProperties(item.type);
-  const speed = resolveEmitPlaybackRate(item.params.emitSoundSpeed ?? globals.emitSoundSpeed ?? 50);
-  const tempo = resolveEmitPlaybackRate(item.params.emitSoundTempo ?? globals.emitSoundTempo ?? 50);
-  const playbackRate = Math.max(0.25, Math.min(4, speed * tempo));
-  const preservePitch = Math.abs(speed - 1) < 0.001;
-  return { playbackRate, preservePitch };
+  return resolveRates(item.params, getItemTypeGlobalProperties(item.type));
 }
 
 /** Resolves the optional emit loop delay in seconds from item params. */

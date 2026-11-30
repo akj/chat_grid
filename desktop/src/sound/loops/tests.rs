@@ -48,7 +48,7 @@ fn retained_emitters_do_not_restart_when_volume_changes_and_stop_on_auth_or_rest
         NonZeroU32::new(48_000).unwrap(),
     );
     let mut runtime = EmitterPlayback::new(mixer, scene.clone());
-    runtime.sync(&mut AssetCache::default());
+    ready(&mut runtime, &mut AssetCache::default(), 1);
     assert_eq!(runtime.active.len(), 1);
     let before = runtime.clocks.values().next().unwrap().started;
     output.by_ref().take(48_000).last();
@@ -81,7 +81,7 @@ fn retained_emitters_do_not_restart_when_volume_changes_and_stop_on_auth_or_rest
         .write()
         .unwrap()
         .update(&state, AudioSettings::default());
-    runtime.sync(&mut AssetCache::default());
+    ready(&mut runtime, &mut AssetCache::default(), 1);
     assert_eq!(runtime.active.len(), 1);
     state.apply(&json!({"type":"world_restored","items":[],"platforms":[],"structures":[],"regions":[],"ambiances":[],"travelators":[]})).unwrap();
     scene
@@ -190,14 +190,14 @@ fn audible_loops_replace_silent_preload_and_departing_riders_release_slots() {
         rodio::mixer::mixer(NonZeroU16::new(2).unwrap(), NonZeroU32::new(48000).unwrap());
     let mut runtime = EmitterPlayback::new(mixer, scene.clone());
     let mut cache = AssetCache::default();
-    runtime.sync(&mut cache);
+    ready(&mut runtime, &mut cache, 64);
     assert_eq!(runtime.active.len(), 64);
     state.items.insert("zz-audible".into(),json!({"id":"zz-audible","type":"widget","x":0,"y":0,"z":0,"emitSound":"sounds/chat.ogg","params":{"emitRange":20}}));
     scene
         .write()
         .unwrap()
         .update(&state, AudioSettings::default());
-    runtime.sync(&mut cache);
+    ready(&mut runtime, &mut cache, 64);
     assert_eq!(runtime.active.len(), 64);
     assert!(runtime.active.contains_key("item:zz-audible"));
     state.items.clear();
@@ -207,7 +207,7 @@ fn audible_loops_replace_silent_preload_and_departing_riders_release_slots() {
         .write()
         .unwrap()
         .update(&state, AudioSettings::default());
-    runtime.sync(&mut cache);
+    ready(&mut runtime, &mut cache, 1);
     assert_eq!(runtime.active.len(), 1);
     assert!(runtime.active.contains_key("rider:peer"));
     state.users.get_mut("peer").unwrap()["x"] = json!(100);
@@ -252,5 +252,20 @@ fn encoded_media_codecs_loop_from_cached_compressed_data() {
                 name,
             );
         }
+    }
+}
+
+fn ready(runtime: &mut EmitterPlayback, cache: &mut AssetCache, count: usize) {
+    let deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        runtime.sync(cache);
+        if runtime.active.len() == count {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "background item loops did not become ready"
+        );
+        std::thread::sleep(Duration::from_millis(5));
     }
 }

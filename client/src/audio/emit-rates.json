@@ -1,0 +1,11 @@
+{
+  "controlMin": 0,
+  "controlNeutral": 50,
+  "controlMax": 100,
+  "rateMin": 0.5,
+  "rateNeutral": 1,
+  "rateMax": 2,
+  "playbackMin": 0.25,
+  "playbackMax": 4,
+  "preservePitchEpsilon": 0.001
+}
