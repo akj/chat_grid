@@ -1,0 +1,158 @@
+//! Correlate server delivery acknowledgements with the native compose draft.
+
+use serde_json::Value;
+use std::time::{Duration, Instant};
+
+const ACKNOWLEDGEMENT_TIMEOUT: Duration = Duration::from_secs(10);
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum ChatAcknowledgement {
+    Ignored,
+    Confirmed,
+    Failed(String),
+}
+
+#[derive(Default)]
+pub struct ChatComposer {
+    pending: Option<Pending>,
+}
+
+struct Pending {
+    request_id: String,
+    draft: String,
+    deadline: Instant,
+}
+
+impl ChatComposer {
+    pub fn reset(&mut self) {
+        self.pending = None;
+    }
+
+    /// Suppress repeated Enter while the same draft is awaiting its server result.
+    pub fn is_pending(&self, draft: &str) -> bool {
+        self.pending
+            .as_ref()
+            .is_some_and(|pending| pending.draft == draft)
+    }
+
+    pub fn submitted(&mut self, request_id: String, draft: String) {
+        self.pending = Some(Pending {
+            request_id,
+            draft,
+            deadline: Instant::now() + ACKNOWLEDGEMENT_TIMEOUT,
+        });
+    }
+
+    pub fn acknowledge(&mut self, packet: &Value, current_draft: &str) -> ChatAcknowledgement {
+        if packet["type"] != "chat_submit_result"
+            || !self
+                .pending
+                .as_ref()
+                .is_some_and(|pending| packet["requestId"].as_str() == Some(&pending.request_id))
+        {
+            return ChatAcknowledgement::Ignored;
+        }
+        let pending = self.pending.take().expect("Matching request exists");
+        if pending.draft != current_draft {
+            return ChatAcknowledgement::Ignored;
+        }
+        if packet["ok"] == true {
+            ChatAcknowledgement::Confirmed
+        } else {
+            ChatAcknowledgement::Failed(
+                packet["message"]
+                    .as_str()
+                    .unwrap_or("The grid could not send your message.")
+                    .to_owned(),
+            )
+        }
+    }
+
+    pub fn expire(&mut self, current_draft: &str) -> Option<String> {
+        self.expire_at(Instant::now(), current_draft)
+    }
+
+    fn expire_at(&mut self, now: Instant, current_draft: &str) -> Option<String> {
+        if !self
+            .pending
+            .as_ref()
+            .is_some_and(|pending| now >= pending.deadline)
+        {
+            return None;
+        }
+        let pending = self.pending.take()?;
+        (pending.draft == current_draft).then(|| {
+            "The grid did not confirm delivery. Your draft was kept. Check chat history before retrying.".to_owned()
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn confirms_only_matching_current_draft_once() {
+        let mut composer = ChatComposer::default();
+        composer.submitted("one".into(), "hello".into());
+        assert!(composer.is_pending("hello"));
+        assert_eq!(
+            composer.acknowledge(
+                &json!({"type":"chat_submit_result","requestId":"old","ok":true}),
+                "hello"
+            ),
+            ChatAcknowledgement::Ignored
+        );
+        let result = json!({"type":"chat_submit_result","requestId":"one","ok":true});
+        assert_eq!(
+            composer.acknowledge(&result, "hello"),
+            ChatAcknowledgement::Confirmed
+        );
+        assert_eq!(
+            composer.acknowledge(&result, "hello"),
+            ChatAcknowledgement::Ignored
+        );
+    }
+
+    #[test]
+    fn errors_and_changed_drafts_are_preserved() {
+        let mut composer = ChatComposer::default();
+        composer.submitted("one".into(), "'Alex hello".into());
+        let result = json!({"type":"chat_submit_result","requestId":"one","ok":false,"message":"That user is not online."});
+        assert_eq!(
+            composer.acknowledge(&result, "'Alex hello"),
+            ChatAcknowledgement::Failed("That user is not online.".into())
+        );
+        composer.submitted("two".into(), "hello".into());
+        assert_eq!(
+            composer.acknowledge(
+                &json!({"type":"chat_submit_result","requestId":"two","ok":true}),
+                "edited"
+            ),
+            ChatAcknowledgement::Ignored
+        );
+    }
+
+    #[test]
+    fn timeout_and_disconnect_do_not_confirm_delivery() {
+        let mut composer = ChatComposer::default();
+        composer.submitted("one".into(), "hello".into());
+        assert!(composer.expire("hello").is_none());
+        assert!(
+            composer
+                .expire_at(Instant::now() + ACKNOWLEDGEMENT_TIMEOUT, "hello")
+                .is_some()
+        );
+        assert!(!composer.is_pending("hello"));
+        composer.submitted("two".into(), "hello".into());
+        composer.reset();
+        assert_eq!(
+            composer.acknowledge(
+                &json!({"type":"chat_submit_result","requestId":"two","ok":true}),
+                "hello"
+            ),
+            ChatAcknowledgement::Ignored
+        );
+    }
+}

@@ -393,6 +393,8 @@ async def test_welcome_presence_includes_facing(make_world) -> None:
     assert welcome.player.facingDeg == 225
     assert welcome.users[0].id == observer.id
     assert welcome.users[0].facingDeg == 315
+    assert welcome.serverInfo is not None
+    assert "chat_submit" in welcome.serverInfo["capabilities"]
 
 
 @pytest.mark.asyncio
