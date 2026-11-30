@@ -29,9 +29,8 @@ impl Monitor {
             interrupted: AtomicBool::new(false),
         });
         mixer.add(Playback {
-            frames: capture.subscribe(),
+            frames: input.processed(&capture)?,
             rate: NonZeroU32::new(capture.rate).ok_or("Invalid microphone sample rate.")?,
-            input,
             control: Arc::downgrade(&control),
             frame: Arc::from([]),
             index: 0,
@@ -54,7 +53,6 @@ impl Monitor {
 struct Playback {
     frames: Receiver<InputEvent>,
     rate: NonZeroU32,
-    input: InputAudio,
     control: Weak<Control>,
     frame: Arc<[i16]>,
     index: usize,
@@ -80,10 +78,7 @@ impl Iterator for Playback {
         }
         let s = f32::from(self.frame[self.index]) / 32768.0;
         self.index += 1;
-        Some(
-            (s * self.input.gain()).clamp(-1.0, 1.0)
-                * f32::from_bits(control.master.load(Ordering::Relaxed)),
-        )
+        Some(s * f32::from_bits(control.master.load(Ordering::Relaxed)))
     }
 }
 impl Source for Playback {
@@ -105,7 +100,7 @@ impl Source for Playback {
 mod tests {
     use super::*;
     #[test]
-    fn monitor_applies_both_gains_and_stops_even_if_the_input_is_still_active() {
+    fn monitor_applies_master_to_processed_frames_and_stops_even_if_input_is_active() {
         let (frames, receiver) = tokio::sync::broadcast::channel(2);
         let control = Arc::new(Control {
             master: AtomicU32::new(0.5f32.to_bits()),
@@ -114,7 +109,6 @@ mod tests {
         let mut output = Playback {
             frames: receiver,
             rate: NonZeroU32::new(44100).unwrap(),
-            input: InputAudio::new(2.0),
             control: Arc::downgrade(&control),
             frame: Arc::from([]),
             index: 0,
@@ -125,7 +119,7 @@ mod tests {
                 .send(InputEvent::Samples(Arc::from([8192, 16384])))
                 .is_ok()
         );
-        assert_eq!(output.next(), Some(0.25));
+        assert_eq!(output.next(), Some(0.125));
         drop(control);
         assert_eq!(output.next(), None);
     }
