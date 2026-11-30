@@ -1,0 +1,133 @@
+use super::*;
+use crate::session::SessionState;
+use crate::world_audio::{AudioScene, AudioSettings};
+use serde_json::json;
+use std::sync::{Arc, RwLock};
+
+fn state() -> SessionState {
+    let mut state = SessionState::default();
+    state.apply(&json!({"type":"welcome","player":{"id":"self","x":0,"y":0,"z":0,"facingDeg":0,"acousticZoneId":"floor:0"},"items":[{"id":"box","type":"widget","x":0,"y":0,"z":0,"emitSound":"sounds/chat.ogg","params":{}}]})).unwrap();
+    state
+}
+
+#[test]
+fn compressed_loop_preserves_samples_and_inserts_only_the_requested_delays() {
+    let data = asset("/sounds/chat.ogg").unwrap();
+    let original: Vec<_> = decoder(data).unwrap().collect();
+    assert!(!original.is_empty());
+    let input = decoder(data).unwrap();
+    let rate = input.sample_rate().get() as u64 * input.channels().get() as u64;
+    let initial = Duration::from_millis(10);
+    let gap = Duration::from_millis(20);
+    let initial_count = (initial.as_secs_f64() * rate as f64).round() as usize;
+    let gap_count = (gap.as_secs_f64() * rate as f64).round() as usize;
+    let mut source = StreamingLoop::new(data, initial, gap, Duration::ZERO).unwrap();
+    assert!(
+        source
+            .by_ref()
+            .take(initial_count)
+            .all(|sample| sample == 0.0)
+    );
+    let first: Vec<_> = source.by_ref().take(original.len()).collect();
+    assert_eq!(first, original);
+    assert!(source.by_ref().take(gap_count).all(|sample| sample == 0.0));
+    let repeat: Vec<_> = source.take(128).collect();
+    assert_eq!(repeat, original[..128]);
+}
+
+#[test]
+fn retained_emitters_do_not_restart_when_volume_changes_and_stop_on_auth_or_restore() {
+    let mut state = state();
+    let scene = Arc::new(RwLock::new(AudioScene::default()));
+    scene
+        .write()
+        .unwrap()
+        .update(&state, AudioSettings::default());
+    let (mixer, mut output) = rodio::mixer::mixer(
+        NonZeroU16::new(2).unwrap(),
+        NonZeroU32::new(48_000).unwrap(),
+    );
+    let mut runtime = EmitterPlayback::new(mixer, scene.clone());
+    runtime.sync();
+    assert_eq!(runtime.active.len(), 1);
+    let before = runtime.clocks.values().next().unwrap().started;
+    output.by_ref().take(48_000).last();
+    let position = runtime.active["item:box"].player.get_pos();
+    state.items.get_mut("box").unwrap()["params"]["emitVolume"] = json!(25);
+    scene
+        .write()
+        .unwrap()
+        .update(&state, AudioSettings::default());
+    runtime.sync();
+    assert_eq!(runtime.clocks.values().next().unwrap().started, before);
+    assert_eq!(runtime.active["item:box"].player.get_pos(), position);
+    state.items.get_mut("box").unwrap()["params"]["emitLoopDelay"] = json!(1);
+    scene
+        .write()
+        .unwrap()
+        .update(&state, AudioSettings::default());
+    runtime.sync();
+    assert_eq!(runtime.active["item:box"].player.get_pos(), position);
+    state.player.as_mut().unwrap().x = 100;
+    scene
+        .write()
+        .unwrap()
+        .update(&state, AudioSettings::default());
+    runtime.sync();
+    assert!(runtime.active.is_empty());
+    assert_eq!(runtime.clocks.len(), 1);
+    state.player.as_mut().unwrap().x = 0;
+    scene
+        .write()
+        .unwrap()
+        .update(&state, AudioSettings::default());
+    runtime.sync();
+    assert_eq!(runtime.active.len(), 1);
+    state.apply(&json!({"type":"world_restored","items":[],"platforms":[],"structures":[],"regions":[],"ambiances":[],"travelators":[]})).unwrap();
+    scene
+        .write()
+        .unwrap()
+        .update(&state, AudioSettings::default());
+    runtime.sync();
+    assert!(runtime.active.is_empty() && runtime.clocks.is_empty());
+    state.apply(&json!({"type":"auth_required"})).unwrap();
+    scene
+        .write()
+        .unwrap()
+        .update(&state, AudioSettings::default());
+    runtime.sync();
+    assert!(runtime.active.is_empty() && runtime.clocks.is_empty());
+}
+
+#[test]
+fn identical_ambiance_assets_share_a_clock_and_world_mute_stops_both() {
+    let mut state = state();
+    state.items.clear();
+    state.welcome.as_mut().unwrap()["worldConfig"] =
+        json!({"ambianceTypes":[{"id":"room","url":"/sounds/chat.ogg"}]});
+    for id in ["a", "b"] {
+        state.ambiances.insert(id.into(),json!({"id":id,"soundId":"room","floorZ":0,"startX":0,"startY":0,"endX":2,"endY":2,"volume":25,"fadeDistance":5}));
+    }
+    let scene = Arc::new(RwLock::new(AudioScene::default()));
+    scene
+        .write()
+        .unwrap()
+        .update(&state, AudioSettings::default());
+    let (mixer, _output) = rodio::mixer::mixer(
+        NonZeroU16::new(2).unwrap(),
+        NonZeroU32::new(48_000).unwrap(),
+    );
+    let mut runtime = EmitterPlayback::new(mixer, scene.clone());
+    runtime.sync();
+    assert_eq!(runtime.active.len(), 2);
+    assert_eq!(runtime.clocks.len(), 1);
+    scene.write().unwrap().update(
+        &state,
+        AudioSettings {
+            world_enabled: false,
+            ..Default::default()
+        },
+    );
+    runtime.sync();
+    assert!(runtime.active.is_empty() && runtime.clocks.is_empty());
+}

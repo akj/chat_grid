@@ -130,8 +130,12 @@ class TeleportRuntime:
             arrival_check=arrival_check,
             completion_message=completion_message,
         )
+        client.motion_generation += 1
         self._active[client.id] = state
         try:
+            if client.riding_travelator_id is not None:
+                client.riding_travelator_id = None
+                await self.delivery.broadcast(client_position_packet(client))
             await self.delivery.send(
                 client,
                 self._transition_packet("start", state),

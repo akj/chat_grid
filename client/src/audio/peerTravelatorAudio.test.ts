@@ -4,7 +4,7 @@ import { PeerTravelatorAudio } from './peerTravelatorAudio';
 
 const listener: SpatialAudioPosition = { x: 0, y: 0, z: 0, acousticZoneId: 'floor:0' };
 const path = { id: 'belt', startX: 1, startY: 0, endX: 5, endY: 0, floorZ: 0 };
-const peer = (id: string, x: number) => ({ ...listener, id, x });
+const peer = (id: string, x: number) => ({ ...listener, id, x, ridingTravelatorId: x > 1 && x <= 5 ? 'belt' : null });
 
 function setup() {
   const handles: SpatialSampleLoop[] = [];
@@ -88,7 +88,7 @@ describe('peer travelator audio', () => {
   it('reconciles live belt edits beneath a stationary peer', () => {
     const test = setup();
     test.runtime.update([peer('rider', 1)], [path], listener, true);
-    test.runtime.update([peer('rider', 1)], [{ ...path, startX: 0 }], listener, true);
+    test.runtime.update([{ ...peer('rider', 1), ridingTravelatorId: 'belt' }], [{ ...path, startX: 0 }], listener, true);
     expect(test.startLoop).toHaveBeenCalledOnce();
   });
 

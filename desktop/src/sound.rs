@@ -1,3 +1,5 @@
+mod loops;
+
 use crate::audio_render::StandardSource;
 use crate::session::SessionState;
 use crate::world_audio::{
@@ -15,7 +17,10 @@ use std::{
 include!(concat!(env!("OUT_DIR"), "/sounds.rs"));
 
 fn asset(name: &str) -> Option<&'static [u8]> {
-    let name = name.strip_prefix("/sounds/").unwrap_or(name);
+    let name = name
+        .strip_prefix("/sounds/")
+        .or_else(|| name.strip_prefix("sounds/"))
+        .unwrap_or(name);
     let index = SOUNDS.binary_search_by_key(&name, |(key, _)| key).ok()?;
     Some(SOUNDS[index].1)
 }
@@ -24,16 +29,23 @@ pub struct SoundPlayer {
     output: MixerDeviceSink,
     scene: SharedAudioScene,
     clips: RefCell<BTreeMap<String, (SamplesBuffer, bool)>>,
+    emitters: RefCell<loops::EmitterPlayback>,
 }
 
 impl SoundPlayer {
     pub fn new() -> Result<Self, String> {
         let mut sink = DeviceSinkBuilder::open_default_sink().map_err(|e| e.to_string())?;
         sink.log_on_drop(false);
+        let scene = Arc::new(RwLock::new(AudioScene::default()));
+        let emitters = RefCell::new(loops::EmitterPlayback::new(
+            sink.mixer().clone(),
+            scene.clone(),
+        ));
         Ok(Self {
             output: sink,
-            scene: Arc::new(RwLock::new(AudioScene::default())),
+            scene,
             clips: RefCell::new(BTreeMap::new()),
+            emitters,
         })
     }
 
@@ -83,6 +95,18 @@ impl SoundPlayer {
     pub fn update_world(&self, state: &SessionState, settings: AudioSettings) {
         if let Ok(mut scene) = self.scene.write() {
             scene.update(state, settings);
+        }
+        self.tick_world();
+    }
+
+    pub fn tick_world(&self) {
+        self.emitters.borrow_mut().sync();
+    }
+
+    pub fn reset_world(&self) {
+        self.emitters.borrow_mut().reset();
+        if let Ok(mut scene) = self.scene.write() {
+            scene.reset_world();
         }
     }
 
@@ -136,6 +160,7 @@ mod tests {
     #[test]
     fn bundled_web_cues_decode_without_a_playback_device() {
         assert_eq!(asset("chat.ogg"), asset("/sounds/chat.ogg"));
+        assert_eq!(asset("chat.ogg"), asset("sounds/chat.ogg"));
         assert!(asset("../chat.ogg").is_none());
         for (name, bytes) in SOUNDS {
             assert!(
