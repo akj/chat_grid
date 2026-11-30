@@ -53,6 +53,12 @@ pub(super) enum Screen {
     Builder,
     BuilderPlatforms,
     BuilderRegions,
+    BuilderTravelators,
+    BuilderTravelator,
+    TravelatorOptions {
+        key: String,
+        options: Vec<Value>,
+    },
     BuilderRegion {
         id: String,
     },
@@ -318,6 +324,19 @@ pub(super) fn property_label(key: &str, metadata: &Value) -> String {
     label
 }
 
+/// Adapt server-labelled choices for the shared value/help controls.
+pub(super) fn control_metadata(mut metadata: Value) -> Value {
+    if let Some(options) = metadata["options"].as_array() {
+        metadata["options"] = json!(
+            options
+                .iter()
+                .map(|option| option.get("id").unwrap_or(option).clone())
+                .collect::<Vec<_>>()
+        );
+    }
+    metadata
+}
+
 pub(super) fn property_help(metadata: &Value, editable: bool) -> String {
     property_help_for(metadata, editable, true)
 }
@@ -425,6 +444,9 @@ pub(super) fn rows(screen: &Screen, state: &SessionState) -> Vec<Row> {
         | Screen::Grid
         | Screen::Builder
         | Screen::BuilderPlatforms
+        | Screen::BuilderTravelators
+        | Screen::BuilderTravelator
+        | Screen::TravelatorOptions { .. }
         | Screen::BuilderRegions
         | Screen::BuilderRegion { .. }
         | Screen::Checkpoints(_)

@@ -7,6 +7,7 @@ param(
     [switch]$WritingScenario,
     [switch]$TestBuilder,
     [switch]$TestRegions,
+    [switch]$TestTravelators,
     [switch]$TestDoors,
     [switch]$TestMap
 )
@@ -140,6 +141,7 @@ if (-not $OnTestDesktop) {
     $hostExecutable = (Get-Process -Id $PID).Path
     $arguments = '-NoLogo -NoProfile -ExecutionPolicy Bypass -File "' + $PSCommandPath + '" -Executable "' + $executablePath + '" -OnTestDesktop -Report "' + $reportPath + '"'
     if ($TestRegions) { $arguments += ' -TestRegions' }
+    if ($TestTravelators) { $arguments += ' -TestTravelators' }
     if ($TestBuilder) { $arguments += ' -TestBuilder' }
     if ($TestDoors) { $arguments += ' -TestDoors' }
     if ($TestMap) { $arguments += ' -TestMap' }
@@ -745,7 +747,7 @@ try {
             Wait-ControlValue '1' $before
             Write-Output 'PASS: real item Page Up increases ten steps and Page Down decreases ten.'
         }
-        if ($TestBuilder -or $TestRegions) {
+        if ($TestBuilder -or $TestRegions -or $TestTravelators) {
             function Edit-BuilderField([string]$Label,[string]$Current,[string]$New,$ExpectedDraft=$null) {
                 $list=Find-NamedElement $window 'Menu' -ControlType ([Windows.Automation.ControlType]::List)
                 Invoke-Element (Find-NamedElement $list "${Label}: $Current")
@@ -856,6 +858,60 @@ try {
             Invoke-Element (Find-NamedElement $list 'Yes, restore for everyone')
             Wait-HistoryContains 'Restored checkpoint Before island.'
             Write-Output 'PASS: saved a checkpoint, previewed removal of the new platform, cancelled once, and completed a revision-bound restore.'
+        }
+        if ($TestTravelators) {
+            function Wait-TravelatorFeedback([string]$Expected) {
+                $deadline=[DateTime]::UtcNow.AddSeconds(10)
+                do {
+                    $text=$history.GetCurrentPattern([Windows.Automation.TextPattern]::Pattern).DocumentRange.GetText(-1)
+                    if ($text.TrimEnd().EndsWith($Expected)) {return}
+                    if ([DateTime]::UtcNow -ge $deadline) {throw "Expected travelator feedback '$Expected', got: $text"}
+                    Start-Sleep -Milliseconds 50
+                } while($true)
+            }
+            $builderId=Find-MenuCommand $gridMenu 'World Builder'
+            [void][ChatGridTestDesktop]::PostMessage($mainHandle,0x0111,[IntPtr]$builderId,[IntPtr]::Zero)
+            $list=Find-NamedElement $window 'Menu' -ControlType ([Windows.Automation.ControlType]::List)
+            Invoke-Element (Find-NamedElement $list 'Travelators')
+            Invoke-Element (Find-NamedElement $list 'Add travelator')
+            Edit-BuilderField 'Name' 'Travelator' 'Native belt'
+            Wait-TravelatorFeedback 'Native belt'
+            Edit-BuilderField 'Set end edge' '1, 0, 40' '4' '1'
+            Wait-TravelatorFeedback '4, 0, 40'
+            Invoke-Element (Find-NamedElement $list 'Direction: East')
+            Invoke-Element (Find-NamedElement $list 'North')
+            Wait-TravelatorFeedback 'North'
+            # Changing direction refreshes both endpoint projections and the slide axis.
+            Find-NamedElement $list 'Set end edge: 0, 4, 40' | Out-Null
+            Edit-BuilderField 'Slide horizontally' '0' '2'
+            Wait-TravelatorFeedback '2'
+            Invoke-Element (Find-NamedElement $list 'Create travelator')
+            Wait-TravelatorFeedback 'Travelator created.'
+            Find-NamedElement $list 'Speed (seconds per square): 0.1' | Out-Null
+            [void][ChatGridTestDesktop]::PostMessage([IntPtr]$list.Current.NativeWindowHandle,0x0100,[IntPtr]36,[IntPtr]::Zero)
+            for($index=0;$index -lt 6;$index++) {
+                [void][ChatGridTestDesktop]::PostMessage([IntPtr]$list.Current.NativeWindowHandle,0x0100,[IntPtr]40,[IntPtr]::Zero)
+            }
+            for($index=0;$index -lt 12;$index++) {
+                [void][ChatGridTestDesktop]::PostMessage([IntPtr]$list.Current.NativeWindowHandle,0x0100,[IntPtr]39,[IntPtr]::Zero)
+            }
+            Wait-TravelatorFeedback '0.22'
+            [void][ChatGridTestDesktop]::PostMessage([IntPtr]$list.Current.NativeWindowHandle,0x0100,[IntPtr]33,[IntPtr]::Zero)
+            Wait-TravelatorFeedback '0.32'
+            [void][ChatGridTestDesktop]::PostMessage([IntPtr]$list.Current.NativeWindowHandle,0x0100,[IntPtr]34,[IntPtr]::Zero)
+            Wait-TravelatorFeedback '0.22'
+            # Unsupported elevation is rejected by the server; preserve the typed draft.
+            Edit-BuilderField 'Elevation' '40' '5'
+            Start-Sleep -Milliseconds 300
+            Edit-BuilderField 'Elevation' '40' '40' '5'
+            Wait-TravelatorFeedback '40'
+            Invoke-Element (Find-NamedElement $list 'Delete travelator')
+            $confirmation=Find-NamedElement $root 'Delete travelator?' -ControlType ([Windows.Automation.ControlType]::Window)
+            Invoke-Element (Find-NamedElement $confirmation 'Yes' -ControlType ([Windows.Automation.ControlType]::Button))
+            Wait-DialogClosed 'Delete travelator?'
+            Wait-TravelatorFeedback 'Travelator deleted.'
+            Find-NamedElement $list 'Add travelator' | Out-Null
+            Write-Output 'PASS: server-projected native travelator placement, direction/axis refresh, queued speed, retained rejected draft and confirmed deletion.'
         }
         if ($TestRegions) {
             function Wait-RegionFeedback([string]$Expected,[switch]$Contains) {

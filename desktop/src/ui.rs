@@ -18,6 +18,7 @@ mod navigation;
 mod piano;
 mod region_builder;
 mod teleport;
+mod travelator_builder;
 
 use browser::{ItemPurpose, Screen};
 use quiet_list::QuietList;
@@ -78,6 +79,7 @@ struct App {
     world_generation: u64,
     builder: builder::Builder,
     region_builder: region_builder::RegionBuilder,
+    travelator_builder: travelator_builder::TravelatorBuilder,
     checkpoint_request: Option<checkpoints::Pending>,
     builder_option_parent: Option<Option<String>>,
     history: TextCtrl,
@@ -249,6 +251,7 @@ impl App {
                 self.checkpoint_request = None;
                 self.builder = builder::Builder::default();
                 self.region_builder = region_builder::RegionBuilder::default();
+                self.travelator_builder = travelator_builder::TravelatorBuilder::default();
                 self.builder_option_parent = None;
                 self.clear_history();
                 self.state = SessionState::default();
@@ -325,6 +328,7 @@ impl App {
         self.checkpoint_request = None;
         self.builder = builder::Builder::default();
         self.region_builder = region_builder::RegionBuilder::default();
+        self.travelator_builder = travelator_builder::TravelatorBuilder::default();
         self.builder_option_parent = None;
         self.clear_history();
         self.state = SessionState::default();
@@ -390,6 +394,7 @@ impl App {
                     self.checkpoint_request = None;
                     self.builder = builder::Builder::default();
                     self.region_builder = region_builder::RegionBuilder::default();
+                    self.travelator_builder = travelator_builder::TravelatorBuilder::default();
                     self.builder_option_parent = None;
                     self.clear_history();
                     self.state = SessionState::default();
@@ -419,6 +424,7 @@ impl App {
                         self.checkpoint_world_restored();
                         self.builder = builder::Builder::default();
                         self.region_builder = region_builder::RegionBuilder::default();
+                        self.travelator_builder = travelator_builder::TravelatorBuilder::default();
                         self.builder_option_parent = None;
                     }
                     if matches!(
@@ -506,7 +512,8 @@ impl App {
                     self.present_piano(&packet);
                     if let Some(effects) = self.door_input.result(&packet) {
                         self.apply_door_effects(effects);
-                    } else if !self.region_result(&packet)
+                    } else if !self.travelator_result(&packet)
+                        && !self.region_result(&packet)
                         && !self.checkpoint_result(&packet)
                         && !self.builder_result(&packet)
                     {
@@ -1091,6 +1098,7 @@ pub fn run() {
             world_generation: 0,
             builder: builder::Builder::default(),
             region_builder: region_builder::RegionBuilder::default(),
+            travelator_builder: travelator_builder::TravelatorBuilder::default(),
             checkpoint_request: None,
             builder_option_parent: None,
             history,

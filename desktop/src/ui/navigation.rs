@@ -171,6 +171,9 @@ impl App {
             Screen::Checkpoints(ref page) => page.title(),
             Screen::BuilderPlatforms => "Platforms",
             Screen::BuilderRegions => "Regions",
+            Screen::BuilderTravelators => "Travelators",
+            Screen::BuilderTravelator => "Travelator properties",
+            Screen::TravelatorOptions { .. } => "Choose value",
             Screen::BuilderRegion { .. } => "Region properties",
             Screen::BuilderPlatform { .. } => "Platform properties",
             Screen::BuilderOptions { .. } => "Choose value",
@@ -269,6 +272,9 @@ impl App {
             }
             WXK_ESCAPE => {
                 match self.screen.clone() {
+                    Screen::TravelatorOptions { .. } => self.open_screen(Screen::BuilderTravelator),
+                    Screen::BuilderTravelator => self.open_screen(Screen::BuilderTravelators),
+                    Screen::BuilderTravelators => self.open_screen(Screen::Builder),
                     Screen::BuilderOptions { .. } => {
                         let id = self.builder_option_parent.take().flatten();
                         self.open_screen(Screen::BuilderPlatform { id });
@@ -301,6 +307,15 @@ impl App {
             code @ (WXK_LEFT | WXK_RIGHT) if self.screen == Screen::Users => {
                 if let Some(id) = self.menu.selected() {
                     self.change_listen(&id, Some(if code == WXK_LEFT { -1 } else { 1 }));
+                }
+                true
+            }
+            WXK_LEFT | WXK_RIGHT | WXK_PAGEUP | WXK_PAGEDOWN
+                if matches!(self.screen, Screen::BuilderTravelator) =>
+            {
+                let code = key.get_key_code().unwrap_or_default();
+                if let Some(adjustment) = browser::PropertyKey::from_wx(code) {
+                    self.adjust_travelator(adjustment);
                 }
                 true
             }
@@ -374,7 +389,8 @@ impl App {
         let Some(id) = self.menu.selected() else {
             return;
         };
-        if self.region_select(self.screen.clone(), &id)
+        if self.travelator_select(self.screen.clone(), &id)
+            || self.region_select(self.screen.clone(), &id)
             || self.builder_select(self.screen.clone(), &id)
         {
             return;
@@ -566,6 +582,9 @@ impl App {
             Screen::Grid
             | Screen::Builder
             | Screen::BuilderPlatforms
+            | Screen::BuilderTravelators
+            | Screen::BuilderTravelator
+            | Screen::TravelatorOptions { .. }
             | Screen::BuilderRegions
             | Screen::BuilderRegion { .. }
             | Screen::Checkpoints(_)
