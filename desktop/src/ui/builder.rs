@@ -83,17 +83,25 @@ pub(super) fn rows(app: &App, screen: &Screen) -> Option<Vec<Row>> {
         return Some(vec![]);
     }
     match screen {
-        Screen::Builder => Some(
+        Screen::Checkpoints(page) => Some(page.rows(&app.state)),
+        Screen::Builder => {
+            let mut rows = Vec::new();
             if browser::permitted(&app.state, "world.platform.edit") && !catalog(app).is_empty() {
-                vec![browser::row(
+                rows.push(browser::row(
                     "platform",
                     "Platforms",
                     "Create or edit flat platforms on every elevation.",
-                )]
-            } else {
-                vec![]
-            },
-        ),
+                ));
+            }
+            if !super::checkpoints::Page::Home.rows(&app.state).is_empty() {
+                rows.push(browser::row(
+                    "checkpoints",
+                    "World checkpoints",
+                    "Save, preview and restore the authored world.",
+                ));
+            }
+            Some(rows)
+        }
         Screen::BuilderPlatforms => {
             let mut rows = catalog(app)
                 .iter()
@@ -204,7 +212,7 @@ impl App {
     }
 
     pub(super) fn open_builder(&mut self) {
-        if catalog(self).is_empty() {
+        if catalog(self).is_empty() && super::checkpoints::Page::Home.rows(&self.state).is_empty() {
             self.say(
                 "This grid needs an update to provide the shared World Builder controls.",
                 true,
@@ -216,7 +224,12 @@ impl App {
 
     pub(super) fn builder_select(&mut self, screen: Screen, selected: &str) -> bool {
         match screen {
-            Screen::Builder => self.open_screen(Screen::BuilderPlatforms),
+            Screen::Builder if selected == "checkpoints" => {
+                self.checkpoint_request = None;
+                self.open_screen(Screen::Checkpoints(super::checkpoints::Page::Home));
+            }
+            Screen::Builder if selected == "platform" => self.open_screen(Screen::BuilderPlatforms),
+            Screen::Checkpoints(page) => self.checkpoint_select(page, selected),
             Screen::BuilderPlatforms => {
                 self.builder = Builder::default();
                 if selected == "add" {

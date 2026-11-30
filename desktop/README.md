@@ -59,6 +59,8 @@ For a public release, set the Cargo package version, build and test that version
 
 The desktop client uses the existing grid WebSocket under the selected URL, including path-based deployments. The server authenticates users, checks permissions, validates actions, and publishes the resulting state. The desktop process owns Windows controls, focus, speech, and sound playback. Shared help, changelog, and bundled Ogg recordings come directly from `client/public`.
 
+World Builder → World checkpoints lets authorized users save a named checkpoint or browse previous saves. Select one to hear the server’s comparison and any warnings. Restoring affects everyone and requires a separate confirmation. The server saves a recovery checkpoint first.
+
 Web parity work includes the full item and builder menus, travelator and elevator controls, continuous item and ambiance playback, radio streams, HRTF, and device calibration. Keep the server authoritative for actions in both clients. Where the browser predicts movement for responsiveness, native input should consume a confirmed outcome before reporting it.
 
 The native window routes world and item one-shot cues through the shared positional renderer. The listener and acoustic scene follow confirmed server updates, including platform footsteps and elevator zones. Settings contains master volume and separate interface, world, item, media and voice switches. The grid uses the web commands `1`, `2`, `3`, `4`, `-` and `=` for these layers and master volume. Number toggles act once per keypress.

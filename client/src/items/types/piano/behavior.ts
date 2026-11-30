@@ -7,6 +7,7 @@ export function createPianoBehavior(deps: ItemBehaviorDeps): ItemBehavior {
     state: deps.state,
     audio: deps.audio,
     signalingSend: deps.signalingSend,
+    requestPropertyChange: deps.requestPropertyChange,
     updateStatus: deps.updateStatus,
     openHelpViewer: deps.openHelpViewer,
     getWallAcousticMix: deps.getWallAcousticMix,

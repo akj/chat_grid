@@ -590,6 +590,7 @@ const itemBehaviorRegistry = new ItemBehaviorRegistry({
   state,
   audio,
   signalingSend: (message) => signaling.send(message),
+  requestPropertyChange: (change) => itemPropertyEditor.requestPropertyChange(change),
   updateStatus,
   openHelpViewer: (lines, returnMode) => openHelpViewer(lines, returnMode),
   withBase,

@@ -6,6 +6,7 @@ rust-version = "1.100"
 publish = false
 
 [dependencies]
+chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
 futures-util = "0.3.34"
 quiet-list = "=0.1.1"
 livekit = { version = "=0.12.1", features = ["native-tls"] }
