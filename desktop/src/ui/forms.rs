@@ -203,6 +203,9 @@ pub(super) fn settings(parent: &Frame, current: &super::Preferences) -> Option<s
     let item = CheckBox::builder(&dialog).with_label("Item sounds").build();
     item.set_value(current.item_enabled);
     layout.add(&item, 0, SizerFlag::All, 8);
+    let media = CheckBox::builder(&dialog).with_label("Media").build();
+    media.set_value(current.media_enabled);
+    layout.add(&media, 0, SizerFlag::All, 8);
     let voice = CheckBox::builder(&dialog).with_label("Voice").build();
     voice.set_value(current.voice_enabled);
     layout.add(&voice, 0, SizerFlag::All, 8);
@@ -242,6 +245,7 @@ pub(super) fn settings(parent: &Frame, current: &super::Preferences) -> Option<s
         sounds_enabled: sounds.get_value(),
         world_enabled: world.get_value(),
         item_enabled: item.get_value(),
+        media_enabled: media.get_value(),
         voice_enabled: voice.get_value(),
         master_gain: volume.get_value() as f32 / 100.0,
     });

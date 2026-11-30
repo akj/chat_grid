@@ -1,6 +1,10 @@
 //! Native signaling and server-owned world state. Passwords and tokens are never written to disk.
 
+mod http_context;
 mod saved_servers;
+
+pub use http_context::HttpContext;
+pub(crate) use http_context::Snapshot as HttpSnapshot;
 mod state;
 
 pub use saved_servers::{SavedServer, SavedServers, normalize_server_url};
@@ -35,6 +39,7 @@ enum Command {
 /// One connection and its outgoing queue. Dropping the handle disconnects its worker.
 pub struct Session {
     chat_submit_supported: Arc<AtomicBool>,
+    http_context: HttpContext,
     commands: SyncSender<Command>,
     events: Receiver<SessionEvent>,
     pub server_url: String,
@@ -49,10 +54,13 @@ impl Session {
         let url = server_url.clone();
         let chat_submit_supported = Arc::new(AtomicBool::new(false));
         let worker_capability = chat_submit_supported.clone();
+        let http_context = HttpContext::new(&server_url)?;
+        let worker_http = http_context.clone();
         std::thread::Builder::new()
             .name("chatgrid-signaling".into())
             .spawn(move || {
-                let result = run(&url, outgoing, &incoming, &worker_capability);
+                let result = run(&url, outgoing, &incoming, &worker_capability, &worker_http);
+                worker_http.close();
                 worker_capability.store(false, Ordering::Release);
                 let message = result.err().unwrap_or_else(|| "Disconnected.".into());
                 let _ = incoming.send(SessionEvent::Disconnected(message));
@@ -60,10 +68,15 @@ impl Session {
             .map_err(|_| "Could not start the connection worker.".to_owned())?;
         Ok(Self {
             chat_submit_supported,
+            http_context,
             commands,
             events,
             server_url,
         })
+    }
+
+    pub fn http_context(&self) -> HttpContext {
+        self.http_context.clone()
     }
 
     pub fn try_recv(&self) -> Option<SessionEvent> {
@@ -163,6 +176,7 @@ impl Session {
     }
 
     pub fn disconnect(&self) {
+        self.http_context.close();
         let _ = self.commands.try_send(Command::Disconnect);
     }
 }
@@ -234,6 +248,7 @@ fn run(
     commands: Receiver<Command>,
     events: &mpsc::Sender<SessionEvent>,
     chat_submit_supported: &AtomicBool,
+    http_context: &HttpContext,
 ) -> Result<(), String> {
     let mut socket = connect_socket(server_url)?;
     events
@@ -265,6 +280,7 @@ fn run(
                 if !packet.is_object() || packet.get("type").and_then(Value::as_str).is_none() {
                     return Err("Server sent an invalid message.".into());
                 }
+                http_context.capture(&packet);
                 match packet["type"].as_str() {
                     Some("welcome") => chat_submit_supported.store(
                         packet["serverInfo"]["capabilities"].as_array().is_some_and(
