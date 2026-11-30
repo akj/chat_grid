@@ -80,3 +80,10 @@ replaces that landing's ordinary step. Leaving, teleporting, muting the world la
 and removing the belt stop its loop. Elevator cabin ambience uses item sound layer2:
 centered for occupants, and positional through the timed open/close door fade outside.
 Cabin loops start at a random nonzero recording offset, matching the browser.
+
+Playback budgets prioritize currently audible sources ahead of silent preload.
+Compressed loops use at most 64 outputs and 128 MiB of active encoded data; radios use
+at most 8 shared URL decoders and 64 positional outputs. Out-of-range and departed
+sources release their playback slots. Failed radio starts in cooldown do not reserve
+a decoder choice. Relative asset caches are separated by grid connection and live
+login scope, even when two grids expose the same path.

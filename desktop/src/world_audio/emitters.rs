@@ -453,7 +453,8 @@ impl AudioScene {
     }
 
     pub(crate) fn playback_specs(&self, active: &BTreeSet<String>) -> Vec<PlaybackSpec> {
-        self.emitters
+        let mut specs: Vec<_> = self
+            .emitters
             .iter()
             .filter_map(|(id, spec)| {
                 if !self.layer_enabled(spec.layer) {
@@ -486,7 +487,11 @@ impl AudioScene {
                     loop_delay: spec.loop_delay,
                 })
             })
-            .collect()
+            .map(|spec| (self.mix_emitter(&spec.id).gain, spec))
+            .collect();
+        // Freeze gains once per scene tick; door fades must not change sort comparisons.
+        specs.sort_by(|a, b| b.0.total_cmp(&a.0));
+        specs.into_iter().map(|(_, spec)| spec).collect()
     }
 
     fn zone_could_connect(&self, zone: &str) -> bool {

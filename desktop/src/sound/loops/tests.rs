@@ -172,3 +172,56 @@ fn rider_and_cabin_loops_render_and_end_when_canonical_sources_disappear() {
     runtime.sync(&mut AssetCache::default());
     assert!(runtime.active.is_empty());
 }
+
+#[test]
+fn audible_loops_replace_silent_preload_and_departing_riders_release_slots() {
+    let mut state = state();
+    state.items.clear();
+    for index in 0..65 {
+        let id = format!("preload-{index:03}");
+        state.items.insert(id.clone(),json!({"id":id,"type":"widget","x":24,"y":0,"z":0,"emitSound":"sounds/chat.ogg","params":{"emitRange":20}}));
+    }
+    let scene = Arc::new(RwLock::new(AudioScene::default()));
+    scene
+        .write()
+        .unwrap()
+        .update(&state, AudioSettings::default());
+    let (mixer, _output) =
+        rodio::mixer::mixer(NonZeroU16::new(2).unwrap(), NonZeroU32::new(48000).unwrap());
+    let mut runtime = EmitterPlayback::new(mixer, scene.clone());
+    let mut cache = AssetCache::default();
+    runtime.sync(&mut cache);
+    assert_eq!(runtime.active.len(), 64);
+    state.items.insert("zz-audible".into(),json!({"id":"zz-audible","type":"widget","x":0,"y":0,"z":0,"emitSound":"sounds/chat.ogg","params":{"emitRange":20}}));
+    scene
+        .write()
+        .unwrap()
+        .update(&state, AudioSettings::default());
+    runtime.sync(&mut cache);
+    assert_eq!(runtime.active.len(), 64);
+    assert!(runtime.active.contains_key("item:zz-audible"));
+    state.items.clear();
+    state.travelators.insert("belt".into(),json!({"id":"belt","startX":0,"startY":0,"endX":200,"endY":0,"floorZ":0,"direction":"east"}));
+    state.users.insert("peer".into(),json!({"id":"peer","x":2,"y":0,"z":0,"acousticZoneId":"floor:0","ridingTravelatorId":"belt"}));
+    scene
+        .write()
+        .unwrap()
+        .update(&state, AudioSettings::default());
+    runtime.sync(&mut cache);
+    assert_eq!(runtime.active.len(), 1);
+    assert!(runtime.active.contains_key("rider:peer"));
+    state.users.get_mut("peer").unwrap()["x"] = json!(100);
+    scene
+        .write()
+        .unwrap()
+        .update(&state, AudioSettings::default());
+    runtime.sync(&mut cache);
+    assert!(runtime.active.is_empty());
+    state.users.clear();
+    scene
+        .write()
+        .unwrap()
+        .update(&state, AudioSettings::default());
+    runtime.sync(&mut cache);
+    assert!(runtime.clocks.is_empty());
+}

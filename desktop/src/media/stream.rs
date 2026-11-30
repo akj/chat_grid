@@ -15,7 +15,7 @@ use std::{
 };
 
 static ACTIVE_WORKERS: AtomicUsize = AtomicUsize::new(0);
-const MAX_WORKERS: usize = 8;
+
 const CHUNK_SAMPLES: usize = 2048;
 
 struct WorkerSlot;
@@ -110,7 +110,7 @@ impl MediaClient {
         let snapshot = context.snapshot().ok_or(MediaError::Authentication)?;
         ACTIVE_WORKERS
             .try_update(Ordering::AcqRel, Ordering::Acquire, |count| {
-                (count < MAX_WORKERS).then_some(count + 1)
+                (count < super::MAX_STREAMS).then_some(count + 1)
             })
             .map_err(|_| MediaError::Request)?;
         let slot = WorkerSlot;

@@ -44,14 +44,23 @@ impl EmitterPlayback {
 
     pub fn sync(&mut self, cache: &mut AssetCache) {
         let active_ids = self.active.keys().cloned().collect();
-        let desired: BTreeMap<_, _> = self
+        let ordered: Vec<_> = self
             .scene
             .read()
             .map(|scene| scene.playback_specs(&active_ids))
             .unwrap_or_default()
             .into_iter()
             .filter(|spec| !spec.stream)
-            .map(|spec| (spec.id.clone(), spec))
+            .take(64)
+            .collect();
+        let ranks: BTreeMap<_, _> = ordered
+            .iter()
+            .enumerate()
+            .map(|(rank, spec)| (spec.id.clone(), rank))
+            .collect();
+        let desired: BTreeMap<_, _> = ordered
+            .iter()
+            .map(|spec| (spec.id.clone(), spec.clone()))
             .collect();
         self.active.retain(|id, active| {
             if let Some(next) = desired.get(id)
@@ -67,7 +76,9 @@ impl EmitterPlayback {
         });
         let now = Instant::now();
         let mut ambiance_clocks = BTreeSet::new();
-        for (id, spec) in desired {
+        let mut protected = BTreeSet::new();
+        for spec in ordered {
+            let id = spec.id.clone();
             let ambiance = id.starts_with("ambiance:");
             let clock_key = if ambiance {
                 format!("ambiance\0{}", spec.sound)
@@ -77,24 +88,51 @@ impl EmitterPlayback {
             if ambiance {
                 ambiance_clocks.insert(clock_key.clone());
             }
-            if self.active.contains_key(&id) || self.failed_assets.contains(&spec.sound) {
+            if self.active.contains_key(&id) {
+                protected.insert(id);
+                continue;
+            }
+            if self.failed_assets.contains(&spec.sound) {
                 continue;
             }
             let Some(data) = load_asset(&spec.sound, cache) else {
                 continue;
             };
-            if self.active.len() >= 64
-                || self
+            let encoded_bytes = data.as_ref().len();
+            if encoded_bytes > 128 * 1024 * 1024 {
+                continue;
+            }
+            while self
+                .active
+                .values()
+                .map(|active| active.encoded_bytes)
+                .sum::<usize>()
+                + encoded_bytes
+                > 128 * 1024 * 1024
+            {
+                let lower = self
                     .active
-                    .values()
-                    .map(|active| active.encoded_bytes)
-                    .sum::<usize>()
-                    + data.as_ref().len()
-                    > 128 * 1024 * 1024
+                    .keys()
+                    .filter(|id| !protected.contains(*id))
+                    .max_by_key(|id| ranks.get(*id))
+                    .cloned();
+                let Some(lower) = lower else {
+                    break;
+                };
+                if let Some(active) = self.active.remove(&lower) {
+                    active.player.stop();
+                }
+            }
+            if self
+                .active
+                .values()
+                .map(|active| active.encoded_bytes)
+                .sum::<usize>()
+                + encoded_bytes
+                > 128 * 1024 * 1024
             {
                 continue;
             }
-            let encoded_bytes = data.as_ref().len();
             let origin = self.clocks.entry(clock_key).or_insert_with(|| Clock {
                 started: now,
                 item: (!ambiance).then_some(id.clone()),
@@ -123,6 +161,7 @@ impl EmitterPlayback {
                 id.clone(),
                 spec.layer,
             ));
+            protected.insert(id.clone());
             self.active.insert(
                 id,
                 ActiveLoop {

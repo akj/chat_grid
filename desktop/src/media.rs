@@ -8,3 +8,5 @@ pub use stream::MediaStream;
 
 mod assets;
 pub(crate) use assets::AssetCache;
+
+pub(crate) const MAX_STREAMS: usize = 8;

@@ -23,7 +23,7 @@ pub(crate) struct AssetCache {
     clock: u64,
 }
 impl AssetCache {
-    pub fn set_context(&mut self, context: Option<HttpContext>) -> bool {
+    pub fn set_context(&mut self, context: Option<HttpContext>) {
         let scope = context
             .as_ref()
             .and_then(HttpContext::snapshot)
@@ -37,7 +37,12 @@ impl AssetCache {
         }
         self.context = context;
         self.scope = scope;
-        changed
+    }
+    pub fn live_scope(&self) -> Option<(u64, u64)> {
+        self.context
+            .as_ref()
+            .and_then(HttpContext::snapshot)
+            .map(|snapshot| snapshot.scope)
     }
     pub fn poll(&mut self) {
         let scope = self
@@ -122,5 +127,52 @@ impl AssetCache {
             self.pending.insert(name.to_owned(), receiver);
         }
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::http::tests::{authenticated_context, cookie_response, serve};
+    use super::*;
+    use serde_json::json;
+    use std::time::{Duration, Instant};
+    fn response(value: &str) -> String {
+        format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{value}",
+            value.len()
+        )
+    }
+    fn wait(cache: &mut AssetCache) -> Arc<[u8]> {
+        let deadline = Instant::now() + Duration::from_secs(3);
+        loop {
+            if let Some(bytes) = cache.get_or_request("sounds/custom.ogg") {
+                return bytes;
+            }
+            assert!(Instant::now() < deadline, "custom asset did not load");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+    #[test]
+    fn same_relative_asset_is_partitioned_by_server_and_live_login_scope() {
+        let (first, first_server) = serve(vec![cookie_response(), response("first-grid")]);
+        let (second, second_server) = serve(vec![cookie_response(), response("second-grid")]);
+        let first = authenticated_context(&first);
+        let second = authenticated_context(&second);
+        let mut cache = AssetCache::default();
+        cache.set_context(Some(first.clone()));
+        let first_scope = cache.live_scope().unwrap();
+        assert_eq!(&*wait(&mut cache), b"first-grid");
+        first_server.join().unwrap();
+        first.capture(&json!({"type":"auth_result","ok":true,"sessionToken":"replacement"}));
+        assert_ne!(cache.live_scope(), Some(first_scope));
+        cache.poll();
+        assert!(cache.ready.is_empty());
+        first.close();
+        cache.set_context(Some(second));
+        assert_eq!(&*wait(&mut cache), b"second-grid");
+        second_server.join().unwrap();
+        cache.set_context(None);
+        assert!(cache.ready.is_empty());
+        assert!(cache.get_or_request("sounds/custom.ogg").is_none());
     }
 }

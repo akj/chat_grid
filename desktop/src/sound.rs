@@ -8,7 +8,7 @@ use crate::world_audio::{AudioScene, AudioSettings, SharedAudioScene, WorldSound
 use rodio::buffer::SamplesBuffer;
 use rodio::{Decoder, DeviceSinkBuilder, MixerDeviceSink, Source};
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::BTreeMap,
     io::Cursor,
     sync::{Arc, RwLock},
@@ -55,6 +55,7 @@ pub struct SoundPlayer {
     clips: RefCell<BTreeMap<String, (SamplesBuffer, bool)>>,
     emitters: RefCell<loops::EmitterPlayback>,
     assets: RefCell<AssetCache>,
+    auth_scope: Cell<Option<(u64, u64)>>,
     radios: RefCell<radios::RadioPlayback>,
 }
 
@@ -78,6 +79,7 @@ impl SoundPlayer {
             clips: RefCell::new(BTreeMap::new()),
             emitters,
             assets: RefCell::new(AssetCache::default()),
+            auth_scope: Cell::new(None),
         })
     }
 
@@ -100,7 +102,13 @@ impl SoundPlayer {
 
     pub fn set_http_context(&self, context: Option<HttpContext>) {
         self.radios.borrow_mut().set_context(context.clone());
-        if self.assets.borrow_mut().set_context(context) {
+        self.assets.borrow_mut().set_context(context);
+        self.sync_auth_scope();
+    }
+
+    fn sync_auth_scope(&self) {
+        let scope = self.assets.borrow().live_scope();
+        if self.auth_scope.replace(scope) != scope {
             self.clips.borrow_mut().clear();
             self.emitters.borrow_mut().reset();
         }
@@ -131,6 +139,7 @@ impl SoundPlayer {
     }
 
     pub fn tick_world(&self) {
+        self.sync_auth_scope();
         self.emitters
             .borrow_mut()
             .sync(&mut self.assets.borrow_mut());
@@ -146,6 +155,7 @@ impl SoundPlayer {
     }
 
     pub fn play_world(&self, cue: &WorldSoundCue) -> Result<(), String> {
+        self.sync_auth_scope();
         let mut clips = self.clips.borrow_mut();
         if !clips.contains_key(&cue.sound) {
             let Some(bytes) = load_asset(&cue.sound, &mut self.assets.borrow_mut()) else {

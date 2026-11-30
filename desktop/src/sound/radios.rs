@@ -69,14 +69,37 @@ impl RadioPlayback {
             self.reset();
             return;
         }
+        let now = Instant::now();
         let active = self.outputs.keys().cloned().collect();
-        let desired: BTreeMap<_, _> = self
+        let ordered: Vec<_> = self
             .scene
             .read()
             .map(|scene| scene.playback_specs(&active))
             .unwrap_or_default()
             .into_iter()
             .filter(|spec| spec.stream)
+            .collect();
+        let present_urls: BTreeSet<_> = ordered.iter().map(|spec| spec.sound.clone()).collect();
+        let mut urls = BTreeSet::new();
+        let mut url_order = Vec::new();
+        for spec in &ordered {
+            if self.feeds.get(&spec.sound).is_some_and(|feed| {
+                feed.request.is_none() && feed.pcm.is_none() && feed.retry > now
+            }) {
+                continue;
+            }
+            if urls.contains(&spec.sound) {
+                continue;
+            }
+            if urls.len() >= crate::media::MAX_STREAMS {
+                break;
+            }
+            urls.insert(spec.sound.clone());
+            url_order.push(spec.sound.clone());
+        }
+        let desired: BTreeMap<_, _> = ordered
+            .into_iter()
+            .filter(|spec| urls.contains(&spec.sound))
             .take(64)
             .map(|spec| (spec.id.clone(), spec))
             .collect();
@@ -91,10 +114,14 @@ impl RadioPlayback {
                 false
             }
         });
-        let urls: BTreeSet<_> = desired.values().map(|spec| spec.sound.clone()).collect();
-        self.feeds.retain(|url, _| urls.contains(url));
-        let now = Instant::now();
-        for url in urls {
+        self.feeds.retain(|url, feed| {
+            urls.contains(url)
+                || (present_urls.contains(url)
+                    && feed.request.is_none()
+                    && feed.pcm.is_none()
+                    && feed.retry > now)
+        });
+        for url in url_order {
             let feed = self.feeds.entry(url.clone()).or_insert(Feed {
                 request: None,
                 pcm: None,
@@ -292,5 +319,142 @@ mod tests {
         );
         runtime.sync();
         assert!(runtime.outputs.is_empty() && runtime.feeds.is_empty());
+    }
+    #[test]
+    fn an_audible_station_replaces_preload_and_out_of_range_feeds_are_dropped() {
+        use crate::{
+            session::SessionState,
+            world_audio::{AudioScene, AudioSettings},
+        };
+        use serde_json::json;
+        use std::sync::{Arc, RwLock};
+        let mut state = SessionState::default();
+        state.apply(&json!({"type":"welcome","player":{"id":"self","x":0,"y":0,"z":0,"facingDeg":0,"acousticZoneId":"floor:0"}})).unwrap();
+        let scene = Arc::new(RwLock::new(AudioScene::default()));
+        let (mixer, _output) =
+            rodio::mixer::mixer(NonZeroU16::new(2).unwrap(), NonZeroU32::new(48000).unwrap());
+        let mut runtime = RadioPlayback::new(mixer, scene.clone());
+        let context = HttpContext::new("https://example.test/grid/").unwrap();
+        context.capture(&json!({"type":"auth_result","ok":true,"sessionToken":"session"}));
+        runtime.set_context(Some(context));
+        for index in 0..=8 {
+            let id = if index == 8 {
+                "zz-audible".to_owned()
+            } else {
+                format!("preload-{index}")
+            };
+            let url = format!("https://example.test/{id}");
+            if index < 8 {
+                state.items.insert(id.clone(),json!({"id":id,"type":"radio_station","x":14,"y":0,"z":0,"params":{"streamUrl":url,"emitRange":10}}));
+            }
+            let (sender, source) = PcmSource::bounded(
+                NonZeroU16::new(2).unwrap(),
+                NonZeroU32::new(48000).unwrap(),
+                1,
+            );
+            sender.send(vec![0.1; 4096]).unwrap();
+            drop(sender);
+            runtime.feeds.insert(
+                url,
+                Feed {
+                    request: None,
+                    pcm: Some(PcmBroadcast::new(source)),
+                    retry: Instant::now(),
+                },
+            );
+        }
+        // Keep the future near feed aside until it becomes an actual desired source.
+        let near = runtime
+            .feeds
+            .remove("https://example.test/zz-audible")
+            .unwrap();
+        scene
+            .write()
+            .unwrap()
+            .update(&state, AudioSettings::default());
+        runtime.sync();
+        assert_eq!(runtime.feeds.len(), 8);
+        runtime
+            .feeds
+            .insert("https://example.test/zz-audible".into(), near);
+        state.items.insert("zz-audible".into(),json!({"id":"zz-audible","type":"radio_station","x":0,"y":0,"z":0,"params":{"streamUrl":"https://example.test/zz-audible","emitRange":10}}));
+        scene
+            .write()
+            .unwrap()
+            .update(&state, AudioSettings::default());
+        runtime.sync();
+        assert_eq!(runtime.feeds.len(), 8);
+        assert!(runtime.outputs.contains_key("item:zz-audible"));
+        assert!(!runtime.feeds.contains_key("https://example.test/preload-7"));
+        for item in state.items.values_mut() {
+            item["x"] = json!(100);
+        }
+        scene
+            .write()
+            .unwrap()
+            .update(&state, AudioSettings::default());
+        runtime.sync();
+        assert!(runtime.outputs.is_empty() && runtime.feeds.is_empty());
+    }
+    #[test]
+    fn failed_starts_in_backoff_do_not_starve_an_available_station() {
+        use crate::{
+            session::SessionState,
+            world_audio::{AudioScene, AudioSettings},
+        };
+        use serde_json::json;
+        use std::sync::{Arc, RwLock};
+        let mut state = SessionState::default();
+        state.apply(&json!({"type":"welcome","player":{"id":"self","x":0,"y":0,"z":0,"facingDeg":0,"acousticZoneId":"floor:0"}})).unwrap();
+        let scene = Arc::new(RwLock::new(AudioScene::default()));
+        let (mixer, _output) =
+            rodio::mixer::mixer(NonZeroU16::new(2).unwrap(), NonZeroU32::new(48000).unwrap());
+        let mut runtime = RadioPlayback::new(mixer, scene.clone());
+        let context = HttpContext::new("https://example.test/grid/").unwrap();
+        context.capture(&json!({"type":"auth_result","ok":true,"sessionToken":"session"}));
+        runtime.set_context(Some(context));
+        for index in 0..crate::media::MAX_STREAMS {
+            let id = format!("bad-{index}");
+            let url = format!("https://example.test/{id}");
+            state.items.insert(id.clone(),json!({"id":id,"type":"radio_station","x":0,"y":0,"z":0,"params":{"streamUrl":url}}));
+            runtime.feeds.insert(
+                url,
+                Feed {
+                    request: None,
+                    pcm: None,
+                    retry: Instant::now() + Duration::from_secs(60),
+                },
+            );
+        }
+        state.items.insert("good".into(),json!({"id":"good","type":"radio_station","x":1,"y":0,"z":0,"params":{"streamUrl":"https://example.test/good"}}));
+        let (sender, source) = PcmSource::bounded(
+            NonZeroU16::new(2).unwrap(),
+            NonZeroU32::new(48000).unwrap(),
+            1,
+        );
+        sender.send(vec![0.1; 4096]).unwrap();
+        drop(sender);
+        runtime.feeds.insert(
+            "https://example.test/good".into(),
+            Feed {
+                request: None,
+                pcm: Some(PcmBroadcast::new(source)),
+                retry: Instant::now(),
+            },
+        );
+        scene
+            .write()
+            .unwrap()
+            .update(&state, AudioSettings::default());
+        runtime.sync();
+        assert_eq!(runtime.outputs.len(), 1);
+        assert!(runtime.outputs.contains_key("item:good"));
+        assert!(
+            runtime
+                .feeds
+                .iter()
+                .filter(|(url, _)| url.contains("bad-"))
+                .all(|(_, feed)| feed.request.is_none() && feed.pcm.is_none())
+        );
     }
 }

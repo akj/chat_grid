@@ -46,6 +46,10 @@ impl fmt::Debug for HttpContext {
 impl HttpContext {
     pub(crate) fn new(grid: &str) -> Result<Self, String> {
         let base = Url::parse(&normalize_server_url(grid)?).map_err(|_| "Invalid grid URL.")?;
+        let path = base.path().to_ascii_lowercase();
+        if path.contains("%2f") || path.contains("%5c") {
+            return Err("Use a grid URL without encoded path separators.".into());
+        }
         Ok(Self {
             base,
             id: NEXT_SCOPE.fetch_add(1, Ordering::Relaxed),
@@ -136,5 +140,11 @@ mod tests {
         context.close();
         context.capture(&json!({"type":"auth_result","ok":true,"sessionToken":"late"}));
         assert!(context.snapshot().is_none());
+    }
+    #[test]
+    fn encoded_grid_separators_cannot_change_the_authentication_endpoint_scope() {
+        assert!(HttpContext::new("https://example.com/grid/%2fother/").is_err());
+        assert!(HttpContext::new("https://example.com/grid/%5cother/").is_err());
+        assert!(HttpContext::new("https://example.com/my%20grid/").is_ok());
     }
 }
