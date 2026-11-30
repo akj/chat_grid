@@ -79,6 +79,7 @@ export class AudioEngine {
   private readonly sampleCache = new Map<string, AudioBuffer>();
   private readonly sampleLoaders = new Map<string, Promise<AudioBuffer>>();
   private readonly activeSpatialSamples = new Set<ActiveSpatialSampleRuntime>();
+  private readonly peerAttachments = new WeakMap<SpatialPeerRuntime, symbol>();
   private readonly spatialUpdaters = new Set<() => void>();
   private spatialTransmissionResolver: SpatialTransmissionResolver = () => ({ gain: 1, lowpassHz: 20_000 });
 
@@ -366,16 +367,25 @@ export class AudioEngine {
   async attachRemoteStream(
     peer: SpatialPeerRuntime,
     stream: MediaStream,
+    canAttach: () => boolean = () => true,
   ): Promise<void> {
+    const attachment = Symbol();
+    this.peerAttachments.set(peer, attachment);
     await this.ensureContext();
-    if (!this.audioCtx) return;
+    if (!this.audioCtx || !canAttach() || this.peerAttachments.get(peer) !== attachment) return;
     this.cleanupPeerAudio(peer);
+    this.peerAttachments.set(peer, attachment);
 
     const audioElement = new Audio();
     audioElement.srcObject = stream;
     audioElement.muted = true;
 
     await audioElement.play().catch(() => undefined);
+    if (!canAttach() || this.peerAttachments.get(peer) !== attachment) {
+      audioElement.pause();
+      audioElement.srcObject = null;
+      return;
+    }
     document.body.appendChild(audioElement);
 
     const sourceNode = this.audioCtx.createMediaStreamSource(stream);
@@ -673,6 +683,7 @@ export class AudioEngine {
   }
 
   cleanupPeerAudio(peer: SpatialPeerRuntime): void {
+    this.peerAttachments.delete(peer);
     if (peer.audioElement) {
       peer.audioElement.pause();
       peer.audioElement.srcObject = null;
