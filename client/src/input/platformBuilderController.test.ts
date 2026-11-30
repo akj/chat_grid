@@ -65,9 +65,9 @@ describe('platform coordinate editing', () => {
     expect(state.mode).toBe('worldBuilderPlatformActions');
     expect(updateStatus).toHaveBeenLastCalledWith('-100');
     expect(send).not.toHaveBeenCalled();
-    for (let i = 0; i < 6; i++) controller.handleActions('ArrowDown', 'ArrowDown');
+    for (let i = 0; i < 7; i++) controller.handleActions('ArrowDown', 'ArrowDown');
     controller.handleActions('Enter', 'Enter');
-    expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'platform_add', name: 'Platform', startX: -100, startY: 0, endX: 0, endY: 0, z: 0 }));
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'platform_add', name: 'Platform', startX: -100, startY: 0, endX: 0, endY: 0, z: 0, teleportable: true }));
   });
 
   it('announces shared help, only confirmed values, and server rejections', () => {
@@ -90,6 +90,35 @@ describe('platform coordinate editing', () => {
     expect(updateStatus).toHaveBeenLastCalledWith('Platform overlaps Bridge.');
   });
 
+  it('edits teleportable with shared boolean help, Enter, and confirmed value echo', () => {
+    const { controller, state, send, updateStatus } = setup();
+    controller.openList();
+    controller.handleList('ArrowDown', 'ArrowDown');
+    controller.handleList('Enter', 'Enter');
+    for (let i = 0; i < 7; i++) controller.handleActions('ArrowDown', 'ArrowDown');
+    expect(updateStatus).toHaveBeenLastCalledWith('Teleportable: on');
+    controller.handleActions('Space', ' ');
+    expect(updateStatus.mock.lastCall?.[0]).toContain('Whether list travel and item teleports may land on this platform.');
+    updateStatus.mockClear();
+    controller.handleActions('Enter', 'Enter');
+    expect(send.mock.lastCall?.[0]).toMatchObject({ type: 'platform_update', platformId: 'ground', teleportable: false });
+    expect(updateStatus).not.toHaveBeenCalled();
+    state.platforms.set('ground', { ...state.platforms.get('ground')!, teleportable: false });
+    controller.handleActionResult({ ok: true, requestId: send.mock.lastCall![0].requestId, platformId: 'ground', message: '' });
+    expect(updateStatus).toHaveBeenLastCalledWith('off');
+  });
+
+  it('defaults new drafts to teleportable and persists an explicit false choice', () => {
+    const { controller, send } = setup();
+    controller.openList();
+    controller.handleList('Enter', 'Enter');
+    for (let i = 0; i < 7; i++) controller.handleActions('ArrowDown', 'ArrowDown');
+    controller.handleActions('ArrowLeft', 'ArrowLeft');
+    controller.handleActions('ArrowDown', 'ArrowDown');
+    controller.handleActions('Enter', 'Enter');
+    expect(send.mock.lastCall?.[0]).toMatchObject({ type: 'platform_add', teleportable: false });
+  });
+
   it('rejects incomplete, fractional and excessive coordinates before sending', () => {
     for (const value of ['', '-', '1.5', '1000001', '1e3']) expect(parseCoordinate('Start X', value).ok).toBe(false);
     expect(parseCoordinate('Start X', '-1000000')).toEqual({ ok: true, value: -1000000 });
@@ -109,7 +138,7 @@ describe('platform coordinate editing', () => {
     controller.openList();
     controller.handleList('ArrowDown', 'ArrowDown');
     controller.handleList('Enter', 'Enter');
-    for (let i = 0; i < 7; i++) controller.handleActions('ArrowDown', 'ArrowDown');
+    for (let i = 0; i < 8; i++) controller.handleActions('ArrowDown', 'ArrowDown');
     controller.handleActions('Enter', 'Enter');
     expect(send).not.toHaveBeenCalled();
     expect(openConfirmation).toHaveBeenCalledWith(expect.objectContaining({
@@ -123,7 +152,7 @@ describe('platform coordinate editing', () => {
     const { controller, state, send, updateStatus } = setup();
     controller.openList();
     controller.handleList('Enter', 'Enter');
-    for (let i = 0; i < 7; i++) controller.handleActions('ArrowDown', 'ArrowDown');
+    for (let i = 0; i < 8; i++) controller.handleActions('ArrowDown', 'ArrowDown');
     controller.handleActions('Enter', 'Enter');
     const oldRequestId = send.mock.lastCall![0].requestId;
     controller.handleActions('Escape', 'Escape');

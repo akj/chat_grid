@@ -101,7 +101,7 @@ Metadata hides dependent controls with `visibleWhen: {"emitSound": "!"}`. Facing
 }
 ```
 
-- `destination`: text containing exactly three integers, normalized to `x, y, z`; maximum 100 characters. The server checks for a platform at the complete destination when editing and before use.
+- `destination`: text containing exactly three integers, normalized to `x, y, z`; maximum 100 characters. When editing the destination and before use, the server checks that its platform permits teleport arrivals.
 - The normal `title` field provides its editable name. Its own `x`, `y`, and `z` locate the device; they are separate from its destination.
 - Capabilities: `editable`, `deletable`, `usable`. Cooldown: 1000 ms. No persistent per-item runtime state or custom client behavior is required.
 

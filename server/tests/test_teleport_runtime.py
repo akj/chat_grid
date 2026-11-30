@@ -155,6 +155,49 @@ async def test_destination_validation_precedes_cooldown_and_transition_start(
 
 
 @pytest.mark.asyncio
+async def test_item_teleport_rejects_non_teleportable_platform(world) -> None:
+    """A standing platform can explicitly reject item teleport arrivals."""
+
+    server, transport = world.server, world.transport
+    client = world.join("tester", x=5, y=6, client_id="u1")
+    teleporter = server.item_service.default_item(client, "teleporter")
+    teleporter.params["destination"] = "10, 11, 40"
+    server.item_service.add_item(teleporter)
+
+    await server._handle_message(
+        client,
+        json.dumps(
+            dict(type="platform_update", platformId="second-floor", teleportable=False)
+        ),
+    )
+
+    await server._handle_message(
+        client, json.dumps({"type": "item_use", "itemId": teleporter.id})
+    )
+
+    result = transport.last_packet_of_type(client, ItemActionResultPacket)
+    assert not result.ok
+    assert result.message == "Teleporting to this platform is disabled."
+
+
+@pytest.mark.asyncio
+async def test_direct_teleport_rejects_non_teleportable_platform(world) -> None:
+    """Legacy client completion cannot bypass platform teleportability."""
+
+    server, transport = world.server, world.transport
+    server.platform_service.platforms["ground"].teleportable = False
+    client = world.join("tester", x=5, y=6, client_id="u1")
+
+    await server._handle_message(
+        client,
+        json.dumps({"type": "teleport_complete", "x": 10, "y": 11, "z": 0}),
+    )
+
+    assert (client.x, client.y, client.z) == (5, 6, 0)
+    assert transport.packets_of_type(client, BroadcastTeleportCompletePacket) == []
+
+
+@pytest.mark.asyncio
 async def test_transition_rejects_duplicate_use_and_client_completion(world) -> None:
     """Movement, legacy completion, and another use cannot control an active task."""
 
