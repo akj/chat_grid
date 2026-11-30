@@ -1,15 +1,10 @@
+import presets from './effect-presets.json';
+
 export type EffectId = 'reverb' | 'echo' | 'flanger' | 'high_pass' | 'low_pass' | 'off';
 
 export type EffectPreset = { id: EffectId; label: string; defaultValue: number };
 
-export const EFFECT_SEQUENCE: EffectPreset[] = [
-  { id: 'reverb', label: 'Reverb', defaultValue: 50 },
-  { id: 'echo', label: 'Echo', defaultValue: 50 },
-  { id: 'flanger', label: 'Flanger', defaultValue: 50 },
-  { id: 'high_pass', label: 'High Pass', defaultValue: 50 },
-  { id: 'low_pass', label: 'Low Pass', defaultValue: 50 },
-  { id: 'off', label: 'Off', defaultValue: 0 },
-];
+export const EFFECT_SEQUENCE = presets as EffectPreset[];
 
 export const EFFECT_IDS = new Set<EffectId>(EFFECT_SEQUENCE.map((effect) => effect.id));
 

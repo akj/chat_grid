@@ -31,10 +31,10 @@ function World-Key([int]$Code) {
     [void][ChatGridTestDesktop]::PostMessage([IntPtr]$list.Current.NativeWindowHandle,0x0100,[IntPtr]$Code,[IntPtr]::Zero)
     Start-Sleep -Milliseconds 75
 }
-function World-NumericKey($Input,[int]$Code,[string]$Expected) {
-    [void][ChatGridTestDesktop]::PostMessage([IntPtr]$Input.Current.NativeWindowHandle,0x0100,[IntPtr]$Code,[IntPtr]::Zero)
+function World-NumericKey($Field,[int]$Code,[string]$Expected) {
+    [void][ChatGridTestDesktop]::PostMessage([IntPtr]$Field.Current.NativeWindowHandle,0x0100,[IntPtr]$Code,[IntPtr]::Zero)
     $deadline=[DateTime]::UtcNow.AddSeconds(5)
-    while ((Editable-Value $Input).Current.Value -ne $Expected) {
+    while ((Editable-Value $Field).Current.Value -ne $Expected) {
         if ([DateTime]::UtcNow -ge $deadline) {throw "Numeric entry did not become $Expected."}
         Start-Sleep -Milliseconds 50
     }
@@ -42,10 +42,10 @@ function World-NumericKey($Input,[int]$Code,[string]$Expected) {
 function World-Edit([string]$Prefix,[string]$Title,[string]$Value,$ExpectedDraft=$null,[switch]$NumericProbe) {
     World-Use $Prefix
     $dialog=Find-NamedElement $root $Title -ControlType ([Windows.Automation.ControlType]::Window)
-    $input=Find-NamedElement $dialog $Title -ControlType ([Windows.Automation.ControlType]::Edit)
-    $pattern=Editable-Value $input
+    $field=Find-NamedElement $dialog $Title -ControlType ([Windows.Automation.ControlType]::Edit)
+    $pattern=Editable-Value $field
     if ($null -ne $ExpectedDraft -and $pattern.Current.Value -ne $ExpectedDraft) { throw "Expected retained $Title draft $ExpectedDraft, got $($pattern.Current.Value)." }
-    if ($NumericProbe) { World-NumericKey $input 38 '1'; World-NumericKey $input 40 '0' }
+    if ($NumericProbe) { World-NumericKey $field 38 '1'; World-NumericKey $field 40 '0' }
     $pattern.SetValue($Value)
     Invoke-Element (Find-NamedElement $dialog 'Save')
     Wait-DialogClosed $Title

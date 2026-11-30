@@ -11,6 +11,7 @@ mod entity_builder;
 mod forms;
 mod history;
 mod listen;
+mod locate;
 mod mic_gain;
 mod navigation;
 mod piano;
@@ -234,6 +235,7 @@ impl App {
     fn connect_to(&mut self, url: &str) {
         match Session::connect(url) {
             Ok(session) => {
+                self.frame.set_title("ChatGrid");
                 self.reconnect = Default::default();
                 self.voice = None;
                 self.stop_piano(true, false);
@@ -307,6 +309,7 @@ impl App {
     }
 
     fn disconnect(&mut self) {
+        self.frame.set_title("ChatGrid");
         self.stop_piano(true, false);
         self.monitor = None;
         self.calibration = None;
@@ -440,12 +443,20 @@ impl App {
                         cues.retain(|cue| cue.layer != AudioLayer::Feedback);
                     }
                     let previous_items = browser::tile_indicators(&self.state);
+                    let previous_facing = self.state.player.as_ref().map(|p| p.facing_deg);
 
                     if let Err(error) = self.state.apply(&packet) {
                         self.say(&error, false);
                         continue;
                     }
                     self.update_audio_scene();
+                    if packet["type"] == "update_position"
+                        && let Some(player) = &self.state.player
+                        && packet["id"] == player.id
+                        && previous_facing != Some(player.facing_deg)
+                    {
+                        self.say(player.facing_direction(), true);
+                    }
                     if packet["type"] == "auth_permissions"
                         && could_send_voice != self.can_send_voice()
                     {
@@ -535,6 +546,7 @@ impl App {
         } else {
             self.reconnect = Default::default();
             self.say(&format!("Disconnected. {reason}"), true);
+            self.frame.set_title("ChatGrid");
         }
     }
 
@@ -552,6 +564,7 @@ impl App {
         }
         let kind = packet["type"].as_str().unwrap_or_default();
         match kind {
+            "locate_result" => self.locate_result(packet),
             "item_clock_announce" => {
                 if let Some(sounds) = &self.sounds {
                     sounds.play_clock(packet);
@@ -567,14 +580,42 @@ impl App {
                 }
             }
             "teleport_transition" => self.handle_teleport(packet),
-            "auth_required" | "world_restored" => {
-                if kind == "auth_required" {
-                    self.voice = None;
+            "auth_required" => {
+                self.voice = None;
+                self.reset_teleport();
+                if let Some(name) = packet["gridName"]
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    self.frame.set_title(&format!("{name} | ChatGrid"));
                 }
+                if self.reconnect.attempts == 0
+                    && let Some(greeting) = packet["welcomeMessage"]
+                        .as_str()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .or_else(|| packet["message"].as_str())
+                {
+                    self.say(greeting, false);
+                }
+            }
+            "world_restored" => {
                 self.reset_teleport();
                 if let Some(message) = packet["message"].as_str() {
                     self.say(message, false);
                 }
+            }
+            "nickname_result" if packet["accepted"] == false => {
+                self.chat_line(packet["reason"].as_str().unwrap_or("Nickname unavailable."));
+                self.ui_cue(crate::sound::UiCue::Cancel);
+            }
+            "teleport_target_result" if packet["ok"] == false => {
+                if let Some(message) = packet["message"].as_str() {
+                    self.status.set_label(message);
+                    self.say(message, true);
+                }
+                self.ui_cue(crate::sound::UiCue::Cancel);
             }
             "chat_submit_result" => match self
                 .chat_composer
@@ -881,7 +922,14 @@ impl App {
             }
             return;
         }
-        if !key.shift_down() && self.audio_key(letter, code) {
+        let keypad_volume = match code {
+            WXK_NUMPAD_ADD | WXK_ADD => Some('='),
+            WXK_NUMPAD_SUBTRACT | WXK_SUBTRACT => Some('-'),
+            _ => None,
+        };
+        if (keypad_volume.is_some() || !key.shift_down())
+            && self.audio_key(keypad_volume.unwrap_or(letter), code)
+        {
             return;
         }
         if !key.shift_down() && navigation::is_walking_key(code) {
@@ -891,6 +939,34 @@ impl App {
             return;
         }
         match (code, letter, key.shift_down()) {
+            (_, 'e', true) => self.open_screen(Screen::VoiceEffects),
+            (_, '+' | '=' | '_' | '-', true) => {
+                let mut effect = self.input.effect();
+                if effect.id != chatgrid::effects::EffectId::Off {
+                    let adjustment = if matches!(letter, '+' | '=') {
+                        5.0
+                    } else {
+                        -5.0
+                    };
+                    effect.level = (effect.level + adjustment).clamp(0.0, 100.0);
+                    self.preferences
+                        .effect_levels
+                        .insert(effect.id, effect.level);
+                    self.input.set_effect(effect);
+                    if let Some(preset) = chatgrid::effects::PRESETS
+                        .iter()
+                        .find(|p| p.id == effect.id)
+                    {
+                        self.say(&format!("{} {}", preset.label, effect.level), true);
+                        self.ui_cue(crate::sound::UiCue::EffectLevel {
+                            at_default: effect.level == preset.default_value,
+                        });
+                    }
+                    if let Err(error) = self.preferences.save() {
+                        self.say(&error, true);
+                    }
+                }
+            }
             (_, 'v', true) => self.start_calibration(),
             (_, 'v', false) => {
                 if !self.can_send_voice() {
@@ -914,6 +990,11 @@ impl App {
             (_, 'c', false) => self.coordinates(),
             (_, 'p', false) => {
                 self.send(json!({"type":"ping", "clientSentAt":epoch_millis()}));
+            }
+            (_, 'l' | 'i', false) => {
+                self.send(
+                    json!({"type":"locate","kind": if letter == 'l' { "user" } else { "item" }}),
+                );
             }
             (_, 'l', true) => self.open_screen(Screen::Users),
             (_, 'i', true) => self.open_screen(Screen::Items),
@@ -946,20 +1027,7 @@ impl App {
 
             (_, 'f', false) => {
                 if let Some(player) = &self.state.player {
-                    let names = [
-                        "North",
-                        "Northeast",
-                        "East",
-                        "Southeast",
-                        "South",
-                        "Southwest",
-                        "West",
-                        "Northwest",
-                    ];
-                    self.say(
-                        names[(player.facing_deg.rem_euclid(360) / 45) as usize],
-                        true,
-                    );
+                    self.say(&format!("Facing {}.", player.facing_direction()), true);
                 }
             }
             (_, 'u', false) => {
@@ -1383,6 +1451,7 @@ fn profile_path() -> PathBuf {
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 struct Preferences {
+    effect_levels: std::collections::BTreeMap<chatgrid::effects::EffectId, f32>,
     input_device: Option<String>,
     output_device: Option<String>,
     listen: listen::Listen,
@@ -1401,6 +1470,7 @@ struct Preferences {
 impl Default for Preferences {
     fn default() -> Self {
         Self {
+            effect_levels: Default::default(),
             input_device: None,
             output_device: None,
             listen: Default::default(),

@@ -1,5 +1,7 @@
 # ChatGrid for Windows
 
+On connection, the window title identifies the grid and the client reads its welcome message. You can review the message in History.
+
 The native x64 Windows client is in development. Open **Connect to server** and enter the same grid URL you would visit in your browser, including its path. Each new installation starts with an empty list. After connecting, choose **Register** for a new account or **Log in** for an existing account on that grid. Registration shows the grid's username and password limits and asks you to enter your password twice.
 
 The first milestone covers connecting, registration, login, movement, facing, public and private chat, speech announcements, and focus shortcuts. The Help menu uses the web client's command reference and changelog. The command reference describes the full game. Individual Windows features are being brought online in stages.
@@ -11,6 +13,8 @@ Use `/msg Alex Hello` or `'Alex Hello` in chat. Quote full names containing spac
 On a voice-enabled grid, Windows joins the same LiveKit room as the browser. Press **M** to start transmitting on the default Windows microphone and press **M** again to mute. Microphone transmission starts muted on each connection. Remote voices use each speaker's confirmed grid position.
 
 Press **Shift+1** to hear your own microphone locally. Press **Shift+V** and speak for five seconds to calibrate its gain. Calibration saves the gain for future sessions. Both controls work while transmission is muted. Use headphones for local monitoring. If an active microphone disconnects, Windows tries the current default input. If the replacement fails immediately, transmission returns to muted.
+
+Press **Shift+E** to choose a microphone effect. **Shift+Plus** and **Shift+Minus** change its strength by five. The client remembers the level for each effect. The effect applies to local loopback and to the voice other people hear.
 
 Install the x64 MSVC Build Tools with the Windows SDK and redistributables, Rust via rustup, CMake and Ninja. Run these commands in `desktop`. Rustup reads the pinned version from `rust-toolchain.toml`.
 
@@ -30,6 +34,8 @@ Press Shift+Z on the grid to open Users. The server supplies the actions your ac
 Run `python scripts/test_voice.py <path-to-livekit-server.exe>` for the media integration test. It starts a temporary local LiveKit server, sends a generated tone from a second participant, and checks stereo position and silence outside hearing range. CI pins the server binary and verifies its SHA-256 digest. To use the same default-route IPv4 NIC selection in PowerShell, pass `--rtc-ip (& ./scripts/rtc-ip.ps1)`. The selector reads independent CIM routing, interface and address rows; `pwsh -NoProfile -File tests/rtc-ip.ps1` checks multi-adapter selection.
 
 With focus on the grid, press P for the signaling server's round-trip time in milliseconds. It plays the same short cue as the browser.
+
+Press I for the closest item or L for the closest other user on your level. Windows plays the directional locator tone and reads the distance, direction, coordinates, regions and platform. On a multi-square item, the locator uses its nearest occupied square.
 
 After a network interruption, Windows retries your last authenticated grid up to eight times. A successful reconnect restores the session using an in-memory token. Choosing Disconnect cancels retries. When the server has revoked the session, log in again.
 
@@ -75,9 +81,17 @@ forwarding credentials, including sibling paths and subdomains. Disconnect, logo
 and a new login revoke pending reads and partition cached assets.
 
 Missing custom event/step/loop assets download in background (32 MiB/file,
-64 MiB compressed cache, four pending assets). An unavailable event is skipped,
-never replayed as a late footstep. Decoded event cues and active compressed loops
-also have memory limits. Streaming decoders use bounded background workers,
+64 MiB compressed cache, four normal requests plus two reserved urgent event
+requests). Nearby platform footsteps preload continuously, including newly added
+grid sets. Custom event decoding uses two bounded background workers and the shared
+64 MiB decoded cue cache. A cold item-use recording can play if it becomes ready
+within one second and still belongs to the same live item/world/login; expired,
+removed and muted events are discarded. Footsteps are never replayed late.
+Custom item/ambiance loops use at most eight background decode feeds and the shared
+nonblocking PCM transport. Matching ambiance URLs share one decoder and clock.
+The combined loop budget stays at 64 outputs and 128 MiB of active encoded data,
+including decoders that are still retiring. Cache entry counts are bounded even
+for empty recordings. Streaming decoders use bounded background workers,
 128 KiB read-ahead and six PCM chunks; radio render callbacks never wait for HTTP or
 compressed decoding. Shared PCM buffering preserves stereo frame alignment during
 starvation and retains the existing six-frame voice queue behavior.
@@ -142,6 +156,8 @@ New one-shot cues are skipped while output is unavailable. Shutdown also joins t
 consumer; it never competes with the physical sink.
 
 Playback budgets prioritize currently audible sources ahead of silent preload.
+Widgets use their emitted-sound effect and radio stations use their media effect.
+Changing the effect or its strength keeps the recording or station playing at its current position.
 Compressed loops use at most 64 outputs and 128 MiB of active encoded data; radios use
 at most 8 shared URL decoders and 64 positional outputs. Out-of-range and departed
 sources release their playback slots. Failed radio starts in cooldown do not reserve

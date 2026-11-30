@@ -26,6 +26,7 @@ pub enum MediaError {
     UnsupportedUrl,
     Redirect,
     Request,
+    Busy,
     TooLarge,
     Cancelled,
 }
@@ -37,6 +38,7 @@ impl fmt::Display for MediaError {
             Self::UnsupportedUrl => "This media URL is unsupported.",
             Self::Redirect => "The media request redirected outside its requested endpoint.",
             Self::Request => "Could not load the media.",
+            Self::Busy => "Media loading is busy. Try again shortly.",
             Self::TooLarge => "The media file exceeds the download limit.",
             Self::Cancelled => "The media request was cancelled.",
         })
@@ -267,7 +269,7 @@ impl MediaClient {
             .try_update(Ordering::AcqRel, Ordering::Acquire, |count| {
                 (count < 8).then_some(count + 1)
             })
-            .map_err(|_| MediaError::Request)?;
+            .map_err(|_| MediaError::Busy)?;
         let _slot = DownloadSlot;
         let response = self.open(&snapshot, reference, false)?;
         if response
@@ -372,6 +374,9 @@ pub(super) mod tests {
 
     #[test]
     fn cookie_setup_and_proxy_preserve_grid_mount_without_forwarding_bearer() {
+        let _network = crate::media::test_grid::NETWORK
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
         let (base, worker) = serve(vec![
             cookie_response(),
             "HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\nogg".into(),
@@ -393,6 +398,9 @@ pub(super) mod tests {
 
     #[test]
     fn sibling_path_is_anonymous_and_redirects_are_never_followed() {
+        let _network = crate::media::test_grid::NETWORK
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
         let (base, worker) = serve(vec![
             "HTTP/1.1 200 OK\r\nContent-Length: 1\r\nConnection: close\r\n\r\nx".into(),
         ]);
@@ -428,6 +436,9 @@ pub(super) mod tests {
 
     #[test]
     fn declared_oversize_is_rejected_before_reading_and_revocation_cancels_body() {
+        let _network = crate::media::test_grid::NETWORK
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
         let (base, worker) = serve(vec![
             cookie_response(),
             format!(
@@ -456,6 +467,9 @@ pub(super) mod tests {
     }
     #[test]
     fn a_broad_server_cookie_cannot_expand_the_native_grid_scope() {
+        let _network = crate::media::test_grid::NETWORK
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
         let body =
             "HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\nogg".to_owned();
         let (base, server) = serve(vec![
