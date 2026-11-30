@@ -5,6 +5,7 @@ on:
     paths:
       - "desktop/**"
       - "client/public/**"
+      - "client/src/**/*.json"
       - "server/**"
       - ".github/workflows/windows-client.yml"
   push:
