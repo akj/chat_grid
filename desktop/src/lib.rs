@@ -12,4 +12,7 @@ pub mod sound;
 
 pub mod door_input;
 
+pub mod media;
+
+pub mod pcm;
 pub mod teleport;

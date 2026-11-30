@@ -51,6 +51,7 @@ pub enum AudioLayer {
     Feedback,
     World,
     Item,
+    Media,
     Voice,
 }
 
@@ -61,6 +62,7 @@ pub struct AudioSettings {
     pub enabled: bool,
     pub world_enabled: bool,
     pub item_enabled: bool,
+    pub media_enabled: bool,
     pub voice_enabled: bool,
     pub master_gain: f32,
 }
@@ -73,6 +75,7 @@ impl Default for AudioSettings {
             enabled: true,
             world_enabled: true,
             item_enabled: true,
+            media_enabled: true,
             voice_enabled: true,
             master_gain: 1.0,
         }
@@ -229,6 +232,7 @@ impl AudioScene {
                 AudioLayer::Feedback => true,
                 AudioLayer::World => self.settings.world_enabled,
                 AudioLayer::Item => self.settings.item_enabled,
+                AudioLayer::Media => self.settings.media_enabled,
                 AudioLayer::Voice => self.settings.voice_enabled,
             }
     }

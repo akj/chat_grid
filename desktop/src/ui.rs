@@ -651,6 +651,7 @@ impl App {
             monitor.set_master(self.preferences.master_gain);
         }
         if let Some(sounds) = &self.sounds {
+            sounds.set_http_context(self.session.as_ref().map(Session::http_context));
             sounds.update_world(
                 &self.state,
                 AudioSettings {
@@ -659,6 +660,7 @@ impl App {
                     mono: self.preferences.mono,
                     world_enabled: self.preferences.world_enabled,
                     item_enabled: self.preferences.item_enabled,
+                    media_enabled: self.preferences.media_enabled,
                     voice_enabled: self.preferences.voice_enabled,
                     master_gain: self.preferences.master_gain,
                 },
@@ -667,7 +669,7 @@ impl App {
     }
 
     fn audio_key(&mut self, letter: char, code: i32) -> bool {
-        if matches!(letter, '1' | '2' | '4') {
+        if matches!(letter, '1' | '2' | '3' | '4') {
             if !self.pressed_audio_keys.insert(code) {
                 return true;
             }
@@ -679,6 +681,10 @@ impl App {
                 '2' => {
                     self.preferences.item_enabled = !self.preferences.item_enabled;
                     ("Item sounds", self.preferences.item_enabled)
+                }
+                '3' => {
+                    self.preferences.media_enabled = !self.preferences.media_enabled;
+                    ("Media", self.preferences.media_enabled)
                 }
                 _ => {
                     self.preferences.world_enabled = !self.preferences.world_enabled;
@@ -1240,6 +1246,7 @@ struct Preferences {
     sounds_enabled: bool,
     world_enabled: bool,
     item_enabled: bool,
+    media_enabled: bool,
     voice_enabled: bool,
     master_gain: f32,
 }
@@ -1254,6 +1261,7 @@ impl Default for Preferences {
             sounds_enabled: true,
             world_enabled: true,
             item_enabled: true,
+            media_enabled: true,
             voice_enabled: true,
             master_gain: 0.5,
         }
