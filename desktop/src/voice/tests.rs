@@ -101,17 +101,22 @@ async fn real_room_positions_and_filters_remote_pcm() {
         settled_energy(&mut pcm).await > clear * 0.4,
         "clearing the microphone effect should restore the received tone"
     );
+    scene
+        .write()
+        .unwrap()
+        .set_voice_gains([("speaker".to_owned(), 0.0)].into());
+    expect_silence(&mut pcm, "Personally muted voice").await;
+    scene.write().unwrap().set_voice_gains(Default::default());
+    assert!(
+        hear_side(&mut pcm, true).await,
+        "Unmuting should restore the speaker"
+    );
     state.users.get_mut("speaker").unwrap()["z"] = json!(50);
     scene
         .write()
         .unwrap()
         .update(&state, AudioSettings::default());
-    for _ in 0..60 {
-        tokio::time::sleep(Duration::from_millis(10)).await;
-        energy(&mut pcm);
-    }
-    let (l, r) = energy(&mut pcm);
-    assert!(l + r < 0.01, "Out-of-range voice still audible: {l} {r}");
+    expect_silence(&mut pcm, "Out-of-range voice").await;
     state.users.get_mut("speaker").unwrap()["z"] = json!(0);
     state.users.get_mut("speaker").unwrap()["x"] = json!(-8);
     scene
@@ -204,6 +209,15 @@ async fn settled_energy(pcm: &mut impl Iterator<Item = f32>) -> f32 {
         }
     }
     total / 30.0
+}
+
+async fn expect_silence(pcm: &mut impl Iterator<Item = f32>, context: &str) {
+    for _ in 0..60 {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        energy(pcm);
+    }
+    let (l, r) = energy(pcm);
+    assert!(l + r < 0.01, "{context} still audible: {l} {r}");
 }
 
 fn energy(pcm: &mut impl Iterator<Item = f32>) -> (f32, f32) {

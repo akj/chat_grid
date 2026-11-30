@@ -17,6 +17,8 @@ const HELD: u8 = 0;
 const RELEASE: u8 = 1;
 const STOP: u8 = 2;
 const MAX_VOICES: usize = 128;
+// The web property editor releases its local audition after 320 ms.
+const PREVIEW_FRAMES: u64 = 320 * tone::RATE as u64 / 1000;
 
 enum Instrument {
     Melodic(Tone),
@@ -26,6 +28,7 @@ struct Voice {
     instrument: Instrument,
     gate: Arc<AtomicU8>,
     frames: u64,
+    release_frame: Option<u64>,
 }
 impl Voice {
     fn new(note: &PianoNote) -> Option<Self> {
@@ -38,12 +41,16 @@ impl Voice {
             instrument,
             gate: Arc::new(AtomicU8::new(HELD)),
             frames: 0,
+            release_frame: None,
         })
     }
 }
 impl Iterator for Voice {
     type Item = f32;
     fn next(&mut self) -> Option<f32> {
+        if self.release_frame == Some(self.frames) {
+            self.gate.fetch_max(RELEASE, Ordering::Relaxed);
+        }
         let gate = self.gate.load(Ordering::Relaxed);
         if gate == STOP {
             return None;
@@ -83,9 +90,22 @@ pub(super) struct Playback {
 }
 impl Playback {
     pub(super) fn note_on(&mut self, note: &PianoNote, mixer: Mixer, scene: SharedAudioScene) {
-        let Some(voice) = Voice::new(note) else {
+        self.play(note, mixer, scene, None);
+    }
+    pub(super) fn preview(&mut self, note: &PianoNote, mixer: Mixer, scene: SharedAudioScene) {
+        self.play(note, mixer, scene, Some(PREVIEW_FRAMES));
+    }
+    fn play(
+        &mut self,
+        note: &PianoNote,
+        mixer: Mixer,
+        scene: SharedAudioScene,
+        release_frame: Option<u64>,
+    ) {
+        let Some(mut voice) = Voice::new(note) else {
             return;
         };
+        voice.release_frame = release_frame;
         self.voices.retain(|slot| slot.gate.strong_count() > 0);
         for slot in &self.voices {
             if slot.sender == note.sender_id
@@ -181,6 +201,17 @@ mod tests {
             emit_range: 20.0,
         }
     }
+    #[test]
+    fn audition_releases_on_the_web_timeout_and_finishes_its_envelope() {
+        let mut voice = Voice::new(&note("organ")).unwrap();
+        voice.release_frame = Some(PREVIEW_FRAMES);
+        assert_eq!(voice.by_ref().take(PREVIEW_FRAMES as usize).count(), 15360);
+        assert_eq!(voice.gate.load(Ordering::Relaxed), HELD);
+        assert!(voice.next().is_some());
+        assert_eq!(voice.gate.load(Ordering::Relaxed), RELEASE);
+        assert!((1000..8000).contains(&voice.take(48_000).count()));
+    }
+
     #[test]
     fn melodic_presets_sound_distinct_and_release() {
         let mut signatures = BTreeSet::new();

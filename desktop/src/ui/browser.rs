@@ -5,8 +5,13 @@ use serde_json::{Value, json};
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Screen {
+    Admin(super::admin::Page),
     Grid,
     VoiceEffects,
+    PianoCommands {
+        item_id: String,
+        recording_state: String,
+    },
     ElevatorFloors {
         item_id: String,
     },
@@ -60,13 +65,27 @@ pub(super) struct Row {
     pub id: String,
     pub label: String,
     pub tooltip: String,
+    pub target: Option<SelectionTarget>,
 }
 
-fn row(id: &str, label: impl Into<String>, tooltip: &str) -> Row {
+#[derive(Clone, Debug)]
+pub(super) enum SelectionTarget {
+    Item(String),
+    Door(chatgrid::door_input::DoorTarget),
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct NearbyDoor {
+    pub target: chatgrid::door_input::DoorTarget,
+    pub label: String,
+}
+
+pub(super) fn row(id: &str, label: impl Into<String>, tooltip: &str) -> Row {
     Row {
         id: id.into(),
         label: label.into(),
         tooltip: tooltip.into(),
+        target: None,
     }
 }
 
@@ -89,6 +108,13 @@ fn owned(state: &SessionState, item: &Value) -> bool {
         .as_ref()
         .and_then(|welcome| welcome["auth"]["userId"].as_str());
     user_id.is_some_and(|id| !id.is_empty() && item["createdBy"] == id)
+}
+
+/// Editing follows grants, capabilities and carrier state without requiring the item's square.
+pub(super) fn can_edit_item(state: &SessionState, item: &Value) -> bool {
+    capability(item, "editable")
+        && item_permitted(state, item, "edit")
+        && (item["carrierId"].is_null() || held(state, item))
 }
 
 pub(super) fn held(state: &SessionState, item: &Value) -> bool {
@@ -304,6 +330,46 @@ pub(super) fn rows(screen: &Screen, state: &SessionState) -> Vec<Row> {
                 )
             })
             .collect(),
+        Screen::PianoCommands {
+            item_id,
+            recording_state,
+        } => {
+            let Some(item) = state.items.get(item_id) else {
+                return vec![];
+            };
+            let instruments: Vec<String> = item_type(state, item)
+                .and_then(|definition| {
+                    definition["propertyMetadata"]["instrument"]["options"].as_array()
+                })
+                .map(|options| {
+                    options
+                        .iter()
+                        .filter_map(|option| option.as_str().map(str::to_owned))
+                        .collect()
+                })
+                .unwrap_or_default();
+            let demo = state
+                .welcome
+                .as_ref()
+                .and_then(|welcome| welcome["serverInfo"]["capabilities"].as_array())
+                .is_some_and(|capabilities| capabilities.iter().any(|value| value == "piano_demo"));
+            chatgrid::piano::command_descriptors(
+                recording_state,
+                &instruments,
+                can_edit_item(state, item),
+            )
+            .into_iter()
+            .filter(|command| command.id != "playDemo" || demo)
+            .map(|command| {
+                row(
+                    &command.id,
+                    format!("{}: {}", command.label, command.shortcut),
+                    &command.tooltip,
+                )
+            })
+            .collect()
+        }
+        Screen::Admin(page) => page.rows(state),
         Screen::ElevatorFloors { item_id } => elevator_floors(state, item_id)
             .map(|(_, rows)| rows)
             .unwrap_or_default(),
@@ -321,7 +387,7 @@ pub(super) fn rows(screen: &Screen, state: &SessionState) -> Vec<Row> {
                             user["y"],
                             user["z"]
                         ),
-                        "Enter teleports to this user. Applications opens their actions.",
+                        "Enter teleports to this user. Left and Right adjust their voice volume. Applications opens their actions.",
                     )
                 })
                 .collect();
@@ -375,6 +441,30 @@ pub(super) fn rows(screen: &Screen, state: &SessionState) -> Vec<Row> {
                     )
                 })
                 .collect();
+            if let Screen::SelectItem { purpose } = screen {
+                for row in &mut rows {
+                    let item_id = row.id.clone();
+                    row.id = serde_json::to_string(&["item", &item_id]).unwrap();
+                    row.target = Some(SelectionTarget::Item(item_id));
+                }
+                if matches!(purpose, ItemPurpose::Use | ItemPurpose::SecondaryUse) {
+                    for door in adjacent_doors(state) {
+                        let id = serde_json::to_string(&[
+                            "door",
+                            &door.target.structure_id,
+                            &door.target.door_id,
+                        ])
+                        .unwrap();
+                        rows.push(Row {
+                            id,
+                            label: door.label,
+                            tooltip: "Enter operates this door. Shift+Enter locks or unlocks it."
+                                .into(),
+                            target: Some(SelectionTarget::Door(door.target)),
+                        });
+                    }
+                }
+            }
             sort(&mut rows);
             rows
         }
@@ -415,7 +505,7 @@ pub(super) fn rows(screen: &Screen, state: &SessionState) -> Vec<Row> {
                     ));
                 }
             }
-            if capability(item, "editable") && item_permitted(state, item, "edit") && own_carrier {
+            if can_edit_item(state, item) {
                 rows.push(row("edit", "Edit", "Edit this item's properties."));
             }
             rows.push(row("inspect", "Inspect", "Read all item properties."));
@@ -707,6 +797,25 @@ pub(super) fn tile_indicators(state: &SessionState) -> std::collections::BTreeMa
             text(item, "title").into(),
         );
     }
+    for door in adjacent_doors(state) {
+        let key = serde_json::to_string(&[
+            "door",
+            &door.target.structure_id,
+            &door.target.door_id,
+            &door.label,
+        ])
+        .unwrap();
+        indicators.insert(key, door.label);
+    }
+
+    indicators
+}
+
+pub(super) fn adjacent_doors(state: &SessionState) -> Vec<NearbyDoor> {
+    let mut result = vec![];
+    let Some(player) = &state.player else {
+        return result;
+    };
     for structure in state.structures.values() {
         if structure["floorZ"].as_i64() != Some(player.z.into()) {
             continue;
@@ -746,18 +855,23 @@ pub(super) fn tile_indicators(state: &SessionState) -> std::collections::BTreeMa
                     .as_str()
                     .filter(|title| !title.is_empty())
                     .unwrap_or("Door");
-                indicators.insert(
-                    format!(
-                        "door/{}/{}/{direction}",
-                        text(structure, "id"),
-                        text(door, "id")
-                    ),
-                    format!("{title} {direction}"),
-                );
+                let label = if title.eq_ignore_ascii_case("door") {
+                    format!("Door {direction}")
+                } else {
+                    format!("Door {direction} ({title})")
+                };
+                result.push(NearbyDoor {
+                    target: chatgrid::door_input::DoorTarget {
+                        structure_id: text(structure, "id").into(),
+                        door_id: text(door, "id").into(),
+                        revision: door["revision"].as_u64().unwrap_or_default(),
+                    },
+                    label,
+                });
             }
         }
     }
-    indicators
+    result
 }
 
 #[cfg(test)]
@@ -850,6 +964,27 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec!["inspect"]
         );
+    }
+
+    #[test]
+    fn current_square_actions_hide_edit_and_pickup_without_their_grants() {
+        let mut state = state();
+        state.items.insert("item".into(), json!({"id":"item","title":"Widget","type":"widget","x":1,"y":1,"z":0,"createdBy":"owner","carrierId":null,"capabilities":["editable","carryable"]}));
+        let screen = Screen::ItemActions {
+            item_id: "item".into(),
+        };
+        let ids = |state: &SessionState| {
+            rows(&screen, state)
+                .into_iter()
+                .map(|row| row.id)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ids(&state), vec!["inspect"]);
+        state.permissions.push("item.pickup_drop.own".into());
+        assert!(ids(&state).contains(&"pickup".into()));
+        assert!(!ids(&state).contains(&"edit".into()));
+        state.permissions.push("item.edit.own".into());
+        assert!(ids(&state).contains(&"edit".into()));
     }
 
     #[test]
