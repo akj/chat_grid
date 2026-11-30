@@ -7,9 +7,11 @@ import hmac
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import socket
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -62,7 +64,7 @@ def main():
         config.write_text(
             f"port: {port}\nbind_addresses: [127.0.0.1]\nrtc:\n  node_ip: 127.0.0.1\n  enable_loopback_candidate: true\n  tcp_port: {rtc_tcp}\n  udp_port: {rtc_udp}\nkeys:\n  chatgridtest: {secret}\n"
         )
-        with Path(tmp, "server.log").open("w+") as log:
+        with Path(tmp, "server.log").open("w+b") as log:
             server = subprocess.Popen(
                 [str(exe), "--config", str(config)],
                 cwd=tmp,
@@ -102,6 +104,17 @@ def main():
                     timeout=90,
                     check=True,
                 )
+            except (RuntimeError, TimeoutError, subprocess.SubprocessError):
+                log.seek(0, os.SEEK_END)
+                log.seek(max(0, log.tell() - 16384))
+                tail = (
+                    log.read()
+                    .decode("utf-8", errors="replace")
+                    .replace(secret, "[redacted]")
+                )
+                tail = re.sub(r"eyJ[\w-]*\.[\w-]+\.[\w-]+", "[redacted]", tail)
+                print("Local SFU diagnostics:\n" + tail, file=sys.stderr, flush=True)
+                raise
             finally:
                 server.terminate()
                 server.wait(timeout=10)
