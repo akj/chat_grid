@@ -119,8 +119,6 @@ impl App {
                     previous.disconnect();
                 }
                 self.state = SessionState::default();
-                self.update_audio_scene();
-                self.chat_composer.reset();
                 self.reset_teleport();
                 self.property_requests.clear();
                 self.property_drafts.clear();
@@ -765,7 +763,9 @@ pub fn run() {
         let grid_label = StaticText::builder(&panel).with_label("ChatGrid").build();
         layout.add(&grid_label, 0, SizerFlag::All, 8);
         let grid = TextCtrl::builder(&panel)
-            .with_style(TextCtrlStyle::ReadOnly | TextCtrlStyle::ProcessTab)
+            .with_style(
+                TextCtrlStyle::ReadOnly | TextCtrlStyle::ProcessTab | TextCtrlStyle::ProcessEnter,
+            )
             .build();
         grid.set_name("ChatGrid");
         grid.change_value("Connect to a grid to begin.");
