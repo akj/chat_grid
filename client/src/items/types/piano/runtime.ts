@@ -1,3 +1,4 @@
+import keyboard from './keyboard.json';
 import {
   DEFAULT_PIANO_SETTINGS_BY_INSTRUMENT,
   PianoSynth,
@@ -13,30 +14,7 @@ import { type OutgoingMessage } from '../../../network/protocol';
 import { type GameMode, type WorldItem } from '../../../state/gameState';
 import { getItemPropertyOptionValues } from '../../itemRegistry';
 
-const PIANO_WHITE_KEY_MIDI_BY_CODE: Record<string, number> = {
-  KeyA: 60,
-  KeyS: 62,
-  KeyD: 64,
-  KeyF: 65,
-  KeyG: 67,
-  KeyH: 69,
-  KeyJ: 71,
-  KeyK: 72,
-  KeyL: 74,
-  Semicolon: 76,
-  Quote: 77,
-};
 
-const PIANO_SHARP_KEY_MIDI_BY_CODE: Record<string, number> = {
-  KeyW: 61,
-  KeyE: 63,
-  KeyT: 66,
-  KeyY: 68,
-  KeyU: 70,
-  KeyO: 73,
-  KeyP: 75,
-  BracketRight: 78,
-};
 
 type PianoModeCommandId =
   | 'openHelp'
@@ -57,25 +35,6 @@ type PianoModeCommandId =
   | 'instrumentPreset8'
   | 'instrumentPreset9'
   | 'instrumentPreset10';
-
-type PianoDemoEvent = {
-  t: number;
-  keyId: string;
-  midi: number;
-  on: boolean;
-  instrument?: string;
-  voiceMode?: 'mono' | 'poly';
-  attack?: number;
-  decay?: number;
-  release?: number;
-  brightness?: number;
-  emitRange?: number;
-};
-
-type PianoDemoSong = {
-  id: string;
-  events: PianoDemoEvent[];
-};
 
 type HelpItem = {
   keys: string;
@@ -120,19 +79,15 @@ export class PianoController {
   private readonly pianoSynth = new PianoSynth();
 
   private readonly activePianoKeys = new Set<string>();
+  private readonly activePianoCommandKeys = new Set<string>();
   private readonly activePianoKeyMidi = new Map<string, number>();
   private readonly activePianoHeldOrder: string[] = [];
-  private readonly activePianoDemoTimeoutIds: number[] = [];
-  private readonly activePianoDemoNotes = new Map<string, { runtimeKey: string; midi: number }>();
   private readonly activeRemotePianoKeys = new Set<string>();
-  private readonly pianoDemoSongs = new Map<string, PianoDemoSong>();
 
   private helpViewerLines: string[] = [];
   private activePianoItemId: string | null = null;
   private activePianoMonophonicKey: string | null = null;
-  private activePianoDemoRunToken = 0;
   private activePianoDemoItemId: string | null = null;
-  private pianoDemoDefaultSongId = '';
   private activePianoRecordingState: 'idle' | 'recording' | 'paused' = 'idle';
   private pianoPreviewTimeoutId: number | null = null;
 
@@ -155,96 +110,6 @@ export class PianoController {
       this.helpViewerLines = this.buildHelpLines(help);
     } catch {
       // Keep piano help unavailable if loading fails.
-    }
-  }
-
-  /** Loads compact piano demo songs used by Enter-key demo playback while in piano mode. */
-  async loadDemoFromUrl(url: string): Promise<void> {
-    try {
-      const response = await fetch(url, { cache: 'no-store' });
-      if (!response.ok) {
-        return;
-      }
-      const data = (await response.json()) as {
-        defaultSongId?: unknown;
-        songs?: unknown;
-      };
-      this.pianoDemoSongs.clear();
-      this.pianoDemoDefaultSongId = '';
-
-      if (data.songs && typeof data.songs === 'object') {
-        const songs = data.songs as Record<string, unknown>;
-        for (const [songId, rawSong] of Object.entries(songs)) {
-          if (!rawSong || typeof rawSong !== 'object') continue;
-          const song = rawSong as Record<string, unknown>;
-          const meta = song.meta as Record<string, unknown> | undefined;
-          const states = Array.isArray(song.states) ? song.states : [];
-          const keys = Array.isArray(song.keys) ? song.keys.filter((value): value is string => typeof value === 'string') : [];
-          const compactEvents = Array.isArray(song.events) ? song.events : [];
-          const events: PianoDemoEvent[] = [];
-          const resolveState = (stateIndex: number): Partial<PianoDemoEvent> => {
-            if (stateIndex < 0 || stateIndex >= states.length) {
-              return {};
-            }
-            const row = states[stateIndex];
-            if (!Array.isArray(row) || row.length < 7) {
-              return {};
-            }
-            return {
-              instrument: typeof row[0] === 'string' ? row[0] : undefined,
-              voiceMode: row[1] === 'mono' ? 'mono' : row[1] === 'poly' ? 'poly' : undefined,
-              attack: typeof row[2] === 'number' ? Math.max(0, Math.min(100, Math.round(row[2]))) : undefined,
-              decay: typeof row[3] === 'number' ? Math.max(0, Math.min(100, Math.round(row[3]))) : undefined,
-              release: typeof row[4] === 'number' ? Math.max(0, Math.min(100, Math.round(row[4]))) : undefined,
-              brightness: typeof row[5] === 'number' ? Math.max(0, Math.min(100, Math.round(row[5]))) : undefined,
-              emitRange: typeof row[6] === 'number' ? Math.max(5, Math.min(20, Math.round(row[6]))) : undefined,
-            };
-          };
-          for (const compact of compactEvents) {
-            if (!Array.isArray(compact) || compact.length < 4) continue;
-            const [rawT, rawKeyIdx, rawMidi, rawOn, rawStateIdx] = compact;
-            if (typeof rawT !== 'number' || typeof rawKeyIdx !== 'number' || typeof rawMidi !== 'number') continue;
-            const keyId = keys[Math.max(0, Math.round(rawKeyIdx))];
-            if (!keyId) continue;
-            const eventState = typeof rawStateIdx === 'number' ? resolveState(Math.round(rawStateIdx)) : {};
-            events.push({
-              t: Math.max(0, Math.round(rawT)),
-              keyId: keyId.slice(0, 32),
-              midi: Math.max(0, Math.min(127, Math.round(rawMidi))),
-              on: Boolean(rawOn),
-              instrument: eventState.instrument ?? (typeof meta?.instrument === 'string' ? meta.instrument : undefined),
-              voiceMode: eventState.voiceMode ?? (meta?.voiceMode === 'mono' ? 'mono' : meta?.voiceMode === 'poly' ? 'poly' : undefined),
-              attack:
-                eventState.attack ??
-                (Number.isFinite(Number(meta?.attack)) ? Math.max(0, Math.min(100, Math.round(Number(meta?.attack)))) : undefined),
-              decay:
-                eventState.decay ??
-                (Number.isFinite(Number(meta?.decay)) ? Math.max(0, Math.min(100, Math.round(Number(meta?.decay)))) : undefined),
-              release:
-                eventState.release ??
-                (Number.isFinite(Number(meta?.release)) ? Math.max(0, Math.min(100, Math.round(Number(meta?.release)))) : undefined),
-              brightness:
-                eventState.brightness ??
-                (Number.isFinite(Number(meta?.brightness)) ? Math.max(0, Math.min(100, Math.round(Number(meta?.brightness)))) : undefined),
-              emitRange:
-                eventState.emitRange ??
-                (Number.isFinite(Number(meta?.emitRange)) ? Math.max(5, Math.min(20, Math.round(Number(meta?.emitRange)))) : undefined),
-            });
-          }
-          events.sort((a, b) => a.t - b.t);
-          if (events.length > 0) {
-            this.pianoDemoSongs.set(songId, { id: songId, events });
-          }
-        }
-        const preferredId = String(data.defaultSongId ?? '').trim();
-        if (preferredId && this.pianoDemoSongs.has(preferredId)) {
-          this.pianoDemoDefaultSongId = preferredId;
-        } else {
-          this.pianoDemoDefaultSongId = this.pianoDemoSongs.keys().next().value ?? '';
-        }
-      }
-    } catch {
-      // Demo remains unavailable if loading/parsing fails.
     }
   }
 
@@ -373,7 +238,10 @@ export class PianoController {
   handleModeInput(input: ModeInput): void {
     const command = this.resolveCommand(input);
     if (command) {
-      this.executeCommand(command);
+      if (!keyboard.commands.find((entry) => entry.id === command)?.repeat && this.activePianoCommandKeys.has(input.code)) return;
+      this.activePianoCommandKeys.add(input.code);
+      if (this.isCommandAvailable(command)) this.executeCommand(command);
+      else this.deps.audio.sfxUiCancel();
       return;
     }
     const itemId = this.activePianoItemId;
@@ -410,6 +278,7 @@ export class PianoController {
 
   /** Sends note-off for every held piano key and clears held-key state. */
   releaseHeldNotes(): void {
+    this.activePianoCommandKeys.clear();
     const itemId = this.activePianoItemId;
     if (!itemId) return;
     for (const code of Array.from(this.activePianoKeys)) {
@@ -426,6 +295,7 @@ export class PianoController {
 
   /** Handles key release while in piano mode, including mono fallback retrigger behavior. */
   handleModeKeyUp(input: Pick<ModeInput, 'code' | 'shiftKey'>): void {
+    this.activePianoCommandKeys.delete(input.code);
     const { code } = input;
     if (!this.activePianoKeys.delete(code)) return;
     const orderIndex = this.activePianoHeldOrder.lastIndexOf(code);
@@ -608,13 +478,10 @@ export class PianoController {
   }
 
   /** Stops one inbound piano note previously started for another user. */
-  stopRemoteNote(senderId: string, keyId: string): void {
-    const prefix = `${senderId}:`;
-    for (const runtimeKey of Array.from(this.activeRemotePianoKeys)) {
-      if (!runtimeKey.startsWith(prefix) || !runtimeKey.endsWith(`:${keyId}`)) continue;
-      this.activeRemotePianoKeys.delete(runtimeKey);
-      this.pianoSynth.noteOff(runtimeKey);
-    }
+  stopRemoteNote(senderId: string, itemId: string, keyId: string): void {
+    const runtimeKey = `${senderId}:${itemId}:${keyId}`;
+    if (!this.activeRemotePianoKeys.delete(runtimeKey)) return;
+    this.pianoSynth.noteOff(runtimeKey);
   }
 
   /** Stops all currently active remote piano notes for a sender id. */
@@ -642,11 +509,11 @@ export class PianoController {
   }): void {
     if (message.event === 'use_mode_entered') {
       void this.startUseMode(message.itemId);
-      return;
     }
     if (!this.activePianoItemId || message.itemId !== this.activePianoItemId) {
       return;
     }
+    if (message.event === 'playback_stopped' && this.activePianoDemoItemId === message.itemId) this.activePianoDemoItemId = null;
     const state = message.recordingState;
     if (state === 'recording') {
       this.activePianoRecordingState = 'recording';
@@ -815,31 +682,15 @@ export class PianoController {
   }
 
   private resolveCommand(input: Pick<ModeInput, 'code' | 'shiftKey'>): PianoModeCommandId | null {
-    if (input.code === 'Escape' && !input.shiftKey) return 'stopUseMode';
-    if (input.code === 'Slash' && input.shiftKey) return 'openHelp';
-    if (input.code === 'Enter' && !input.shiftKey) return 'playDemo';
-    if (input.code === 'KeyZ' && !input.shiftKey) return 'toggleRecord';
-    if (input.code === 'KeyX' && !input.shiftKey) return 'playbackRecording';
-    if (input.code === 'KeyC' && !input.shiftKey) return 'stopPlaybackAndRecording';
-    if (input.code === 'Minus' && !input.shiftKey) return 'octaveDown';
-    if (input.code === 'Equal' && !input.shiftKey) return 'octaveUp';
-    if (input.code.startsWith('Digit') && !input.shiftKey) {
-      const digit = Number(input.code.slice(5));
-      const slot = digit === 0 ? 10 : digit;
-      if (Number.isInteger(slot) && slot >= 1 && slot <= 10) {
-        return `instrumentPreset${slot}` as PianoModeCommandId;
-      }
-    }
-    return null;
+    const binding = keyboard.commands.find((entry) => entry.code === input.code && entry.shift === input.shiftKey);
+    return binding ? binding.id as PianoModeCommandId : null;
   }
 
   private isCommandAvailable(commandId: PianoModeCommandId): boolean {
     if (!this.activePianoItemId) {
       return false;
     }
-    if (commandId === 'playDemo' || commandId === 'playbackRecording') {
-      return this.activePianoRecordingState === 'idle';
-    }
+    if (keyboard.commands.find((entry) => entry.id === commandId)?.disabledRecordingStates?.includes(this.activePianoRecordingState)) return false;
     if (commandId.startsWith('instrumentPreset')) {
       const slot = Number(commandId.slice('instrumentPreset'.length));
       return Number.isInteger(slot) && slot >= 1 && slot <= this.getShortcutInstruments().length;
@@ -868,10 +719,8 @@ export class PianoController {
       return false;
     }
     if (commandId === 'playDemo') {
-      this.deps.signalingSend({ type: 'item_piano_recording', itemId, action: 'stop_playback' });
-      this.startDemo(item, itemId);
-      this.deps.updateStatus('demo play');
-      this.deps.audio.sfxUiBlip();
+      this.activePianoDemoItemId = itemId;
+      this.deps.signalingSend({ type: 'item_piano_recording', itemId, action: 'demo' });
       return true;
     }
     if (commandId === 'toggleRecord') {
@@ -943,14 +792,7 @@ export class PianoController {
     if (input.shiftKey) {
       return null;
     }
-    const { code } = input;
-    if (code in PIANO_WHITE_KEY_MIDI_BY_CODE) {
-      return PIANO_WHITE_KEY_MIDI_BY_CODE[code]!;
-    }
-    if (code in PIANO_SHARP_KEY_MIDI_BY_CODE) {
-      return PIANO_SHARP_KEY_MIDI_BY_CODE[code]!;
-    }
-    return null;
+    return (keyboard.keys as Partial<Record<string, number>>)[input.code] ?? null;
   }
 
   private playLocalNote(
@@ -981,71 +823,11 @@ export class PianoController {
     this.deps.signalingSend({ type: 'item_piano_note', itemId, keyId, midi, on: true });
   }
 
-  private stopDemo(sendNoteOff = true): boolean {
-    const hadActiveDemo = this.activePianoDemoNotes.size > 0 || this.activePianoDemoTimeoutIds.length > 0;
-    this.activePianoDemoRunToken += 1;
-    while (this.activePianoDemoTimeoutIds.length > 0) {
-      const timeoutId = this.activePianoDemoTimeoutIds.pop();
-      if (typeof timeoutId === 'number') {
-        window.clearTimeout(timeoutId);
-      }
-    }
+  private stopDemo(sendStop = true): boolean {
     const itemId = this.activePianoDemoItemId;
-    for (const [logicalKey, note] of Array.from(this.activePianoDemoNotes.entries())) {
-      this.pianoSynth.noteOff(note.runtimeKey);
-      if (sendNoteOff && itemId) {
-        this.deps.signalingSend({ type: 'item_piano_note', itemId, keyId: note.runtimeKey, midi: note.midi, on: false });
-      }
-      this.activePianoDemoNotes.delete(logicalKey);
-    }
     this.activePianoDemoItemId = null;
-    return hadActiveDemo;
-  }
-
-  private startDemo(item: WorldItem, itemId: string): void {
-    this.stopDemo(true);
-    const requestedSongId = String(item.params.songId ?? '').trim();
-    const songId = (requestedSongId && this.pianoDemoSongs.has(requestedSongId) ? requestedSongId : this.pianoDemoDefaultSongId) || '';
-    const song = songId ? this.pianoDemoSongs.get(songId) ?? null : null;
-    if (!song || song.events.length === 0) {
-      this.deps.updateStatus('No demo loaded.');
-      this.deps.audio.sfxUiCancel();
-      return;
-    }
-    const runToken = this.activePianoDemoRunToken;
-    this.activePianoDemoItemId = itemId;
-    for (const event of song.events) {
-      const timeoutId = window.setTimeout(() => {
-        if (runToken !== this.activePianoDemoRunToken) return;
-        const liveItem = this.deps.state.items.get(itemId);
-        if (!liveItem || liveItem.type !== 'piano') return;
-        const baseConfig = this.getPianoParams(liveItem);
-        const config = {
-          instrument: event.instrument ? this.normalizePianoInstrument(event.instrument) : baseConfig.instrument,
-          voiceMode: event.voiceMode ?? baseConfig.voiceMode,
-          octave: baseConfig.octave,
-          attack: event.attack ?? baseConfig.attack,
-          decay: event.decay ?? baseConfig.decay,
-          release: event.release ?? baseConfig.release,
-          brightness: event.brightness ?? baseConfig.brightness,
-          emitRange: event.emitRange ?? baseConfig.emitRange,
-        } as ReturnType<PianoController['getPianoParams']>;
-        const logicalKey = event.keyId;
-        const runtimeKey = `__piano_demo_${logicalKey}`;
-        if (event.on) {
-          if (this.activePianoDemoNotes.has(logicalKey)) return;
-          this.activePianoDemoNotes.set(logicalKey, { runtimeKey, midi: event.midi });
-          this.playLocalNote(liveItem, itemId, runtimeKey, event.midi, config, `demo:${itemId}`);
-        } else {
-          const active = this.activePianoDemoNotes.get(logicalKey);
-          if (!active) return;
-          this.activePianoDemoNotes.delete(logicalKey);
-          this.pianoSynth.noteOff(active.runtimeKey);
-          this.deps.signalingSend({ type: 'item_piano_note', itemId, keyId: active.runtimeKey, midi: active.midi, on: false });
-        }
-      }, Math.max(0, Math.round(event.t)));
-      this.activePianoDemoTimeoutIds.push(timeoutId);
-    }
+    if (itemId && sendStop) this.deps.signalingSend({ type: 'item_piano_recording', itemId, action: 'stop_demo' });
+    return itemId !== null;
   }
 
   private async previewSettingChange(

@@ -3,6 +3,7 @@
 mod browser;
 mod forms;
 mod navigation;
+mod piano;
 mod teleport;
 
 use browser::{ItemPurpose, Screen};
@@ -61,6 +62,7 @@ struct App {
     disconnect_armed: bool,
     state: SessionState,
     world_audio: WorldAudioRuntime,
+    piano: Option<piano::ActivePiano>,
     teleport: TeleportPresentation,
     teleport_loop: Option<rodio::Player>,
 
@@ -161,6 +163,7 @@ impl App {
             Ok(session) => {
                 self.reconnect = Default::default();
                 self.voice = None;
+                self.stop_piano(true, false);
                 if let Some(previous) = self.session.take() {
                     previous.disconnect();
                 }
@@ -216,6 +219,7 @@ impl App {
     }
 
     fn disconnect(&mut self) {
+        self.stop_piano(true, false);
         self.monitor = None;
         self.calibration = None;
         self.reconnect = Default::default();
@@ -271,6 +275,7 @@ impl App {
                     self.say("Connected. Choose Log in or Register.", true);
                 }
                 SessionEvent::Disconnected(reason) => {
+                    self.stop_piano(false, false);
                     self.monitor = None;
                     self.calibration = None;
                     self.voice = None;
@@ -291,6 +296,12 @@ impl App {
                     self.connection_lost(&reason);
                 }
                 SessionEvent::Packet(packet) => {
+                    if matches!(
+                        packet["type"].as_str(),
+                        Some("welcome" | "world_restored" | "auth_required")
+                    ) {
+                        self.stop_piano(false, false);
+                    }
                     if matches!(
                         packet["type"].as_str(),
                         Some("welcome" | "world_restored" | "auth_required")
@@ -337,6 +348,7 @@ impl App {
                         }
                     }
                     self.present(&packet);
+                    self.present_piano(&packet);
                     self.present_navigation(&packet, &previous_items);
                 }
             }
@@ -629,6 +641,9 @@ impl App {
         let letter = char::from_u32(key.get_unicode_key().unwrap_or_default() as u32)
             .unwrap_or_default()
             .to_ascii_lowercase();
+        if self.piano_key(key) {
+            return;
+        }
         if code != WXK_ESCAPE {
             self.disconnect_armed = false;
         }
@@ -913,6 +928,7 @@ pub fn run() {
             disconnect_armed: false,
             state: SessionState::default(),
             world_audio: WorldAudioRuntime::default(),
+            piano: None,
             teleport: TeleportPresentation::default(),
             teleport_loop: None,
 
@@ -966,6 +982,10 @@ pub fn run() {
             if let WindowEventData::Keyboard(key) = &event
                 && let Ok(mut app) = state.try_borrow_mut()
             {
+                app.piano_key_up(
+                    key.get_key_code().unwrap_or_default(),
+                    key.get_unicode_key().unwrap_or_default(),
+                );
                 app.pressed_audio_keys
                     .remove(&key.get_key_code().unwrap_or_default());
                 app.walking_keys
@@ -976,6 +996,7 @@ pub fn run() {
         let state = app.clone();
         grid.on_kill_focus(move |event| {
             if let Ok(mut app) = state.try_borrow_mut() {
+                app.release_piano_keys();
                 app.pressed_audio_keys.clear();
                 app.walking_keys.clear();
             }

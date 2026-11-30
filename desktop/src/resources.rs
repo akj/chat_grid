@@ -28,9 +28,15 @@ enum Change {
 }
 
 pub fn commands() -> String {
-    let doc: Document<CommandSection> =
-        serde_json::from_str(include_str!("../../client/public/help.json"))
-            .expect("valid shared help");
+    command_document(include_str!("../../client/public/help.json"))
+}
+
+pub fn piano_commands() -> String {
+    command_document(include_str!("../../client/public/piano.json"))
+}
+
+fn command_document(source: &str) -> String {
+    let doc: Document<CommandSection> = serde_json::from_str(source).expect("valid shared help");
     doc.sections
         .into_iter()
         .map(|s| {

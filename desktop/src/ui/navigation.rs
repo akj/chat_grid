@@ -389,7 +389,7 @@ impl App {
         format!("native-{kind}-{}", self.request_sequence)
     }
 
-    fn queue_property(&mut self, item_id: &str, key: &str, value: Value) {
+    pub(super) fn queue_property(&mut self, item_id: &str, key: &str, value: Value) {
         let request_id = self.next_request_id("property");
         let packet = if key == "title" {
             json!({"type":"item_update","itemId":item_id,"requestId":request_id,"title":value})

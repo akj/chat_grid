@@ -63,3 +63,12 @@ replaces that landing's ordinary step. Leaving, teleporting, muting the world la
 and removing the belt stop its loop. Elevator cabin ambience uses item sound layer2:
 centered for occupants, and positional through the timed open/close door fade outside.
 Cabin loops start at a random nonzero recording offset, matching the browser.
+
+
+Using a piano enters the same keyboard layout as the browser. Instrument and octave
+shortcuts use canonical property updates; note and session controls use the shared
+server protocol. Piano help reuses the existing command document. Local and remote
+notes share the item audio layer, HRTF, wall/cabin transmission and moving-carrier
+positions. Recording, saved playback and demo playback run on the server. The
+optional `scripts/test_ui.py --piano` scenario exercises normal keyboard entry
+against a real grid and verifies notes from a second connected listener.

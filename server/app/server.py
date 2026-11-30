@@ -1487,6 +1487,7 @@ class SignalingServer:
                     "teleport_to",
                     "travelator_motion",
                     "builder_action_ids",
+                    "piano_demo",
                 ],
                 "releaseVersion": self.release_version,
                 "serverVersion": self.server_version,

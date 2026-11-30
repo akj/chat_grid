@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import threading
 from typing import cast
 
 
@@ -19,6 +20,7 @@ def main() -> None:
     """Seed one owned widget and test the normal login and editing entry points."""
     parser = argparse.ArgumentParser()
     parser.add_argument("--executable", required=True, type=Path)
+    parser.add_argument("--piano", action="store_true")
     args = parser.parse_args()
     desktop = Path(__file__).resolve().parents[1]
     server = desktop.parent / "server"
@@ -56,6 +58,11 @@ def main() -> None:
         widget.title = "Beacon"
         widget.params["emitSound"] = "/sounds/chat.ogg"
         items.add_item(widget)
+        if args.piano:
+            instrument = items.default_item(owner, "piano")
+            instrument.title = "Piano fixture"
+            instrument.x = 1
+            items.add_item(instrument)
         items.save_state()
         auth.close()
         config = runtime / "config.toml"
@@ -72,6 +79,8 @@ def main() -> None:
             LIVEKIT_API_KEY="native-ui-test",
             LIVEKIT_API_SECRET=secrets.token_urlsafe(32),
         )
+        observer = None
+        observer_stop = threading.Event()
         with (runtime / "server.log").open("w+", encoding="utf-8") as log:
             process = subprocess.Popen(
                 [sys.executable, "main.py", "--config", str(config)],
@@ -105,6 +114,53 @@ def main() -> None:
                     raise RuntimeError(
                         "PowerShell 7 is required for the native UI smoke test."
                     )
+                notes = []
+                observer_stop = threading.Event()
+                observer_ready = threading.Event()
+                observer_errors = []
+
+                def observe_piano():
+                    try:
+                        with connect(
+                            f"ws://127.0.0.1:{port}/native-ui/ws",
+                            origin=f"http://127.0.0.1:{port}",
+                        ) as socket:
+                            import json
+
+                            socket.send(
+                                json.dumps(
+                                    dict(
+                                        type="auth_register",
+                                        username="PianoObserver",
+                                        password="Native-Test-Password",
+                                    )
+                                )
+                            )
+                            while not observer_stop.is_set():
+                                try:
+                                    packet = json.loads(socket.recv(timeout=0.2))
+                                except TimeoutError:
+                                    continue
+                                if packet["type"] == "welcome":
+                                    socket.send(json.dumps(dict(type="welcome_ready")))
+                                    observer_ready.set()
+                                if packet["type"] == "item_piano_note":
+                                    notes.append(packet)
+                    except Exception as error:
+                        observer_errors.append(str(error))
+                        observer_ready.set()
+
+                observer = (
+                    threading.Thread(target=observe_piano, daemon=True)
+                    if args.piano
+                    else None
+                )
+                if observer is not None:
+                    observer.start()
+                    if not observer_ready.wait(10) or observer_errors:
+                        raise RuntimeError(
+                            f"Piano observer did not connect: {observer_errors}"
+                        )
                 result = subprocess.run(
                     [
                         powershell,
@@ -118,6 +174,7 @@ def main() -> None:
                         str(args.executable.resolve()),
                         "-ServerUrl",
                         f"http://127.0.0.1:{port}/native-ui/",
+                        *(["-PianoScenario"] if args.piano else []),
                     ],
                     cwd=desktop,
                     env=environment,
@@ -130,6 +187,34 @@ def main() -> None:
                     creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                 )
                 print(result.stdout)
+                if observer is not None:
+                    observer_stop.set()
+                    observer.join(timeout=2)
+                    assert not observer_errors, observer_errors
+                    live = [
+                        note
+                        for note in notes
+                        if not note["senderId"].startswith("item:")
+                    ]
+                    playback = [
+                        note for note in notes if note["senderId"].startswith("item:")
+                    ]
+                    assert any(
+                        note["on"]
+                        and note["midi"] == 60
+                        and note["instrument"] == "electric_piano"
+                        for note in live
+                    ), live
+                    assert any(not note["on"] for note in live), live
+                    assert len({note["senderId"] for note in playback}) >= 2, playback
+                    assert any(not note["on"] for note in playback), playback
+                    assert {note["instrument"] for note in playback if note["on"]} >= {
+                        "electric_piano",
+                        "piano",
+                    }, playback
+                    print(
+                        "PASS: native piano keyboard sends canonical notes, recording playback and demo to another real client."
+                    )
             except BaseException as error:
                 if isinstance(error, subprocess.CalledProcessError):
                     print(error.stdout or "", file=sys.stderr)
@@ -138,6 +223,9 @@ def main() -> None:
                 print(log.read()[-12000:], file=sys.stderr)
                 raise
             finally:
+                observer_stop.set()
+                if observer is not None:
+                    observer.join(timeout=2)
                 process.terminate()
                 try:
                     process.wait(timeout=5)

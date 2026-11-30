@@ -217,6 +217,13 @@ Applies to effect select, user/item list modes, item selection, item property li
 - `C`: Stop demo, recording playback, and active recording
 - `Escape`: Exit piano mode
 
+Piano keyboard and command bindings are shared by browser and Windows clients.
+Enter requests the server's demo; X requests the saved recording. Neither starts
+while recording or paused. Z starts, pauses or resumes recording; C stops playback
+and recording. Session commands act once per held key, while Minus and Equals can
+repeat octave steps. Escape exits piano mode and stops a demo started by that user.
+Focus loss releases held notes while retaining the active piano mode.
+
 ## Help Viewer Mode
 
 - `ArrowUp` / `ArrowDown`: Previous/next help line

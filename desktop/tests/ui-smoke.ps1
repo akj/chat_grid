@@ -2,7 +2,8 @@ param(
     [Parameter(Mandatory = $true)][string]$Executable,
     [switch]$OnTestDesktop,
     [string]$Report,
-    [string]$ServerUrl
+    [string]$ServerUrl,
+    [switch]$PianoScenario
 )
 
 $ErrorActionPreference = 'Stop'
@@ -80,6 +81,7 @@ if (-not $OnTestDesktop) {
     $hostExecutable = (Get-Process -Id $PID).Path
     $arguments = '-NoLogo -NoProfile -ExecutionPolicy Bypass -File "' + $PSCommandPath + '" -Executable "' + $executablePath + '" -OnTestDesktop -Report "' + $reportPath + '"'
     if ($ServerUrl) { $arguments += ' -ServerUrl "' + $ServerUrl + '"' }
+    if ($PianoScenario) { $arguments += ' -PianoScenario' }
     $harness = $testDesktop.Start($hostExecutable, $arguments, $profilePath)
     try {
         if (-not $harness.WaitForExit(120000)) { throw 'Isolated UI harness did not finish within two minutes.' }
@@ -304,6 +306,7 @@ try {
             Start-Sleep -Milliseconds 50
         } while ($true)
         Write-Output 'PASS: real-grid login, protected password, native item property list, title editing and value-only confirmation.'
+        if ($PianoScenario) { . (Join-Path $PSScriptRoot 'piano-scenario.ps1') }
     }
     Write-Output 'PASS: native accessibility, Connect validation/cancellation, Help documents, audio settings and repeat-safe layer toggle.'
     Write-Output "Isolated test profile: $profilePath"
