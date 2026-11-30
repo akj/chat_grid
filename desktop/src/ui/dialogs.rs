@@ -145,7 +145,8 @@ fn dispatch(state: &Rc<RefCell<App>>) {
             }
         }
         Request::Credentials(register) => {
-            let value = forms::credentials(&frame, register);
+            let policy = state.borrow().state.auth_policy;
+            let value = forms::credentials(&frame, register, policy);
             let mut app = state.borrow_mut();
             app.dialog_active = false;
             if let Some(credentials) = value

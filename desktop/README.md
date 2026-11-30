@@ -1,6 +1,6 @@
 # ChatGrid for Windows
 
-The native x64 Windows client is in development. Open **Connect to server** and enter the same grid URL you would visit in your browser, including its path. Each new installation starts with an empty list. After connecting, choose **Register** for a new account or **Log in** for an existing account on that grid.
+The native x64 Windows client is in development. Open **Connect to server** and enter the same grid URL you would visit in your browser, including its path. Each new installation starts with an empty list. After connecting, choose **Register** for a new account or **Log in** for an existing account on that grid. Registration shows the grid's username and password limits and asks you to enter your password twice.
 
 The first milestone covers connecting, registration, login, movement, facing, public and private chat, speech announcements, and focus shortcuts. The Help menu uses the web client's command reference and changelog. The command reference describes the full game. Individual Windows features are being brought online in stages.
 
@@ -106,6 +106,7 @@ that mode when the playback device changes.
 
 Native user/item lists and property editors share the upstream `quiet-list` control. Stable server entity IDs retain the selected row through updates. The server catalog supplies the item types, property metadata and whiteboard interaction limits, while the server validates every action. Failed property and whiteboard text edits retain their drafts for another attempt. `C` reads overlapping region names from smallest to largest before the platform and coordinates.
 
+Interface cues use the same tones as the browser. Moving in a native list or selector and accepted arrow adjustments blip; accepted text or option changes confirm, and rejected changes or leaving a menu use the cancel tone. Tile discovery plays one item note and one door note in sequence when both share a square; moving within the same item footprint keeps it quiet until you leave and return. Interface sounds and master volume apply to every cue.
 ## Native World Builder
 
 Press Shift+W on the grid, or choose Grid > World Builder, to open the available authoring tools. Platform lists include all elevations. Add platform opens a draft at your current position; enter its coordinates and choose Create platform. Existing platforms use the same editor. Up and Down select a property, Left and Right adjust it, Enter edits text or opens choices, and Space reads the server-provided help, limits, and options. Changes remain subject to server permissions, overlap rules, and item support checks. Regions also use the shared catalog. Create a region at your current square, name it with Enter, and adjust its edges or slide it with Left and Right; Page Up and Page Down apply ten steps. Region lists cover every elevation. Travelator editors consume server-authored projections for endpoints, slide axis, direction, elevation and speed. Drafts remain private until created. Existing changes use revision checks, so concurrent edits refresh the current values and preserve rejected typed text. Other native builder tools are being added in stages.

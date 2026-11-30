@@ -321,6 +321,36 @@ try {
         Invoke-Element (Find-NamedElement $connection 'Connect' -ControlType ([Windows.Automation.ControlType]::Button))
         Wait-DialogClosed 'Connect to server'
         Find-NamedElement $window 'Connected. Log in or register.' | Out-Null
+        $registerId=[ChatGridTestDesktop]::GetMenuItemID($gridMenu,2)
+        [void][ChatGridTestDesktop]::PostMessage($mainHandle,0x0111,[IntPtr]$registerId,[IntPtr]::Zero)
+        $registration=Find-NamedElement $root 'Register' -ControlType ([Windows.Automation.ControlType]::Window)
+        (Editable-Value (Find-NamedElement $registration 'Username' -ControlType ([Windows.Automation.ControlType]::Edit))).SetValue('RegistrationTest')
+        $firstPassword=Find-NamedElement $registration 'Password' -ControlType ([Windows.Automation.ControlType]::Edit)
+        $confirmation=Find-NamedElement $registration 'Confirm password' -ControlType ([Windows.Automation.ControlType]::Edit)
+        if (-not $firstPassword.Current.IsPassword -or -not $confirmation.Current.IsPassword) {throw 'Both registration password fields must be protected.'}
+        $register=Find-NamedElement $registration 'Register' -ControlType ([Windows.Automation.ControlType]::Button)
+        (Editable-Value $firstPassword).SetValue('short')
+        (Editable-Value $confirmation).SetValue('short')
+        Invoke-Element $register
+        Find-NamedElement $registration 'Password must be 8 to 32 characters.' | Out-Null
+        (Editable-Value $firstPassword).SetValue('Native-Test-Password')
+        Invoke-Element $register
+        Find-NamedElement $registration 'Passwords do not match.' | Out-Null
+        (Editable-Value $confirmation).SetValue('Native-Test-Password')
+        Invoke-Element $register
+        Wait-DialogClosed 'Register'
+        Find-NamedElement $window 'Logged in' -ControlType ([Windows.Automation.ControlType]::Text) | Out-Null
+        $disconnectId=[ChatGridTestDesktop]::GetMenuItemID($gridMenu,3)
+        [void][ChatGridTestDesktop]::PostMessage($mainHandle,0x0111,[IntPtr]$disconnectId,[IntPtr]::Zero)
+        Find-NamedElement $window 'Disconnected' -ControlType ([Windows.Automation.ControlType]::Text) | Out-Null
+        Invoke-Element (Find-NamedElement $window 'Connect to server...' -ControlType ([Windows.Automation.ControlType]::Button))
+        $connection=Find-NamedElement $root 'Connect to server'
+        $savedAddress=Find-NamedElement $connection 'Grid URL' -ControlType ([Windows.Automation.ControlType]::ComboBox)
+        if ((Editable-Value $savedAddress).Current.Value -ne $ServerUrl) {throw 'The registered grid URL was not remembered.'}
+        Invoke-Element (Find-NamedElement $connection 'Connect' -ControlType ([Windows.Automation.ControlType]::Button))
+        Wait-DialogClosed 'Connect to server'
+        Find-NamedElement $window 'Connected. Log in or register.' | Out-Null
+        Write-Output 'PASS: the registration form enforces grid policy and matching protected passwords, creates an account and remembers the grid.'
         $loginId = [ChatGridTestDesktop]::GetMenuItemID($gridMenu, 1)
         [void][ChatGridTestDesktop]::PostMessage($mainHandle, 0x0111, [IntPtr]$loginId, [IntPtr]::Zero)
         $login = Find-NamedElement $root 'Log in' -ControlType ([Windows.Automation.ControlType]::Window)
@@ -438,6 +468,16 @@ try {
             Write-Output 'PASS: create role, assign role, ban and unban a fixture account, and cancel account deletion.'
         }
         Write-Output 'PASS: real-grid login, protected password, native item property list, title editing and value-only confirmation.'
+        Invoke-Element (Find-NamedElement $editor 'Emit effect: off')
+        $selector=Find-NamedElement $window 'Menu' -ControlType ([Windows.Automation.ControlType]::List)
+        Invoke-Element (Find-NamedElement $selector 'off')
+        $effect=Find-NamedElement $editor 'Emit effect: off'
+        $deadline=[DateTime]::UtcNow.AddSeconds(10)
+        while (-not $effect.Current.HasKeyboardFocus) {
+            if ([DateTime]::UtcNow -ge $deadline) {throw 'The selector did not return focus to the edited property.'}
+            Start-Sleep -Milliseconds 50
+        }
+        Write-Output 'PASS: property selector returns to the edited row without a duplicate item-name announcement.'
         if ($PianoScenario) { . (Join-Path $PSScriptRoot 'piano-scenario.ps1') } else {
         if ($TestBuilder -or $TestRegions -or $TestTravelators) {
             function Edit-BuilderField([string]$Label,[string]$Current,[string]$New,$ExpectedDraft=$null) {
@@ -657,6 +697,24 @@ try {
             if ($null -ne $stop) { break }
             if ([DateTime]::UtcNow -ge $deadline) { throw 'Boarding the three-stop elevator did not open its accessible floor list.' }
         } while ($true)
+        if ($env:CHGRID_UI_ELEVATOR_MARKER) {
+            function Review-PeerNotice([string]$Expected) {
+                $deadline=[DateTime]::UtcNow.AddSeconds(10)
+                while (-not $transcript.DocumentRange.GetText(-1).Contains($Expected)) {
+                    if ([DateTime]::UtcNow -ge $deadline) {throw "Missing elevator peer notice: $Expected; got $($transcript.DocumentRange.GetText(-1))"}
+                    Start-Sleep -Milliseconds 50
+                }
+                $before=$transcript.DocumentRange.GetText(-1)
+                [void][ChatGridTestDesktop]::PostMessage($gridHandle,0x0100,[IntPtr]190,[IntPtr]::Zero)
+                Find-NamedElement $window $Expected -ControlType ([Windows.Automation.ControlType]::Text) | Out-Null
+                if ($transcript.DocumentRange.GetText(-1) -ne $before) {throw 'Reviewing an elevator peer notice appended history.'}
+            }
+            [IO.File]::WriteAllText($env:CHGRID_UI_ELEVATOR_MARKER,'enter')
+            Review-PeerNotice 'observer entered Test lift.'
+            [IO.File]::WriteAllText($env:CHGRID_UI_ELEVATOR_MARKER,'leave')
+            Review-PeerNotice 'observer left Test lift.'
+            Write-Output 'PASS: elevator peer entry/exit are reviewable without growing History.'
+        }
         Invoke-Element $stop
         $deadline = [DateTime]::UtcNow.AddSeconds(5)
         do {

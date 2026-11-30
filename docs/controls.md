@@ -275,6 +275,7 @@ In the Windows grid, Enter includes adjacent doors alongside usable items. Shift
 
 Moving sidewalks use the server's belt clock in web and Windows clients. The entrance waits for one walking step onto the path; other belt squares board automatically, including teleport arrivals. Arrows/WASD remain normal walking controls, so walking against the belt is possible and a sideways step leaves it. A wall or closed door keeps the belt running underneath the rider until passage opens.
 
+In Windows, nearby elevator entry and exit notices share chat history, so the chat review keys can repeat them without adding another history line.
 In the native grid, right-click or the Applications menu opens the current-square
 item actions outside piano mode. Edit and pickup actions follow the same ownership,
 carrier and permission checks as the item list.
