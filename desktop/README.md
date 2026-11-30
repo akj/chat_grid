@@ -156,3 +156,8 @@ Up/Page Down step ten times. Left/Right retain caret navigation. Stepping moves
 the caret to the end, so subsequent typing appends; cancelling keeps the canonical
 value. Invalid drafts step from the original value. Microphone gain uses the same
 keys while retaining its live monitor, range validation and normalized save.
+
+For new numeric `Request::Text` forms, pass
+`controls: NumericEntry::from_field(&server_field, canonical_value)`; text requests
+use `None`. Custom live editors reuse `forms::numeric_keys` with their own tuning
+and validation callbacks instead of adding another key handler.
