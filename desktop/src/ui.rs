@@ -1428,10 +1428,16 @@ pub fn run() {
             }
         });
         let state = app.clone();
+        let painted_map = Rc::new(std::cell::Cell::new(None));
+        let painted = Rc::clone(&painted_map);
         map.on_paint(move |event| {
             if let Ok(app) = state.try_borrow() {
                 event.skip(false);
-                grid_map::draw(map, &app.state);
+                let view = grid_map::draw(map, &app.state);
+                painted.set(
+                    view.zip(app.state.player.as_ref())
+                        .map(|(v, p)| (app.world_generation, p.z, v)),
+                );
             } else {
                 event.skip(true);
             }
@@ -1447,8 +1453,11 @@ pub fn run() {
                 && app.piano.is_none()
                 && !app.door_input.is_active()
                 && !app.door_input.is_pending()
-                && let Some((x, y)) = grid_map::cell_at(map, &app.state, point.x, point.y)
                 && let Some(player) = &app.state.player
+                && let Some((generation, floor, viewport)) = painted_map.get()
+                && generation == app.world_generation
+                && floor == player.z
+                && let Some((x, y)) = viewport.cell_at(point.x, point.y)
             {
                 let screen = Screen::MapItems { x, y, z: player.z };
                 let rows = app.navigation_rows(&screen);

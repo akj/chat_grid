@@ -20,7 +20,7 @@ static ITEM_MARKERS: std::sync::LazyLock<std::collections::HashMap<String, Marke
     });
 
 #[derive(Clone, Copy, Debug)]
-struct Viewport {
+pub(super) struct Viewport {
     left: f64,
     bottom: f64,
     x: f64,
@@ -83,7 +83,7 @@ impl Viewport {
         })
     }
 
-    fn cell_at(self, x: i32, y: i32) -> Option<(i32, i32)> {
+    pub(super) fn cell_at(self, x: i32, y: i32) -> Option<(i32, i32)> {
         let x = f64::from(x) - self.x;
         let y = f64::from(y) - self.y;
         if x < 0.0 || y < 0.0 || x >= self.side || y >= self.side {
@@ -186,17 +186,13 @@ fn object(dc: &AutoBufferedPaintDC, view: Viewport, x: f64, y: f64, color: Colou
 }
 
 /// Paint only the player's current floor; this view never changes authoritative world state.
-pub(super) fn draw(panel: Panel, state: &SessionState) {
+pub(super) fn draw(panel: Panel, state: &SessionState) -> Option<Viewport> {
     let dc = AutoBufferedPaintDC::new(&panel);
     dc.set_background(Colour::rgb(15, 23, 42));
     dc.clear();
     let size = panel.get_client_size();
-    let Some(view) = Viewport::new(state, size.width, size.height) else {
-        return;
-    };
-    let Some(player) = &state.player else {
-        return;
-    };
+    let view = Viewport::new(state, size.width, size.height)?;
+    let player = state.player.as_ref()?;
     dc.set_clipping_region(
         view.x.round() as i32,
         view.y.round() as i32,
@@ -363,12 +359,7 @@ pub(super) fn draw(panel: Panel, state: &SessionState) {
         Colour::rgb(52, 211, 153),
         &player.nickname,
     );
-}
-
-/// Resolve client pixels through the exact viewport used for painting; letterbox pixels are empty.
-pub(super) fn cell_at(panel: Panel, state: &SessionState, x: i32, y: i32) -> Option<(i32, i32)> {
-    let size = panel.get_client_size();
-    Viewport::new(state, size.width, size.height)?.cell_at(x, y)
+    Some(view)
 }
 
 #[cfg(test)]

@@ -3,7 +3,8 @@ function Map-Key([IntPtr]$Handle,[int]$Code) {
     [void][ChatGridTestDesktop]::PostMessage($Handle,0x0100,[IntPtr]$Code,[IntPtr]::Zero)
     Start-Sleep -Milliseconds 25
     [void][ChatGridTestDesktop]::PostMessage($Handle,0x0101,[IntPtr]$Code,[IntPtr]::Zero)
-    Start-Sleep -Milliseconds 150
+    # The fixture grid advertises a 200ms movement tick; leave 50ms between discrete steps.
+    Start-Sleep -Milliseconds 225
 }
 function Map-Grid {
     $deadline=[DateTime]::UtcNow.AddSeconds(5)
@@ -76,11 +77,12 @@ $actions=Map-Click 8 4
 Invoke-Element (Find-NamedElement $actions 'Edit')
 Find-NamedElement $actions 'Title: Map footprint' | Out-Null
 Map-Grid
-foreach ($code in @(39,39,39,38,38,38)) {Map-Key $gridHandle $code}
-Map-At '3, 3, 40'
+Map-At '0, 0, 40'
+foreach ($x in @(1,2,3)) {Map-Key $gridHandle 39; Map-At "$x, 0, 40"}
+foreach ($y in @(1,2,3)) {Map-Key $gridHandle 38; Map-At "3, $y, 40"}
 $actions=Map-Click 3 3
 Find-NamedElement $actions 'Pick up' | Out-Null
 Map-Grid
-foreach ($code in @(37,37,37,40,40,40)) {Map-Key $gridHandle $code}
-Map-At '0, 0, 40'
+foreach ($x in @(2,1,0)) {Map-Key $gridHandle 37; Map-At "$x, 3, 40"}
+foreach ($y in @(2,1,0)) {Map-Key $gridHandle 40; Map-At "0, $y, 40"}
 Write-Output 'PASS: floor-map right-click edits a remote item, chooses overlapping items, resolves footprint edges, and requires standing on an item for pickup.'
