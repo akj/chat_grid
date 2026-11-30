@@ -25,6 +25,8 @@ uv run --project ../server --frozen --all-groups python scripts/test_session.py
 
 The session test starts the actual signaling service with a temporary database and two independent logins. UI Automation checks native accessible controls on an interactive Windows desktop. Use headphones and a screen reader for the listening and speech checks.
 
+Press Shift+Z on the grid to open Users. The server supplies the actions your account can use. Administrators can manage roles and permissions, assign roles, ban or unban accounts, and confirm account deletion. To exercise these controls on a disposable grid, run `python scripts/test_ui.py --admin --executable <path-to-chatgrid.exe>`.
+
 Run `python scripts/test_voice.py <path-to-livekit-server.exe>` for the media integration test. It starts a temporary local LiveKit server, sends a generated tone from a second participant, and checks stereo position and silence outside hearing range. CI pins the server binary and verifies its SHA-256 digest.
 
 With focus on the grid, press P for the signaling server's round-trip time in milliseconds. It plays the same short cue as the browser.
@@ -32,6 +34,8 @@ With focus on the grid, press P for the signaling server's round-trip time in mi
 After a network interruption, Windows retries your last authenticated grid up to eight times. A successful reconnect restores the session using an in-memory token. Choosing Disconnect cancels retries. When the server has revoked the session, log in again.
 
 ## World sound
+
+In the user list (Shift+L), Left and Right adjust the selected person's voice from 0.5 to 4 in steps of 0.05. Press Applications or Shift+F10 and choose **Mute voice for me** to silence their voice. You can still hear the world sounds they make. Unmuting restores the volume you set.
 
 Press Enter on an elevator to call it, board, or exit. A car with more than two stops opens the floor list when you board. Use Up and Down to browse, Enter to request a floor, and Escape to stay aboard. **Grid → Choose floor** reopens the list while riding. Shift+Enter reports the elevator's status.
 
@@ -47,7 +51,7 @@ Press Shift+4 to toggle headphone HRTF. In this mode Q and E turn, movement foll
 
 With NSIS on PATH, run `./installer/package.ps1`. The per-user installer is written to `dist/ChatGrid-<version>-windows-x64.exe`. You can also pass the path to `makensis.exe` with `-MakeNsis`. The Windows CI workflow builds the installer as a downloadable artifact.
 
-For a public release, set the Cargo package version, build and test that version, then attach the installer to a published GitHub release tagged `windows-v<version>`. **Help → Check for updates** checks the ChatGrid repository independently of any connected server. An update requires user confirmation. The client verifies the release asset's size and SHA-256 digest before running setup.
+For a public release, set the Cargo package version, build and test that version, then attach the installer to a published GitHub release tagged `windows-v<version>`. **Help â†’ Check for updates** checks the ChatGrid repository independently of any connected server. An update requires user confirmation. The client verifies the release asset's size and SHA-256 digest before running setup.
 
 ## Shared behavior
 
@@ -81,6 +85,25 @@ per-item DSP effect/tempo controls remain follow-up parity work.
 
 Server teleport phases drive the same start loop and arrival recording as the web client. Item teleporters fade location audio out and back in. List travel animates the listening position while retained coordinates continue to reflect the server. Completion, cancellation, disconnection and world restores clear the listening override and stop the loop.
 
+Settings lists microphone and playback devices by their current friendly names,
+including System default. Saved choices use stable backend IDs, so renaming/reordering
+devices does not select a different endpoint. A missing selected device falls back
+to the current system default; the chosen ID stays saved for a later reconnection.
+Cancelling Settings leaves both devices and saved preferences untouched.
+If playback is unavailable and its selection is unchanged, independent local settings
+can still be saved. Explicit device changes retain their normal validation.
+
+Applying a microphone change keeps the current transmit mute choice and restarts
+active local monitoring through the shared capture hub. Preparing a replacement
+must succeed before the old device is interrupted. Playback replacements keep the
+same application mixer, so active voice, media and world streams keep their routing
+and current state. A failed replacement retains the working sink; device errors
+retry the selected/default output. The device fixture tests are explicitly opt-in
+because they require actual capture/playback endpoints.
+
+Mono output folds the full application mix, including interface cues, and retains
+that mode when the playback device changes.
+
 Native user/item lists and property editors share the upstream `quiet-list` control. Stable server entity IDs retain the selected row through updates. The server catalog supplies the item types, property metadata and whiteboard interaction limits, while the server validates every action. Failed property and whiteboard text edits retain their drafts for another attempt. `C` reads overlapping region names from smallest to largest before the platform and coordinates.
 
 ## Native World Builder
@@ -98,6 +121,12 @@ replaces that landing's ordinary step. Leaving, teleporting, muting the world la
 and removing the belt stop its loop. Elevator cabin ambience uses item sound layer2:
 centered for occupants, and positional through the timed open/close door fade outside.
 Cabin loops start at a random nonzero recording offset, matching the browser.
+
+If every playback device is lost, one paced background null output keeps the same
+mixer clock moving. It prevents old event cues or stopped streams from building up
+for later replay, and is stopped/joined before a recovered device consumes the mix.
+New one-shot cues are skipped while output is unavailable. Shutdown also joins this
+consumer; it never competes with the physical sink.
 
 Playback budgets prioritize currently audible sources ahead of silent preload.
 Compressed loops use at most 64 outputs and 128 MiB of active encoded data; radios use

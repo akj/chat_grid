@@ -18,6 +18,20 @@ fn source(x: f64, y: f64, z: f64, zone: &str) -> AudioPosition {
 }
 
 #[test]
+fn personal_voice_controls_keep_the_same_users_world_sounds_audible() {
+    let mut scene = AudioScene::default();
+    scene.update(&world(), AudioSettings::default());
+    let voice = |scene: &AudioScene| scene.mix_user("peer", 20.0, 1.0, AudioLayer::Voice).gain;
+    let normal = voice(&scene);
+    assert!(normal > 0.0);
+    scene.set_voice_gains(BTreeMap::from([("peer".into(), 2.0)]));
+    assert_eq!(voice(&scene), normal * 2.0);
+    scene.set_voice_gains(BTreeMap::from([("peer".into(), 0.0)]));
+    assert_eq!(voice(&scene), 0.0);
+    assert!(scene.mix_user("peer", 20.0, 1.0, AudioLayer::World).gain > 0.0);
+}
+
+#[test]
 fn diagonal_vertical_and_horizontal_distance_have_the_same_falloff() {
     let mut scene = AudioScene::default();
     scene.update(&world(), AudioSettings::default());
