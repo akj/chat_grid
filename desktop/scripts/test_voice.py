@@ -75,8 +75,15 @@ def main():
                 s.bind((str(args.rtc_ip), 0))
             port, rtc_tcp, rtc_udp = (s.getsockname()[1] for s in (http, tcp, udp))
         config = Path(tmp, "server.yaml")
+        # A loopback-only candidate filter prevents libwebrtc from negotiating
+        # with some local adapters. Only pin ICE candidates for explicit NICs.
+        ice_filter = (
+            ""
+            if args.rtc_ip.is_loopback
+            else f"  ips:\n    includes: [{args.rtc_ip}/32]\n"
+        )
         config.write_text(
-            f"port: {port}\nbind_addresses: [127.0.0.1]\nrtc:\n  node_ip: {args.rtc_ip}\n  use_external_ip: false\n  enable_loopback_candidate: {str(args.rtc_ip.is_loopback).lower()}\n  ips:\n    includes: [{args.rtc_ip}/32]\n  tcp_port: {rtc_tcp}\n  udp_port: {rtc_udp}\nkeys:\n  chatgridtest: {secret}\n"
+            f"port: {port}\nbind_addresses: [127.0.0.1]\nrtc:\n  node_ip: {args.rtc_ip}\n  use_external_ip: false\n  enable_loopback_candidate: {str(args.rtc_ip.is_loopback).lower()}\n{ice_filter}  tcp_port: {rtc_tcp}\n  udp_port: {rtc_udp}\nkeys:\n  chatgridtest: {secret}\n"
         )
         with Path(tmp, "server.log").open("w+b") as log:
             server = subprocess.Popen(
@@ -120,7 +127,10 @@ def main():
                 )
             except (RuntimeError, TimeoutError, subprocess.SubprocessError):
                 log.seek(0, os.SEEK_END)
-                log.seek(max(0, log.tell() - 16384))
+                start = max(0, log.tell() - 16384)
+                log.seek(start)
+                if start:
+                    log.readline(16384)  # discard the initial partial record
                 tail = (
                     log.read()
                     .decode("utf-8", errors="replace")
