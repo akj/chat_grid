@@ -35,9 +35,17 @@ jobs:
         with:
           python-version-file: server/.python-version
       - run: cargo fmt --check
-      - run: cargo clippy --locked --all-targets -- -D warnings
-      - run: cargo test --locked
-      - run: uv run --project ../server --frozen --all-groups python scripts/test_session.py
+      - run: cargo clippy --release --locked --all-targets -- -D warnings
+      - run: cargo test --release --locked
+      - run: uv run --project ../server --frozen --all-groups python scripts/test_session.py --release
+      - name: Check native voice between two local clients
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP livekit.zip
+          $fixture = Join-Path $env:RUNNER_TEMP livekit-test
+          curl.exe --fail --silent --show-error --location --output $archive https://github.com/livekit/livekit/releases/download/v1.13.11/livekit_1.13.11_windows_amd64.zip
+          if ($LASTEXITCODE -or (Get-FileHash $archive).Hash -ne '5d071ea43339f0140d24a66f0b2ff8a7bf6c4d0dceb19b30abca835670213667') { throw 'LiveKit fixture verification failed' }
+          Expand-Archive -LiteralPath $archive -DestinationPath $fixture
+          python scripts/test_voice.py --release "$fixture/livekit-server.exe"
       - name: Build installer
         run: |
           $compiler = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
