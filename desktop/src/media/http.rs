@@ -50,7 +50,13 @@ struct Plan {
 }
 
 fn within_grid(url: &Url, base: &Url) -> bool {
-    url.origin() == base.origin() && url.path().starts_with(base.path())
+    // A reverse proxy may decode encoded separators before choosing an upstream path.
+    // Ambiguous paths can load anonymously, but never receive a grid credential.
+    let path = url.path().to_ascii_lowercase();
+    url.origin() == base.origin()
+        && url.path().starts_with(base.path())
+        && !path.contains("%2f")
+        && !path.contains("%5c")
 }
 
 fn plan(base: &Url, reference: &str) -> Result<Plan, MediaError> {
@@ -298,6 +304,8 @@ pub(super) mod tests {
             "https://grid.example:444/ttgrid/a.ogg",
             "https://grid.example/sibling/a.ogg",
             "https://grid.example/ttgrid-other/a.ogg",
+            "https://grid.example/ttgrid/%2e%2e%2fother/a.ogg",
+            "https://grid.example/ttgrid/%5C..%5Cother/a.ogg",
         ] {
             assert!(
                 !within_grid(&Url::parse(target).unwrap(), &base),
@@ -445,5 +453,23 @@ pub(super) mod tests {
         let error = response.body.read(&mut [0; 3]).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::ConnectionAborted);
         worker.join().unwrap();
+    }
+    #[test]
+    fn a_broad_server_cookie_cannot_expand_the_native_grid_scope() {
+        let body =
+            "HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\nogg".to_owned();
+        let (base, server) = serve(vec![
+            cookie_response().replace("Path=/grid/", "Path=/"),
+            body.clone(),
+            body,
+        ]);
+        let context = authenticated_context(&base);
+        let client = MediaClient::default();
+        assert_eq!(client.download(&context, "sounds/a.ogg").unwrap(), b"ogg");
+        assert_eq!(client.download(&context, "/sibling/a.ogg").unwrap(), b"ogg");
+        let requests = server.join().unwrap();
+        assert!(requests[1].contains("cookie: grid_session=secret-session"));
+        assert!(!requests[2].contains("cookie:"));
+        assert!(!requests[2].contains("authorization:"));
     }
 }
