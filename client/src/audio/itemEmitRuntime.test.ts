@@ -59,7 +59,7 @@ function makeAudio(context: FakeAudioContext) {
 function installMedia(): { media: Array<{ pause: ReturnType<typeof vi.fn> }>; restore: () => void } {
   const media: Array<{ pause: ReturnType<typeof vi.fn> }> = [];
   const originalAudio = globalThis.Audio;
-  vi.stubGlobal('Audio', vi.fn((url: string) => {
+  vi.stubGlobal('Audio', vi.fn(function (url: string) {
     const element = {
       src: url,
       loop: false,
