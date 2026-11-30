@@ -75,57 +75,24 @@ pub(super) fn rows(app: &App, screen: &Screen) -> Option<Vec<Row>> {
     }
     match screen {
         Screen::Checkpoints(page) => Some(page.rows(&app.state)),
-        Screen::Builder => {
-            let mut entries = Vec::new();
-            if browser::permitted(&app.state, "world.platform.edit") && !catalog(app).is_empty() {
-                entries.push(browser::row(
-                    "platform",
-                    "Platforms",
-                    "Create or edit flat platforms on every elevation.",
-                ));
-            }
-            if browser::permitted(&app.state, "world.structure.edit")
-                && browser::server_supports(&app.state, "builder_authoring")
-            {
-                entries.push(browser::row(
-                    "wall",
-                    "Walls",
-                    "Create or edit wall runs and their doors on every elevation.",
-                ));
-                entries.push(browser::row(
-                    "ambiance",
-                    "Ambiances",
-                    "Create or edit looping sound areas on every elevation.",
-                ));
-            }
-            if browser::permitted(&app.state, "world.structure.edit")
-                && browser::server_supports(&app.state, "builder_action_ids")
-                && !catalog_for(app, "region").is_empty()
-            {
-                entries.push(browser::row(
-                    "region",
-                    "Regions",
-                    "Name and edit areas on every elevation.",
-                ));
-            }
-            if browser::permitted(&app.state, "world.structure.edit")
-                && browser::server_supports(&app.state, "travelator_authoring")
-            {
-                entries.push(browser::row(
-                    "travelator",
-                    "Travelators",
-                    "Create or edit moving sidewalks on every elevation.",
-                ));
-            }
-            if !super::checkpoints::Page::Home.rows(&app.state).is_empty() {
-                entries.push(browser::row(
-                    "checkpoints",
-                    "World checkpoints",
-                    "Save, preview and restore the authored world.",
-                ));
-            }
-            Some(entries)
-        }
+        Screen::Builder => Some(
+            catalog_for(app, "root")
+                .iter()
+                .filter(|entry| {
+                    matches!(
+                        browser::text(entry, "id"),
+                        "wall" | "ambiance" | "region" | "checkpoints" | "travelator" | "platform"
+                    )
+                })
+                .map(|entry| {
+                    browser::row(
+                        browser::text(entry, "id"),
+                        browser::text(entry, "label"),
+                        browser::text(entry, "tooltip"),
+                    )
+                })
+                .collect(),
+        ),
         Screen::BuilderPlatforms => {
             let mut rows = catalog(app)
                 .iter()

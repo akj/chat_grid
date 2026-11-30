@@ -5,6 +5,7 @@ import { createWorldBuilderController } from './worldBuilderController';
 
 function setup() {
   const state = createInitialState();
+  state.builderCatalog.root = JSON.parse(readFileSync(new URL('../../../server/app/builder_menu.json', import.meta.url), 'utf8'));
   state.serverCapabilities = ['builder_action_ids'];
   state.builderCatalog.region = JSON.parse(readFileSync(new URL('../../../server/app/builder_fields/region.json', import.meta.url), 'utf8'));
   const send = vi.fn();
@@ -181,7 +182,7 @@ describe('server region descriptors', () => {
 
   it('reports unavailable definitions without opening an empty editor', () => {
     const { controller, state, updateStatus, send } = setup();
-    state.builderCatalog = {};
+    delete state.builderCatalog.region;
     openRegionList(controller);
     expect(state.mode).toBe('normal');
     expect(updateStatus).toHaveBeenLastCalledWith('Region builder definitions are unavailable. Reconnect to update them.');

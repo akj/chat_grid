@@ -807,6 +807,7 @@ class AuthPermissionsPacket(BasePacket):
     type: Literal["auth_permissions"]
     role: str
     permissions: list[str]
+    builderMenu: list[dict[str, str]] | None = None
     adminMenuActions: list[dict[str, str]] | None = None
 
 

@@ -44,14 +44,7 @@ export type WorldBuilderDeps = {
   openConfirmation: (request: ConfirmationRequest) => void;
 };
 
-const ROOT_ACTIONS = [
-  { id: 'walls', label: 'Walls', tooltip: 'Add a wall or edit walls at any elevation.' },
-  { id: 'ambiances', label: 'Ambiances', tooltip: 'Add an ambiance or edit ambiances at any elevation.' },
-  { id: 'regions', label: 'Regions', tooltip: 'Add a named region or edit regions at any elevation.' },
-  { id: 'checkpoints', label: 'World checkpoints', tooltip: 'Save the authored world, preview checkpoints, or restore one.' },
-  { id: 'travelators', label: 'Travelators', tooltip: 'Create or edit a moving sidewalk. Choose its direction, set its edges or slide the whole belt.' },
-  { id: 'platforms', label: 'Platforms', tooltip: 'Create or edit flat platforms, including disconnected islands.' },
-] as const;
+const supportedRoots = new Set(['wall', 'ambiance', 'region', 'checkpoints', 'travelator', 'platform']);
 type WallAction = 'type' | 'orientation' | 'setStart' | 'setEnd' | 'slide' | 'properties' | 'doors' | 'delete';
 type PropertyId = 'soundTransmission' | 'occlusionLowpassHz' | 'contactSound';
 const WALL_ACTION_IDS = ['type', 'orientation', 'setStart', 'setEnd', 'slide', 'properties', 'doors', 'delete'];
@@ -166,10 +159,7 @@ export function createWorldBuilderController(deps: WorldBuilderDeps) {
   }
 
   function rootActions() {
-    return ROOT_ACTIONS.filter((entry) => entry.id === 'checkpoints'
-      ? deps.hasPermission('world.checkpoint.capture') || deps.hasPermission('world.checkpoint.view')
-      : entry.id === 'platforms' ? deps.hasPermission('world.platform.edit')
-      : deps.hasPermission('world.structure.edit'));
+    return (deps.state.builderCatalog.root ?? []).filter(entry => supportedRoots.has(entry.id));
   }
 
   function open(): void {
@@ -256,11 +246,11 @@ export function createWorldBuilderController(deps: WorldBuilderDeps) {
     index = Math.min(index, Math.max(0, rootActions().length - 1));
     handleList(code, key, rootActions(), (entry) => {
       if (entry === 'checkpoints') { checkpointController.open(); return; }
-      if (entry === 'travelators') { travelatorBuilderController.openList(); return; }
-      if (entry === 'platforms') { platformBuilderController.openList(); return; }
-      if (entry === 'regions') regionBuilderController.openList();
-      if (entry === 'ambiances') ambianceBuilderController.openList();
-      if (entry === 'walls') openWallList();
+      if (entry === 'travelator') { travelatorBuilderController.openList(); return; }
+      if (entry === 'platform') { platformBuilderController.openList(); return; }
+      if (entry === 'region') regionBuilderController.openList();
+      if (entry === 'ambiance') ambianceBuilderController.openList();
+      if (entry === 'wall') openWallList();
     }, 'World Builder', () => { deps.state.mode = 'normal'; });
   }
 

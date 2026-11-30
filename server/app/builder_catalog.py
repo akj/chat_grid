@@ -6,6 +6,18 @@ from pathlib import Path
 
 from .models import FootstepSet
 
+_MENU = json.loads(Path(__file__).with_name("builder_menu.json").read_text("utf-8"))
+
+
+def builder_menu(permissions: set[str]) -> list[dict[str, str]]:
+    """Return the ordered top-level actions available to this builder."""
+    return [
+        {key: row[key] for key in ("id", "label", "tooltip")}
+        for row in _MENU
+        if permissions.intersection(row["permissions"])
+    ]
+
+
 _FIELDS = {
     path.stem: json.loads(path.read_text("utf-8"))
     for path in sorted(Path(__file__).with_name("builder_fields").glob("*.json"))

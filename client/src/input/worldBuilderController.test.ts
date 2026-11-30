@@ -22,6 +22,7 @@ const curtain: StructurePreset = {
 
 function setup() {
   const state = createInitialState();
+  state.builderCatalog.root = JSON.parse(readFileSync(new URL('../../../server/app/builder_menu.json', import.meta.url), 'utf8'));
   state.serverCapabilities = ['builder_action_ids'];
   state.builderCatalog.wall = JSON.parse(readFileSync(new URL('../../../server/app/builder_fields/wall.json', import.meta.url), 'utf8'));
   state.builderCatalog.wall.find((field) => field.id === 'type')!.options = [brick, curtain].map((entry) => ({ id: entry.id, label: entry.title }));

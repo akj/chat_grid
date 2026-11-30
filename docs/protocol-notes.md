@@ -348,3 +348,4 @@ notes after forced movement. New recording/playback/demo runs consume the existi
 piano rate budget; cleanup actions remain available. Browser and native clients
 release held notes on focus loss and exit and preserve the MIDI captured at key
 press even if the octave subsequently changes.
+World Builder categories are ordered by the server in `uiDefinitions.builderCatalog.root`. Each row has a stable ID, label and tooltip. A live role change replaces the rows using `auth_permissions.builderMenu`. Each client opens supported categories through its native controls. The server rechecks permissions for every builder mutation.
