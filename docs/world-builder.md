@@ -39,7 +39,7 @@ Hitting a blocking wall or crossing a passable wall plays its `contactSound` imm
 
 ## Ambiances
 
-`Add ambiance` and `Edit ambiances` follow the wall entries in World Builder and require the same `world.structure.edit` permission. Adding creates a one-square region at the builder's current position and opens its editor immediately. Both add and edit use the same menu, with Type first; there is no wall-side or orientation step.
+World Builder's **Ambiances** list requires `world.structure.edit`. Its first entry, **Add ambiance**, creates a one-square ambiance at the builder's current position. The remaining entries list existing ambiances across all elevations. Creating or selecting an ambiance opens its editor with Type first.
 
 Ambiances occupy inclusive rectangular areas on one floor. Each has a user-editable name, sound type, start/end X and Y coordinates, volume, and Fade distance. The default name is Ambiance, the default volume is 25 percent, and the default Fade distance is five squares. Regions may overlap and their loops play together. They do not block movement or occupy item slots.
 

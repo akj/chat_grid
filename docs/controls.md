@@ -92,8 +92,8 @@ Open **World Builder** with Shift+W or through Commands. **World checkpoints** o
 
 
 - `Shift+W`: Open World Builder when the account has `world.structure.edit`.
-- `Add wall`: Select a server-configured type, then select the north, south, east, or west edge of the current square. Successful creation opens the new wall directly in the shared wall editor.
-- `Edit walls`: List current-floor walls nearest first, then change type, orientation, occupied edge anchors, slide, detailed properties, or delete the complete wall.
+- Choose **Walls**, **Ambiances**, or **Regions**. Each list opens on its Add option, followed by existing objects across all platforms, ordered by elevation and name. Each object's row includes its coordinates and elevation.
+- In **Walls**, choose **Add wall**, select a type, then select the north, south, east, or west edge of your current square. Select an existing wall to change its type, orientation, edge anchors, position, or acoustic properties.
 - `Set start edge` / `Set end edge`: Each entry shows its current `x, y, z` unit-edge anchor. Start and end are inclusive, so a one-square wall reports the same coordinate for both. `ArrowLeft` decreases that anchor's run-axis coordinate by one; `ArrowRight` increases it. The result announces only the authoritative new coordinate.
 - `Slide vertically` / `Slide horizontally`: `ArrowLeft` or `ArrowRight` moves a horizontal run along y or a vertical run along x without changing its length.
 - `Orientation`: `ArrowLeft`/`ArrowRight` cycles horizontal and vertical directly; `Enter` opens the shared option selector. Rotation keeps the start coordinate fixed and is rejected if the rotated run is outside the world or overlaps another wall.
@@ -101,10 +101,10 @@ Open **World Builder** with Shift+W or through Commands. **World checkpoints** o
 - `Edit properties`: Change sound transmission (`0..1`), occlusion low-pass (`20..20000` hertz), or the contact-sound URL.
 - On transmission or low-pass, `ArrowLeft`/`ArrowRight` changes one numeric step and `PageDown`/`PageUp` changes ten steps. Inside the numeric editor, use `ArrowDown`/`ArrowUp` and the corresponding page keys.
 - `Space`: Read specific help for the selected World Builder action, preset, direction, or wall. Property help uses shared metadata to report its type, options or numeric range, and editability.
-- Edit walls > select wall > Doors lists its attached doors. Add door selects an unused unit edge by number and coordinates. A wall can have multiple doors. Sliding and rotating moves them with the wall. Remove a door before trimming away its edge.
+- In **Walls**, select a wall and choose **Doors** to list its attached doors. Add door selects an unused unit edge by number and coordinates. A wall can have multiple doors. Sliding and rotating moves them with the wall. Remove a door before trimming away its edge.
 - Door settings uses the World Builder controls. Up/Down selects a property, Left/Right adjusts an option or timeout, Enter edits a value or opens its option list, and Escape goes back. Choosing Keypad and confirming its PIN arms the lock. An open door stays open and requires the PIN on its protected side after it closes. Keypad mode adds a four-digit PIN, keypad side(s), Require PIN for (Unlock by default, Lock, or Both), and an unlock timeout of 0 to 300 seconds. A newly configured keypad defaults to 10 seconds. Zero keeps the door unlocked until manually locked. Expiry arms the lock even if the door is open; passage remains possible until it closes.
 - Walls are edited live. Other connected clients receive and render changes immediately.
-- `Add region` creates a one-square region at your current tile. `Edit regions` lists existing regions on this floor. Both actions are in the World Builder menu alongside the ambiance actions. Edit its name with Enter, adjust Start X/Y and End X/Y with Left/Right, or slide its complete rectangle with Slide X/Y. Deletion uses the default-No confirmation. Regions may overlap and have no audio settings.
+- In **Regions**, **Add region** creates a one-square region at your current tile. Edit its name with Enter, adjust Start X/Y and End X/Y with Left/Right, or slide its complete rectangle with Slide X/Y. Deletion uses the default-No confirmation. Regions may overlap and have no audio settings.
 - `C` reads coordinates first, then every containing named region from smallest inclusive area to largest, then the platform name. For example, inside a closet within a studio on the Main floor it reads `x, y, z, Closet, Studio, Main floor`. Adjacent wall information follows the location when present. Other location readouts use the same coordinates, regions, then platform order.
 - Wall deletion uses the same default-No confirmation flow as item deletion; confirmation choices do not have tooltips.
 - Brick, glass, and fence walls block movement. Curtains may be crossed; wall impacts and curtain crossings play the structure's contact sound locally and spatially for nearby users.
@@ -238,7 +238,7 @@ Applies to effect select, user/item list modes, item selection, item property li
 
 ### Ambiance editor (World Builder)
 
-- `Add ambiance` / `Edit ambiances`: Create at your current square or select a region on this floor. Both open the same editor, with Type first.
+- In **Ambiances**, choose **Add ambiance** to create one at your current square or select an existing ambiance at any elevation. Both open the same editor, with Type first.
 - `Up` / `Down`: Browse Type, Name, start/end X and Y, horizontal/vertical slide, Volume, Fade distance, and Delete.
 - `Left` / `Right`: Adjust the selected edge, slide, type, or numeric property. `Enter` opens a type selector or name/numeric entry; `Space` reads its tooltip and controls.
 - `Escape`: Cancel text/selection or return to the previous menu. Deletion uses the shared confirmation dialog.

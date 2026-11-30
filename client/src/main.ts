@@ -2179,6 +2179,11 @@ async function onSignalingMessage(message: IncomingMessage, onWelcome?: () => vo
   elevatorControls.reconcile();
   worldBuilderController.reconcileTravelators();
   worldBuilderController.reconcilePlatforms();
+  if (message.type === 'structure_upsert' || message.type === 'structure_remove') {
+    worldBuilderController.reconcileWalls();
+  }
+  if (message.type === 'ambiance_upsert' || message.type === 'ambiance_remove') worldBuilderController.reconcileAmbiances();
+  if (message.type === 'region_upsert' || message.type === 'region_remove') worldBuilderController.reconcileRegions();
   applyConfiguredPeerListenGains();
   if (restartAnnouncement) {
     setConnectionStatus(restartAnnouncement);

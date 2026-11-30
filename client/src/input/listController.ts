@@ -1,5 +1,11 @@
 import { cycleIndex, findNextIndexByInitial } from './listNavigation';
 
+/** Keep the selected row across world updates, or use its nearest surviving index. */
+export function restoreMenuRowIndex(rows: readonly { id: string }[], selectedId: string | undefined, previousIndex: number): number {
+  const index = rows.findIndex((row) => row.id === selectedId);
+  return index >= 0 ? index : Math.max(0, Math.min(previousIndex, rows.length - 1));
+}
+
 /**
  * Normalized control result for list-like menus.
  */

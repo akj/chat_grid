@@ -1,9 +1,8 @@
-import { handleMenuRowKey } from './listController';
+import { handleMenuRowKey, restoreMenuRowIndex } from './listController';
 import { getEditSessionAction } from './editSession';
 import { coordinateMetadata } from './coordinateControls';
 import { describePropertyHelp, formatPropertyRow } from './propertyControls';
 import type { NamedRegion } from '../state/gameState';
-import { containingRegions } from '../state/regions';
 import type { WorldBuilderDeps } from './worldBuilderController';
 
 const ACTIONS = [
@@ -23,7 +22,10 @@ const EDGES = { startX: 'west', endX: 'east', startY: 'south', endY: 'north' } a
 export function createRegionBuilderController(deps: WorldBuilderDeps, onBack: () => void) {
   let index = 0;
   let selectedId: string | null = null;
+  let listIndex = 0;
   let regions: NamedRegion[] = [];
+  let adding = false;
+  let deleting = false;
 
   function allowed(): boolean {
     if (deps.hasPermission('world.structure.edit')) return true;
@@ -33,16 +35,10 @@ export function createRegionBuilderController(deps: WorldBuilderDeps, onBack: ()
     return false;
   }
 
-  function requestAdd(): void {
-    if (!allowed()) return;
-    deps.send({ type: 'region_add' });
-    deps.state.mode = 'normal';
-  }
-
   function current(): NamedRegion | null {
     const region = selectedId ? deps.state.regions.get(selectedId) : undefined;
     if (region) return region;
-    onBack();
+    openList(selectedId);
     deps.updateStatus('Region no longer exists.');
     deps.cancel();
     return null;
@@ -50,31 +46,49 @@ export function createRegionBuilderController(deps: WorldBuilderDeps, onBack: ()
 
   function openActions(region: NamedRegion): void {
     selectedId = region.id;
+    refreshList(region.id);
     index = 0;
     deps.state.mode = 'worldBuilderRegionActions';
     deps.announceMenuEntry(region.name, formatPropertyRow('Name', region.name));
   }
 
   function label(region: NamedRegion): string {
-    return `${region.name}, ${region.startX}, ${region.startY} to ${region.endX}, ${region.endY}`;
+    return `${region.name}, ${region.startX}, ${region.startY} to ${region.endX}, ${region.endY}, elevation ${region.floorZ}`;
   }
 
-  function openList(): void {
+  function refreshList(focusId = regions[listIndex - 1]?.id): void {
+    regions = [...deps.state.regions.values()].sort((left, right) => left.floorZ - right.floorZ
+      || left.name.localeCompare(right.name) || left.id.localeCompare(right.id));
+    if (focusId !== undefined && regions.length > 0) {
+      listIndex = restoreMenuRowIndex(regions, focusId, Math.max(0, listIndex - 1)) + 1;
+    } else listIndex = 0;
+  }
+
+  function listEntries() {
+    return [
+      { label: 'Add region', tooltip: 'Create a one-square named region at your current position.' },
+      ...regions.map((region) => ({ label: label(region), tooltip: 'Press Enter to edit this region.' })),
+    ];
+  }
+
+  function openList(focusId: string | null = null): void {
     if (!allowed()) return;
-    const player = deps.state.player;
-    const containing = new Set(containingRegions(deps.state.regions.values(), player).map((region) => region.id));
-    regions = [...deps.state.regions.values()]
-      .filter((region) => region.floorZ === player.z)
-      .sort((left, right) => Number(containing.has(right.id)) - Number(containing.has(left.id))
-        || left.name.localeCompare(right.name) || left.id.localeCompare(right.id));
-    if (!regions.length) {
-      onBack();
-      deps.updateStatus('No regions on this floor.');
-      return;
-    }
-    index = 0;
+    if (focusId === null) listIndex = 0;
+    refreshList(focusId ?? undefined);
+    adding = false;
+    deleting = false;
+    selectedId = null;
+    deps.setReplaceTextOnNextType(false);
     deps.state.mode = 'worldBuilderRegionList';
-    deps.announceMenuEntry('Regions', label(regions[0]));
+    deps.announceMenuEntry('Regions', listEntries()[listIndex].label);
+  }
+
+  function reconcileWorld(): void {
+    if (deps.state.mode === 'worldBuilderRegionList') refreshList();
+    else if (deps.state.mode === 'worldBuilderRegionActions' || deps.state.mode === 'worldBuilderRegionEdit') {
+      if (!deleting && !current()) return;
+      refreshList(selectedId ?? undefined);
+    }
   }
 
   function handleMenu<T extends { label: string }>(
@@ -92,15 +106,33 @@ export function createRegionBuilderController(deps: WorldBuilderDeps, onBack: ()
 
   function handleList(code: string, key: string): void {
     if (!allowed()) return;
-    handleMenu(code, key, regions.map((region) => ({ ...region, label: label(region) })), (entry) => {
-      selectedId = entry.id;
-      const region = current();
+    refreshList();
+    const entries = listEntries();
+    const control = handleMenuRowKey(code, key, entries, listIndex, {
+      label: (entry) => entry.label, tooltip: (entry) => entry.tooltip,
+      updateStatus: deps.updateStatus, blip: deps.blip,
+    });
+    if (control.type === 'move') listIndex = control.index;
+    else if (control.type === 'cancel') {
+      adding = false;
+      onBack();
+      deps.cancel();
+    } else if (control.type === 'select' && !adding) {
+      const region = regions[listIndex - 1];
       if (region) openActions(region);
-    }, onBack, () => 'Press Enter to edit this region.');
+      else {
+        adding = true;
+        deps.send({ type: 'region_add' });
+      }
+    }
   }
 
   function handleActions(code: string, key: string): void {
     if (!allowed()) return;
+    if (deleting) {
+      if (code === 'Escape') { openList(selectedId); deps.cancel(); }
+      return;
+    }
     const region = current();
     if (!region) return;
     const entries = ACTIONS.map((entry) => ({
@@ -129,13 +161,17 @@ export function createRegionBuilderController(deps: WorldBuilderDeps, onBack: ()
           prompt: `Delete ${region.name}?`,
           onConfirm: () => {
             if (!allowed() || !current()) return;
+            deleting = true;
+            deps.state.mode = 'worldBuilderRegionActions';
             deps.send({ type: 'region_delete', regionId: region.id });
-            deps.state.mode = 'normal';
           },
-          onCancel: () => { if (current()) openActions(region); },
+          onCancel: () => {
+            const latest = current();
+            if (latest) openActions(latest);
+          },
         });
       } else deps.updateStatus('Use Left or Right to adjust by one square.');
-    }, openList, (entry) => {
+    }, () => openList(selectedId), (entry) => {
       if (entry.id === 'delete') return entry.tooltip;
       return describePropertyHelp(entry.label, {
         ...(entry.id in EDGES ? coordinateMetadata(entry.tooltip) : {}),
@@ -169,15 +205,21 @@ export function createRegionBuilderController(deps: WorldBuilderDeps, onBack: ()
   }
 
   return {
-    requestAdd, openList, handleList, handleActions, handleEdit,
+    openList, reconcileWorld, handleList, handleActions, handleEdit,
     handleActionResult(message: { ok: boolean; action: string; message: string; regionId?: string }) {
+      const openAdded = message.action === 'add' && adding && deps.state.mode === 'worldBuilderRegionList';
+      if (message.action === 'add') adding = false;
+      const returnAfterDelete = message.action === 'delete' && deleting
+        && deps.state.mode === 'worldBuilderRegionActions' && message.regionId === selectedId;
+      if (message.action === 'delete') deleting = false;
       deps.updateStatus(message.message);
       if (!message.ok) { deps.cancel(); return; }
       deps.confirm();
-      if (message.action === 'add' && message.regionId) {
+      if (openAdded && message.regionId) {
         const region = deps.state.regions.get(message.regionId);
         if (region) openActions(region);
       }
+      if (returnAfterDelete) openList(selectedId);
     },
   };
 }
