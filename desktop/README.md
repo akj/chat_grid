@@ -161,6 +161,7 @@ sources release their playback slots. Failed radio starts in cooldown do not res
 a decoder choice. Relative asset caches are separated by grid connection and live
 login scope, even when two grids expose the same path.
 
+With the grid focused, Shift+K, Applications, Shift+F10 or right-click opens the shared grid command palette. Space reads help, Enter runs the selected action and Escape returns to the grid. The palette uses the same action handlers and current permissions as keyboard commands; user, item and piano context menus remain specific to their selection.
 Native property rows share one key helper with item and builder controls. Numeric
 Page Up adds ten steps and Page Down subtracts ten. Option pages move backward or
 forward by at most ten entries (wrapping); either page key toggles a boolean.

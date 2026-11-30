@@ -51,6 +51,12 @@ Send-ItemKey $gridHandle 67
 Wait-ItemHistory '2, 0, 40'
 [void][ChatGridTestDesktop]::PostMessage($gridHandle, 0x007B, $gridHandle, [IntPtr](-1))
 $actions = Find-NamedElement $window 'Menu' -ControlType ([Windows.Automation.ControlType]::List)
+# The global palette is virtualized; find the command through its normal type-to-find control.
+foreach ($character in 'Manage items'.ToCharArray()) {
+    [void][ChatGridTestDesktop]::PostMessage([IntPtr]$actions.Current.NativeWindowHandle,0x0102,[IntPtr][int]$character,[IntPtr]::Zero)
+}
+Invoke-Element (Find-NamedElement $actions 'Manage items: Z')
+$actions = Find-NamedElement $window 'Menu' -ControlType ([Windows.Automation.ControlType]::List)
 Find-NamedElement $actions 'Edit' | Out-Null
 Find-NamedElement $actions 'Pick up' | Out-Null
 

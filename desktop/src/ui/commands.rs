@@ -1,0 +1,443 @@
+//! Shared grid command metadata and one native semantic action dispatcher.
+use super::{App, ItemPurpose, Screen, admin, browser, dialogs, epoch_millis};
+use chatgrid::session::SessionState;
+use serde_json::json;
+use wxdragon::WxWidget;
+use wxdragon::prelude::{WXK_ESCAPE, WXK_F10, WXK_MENU, WXK_RETURN, WXK_WINDOWS_MENU};
+
+pub(super) fn resolve(code: i32, letter: char, shift: bool) -> Option<&'static str> {
+    Some(match (code, letter, shift) {
+        (_, 'v', true) => "calibrateMicrophone",
+        (_, 'v', false) => "openMicGainEdit",
+        (_, 'm', false) => "toggleMute",
+        (_, 'c', false) => "speakCoordinates",
+        (_, 'p', false) => "pingServer",
+        (_, 'l', true) => "listUsers",
+        (_, 'i', true) => "listItems",
+        (_, 'a', true) => "addItem",
+        (_, 'w', true) => "openWorldBuilder",
+        (_, 'o', false) => "editItem",
+        (_, 'o', true) => "inspectItem",
+        (_, 'z', true) => "openAdminMenu",
+        (_, 'z', false) => "openItemManagement",
+        (_, 'd', true) => "pickupDropItem",
+        (_, 'h', false) => "speakHeldItems",
+        (WXK_RETURN, _, false) => "useItem",
+        (WXK_RETURN, _, true) => "secondaryUseItem",
+        (_, 'f', false) => "speakFacing",
+        (_, 'u', false) => "speakUsers",
+        (_, 'n', false) => "editNickname",
+        (_, '?', _) => "openHelp",
+        (WXK_ESCAPE, _, _) => "escape",
+        (_, 'q', false) => "turnLeft",
+        (_, 'e', false) => "turnRight",
+        (_, '/', _) => "openChat",
+        (_, '\'', _) => "openPrivateChat",
+        (_, 'e', true) => "openEffectSelect",
+        (_, '+' | '=', true) => "effectValueUp",
+        (_, '_' | '-', true) => "effectValueDown",
+        (_, 'i', false) => "locateNearestItem",
+        (_, 'l', false) => "locateNearestUser",
+        _ => return None,
+    })
+}
+
+impl App {
+    pub(super) fn open_grid_commands(&mut self) {
+        self.disconnect_armed = false;
+        self.open_screen(Screen::GridCommands);
+    }
+
+    pub(super) fn execute_grid_command(&mut self, command: &str) {
+        if command != "escape" {
+            self.disconnect_armed = false;
+        }
+        match command {
+            "openEffectSelect" => self.open_screen(Screen::VoiceEffects),
+            "effectValueUp" | "effectValueDown" => {
+                let mut effect = self.input.effect();
+                if effect.id != chatgrid::effects::EffectId::Off {
+                    let adjustment = if command == "effectValueUp" {
+                        5.0
+                    } else {
+                        -5.0
+                    };
+                    effect.level = (effect.level + adjustment).clamp(0.0, 100.0);
+                    self.preferences
+                        .effect_levels
+                        .insert(effect.id, effect.level);
+                    self.input.set_effect(effect);
+                    if let Some(preset) = chatgrid::effects::PRESETS
+                        .iter()
+                        .find(|p| p.id == effect.id)
+                    {
+                        self.say(&format!("{} {}", preset.label, effect.level), true);
+                        self.ui_cue(crate::sound::UiCue::EffectLevel {
+                            at_default: effect.level == preset.default_value,
+                        });
+                    }
+                    if let Err(error) = self.preferences.save() {
+                        self.say(&error, true);
+                    }
+                }
+            }
+            "locateNearestItem" | "locateNearestUser" => {
+                self.send(json!({"type":"locate","kind":if command == "locateNearestUser" {"user"} else {"item"}}));
+            }
+
+            "toggleLoopback" => self.toggle_loopback(),
+            "toggleOutputMode" | "toggleHrtf" => {
+                self.toggle_spatial_output(command == "toggleHrtf")
+            }
+            "toggleVoiceLayer" | "toggleItemLayer" | "toggleMediaLayer" | "toggleWorldLayer"
+            | "masterVolumeUp" | "masterVolumeDown" => {
+                let letter = match command {
+                    "toggleVoiceLayer" => '1',
+                    "toggleItemLayer" => '2',
+                    "toggleMediaLayer" => '3',
+                    "toggleWorldLayer" => '4',
+                    "masterVolumeUp" => '=',
+                    _ => '-',
+                };
+                self.audio_key(letter);
+            }
+            "chatPrev" => self.review_chat(super::history::Review::Previous),
+            "chatNext" => self.review_chat(super::history::Review::Next),
+            "chatFirst" => self.review_chat(super::history::Review::First),
+            "chatLast" => self.review_chat(super::history::Review::Last),
+            "calibrateMicrophone" => self.start_calibration(),
+            "openMicGainEdit" => {
+                if !self.can_send_voice() {
+                    self.say("Voice send is disabled for this account.", true);
+                } else if self.calibration.is_some() {
+                    self.say("Mic calibration already running.", true);
+                } else {
+                    self.request_dialog(dialogs::Request::MicrophoneGain);
+                }
+            }
+            "toggleMute" => {
+                if !self.can_send_voice() {
+                    self.say("Voice send is disabled for this account.", true);
+                } else if let Some(voice) = &self.voice {
+                    voice.toggle_microphone();
+                } else {
+                    self.send(json!({"type":"livekit_token_request"}));
+                    self.say("Connecting to voice.", true);
+                }
+            }
+            "speakCoordinates" => self.coordinates(),
+            "pingServer" => {
+                self.send(json!({"type":"ping", "clientSentAt":epoch_millis()}));
+            }
+            "listUsers" => self.open_screen(Screen::Users),
+            "listItems" => self.open_screen(Screen::Items),
+            "addItem" => self.open_screen(Screen::AddItems),
+            "openWorldBuilder" => self.open_builder(),
+            "editItem" => self.select_here(ItemPurpose::Edit),
+            "inspectItem" => self.select_here(ItemPurpose::Inspect),
+            "openAdminMenu" => self.open_admin(),
+            "openItemManagement" => self.select_here(ItemPurpose::Manage),
+            "pickupDropItem" => self.select_here(ItemPurpose::Pickup),
+            "speakHeldItems" => {
+                let names: Vec<&str> = self
+                    .state
+                    .items
+                    .values()
+                    .filter(|item| browser::held(&self.state, item))
+                    .filter_map(|item| item["title"].as_str())
+                    .collect();
+                self.say(
+                    &if names.is_empty() {
+                        "You are not holding anything.".into()
+                    } else {
+                        format!("Holding {}", names.join(", "))
+                    },
+                    true,
+                );
+            }
+            "useItem" => self.select_here(ItemPurpose::Use),
+            "secondaryUseItem" => self.select_here(ItemPurpose::SecondaryUse),
+
+            "speakFacing" => {
+                if let Some(player) = &self.state.player {
+                    self.say(&format!("Facing {}.", player.facing_direction()), true);
+                }
+            }
+            "speakUsers" => {
+                let mut names: Vec<&str> = self
+                    .state
+                    .users
+                    .values()
+                    .filter_map(|user| user["nickname"].as_str())
+                    .collect();
+                names.sort_by_key(|name| name.to_lowercase());
+                if names.is_empty() {
+                    self.say("No other users.", true);
+                } else {
+                    self.say(&names.join(", "), true);
+                }
+            }
+            "editNickname" => {
+                if let Some(player) = &self.state.player {
+                    self.request_dialog(dialogs::Request::Text {
+                        title: "Nickname".into(),
+                        label: "Nickname".into(),
+                        initial: player.nickname.clone(),
+                        maximum: 32,
+                        controls: None,
+                        action: dialogs::TextAction::Nickname,
+                    });
+                }
+            }
+            "turnLeft" | "turnRight" => {
+                if let Some(session) = &self.session
+                    && let Err(error) = session.turn(if command == "turnLeft" {
+                        "left"
+                    } else {
+                        "right"
+                    })
+                {
+                    self.say(&error, true);
+                }
+            }
+            "openChat" | "openPrivateChat" => {
+                self.chat_composer.reset();
+                self.chat_target = None;
+                self.chat.set_name("Chat");
+                self.chat.change_value(if command == "openPrivateChat" {
+                    "/msg "
+                } else {
+                    ""
+                });
+                self.chat.set_focus();
+                self.chat.set_insertion_point_end();
+            }
+            "openHelp" => self.request_dialog(dialogs::Request::Document {
+                title: "Commands".into(),
+                body: crate::resources::commands(),
+            }),
+            "escape" => {
+                if self.disconnect_armed {
+                    self.disconnect();
+                    self.disconnect_armed = false;
+                } else {
+                    self.disconnect_armed = true;
+                    self.say("Press Escape again to disconnect.", true);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+impl App {
+    fn toggle_loopback(&mut self) {
+        if self.monitor.take().is_some() {
+            self.say("Loopback off.", true);
+        } else if !self.can_send_voice() {
+            self.say("Voice send is disabled for this account.", true);
+        } else if let Some(sounds) = &self.sounds {
+            match crate::input_audio::Monitor::start(
+                self.input.clone(),
+                sounds.mixer(),
+                self.preferences.master_gain,
+            ) {
+                Ok(monitor) => {
+                    self.monitor = Some(monitor);
+                    self.say("Loopback on.", true);
+                }
+                Err(error) => self.say(&error, true),
+            }
+        } else {
+            self.say("Audio output unavailable.", true);
+        }
+    }
+    fn toggle_spatial_output(&mut self, hrtf: bool) {
+        let status = if !hrtf {
+            self.preferences.mono = !self.preferences.mono;
+            if self.preferences.mono {
+                "Mono"
+            } else {
+                "Stereo"
+            }
+        } else {
+            self.preferences.hrtf = !self.preferences.hrtf;
+            if self.preferences.hrtf {
+                "HRTF on"
+            } else {
+                "HRTF off"
+            }
+        };
+        self.update_audio_scene();
+        self.say(status, true);
+        if let Err(error) = self.preferences.save() {
+            self.say(&error, true);
+        }
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Command {
+    id: String,
+    label: String,
+    shortcut: String,
+    tooltip: String,
+    when_any: Vec<String>,
+}
+
+fn catalog() -> &'static [Command] {
+    static CATALOG: std::sync::OnceLock<Vec<Command>> = std::sync::OnceLock::new();
+    CATALOG.get_or_init(|| {
+        serde_json::from_str(include_str!("../../../client/src/input/mainCommands.json"))
+            .expect("checked-in command catalog")
+    })
+}
+
+impl App {
+    pub(super) fn grid_command_rows(&self) -> Vec<browser::Row> {
+        palette_rows(&self.state, |key| self.command_context(key))
+    }
+
+    fn command_context(&self, key: &str) -> bool {
+        let has = |screen| !self.navigation_rows(&screen).is_empty();
+        match key {
+            "voiceSendAllowed" => self.can_send_voice(),
+            "mainHelpAvailable" => true,
+            "hasAdminActions" => !admin::Page::Home.rows(&self.state).is_empty(),
+            "hasWorldBuilder" => has(Screen::Builder),
+            "itemTypeCount" => has(Screen::AddItems),
+            "visibleItemCount" => has(Screen::Items),
+            "userCount" => !self.state.users.is_empty(),
+            "chatMessageCount" => !self.messages.is_empty(),
+            "hasCarriedItem" => self
+                .state
+                .items
+                .values()
+                .any(|item| browser::held(&self.state, item)),
+            "squareItemCount" => has(Screen::SelectItem {
+                purpose: ItemPurpose::Pickup,
+            }),
+            "usableItemCount" => {
+                has(Screen::SelectItem {
+                    purpose: ItemPurpose::Use,
+                }) || browser::occupied_elevator(&self.state).is_some()
+            }
+            "nearbyDoorCount" | "nearbyKeypad" => !browser::adjacent_doors(&self.state).is_empty(),
+            "manageableItemCount" => has(Screen::SelectItem {
+                purpose: ItemPurpose::Manage,
+            }),
+            "hasEditableItemTarget" => has(Screen::SelectItem {
+                purpose: ItemPurpose::Edit,
+            }),
+            "hasInspectableItemTarget" => has(Screen::SelectItem {
+                purpose: ItemPurpose::Inspect,
+            }),
+            _ => false,
+        }
+    }
+}
+
+fn palette_rows(state: &SessionState, available: impl Fn(&str) -> bool) -> Vec<browser::Row> {
+    catalog()
+        .iter()
+        .filter(|command| {
+            command.when_any.is_empty() || command.when_any.iter().any(|key| available(key))
+        })
+        .map(|command| {
+            let metadata = state
+                .welcome
+                .as_ref()
+                .and_then(|welcome| welcome["uiDefinitions"]["mainModeActions"].as_array())
+                .and_then(|entries| entries.iter().find(|entry| entry["id"] == command.id));
+            let label = metadata
+                .and_then(|entry| entry["label"].as_str())
+                .unwrap_or(&command.label);
+            let tooltip = metadata
+                .and_then(|entry| entry["tooltip"].as_str())
+                .unwrap_or(&command.tooltip);
+            browser::row(
+                &command.id,
+                format!(
+                    "{label}: {}",
+                    chatgrid::shortcut::format_shortcut(&command.shortcut)
+                ),
+                tooltip,
+            )
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeSet;
+
+    #[test]
+    fn shared_catalog_is_complete_unique_and_permissions_hide_unavailable_actions() {
+        let rows = palette_rows(&SessionState::default(), |_| false);
+        let ids: BTreeSet<_> = rows.iter().map(|row| row.id.as_str()).collect();
+        assert_eq!(ids.len(), rows.len());
+        assert!(ids.contains("speakCoordinates"));
+        for hidden in [
+            "addItem",
+            "openWorldBuilder",
+            "openAdminMenu",
+            "useItem",
+            "editItem",
+            "chatPrev",
+        ] {
+            assert!(!ids.contains(hidden), "{hidden}");
+        }
+        assert_eq!(
+            catalog()
+                .iter()
+                .map(|entry| entry.id.as_str())
+                .collect::<BTreeSet<_>>()
+                .len(),
+            catalog().len()
+        );
+        assert!(
+            catalog()
+                .iter()
+                .all(|entry| !entry.label.is_empty() && !entry.tooltip.is_empty())
+        );
+    }
+
+    #[test]
+    fn server_overrides_keep_the_shared_shortcut_and_menu_order() {
+        let state = SessionState {
+            welcome: Some(
+                json!({"uiDefinitions":{"mainModeActions":[{"id":"addItem","label":"Create object","tooltip":"Grid-specific creation help."}]}}),
+            ),
+            ..SessionState::default()
+        };
+        let rows = palette_rows(&state, |_| true);
+        let add = rows.iter().find(|row| row.id == "addItem").unwrap();
+        assert_eq!(add.label, "Create object: Shift+A");
+        assert_eq!(add.tooltip, "Grid-specific creation help.");
+        assert_eq!(rows.first().unwrap().id, "editNickname");
+        assert_eq!(rows.last().unwrap().id, "escape");
+        assert_eq!(resolve(0, 'a', false), None);
+        assert_eq!(resolve(0, 'a', true), Some("addItem"));
+        assert_eq!(resolve(WXK_RETURN, '\0', true), Some("secondaryUseItem"));
+    }
+}
+
+pub(super) fn opens_palette(code: i32, letter: char, shift: bool) -> bool {
+    code == WXK_WINDOWS_MENU || code == WXK_MENU || (shift && (code == WXK_F10 || letter == 'k'))
+}
+
+#[cfg(test)]
+mod shortcut_tests {
+    use super::*;
+    #[test]
+    fn palette_shortcuts_require_shift_for_k_and_f10_only() {
+        assert!(opens_palette(WXK_WINDOWS_MENU, '\0', false));
+        assert!(opens_palette(WXK_MENU, '\0', false));
+        assert!(opens_palette(WXK_F10, '\0', true));
+        assert!(opens_palette(0, 'k', true));
+        assert!(!opens_palette(0, 'k', false));
+        assert!(!opens_palette(WXK_F10, '\0', false));
+    }
+}
