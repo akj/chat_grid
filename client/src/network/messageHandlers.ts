@@ -1,6 +1,6 @@
 import { type IncomingMessage } from './protocol';
 import { legacyPlatforms, type FootstepSet, type Platform } from '../state/platformGeometry';
-import { getFacingDirection, type NamedRegion, type AmbianceRegion, type AmbianceType, type StructurePreset, type WallStructure, type WorldItem } from '../state/gameState';
+import { getFacingDirection, type NamedRegion, type Travelator, type AmbianceRegion, type AmbianceType, type StructurePreset, type WallStructure, type WorldItem } from '../state/gameState';
 import { WORLD_FOOTSTEP_GAIN, type WorldSoundSource } from '../audio/worldAudio';
 import { announcePropertyValue } from '../input/propertyControls';
 import { resolveWorldItemSourcePosition } from '../audio/worldItemPosition';
@@ -32,6 +32,7 @@ type MessageHandlerDeps = {
     platforms: Map<string, Platform>;
     ambiances: Map<string, AmbianceRegion>;
     regions: Map<string, NamedRegion>;
+    travelators: Map<string, Travelator>;
     mode: string;
     selectedItemId: string | null;
     itemPropertyKeys: string[];
@@ -95,6 +96,8 @@ type MessageHandlerDeps = {
   handleWorldRestored?: () => void;
   handleDoorResult?: (message: Extract<IncomingMessage, {type: 'door_action_result'}>) => void;
   handleStructureActionResult: (message: Extract<IncomingMessage, { type: 'structure_action_result' }>) => void;
+  handleTravelatorActionResult?: (message: Extract<IncomingMessage, { type: 'travelator_action_result' }>) => void;
+  handleTravelatorGeometryChanged?: () => void;
   handleRegionActionResult?: (message: Extract<IncomingMessage, { type: 'region_action_result' }>) => void;
   handlePlatformActionResult?: (message: Extract<IncomingMessage, { type: 'platform_action_result' }>) => void;
   handlePlatformGeometryChanged?: () => void;
@@ -144,6 +147,8 @@ export function createOnMessageHandler(deps: MessageHandlerDeps): (message: Inco
         deps.state.structures = new Map(message.structures.map((wall) => [wall.id, wall]));
         deps.state.ambiances = new Map(message.ambiances.map((ambiance) => [ambiance.id, ambiance]));
         deps.state.regions = new Map(message.regions.map((region) => [region.id, region]));
+        deps.state.travelators = new Map((message.travelators ?? []).map((travelator) => [travelator.id, travelator]));
+        deps.handleTravelatorGeometryChanged?.();
         deps.state.selectedItemId = null;
         deps.state.itemPropertyKeys = [];
         deps.state.itemPropertyIndex = 0;
@@ -166,6 +171,17 @@ export function createOnMessageHandler(deps: MessageHandlerDeps): (message: Inco
       case 'structure_remove':
         deps.state.structures.delete(message.structureId);
         deps.refreshStructureGeometry();
+        break;
+      case 'travelator_action_result':
+        deps.handleTravelatorActionResult?.(message);
+        break;
+      case 'travelator_upsert':
+        deps.state.travelators.set(message.travelator.id, message.travelator);
+        deps.handleTravelatorGeometryChanged?.();
+        break;
+      case 'travelator_remove':
+        deps.state.travelators.delete(message.travelatorId);
+        deps.handleTravelatorGeometryChanged?.();
         break;
       case 'region_action_result':
         deps.handleRegionActionResult?.(message);
@@ -246,6 +262,9 @@ export function createOnMessageHandler(deps: MessageHandlerDeps): (message: Inco
             carrierId: item.carrierId ?? null,
           });
         }
+        deps.state.travelators.clear();
+        for (const travelator of message.travelators ?? []) deps.state.travelators.set(travelator.id, travelator);
+        deps.handleTravelatorGeometryChanged?.();
         deps.state.regions.clear();
         for (const region of message.regions ?? []) deps.state.regions.set(region.id, region);
         deps.state.ambiances.clear();
@@ -315,7 +334,7 @@ export function createOnMessageHandler(deps: MessageHandlerDeps): (message: Inco
         deps.refreshAcousticModel();
         if (peer) {
           const movementDelta = Math.hypot(message.x - prevX, message.y - prevY);
-          if (movementDelta > 0 && movementDelta <= 1.5) {
+          if (movementDelta > 0 && movementDelta <= 1.5 && !message.travelatorId) {
             deps.playWorldSound(deps.randomFootstepUrl(peer.x, peer.y, peer.z), {
               x: peer.x,
               y: peer.y,

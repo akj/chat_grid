@@ -24,6 +24,7 @@ class UpdatePositionPacket(BasePacket):
     x: int
     y: int
     z: int
+    travelatorId: str | None = None
 
 
 class UpdateFacingPacket(BasePacket):
@@ -437,6 +438,41 @@ class RegionDeletePacket(BasePacket):
     regionId: str
 
 
+class TravelatorAddPacket(BasePacket):
+    """Create a straight travelator whose ordered endpoints set its direction."""
+
+    type: Literal["travelator_add"]
+    requestId: str | None = Field(default=None, max_length=128)
+    name: str = Field(default="Travelator", min_length=1, max_length=100)
+    floorZ: WorldCoordinate
+    startX: WorldCoordinate
+    startY: WorldCoordinate
+    endX: WorldCoordinate
+    endY: WorldCoordinate
+
+
+class TravelatorUpdatePacket(BasePacket):
+    """Replace selected authored travelator properties."""
+
+    type: Literal["travelator_update"]
+    requestId: str | None = Field(default=None, max_length=128)
+    travelatorId: str
+    name: str | None = Field(default=None, min_length=1, max_length=100)
+    floorZ: WorldCoordinate | None = None
+    startX: WorldCoordinate | None = None
+    startY: WorldCoordinate | None = None
+    endX: WorldCoordinate | None = None
+    endY: WorldCoordinate | None = None
+
+
+class TravelatorDeletePacket(BasePacket):
+    """Delete a travelator while leaving its standing platform intact."""
+
+    type: Literal["travelator_delete"]
+    requestId: str | None = Field(default=None, max_length=128)
+    travelatorId: str
+
+
 class PlatformAddPacket(BasePacket):
     """Create a flat platform from validated inclusive corners."""
 
@@ -554,6 +590,9 @@ ClientPacket = (
     | RegionResizePacket
     | RegionSlidePacket
     | RegionDeletePacket
+    | TravelatorAddPacket
+    | TravelatorUpdatePacket
+    | TravelatorDeletePacket
     | CheckpointActionPacket
     | PlatformAddPacket
     | PlatformUpdatePacket
@@ -581,6 +620,7 @@ class WelcomePacket(BasePacket):
     structures: list[dict] | None = None
     ambiances: list[dict] | None = None
     regions: list[dict] | None = None
+    travelators: list[dict] | None = None
     platforms: list[dict] | None = None
     worldConfig: dict | None = None
     uiDefinitions: dict | None = None
@@ -635,6 +675,7 @@ class BroadcastPositionPacket(BasePacket):
     z: int
     facingDeg: FacingDeg
     acousticZoneId: str
+    travelatorId: str | None = None
 
 
 class TeleportTransitionPacket(BasePacket):
@@ -892,6 +933,34 @@ class NamedRegion(BaseModel):
     startY: WorldCoordinate
     endX: WorldCoordinate
     endY: WorldCoordinate
+
+
+class Travelator(BaseModel):
+    """One-cell-wide straight moving sidewalk with ordered endpoints."""
+
+    id: str = Field(min_length=1, max_length=128)
+    name: str = Field(min_length=1, max_length=100)
+    floorZ: WorldCoordinate
+    startX: WorldCoordinate
+    startY: WorldCoordinate
+    endX: WorldCoordinate
+    endY: WorldCoordinate
+
+    def contains(self, x: int, y: int, z: int) -> bool:
+        """Return whether a world cell belongs to the inclusive belt."""
+        return (
+            z == self.floorZ
+            and min(self.startX, self.endX) <= x <= max(self.startX, self.endX)
+            and min(self.startY, self.endY) <= y <= max(self.startY, self.endY)
+        )
+
+    @property
+    def direction(self) -> tuple[int, int]:
+        """Return the cardinal movement vector from entrance to exit."""
+        return (
+            (self.endX > self.startX) - (self.endX < self.startX),
+            (self.endY > self.startY) - (self.endY < self.startY),
+        )
 
 
 class AmbianceType(BaseModel):
@@ -1152,6 +1221,31 @@ class RegionActionResultPacket(BasePacket):
     regionId: str | None = None
 
 
+class TravelatorUpsertPacket(BasePacket):
+    """Broadcast canonical travelator geometry after an edit."""
+
+    type: Literal["travelator_upsert"]
+    travelator: Travelator
+
+
+class TravelatorRemovePacket(BasePacket):
+    """Broadcast removal of a travelator."""
+
+    type: Literal["travelator_remove"]
+    travelatorId: str
+
+
+class TravelatorActionResultPacket(BasePacket):
+    """Report a permission-gated travelator mutation to its caller."""
+
+    type: Literal["travelator_action_result"]
+    ok: bool
+    action: Literal["add", "update", "delete"]
+    message: str
+    requestId: str | None = None
+    travelatorId: str | None = None
+
+
 class CheckpointSummary(BaseModel):
     """Public immutable checkpoint metadata, excluding authored-world secrets."""
 
@@ -1202,3 +1296,4 @@ class WorldRestoredPacket(BasePacket):
     regions: list[dict]
     ambiances: list[dict]
     platforms: list[dict] = Field(default_factory=list)
+    travelators: list[dict] = Field(default_factory=list)

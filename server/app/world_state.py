@@ -23,6 +23,7 @@ import uuid
 from .ambiance_service import AmbianceService
 from .item_service import ItemService
 from .region_service import RegionService
+from .travelator_service import TravelatorService
 from .platform_service import PlatformService
 from .state_files import _sync_directory, write_json_atomic
 from .structure_service import StructureService
@@ -187,6 +188,7 @@ class WorldStateStore:
         ambiances: AmbianceService,
         regions: RegionService,
         platforms: PlatformService | None = None,
+        travelators: TravelatorService | None = None,
     ) -> None:
         """Register the same codecs used by each service's ordinary persistence."""
 
@@ -238,6 +240,14 @@ class WorldStateStore:
             )
             self._register_service(name, filename, service, staged)
 
+        if travelators is not None and platform_copy is not None:
+            self._register_service(
+                "travelators",
+                "travelators.json",
+                travelators,
+                TravelatorService(state_file=None, geometry=platform_copy),
+            )
+
         def songs(value: object) -> object:
             item_copy.restore_piano_songs(value)
             return item_copy.dump_piano_songs()
@@ -273,6 +283,14 @@ class WorldStateStore:
             ):
                 write_json_atomic(
                     self.active_directory / "platforms.json", platforms.dump_state()
+                )
+            if (
+                travelators is not None
+                and not (self.active_directory / "travelators.json").exists()
+                and "travelators" not in manifest.get("checksums", {})
+            ):
+                write_json_atomic(
+                    self.active_directory / "travelators.json", travelators.dump_state()
                 )
             if any(
                 not dataset.writable()
@@ -496,6 +514,8 @@ class WorldStateStore:
                 data["platforms"] = PlatformService(
                     state_file=None, grid_size=int(self.world_config["gridSize"])
                 ).dump_state()
+            if "travelators" in self.datasets and "travelators" not in data:
+                data["travelators"] = []
             return manifest, self._validate(data)
         except (OSError, ValueError, KeyError, TypeError) as exc:
             raise CheckpointError(

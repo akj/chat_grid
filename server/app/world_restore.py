@@ -19,12 +19,14 @@ class PublicWorld(TypedDict):
     regions: list[dict]
     ambiances: list[dict]
     platforms: list[dict]
+    travelators: list[dict]
 
 
 def public_world(server: SignalingServer) -> PublicWorld:
     """Use the welcome packet's public representation for every full refresh."""
     return PublicWorld(
         platforms=server.platform_service.dump_state(),
+        travelators=server.travelator_service.dump_state(),
         items=[
             server.item_runtime.outbound_item(item).model_dump(exclude_none=True)
             for item in server.items.values()

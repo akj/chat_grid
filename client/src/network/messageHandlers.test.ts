@@ -66,6 +66,18 @@ function setupRemoteMovement() {
   };
 }
 
+describe('travelator position audio', () => {
+  it('updates a carried peer without generating a walking footstep', async () => {
+    const { handler, playWorldSound, state } = setupRemoteMovement();
+    await handler(incomingMessageSchema.parse({
+      type: 'update_position', id: 'peer-1', x: 5, y: 4, z: 0, facingDeg: 0,
+      acousticZoneId: 'floor:0', travelatorId: 'belt',
+    }));
+    expect(state.peers.get('peer-1')?.x).toBe(5);
+    expect(playWorldSound).not.toHaveBeenCalled();
+  });
+});
+
 describe('private message announcements', () => {
   it.each(['incoming', 'outgoing'] as const)('adds one labeled history line and private cue for %s delivery', async (direction) => {
     const { handler, pushChatMessage, playSample } = setupRemoteMovement();

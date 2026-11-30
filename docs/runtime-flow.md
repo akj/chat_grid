@@ -10,6 +10,12 @@ Location announcements use the name of the platform under the reported position.
 
 Deleting or shrinking a platform moves anyone whose square loses support to `0, 0, 0` when that cell remains supported. Otherwise they move to the lowest X/Y corner of the first remaining platform. People on retained squares stay in place. The server saves and broadcasts corrected positions. Item support and required landings may block the change, and the final platform must remain. Client list travel stops when its starting square or destination loses support, before the relocation packet is applied.
 
+## Travelators
+
+A travelator occupies a straight, one-square-wide path at one elevation. The ordered endpoints define the direction. Stepping or teleporting onto the entrance plays the entrance cue and leaves the player there until they move forward. Entering any other belt square starts the ride, including arrival by teleport. The start cue and the repeating slide sound begin together. Leaving the belt stops the slide.
+
+The belt advances one square every half walking interval (100 ms at the current walking speed). Manual steps keep their usual cadence. The next belt step uses the same platform, door and wall passage rules as a walking step. A blocked rider stays on the belt and can use a door, enter a PIN, step sideways or teleport. A clear exit carries the rider one square past the endpoint.
+
 ## Connect Flow
 
 1. User clicks connect.
@@ -185,7 +191,7 @@ The server releases the user's item runtime state, saves their position and last
 
 Named places are server-owned inclusive rectangles stored in `regions.json` beside the other world datasets. They share the ordinary debounced save lifecycle and atomic state-file writer. World Builder mutations require `world.structure.edit`, validate floor and bounds, then broadcast canonical upserts/removals. Regions can overlap and are independent of ambiance sound rectangles. Welcome replaces the client's named-place snapshot. Location readouts put coordinates first, followed by all containing regions on that floor ordered by inclusive tile area, name, then stable ID, and finally the platform name when present.
 
-The server keeps world state in JSON files in the configured state directory: `items.json` (the configured state file), plus `platforms.json`, `structures.json`, `regions.json`, `ambiances.json`, and `piano_songs.json` beside it. Each save rewrites a whole file through a synced temporary file and a rename, so a crash mid-save leaves either the previous file or the complete new one. Saved files are readable and writable only by the server's account.
+The server keeps world state in JSON files in the configured state directory: `items.json` (the configured state file), plus `platforms.json`, `structures.json`, `regions.json`, `ambiances.json`, `travelators.json`, and `piano_songs.json` beside it. Each save rewrites a whole file through a synced temporary file and a rename, so a crash mid-save leaves either the previous file or the complete new one. Saved files are readable and writable only by the server's account.
 
 If saved platform geometry is corrupt, startup stops so the remaining files can be recovered against their authored map. If one of the other files can't be loaded at startup, including when one entry in it is invalid, the server renames it to `<name>.unreadable-<UTC time>` (for example `items.json.unreadable-20261119T012014123456Z`), logs an error naming the new path, and starts without that state. Later saves create a fresh file, so the unreadable copy stays available for recovery. If the state file is a symlink, the copy lands beside the link's target under the target's name, and the link is kept. To restore it, stop the server, repair the copy, and rename it back. If the file can't be set aside, for example because the state directory can't be accessed or the configured path isn't a regular file, the server logs an error and doesn't save that state until it restarts, so the original is never replaced. Only a missing file counts as a first run.
 
