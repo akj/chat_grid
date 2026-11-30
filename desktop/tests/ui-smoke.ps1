@@ -670,6 +670,7 @@ try {
         }
         Write-Output 'PASS: property selector returns to the edited row without a duplicate item-name announcement.'
         }
+        if ($env:CHGRID_UI_RESTART_DIR) { . (Join-Path $PSScriptRoot 'reconnect-scenario.ps1') }
         if ($PianoScenario -or $WritingScenario) {
             . (Join-Path $PSScriptRoot 'item-scenario.ps1')
             if ($WritingScenario) { . (Join-Path $PSScriptRoot 'writing-scenario.ps1') }
