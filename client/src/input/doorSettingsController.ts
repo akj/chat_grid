@@ -1,3 +1,4 @@
+import type { BuilderField } from '../state/builderCatalog';
 import type { DoorAction, IncomingMessage } from '../network/protocol';
 import type { GameMode, WallDoor, WallStructure } from '../state/gameState';
 import type { OptionSelectorRequest } from './optionSelector';
@@ -6,10 +7,9 @@ import { handleMenuRowKey } from './listController';
 import { applyTextInput, mapTextInputKey } from './textInput';
 import { adjustPropertyValue, applyNumericPropertyKey, announcePropertyValue, formatPropertyValue, formatPropertyRow, describePropertyHelp } from './propertyControls';
 
-const TIMEOUT_METADATA = { valueType: 'number', tooltip: 'Set the seconds before an unlocked door locks again. Zero keeps it unlocked.', range: { min: 0, max: 300, step: 1 } };
-
 type Property = 'title' | 'unlockMode' | 'pin' | 'keypadSides' | 'pinRequiredFor' | 'unlockTimeoutSeconds';
 type Deps = {
+  getFields: () => BuilderField[];
   send: (packet: DoorAction) => void;
   choose: (request: OptionSelectorRequest) => void;
   status: (message: string) => void;
@@ -55,55 +55,45 @@ export function createDoorSettingsController(deps: Deps) {
   }
 
   function options(property: Property): { id: string; label: string }[] {
+    const values = deps.getFields().find((field) => field.id === property)?.options ?? [];
+    if (property !== 'keypadSides') return values;
     const horizontal = selection && deps.getWall(selection.wallId)?.orientation === 'horizontal';
-    if (property === 'unlockMode')
-      return [
-        { id: 'none', label: 'None' },
-        { id: 'keypad', label: 'Keypad' },
-      ];
-    if (property === 'keypadSides')
-      return [
-        { id: 'both', label: 'Both' },
-        { id: 'negative', label: horizontal ? 'South' : 'West' },
-        { id: 'positive', label: horizontal ? 'North' : 'East' },
-      ];
-    return ['unlock', 'lock', 'both'].map((id) => ({ id, label: id[0].toUpperCase() + id.slice(1) }));
+    return values.map((option) => ({ ...option, label: option.id === 'negative'
+      ? horizontal ? 'South' : 'West'
+      : option.id === 'positive' ? horizontal ? 'North' : 'East' : option.label }));
   }
 
   function propertyMetadata(property: Property) {
-    switch (property) {
-      case 'title':
-        return { valueType: 'text', maxLength: 80, tooltip: 'Press Enter to edit the door name.' };
-      case 'pin':
-        return { tooltip: 'Enter and confirm a new four-digit PIN. The existing PIN is never displayed.' };
-      case 'unlockTimeoutSeconds':
-        return TIMEOUT_METADATA;
-      case 'unlockMode':
-        return { valueType: 'list', options: options(property), tooltip: 'Choose whether the door uses a keypad lock.' };
-      case 'keypadSides':
-        return { valueType: 'list', options: options(property), tooltip: 'Choose which approaches to the door require the keypad.' };
-      case 'pinRequiredFor':
-        return { valueType: 'list', options: options(property), tooltip: 'Choose which lock actions require entering the PIN.' };
-    }
+    const field = deps.getFields().find((field) => field.id === property);
+    return { ...field, ...(['unlockMode', 'keypadSides', 'pinRequiredFor'].includes(property) ? { options: options(property) } : {}) };
+  }
+
+  function fieldLabel(property: Property) {
+    return deps.getFields().find((field) => field.id === property)?.label ?? property;
+  }
+
+  function textLength(property: 'title' | 'unlockTimeoutSeconds') {
+    const field = propertyMetadata(property);
+    return field.maxLength ?? String(field.range?.max ?? '').length;
   }
 
   function entries() {
     const current = door();
-    if (!current) return [];
+    if (!current || !deps.getFields().length) return [];
     function row(id: Property, name: string, value: string) {
       return { id, name, value, label: formatPropertyRow(name, value, ', ') };
     }
     const optionRow = (id: 'unlockMode' | 'keypadSides' | 'pinRequiredFor', name: string) =>
       row(id, name, formatPropertyValue(current[id], { options: options(id) }));
-    const result = [row('title', 'Name', current.title), optionRow('unlockMode', 'Unlock mode')];
+    const result = [row('title', fieldLabel('title'), current.title), optionRow('unlockMode', fieldLabel('unlockMode'))];
     if (current.unlockMode === 'keypad') {
       const pinLabel = current.hasPin ? 'Change PIN' : 'Set PIN';
       const seconds = current.unlockTimeoutSeconds;
       result.push(
         { id: 'pin', name: pinLabel, label: pinLabel, value: 'PIN set.' },
-        optionRow('keypadSides', 'Keypad sides'),
-        optionRow('pinRequiredFor', 'Require PIN for'),
-        row('unlockTimeoutSeconds', 'Unlock timeout', seconds === 0 ? 'Stays unlocked' : `${seconds} ${seconds === 1 ? 'second' : 'seconds'}`),
+        optionRow('keypadSides', fieldLabel('keypadSides')),
+        optionRow('pinRequiredFor', fieldLabel('pinRequiredFor')),
+        row('unlockTimeoutSeconds', fieldLabel('unlockTimeoutSeconds'), seconds === 0 ? 'Stays unlocked' : `${seconds} ${seconds === 1 ? 'second' : 'seconds'}`),
       );
     }
     return result;
@@ -203,7 +193,7 @@ export function createDoorSettingsController(deps: Deps) {
     index = Math.min(index, rows.length - 1);
     const property = rows[index].id;
     if (property === 'unlockTimeoutSeconds') {
-      const adjustment = adjustPropertyValue(code, current.unlockTimeoutSeconds, TIMEOUT_METADATA);
+      const adjustment = adjustPropertyValue(code, current.unlockTimeoutSeconds, propertyMetadata('unlockTimeoutSeconds'));
       if (adjustment) {
         if (adjustment.hitBoundary) deps.cue(false);
         if (Number(adjustment.value) !== current.unlockTimeoutSeconds)
@@ -277,12 +267,16 @@ export function createDoorSettingsController(deps: Deps) {
           return;
         }
         send({ title: text.trim() });
-      } else if (/^\d+$/.test(text) && Number(text) <= 300) send({ unlockTimeoutSeconds: Number(text) });
-      else deps.status('Enter a whole number from 0 to 300.');
+      } else {
+        const range = propertyMetadata('unlockTimeoutSeconds').range;
+        if (range && /^\d+$/.test(text) && Number(text) >= range.min && Number(text) <= range.max)
+          send({ unlockTimeoutSeconds: Number(text) });
+        else deps.status(range ? `Enter a whole number from ${range.min} to ${range.max}.` : 'Property limits are unavailable.');
+      }
       return;
     }
     if (editing === 'unlockTimeoutSeconds' && applyNumericPropertyKey(
-      code, deps.textState, TIMEOUT_METADATA,
+      code, deps.textState, propertyMetadata('unlockTimeoutSeconds'),
       {
         setReplaceTextOnNextType: deps.setReplaceTextOnNextType,
         updateStatus: deps.status,
@@ -295,7 +289,7 @@ export function createDoorSettingsController(deps: Deps) {
       replace = false;
       return;
     } else if (editing === 'title' || editing === 'unlockTimeoutSeconds') {
-      deps.applyTextInputEdit(code, key, editing === 'title' ? 80 : 3, ctrlKey, true);
+      deps.applyTextInputEdit(code, key, textLength(editing === 'title' ? 'title' : 'unlockTimeoutSeconds'), ctrlKey, true);
       return;
     } else {
       const secret = editing === 'pin' || editing === 'confirmPin';
@@ -317,6 +311,10 @@ export function createDoorSettingsController(deps: Deps) {
   return {
     open(wall: WallStructure, selected: WallDoor, back: () => void) {
       close();
+      if (!deps.getFields().length) {
+        deps.status('This grid needs an update to provide shared door settings.');
+        return;
+      }
       selection = { wallId: wall.id, doorId: selected.id, back };
       index = 0;
       menu();
@@ -357,7 +355,7 @@ export function createDoorSettingsController(deps: Deps) {
             ? 'Door name'
             : 'Unlock timeout in seconds (0 stays unlocked)',
         value,
-        maxLength: secret ? 4 : editing === 'title' ? 80 : 3,
+        maxLength: secret ? 4 : textLength(editing === 'title' ? 'title' : 'unlockTimeoutSeconds'),
         inputMode: secret ? 'numeric' : editing === 'title' ? 'text' : 'decimal',
         secret,
         submitLabel: 'Save',

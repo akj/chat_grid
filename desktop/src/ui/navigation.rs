@@ -137,14 +137,14 @@ impl App {
     }
 
     pub(super) fn open_screen(&mut self, screen: Screen) {
-        self.open_screen_select(screen, Select::Start);
+        self.open_screen_at(screen, Select::Start);
     }
 
-    pub(super) fn open_screen_at(&mut self, screen: Screen, key: &str) {
-        self.open_screen_select(screen, Select::Key(key.into()));
+    pub(super) fn open_screen_key(&mut self, screen: Screen, key: &str) {
+        self.open_screen_at(screen, Select::Key(key.into()));
     }
 
-    fn open_screen_select(&mut self, screen: Screen, selection: Select<String>) {
+    pub(super) fn open_screen_at(&mut self, screen: Screen, selection: Select<String>) {
         self.cancel_door_context();
         let rows = self.rows_for(&screen);
         if rows.is_empty() {
@@ -156,6 +156,7 @@ impl App {
         self.menu_rows = rows;
         self.menu_label.set_label(match self.screen {
             Screen::Builder => "World Builder",
+            Screen::Checkpoints(ref page) => page.title(),
             Screen::BuilderPlatforms => "Platforms",
             Screen::BuilderPlatform { .. } => "Platform properties",
             Screen::BuilderOptions { .. } => "Choose value",
@@ -256,8 +257,9 @@ impl App {
                     }
                     Screen::BuilderPlatform { .. } => self.open_screen(Screen::BuilderPlatforms),
                     Screen::BuilderPlatforms => self.open_screen(Screen::Builder),
+                    Screen::Checkpoints(page) => self.checkpoint_back(page),
                     Screen::Admin(page) => self.admin_back(page),
-                    Screen::PropertyOptions { item_id, key, .. } => self.open_screen_at(
+                    Screen::PropertyOptions { item_id, key, .. } => self.open_screen_key(
                         Screen::Properties {
                             item_id,
                             inspect: false,
@@ -379,7 +381,7 @@ impl App {
                     .and_then(|index| options.get(index))
                 {
                     self.queue_property(&item_id, &key, value.clone());
-                    self.open_screen_at(
+                    self.open_screen_key(
                         Screen::Properties {
                             item_id,
                             inspect: false,
@@ -501,6 +503,7 @@ impl App {
             Screen::Grid
             | Screen::Builder
             | Screen::BuilderPlatforms
+            | Screen::Checkpoints(_)
             | Screen::BuilderPlatform { .. }
             | Screen::BuilderOptions { .. } => {}
         }
