@@ -31,6 +31,15 @@ class UpdatePositionPacket(BasePacket):
     travelatorId: str | None = None
 
 
+class MovePacket(BasePacket):
+    """Request one walking step from the server's current position and heading."""
+
+    type: Literal["move"]
+    dx: StrictInt = Field(ge=-1, le=1)
+    dy: StrictInt = Field(ge=-1, le=1)
+    relativeToFacing: bool = Field(default=False, strict=True)
+
+
 class UpdateFacingPacket(BasePacket):
     """Request one of the eight canonical player facing headings."""
 
@@ -563,6 +572,7 @@ class CheckpointActionPacket(BasePacket):
 
 ClientPacket = (
     UpdatePositionPacket
+    | MovePacket
     | UpdateFacingPacket
     | TurnPacket
     | TeleportCompletePacket
