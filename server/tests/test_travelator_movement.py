@@ -270,6 +270,13 @@ async def test_real_teleport_stops_old_belt_and_boards_the_destination(
     assert client.riding_travelator_id
     assert await teleport.begin(client, (20, 20, 0), style="travel", duration_ms=1)
     await sleep.wait_for_call(1)
+    assert client.riding_travelator_id is None
+    assert (
+        world.transport.last_packet_of_type(
+            client, BroadcastPositionPacket
+        ).ridingTravelatorId
+        is None
+    )
     now[0] += 100
     await runtime.tick()
     assert client.x == 21 and client.riding_travelator_id is None
