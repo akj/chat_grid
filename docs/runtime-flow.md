@@ -241,3 +241,11 @@ last opaque revision so concurrent turns cannot reinterpret an endpoint on a new
 axis. Only canonical upserts update the world's travelator collection. Editor
 responses update the active projection and value announcements, using the shared
 property controls and preserving rejected typed input.
+
+### Contextual item property changes
+
+Piano preset and octave shortcuts use the same correlated property-update queue as
+the item editor. Repeated adjustments start from each accepted canonical value.
+The client does not alter item parameters or preview a setting before acceptance;
+permission failures leave the shared item unchanged. Replies from an earlier use
+session cannot announce, preview, or consume a newer session's pending change.
