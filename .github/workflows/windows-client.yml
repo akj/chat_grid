@@ -75,6 +75,9 @@ jobs:
           uv run --project ../server --frozen --all-groups python scripts/test_ui.py --writing --executable "$app/chatgrid.exe"
           uv run --project ../server --frozen --all-groups python scripts/test_ui.py --piano --executable "$app/chatgrid.exe"
           uv run --project ../server --frozen --all-groups python scripts/test_ui.py --dialog-packets --builder --doors --peer-elevator --executable "$app/chatgrid.exe"
+          uv run --project ../server --frozen --all-groups python scripts/test_ui.py --regions --executable "$app/chatgrid.exe"
+
+          uv run --project ../server --frozen --all-groups python scripts/test_ui.py --travelators --executable "$app/chatgrid.exe"
 
           $version = (cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json).packages[0].version
           $registration = Get-ItemProperty 'HKCU:/Software/Microsoft/Windows/CurrentVersion/Uninstall/ChatGrid'

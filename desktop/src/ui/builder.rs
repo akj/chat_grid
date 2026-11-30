@@ -98,6 +98,25 @@ pub(super) fn rows(app: &App, screen: &Screen) -> Option<Vec<Row>> {
                     "Create or edit looping sound areas on every elevation.",
                 ));
             }
+            if browser::permitted(&app.state, "world.structure.edit")
+                && browser::server_supports(&app.state, "builder_action_ids")
+                && !catalog_for(app, "region").is_empty()
+            {
+                entries.push(browser::row(
+                    "region",
+                    "Regions",
+                    "Name and edit areas on every elevation.",
+                ));
+            }
+            if browser::permitted(&app.state, "world.structure.edit")
+                && browser::server_supports(&app.state, "travelator_authoring")
+            {
+                entries.push(browser::row(
+                    "travelator",
+                    "Travelators",
+                    "Create or edit moving sidewalks on every elevation.",
+                ));
+            }
             if !super::checkpoints::Page::Home.rows(&app.state).is_empty() {
                 entries.push(browser::row(
                     "checkpoints",
@@ -214,6 +233,8 @@ pub(super) fn rows(app: &App, screen: &Screen) -> Option<Vec<Row>> {
 impl App {
     pub(super) fn navigation_rows(&self, screen: &Screen) -> Vec<Row> {
         super::entity_builder::rows(self, screen)
+            .or_else(|| super::travelator_builder::rows(self, screen))
+            .or_else(|| super::region_builder::rows(self, screen))
             .or_else(|| rows(self, screen))
             .unwrap_or_else(|| browser::rows(screen, &self.state))
     }
@@ -240,6 +261,10 @@ impl App {
                     },
                 })
             }
+            Screen::Builder if selected == "travelator" => {
+                self.open_screen(Screen::BuilderTravelators)
+            }
+            Screen::Builder if selected == "region" => self.open_screen(Screen::BuilderRegions),
             Screen::Builder if selected == "checkpoints" => {
                 self.checkpoint_request = None;
                 self.open_screen(Screen::Checkpoints(super::checkpoints::Page::Home));

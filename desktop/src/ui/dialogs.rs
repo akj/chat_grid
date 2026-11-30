@@ -23,6 +23,13 @@ pub(super) enum TextAction {
     CheckpointLabel,
     NewAdminRole,
     Nickname,
+    TravelatorProperty {
+        key: String,
+        numeric: bool,
+    },
+    RegionName {
+        id: String,
+    },
     BuilderProperty {
         key: String,
         numeric: bool,
@@ -48,6 +55,10 @@ pub(super) enum Request {
     },
     MicrophoneGain,
     Server,
+    ConfirmTravelatorDelete,
+    ConfirmRegionDelete {
+        id: String,
+    },
     Credentials(bool),
     Settings,
     Text {
@@ -130,6 +141,22 @@ fn dispatch(state: &Rc<RefCell<App>>) {
             app.dialog_active = false;
             if accepted && valid(&app, pending.generation) {
                 app.entity_confirmation(packet, operation);
+            }
+        }
+        Request::ConfirmTravelatorDelete => {
+            let accepted = forms::confirm(&frame, "Delete travelator?", "Delete this travelator?");
+            let mut app = state.borrow_mut();
+            app.dialog_active = false;
+            if accepted && app.world_generation == pending.generation {
+                app.delete_travelator();
+            }
+        }
+        Request::ConfirmRegionDelete { id } => {
+            let accepted = forms::confirm(&frame, "Delete region?", "Delete this named region?");
+            let mut app = state.borrow_mut();
+            app.dialog_active = false;
+            if accepted && valid(&app, pending.generation) {
+                app.delete_region(&id);
             }
         }
         Request::MicrophoneGain => {
@@ -280,6 +307,10 @@ fn apply_text(app: &mut App, action: TextAction, value: String) {
         TextAction::DoorPlacement { wall_id, revision } => {
             app.create_entity_door(wall_id, revision, value)
         }
+        TextAction::TravelatorProperty { key, numeric } => {
+            app.travelator_text(&key, value, numeric);
+        }
+        TextAction::RegionName { id } => app.rename_region(&id, value),
         TextAction::NewAdminRole => app.create_admin_role(value),
         TextAction::Nickname => {
             app.send(json!({"type":"update_nickname", "nickname":value}));

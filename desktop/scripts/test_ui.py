@@ -36,6 +36,8 @@ def main() -> None:
     parser.add_argument("--dialog-packets", action="store_true")
     parser.add_argument("--builder", action="store_true")
     parser.add_argument("--peer-elevator", action="store_true")
+    parser.add_argument("--regions", action="store_true")
+    parser.add_argument("--travelators", action="store_true")
     args = parser.parse_args()
     desktop = Path(__file__).resolve().parents[1]
     server = desktop.parent / "server"
@@ -60,7 +62,13 @@ def main() -> None:
         account = auth.register("NativeUi", "Native-Test-Password")
         scout = auth.register("Scout", "Native-Test-Password")
         auth.set_last_position(scout.user.id, 2, 0, 40)
-        if args.builder or args.world_builders or args.admin:
+        if (
+            args.builder
+            or args.world_builders
+            or args.regions
+            or args.travelators
+            or args.admin
+        ):
             auth.set_user_role("NativeUi", "admin")
         if args.admin:
             auth.register("TestTarget", "Native-Test-Password")
@@ -413,6 +421,8 @@ def main() -> None:
                         *(["-PianoScenario"] if args.piano else []),
                         *(["-WritingScenario"] if args.writing else []),
                         *(["-TestBuilder"] if args.builder else []),
+                        *(["-TestRegions"] if args.regions else []),
+                        *(["-TestTravelators"] if args.travelators else []),
                         *(["-TestDoors"] if args.doors else []),
                         *(["-TestWorldBuilders"] if args.world_builders else []),
                     ],
