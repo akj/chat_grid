@@ -11,6 +11,10 @@ mod biquad;
 pub mod effects;
 
 pub mod sound;
+
+pub mod media;
+
+pub mod pcm;
 pub mod teleport;
 
 pub mod piano;

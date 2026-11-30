@@ -1,0 +1,240 @@
+//! Deferred forms keep the application borrow out of nested native event loops.
+use super::{App, forms};
+use serde_json::{Value, json};
+use std::{
+    cell::RefCell,
+    rc::{Rc, Weak},
+};
+
+thread_local! {
+    static ACTIVE_APP: RefCell<Weak<RefCell<App>>> = const { RefCell::new(Weak::new()) };
+}
+
+pub(super) enum TextAction {
+    Nickname,
+    Property {
+        item_id: String,
+        key: String,
+        numeric: bool,
+    },
+    Whiteboard {
+        item_id: String,
+        entry_id: Option<String>,
+        expected: String,
+    },
+}
+
+pub(super) enum Request {
+    Server,
+    Credentials(bool),
+    Settings,
+    Text {
+        title: String,
+        label: String,
+        initial: String,
+        maximum: usize,
+        action: TextAction,
+    },
+    Confirm {
+        title: String,
+        message: String,
+        packet: Value,
+        close: bool,
+    },
+    Document {
+        title: String,
+        body: String,
+    },
+    Update(crate::updates::Release),
+}
+
+pub(super) struct Pending {
+    request: Request,
+    generation: u64,
+}
+
+pub(super) fn register(app: &Rc<RefCell<App>>) {
+    ACTIVE_APP.with(|slot| *slot.borrow_mut() = Rc::downgrade(app));
+}
+
+impl App {
+    pub(super) fn request_dialog(&mut self, request: Request) {
+        if self.dialog_active {
+            return;
+        }
+        self.dialog_active = true;
+        self.walking_keys.clear();
+        self.pending_dialog = Some(Pending {
+            request,
+            generation: self.world_generation,
+        });
+        // The closure captures no UI pointer or non-Send Rc. Resolution occurs only
+        // on the registered UI thread, after the current callback has returned.
+        wxdragon::call_after(Box::new(|| {
+            ACTIVE_APP.with(|slot| {
+                if let Some(app) = slot.borrow().upgrade() {
+                    dispatch(&app);
+                }
+            })
+        }));
+    }
+}
+
+fn dispatch(state: &Rc<RefCell<App>>) {
+    let (pending, frame, servers, preferences) = {
+        let mut app = state.borrow_mut();
+        let Some(pending) = app.pending_dialog.take() else {
+            return;
+        };
+        (
+            pending,
+            app.frame,
+            app.servers.clone(),
+            app.preferences.clone(),
+        )
+    };
+    // All forms run without borrowing App. Timer callbacks continue to consume
+    // world packets and update audio while the user types or reads a document.
+    match pending.request {
+        Request::Server => {
+            let value = forms::server(&frame, &servers);
+            let mut app = state.borrow_mut();
+            app.dialog_active = false;
+            if let Some(url) = value {
+                app.connect_to(&url);
+            }
+        }
+        Request::Settings => {
+            let value = forms::settings(&frame, &preferences);
+            let mut app = state.borrow_mut();
+            app.dialog_active = false;
+            if let Some(preferences) = value {
+                app.preferences = preferences;
+                app.update_audio_scene();
+                if let Err(error) = app.preferences.save() {
+                    app.say(&format!("Could not save settings. {error}"), true);
+                }
+            }
+        }
+        Request::Credentials(register) => {
+            let value = forms::credentials(&frame, register);
+            let mut app = state.borrow_mut();
+            app.dialog_active = false;
+            if let Some(credentials) = value
+                && valid(&app, pending.generation)
+            {
+                app.submit_credentials(register, credentials);
+            }
+        }
+        Request::Text {
+            title,
+            label,
+            initial,
+            maximum,
+            action,
+        } => {
+            let value = forms::text(&frame, &title, &label, &initial, maximum);
+            let mut app = state.borrow_mut();
+            app.dialog_active = false;
+            if let Some(value) = value
+                && valid(&app, pending.generation)
+            {
+                apply_text(&mut app, action, value);
+            }
+        }
+        Request::Confirm {
+            title,
+            message,
+            packet,
+            close,
+        } => {
+            let accepted = forms::confirm(&frame, &title, &message);
+            let mut app = state.borrow_mut();
+            app.dialog_active = false;
+            if accepted && valid(&app, pending.generation) && app.send(packet) && close {
+                app.close_screen();
+            }
+        }
+        Request::Document { title, body } => {
+            forms::document(&frame, &title, &body);
+            state.borrow_mut().dialog_active = false;
+        }
+        Request::Update(release) => {
+            let accepted = forms::confirm(
+                &frame,
+                "ChatGrid update",
+                &format!(
+                    "Version {} is available. Download and install it?",
+                    release.version
+                ),
+            );
+            let mut app = state.borrow_mut();
+            app.dialog_active = false;
+            if accepted {
+                app.install_update(release);
+            }
+        }
+    }
+}
+
+fn valid(app: &App, generation: u64) -> bool {
+    if app.world_generation == generation {
+        true
+    } else {
+        app.say(
+            "The grid changed while this form was open. Open it again to continue.",
+            true,
+        );
+        false
+    }
+}
+
+fn apply_text(app: &mut App, action: TextAction, value: String) {
+    match action {
+        TextAction::Nickname => {
+            app.send(json!({"type":"update_nickname", "nickname":value}));
+        }
+        TextAction::Property {
+            item_id,
+            key,
+            numeric,
+        } => {
+            app.property_drafts
+                .insert((item_id.clone(), key.clone()), value.clone());
+            let value = if numeric {
+                let Ok(number) = value.trim().parse::<f64>() else {
+                    app.say("Enter a number.", true);
+                    return;
+                };
+                if !number.is_finite() {
+                    app.say("Enter a finite number.", true);
+                    return;
+                }
+                super::browser::number_value(number)
+            } else {
+                json!(value)
+            };
+            app.queue_property(&item_id, &key, value);
+        }
+        TextAction::Whiteboard {
+            item_id,
+            entry_id,
+            expected,
+        } => {
+            let key = (item_id.clone(), entry_id.clone().unwrap_or_default());
+            app.board_drafts.insert(key.clone(), value.clone());
+            let request_id = app.next_request_id("board");
+            let mut packet = json!({"type":"whiteboard_action","itemId":item_id,"requestId":request_id,"action":if entry_id.is_some(){"replace"}else{"add"},"text":value});
+            if let Some(entry_id) = entry_id {
+                packet["entryId"] = json!(entry_id);
+                packet["expectedText"] = json!(expected);
+            }
+            if app.send(packet) {
+                app.board_requests.insert(
+                    request_id,
+                    super::navigation::BoardRequest { key, text: value },
+                );
+            }
+        }
+    }
+}
