@@ -74,7 +74,7 @@ For saved platforms and items, you can press adjustment keys again or move to an
 
 ### Wall doors
 
-Landing on a square beside a door announces its compass direction, for example “Door north” or “Door west (Studio).” If several doors border the square, you hear each one alongside any items announced there.
+Landing on a square beside a door plays an A6 tone and announces its compass direction, for example “Door north” or “Door west (Studio).” If several doors border the square, you hear each one alongside any items announced there. An item-only landing keeps its E6 tone. When `C` reports an adjacent door or wall, its coordinate blip sounds at A5.
 
 The keypad beeps once per digit. The success or failure sound plays after the fourth beep and a 0.3-second pause.
 
