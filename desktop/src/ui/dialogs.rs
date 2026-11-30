@@ -11,6 +11,15 @@ thread_local! {
 }
 
 pub(super) enum TextAction {
+    EntityProperty {
+        target: super::entity_builder::Target,
+        key: String,
+        numeric: bool,
+    },
+    DoorPlacement {
+        wall_id: String,
+        revision: String,
+    },
     CheckpointLabel,
     NewAdminRole,
     Nickname,
@@ -38,6 +47,12 @@ pub(super) enum TextAction {
 }
 
 pub(super) enum Request {
+    EntityConfirmation {
+        title: String,
+        message: String,
+        packet: Value,
+        operation: super::entity_builder::Confirmation,
+    },
     MicrophoneGain,
     Server,
     ConfirmTravelatorDelete,
@@ -115,6 +130,19 @@ fn dispatch(state: &Rc<RefCell<App>>) {
     // All forms run without borrowing App. Timer callbacks continue to consume
     // world packets and update audio while the user types or reads a document.
     match pending.request {
+        Request::EntityConfirmation {
+            title,
+            message,
+            packet,
+            operation,
+        } => {
+            let accepted = forms::confirm(&frame, &title, &message);
+            let mut app = state.borrow_mut();
+            app.dialog_active = false;
+            if accepted && valid(&app, pending.generation) {
+                app.entity_confirmation(packet, operation);
+            }
+        }
         Request::ConfirmTravelatorDelete => {
             let accepted = forms::confirm(&frame, "Delete travelator?", "Delete this travelator?");
             let mut app = state.borrow_mut();
@@ -270,6 +298,14 @@ fn apply_text(app: &mut App, action: TextAction, value: String) {
                 }
             };
             app.set_builder_property(&key, value);
+        }
+        TextAction::EntityProperty {
+            target,
+            key,
+            numeric,
+        } => app.entity_text(target, &key, value, numeric),
+        TextAction::DoorPlacement { wall_id, revision } => {
+            app.create_entity_door(wall_id, revision, value)
         }
         TextAction::TravelatorProperty { key, numeric } => {
             app.travelator_text(&key, value, numeric);

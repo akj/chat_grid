@@ -9,6 +9,7 @@ param(
     [switch]$TestRegions,
     [switch]$TestTravelators,
     [switch]$TestDoors,
+    [switch]$TestWorldBuilders,
     [switch]$TestMap
 )
 
@@ -144,6 +145,7 @@ if (-not $OnTestDesktop) {
     if ($TestTravelators) { $arguments += ' -TestTravelators' }
     if ($TestBuilder) { $arguments += ' -TestBuilder' }
     if ($TestDoors) { $arguments += ' -TestDoors' }
+    if ($TestWorldBuilders) { $arguments += ' -TestWorldBuilders' }
     if ($TestMap) { $arguments += ' -TestMap' }
     if ($ServerUrl) { $arguments += ' -ServerUrl "' + $ServerUrl + '"' }
     if ($PianoScenario) { $arguments += ' -PianoScenario' }
@@ -631,6 +633,20 @@ try {
         Start-Sleep -Milliseconds 100
         [void][ChatGridTestDesktop]::PostMessage([IntPtr]$editor.Current.NativeWindowHandle, 0x0100, [IntPtr]38, [IntPtr]::Zero)
         Find-NamedElement $editor 'Title: Renamed Beacon' | Out-Null
+        Write-Output 'PASS: real-grid login, protected password, native item property list, title editing and value-only confirmation.'
+        if (-not $WritingScenario) {
+        Invoke-Element (Find-NamedElement $editor 'Emit effect: off')
+        $selector=Find-NamedElement $window 'Menu' -ControlType ([Windows.Automation.ControlType]::List)
+        Invoke-Element (Find-NamedElement $selector 'off')
+        $effect=Find-NamedElement $editor 'Emit effect: off'
+        $deadline=[DateTime]::UtcNow.AddSeconds(10)
+        while (-not $effect.Current.HasKeyboardFocus) {
+            if ([DateTime]::UtcNow -ge $deadline) {throw 'The selector did not return focus to the edited property.'}
+            Start-Sleep -Milliseconds 50
+        }
+        Write-Output 'PASS: property selector returns to the edited row without a duplicate item-name announcement.'
+        }
+        if ($TestWorldBuilders) { . (Join-Path $PSScriptRoot 'world-builders-scenario.ps1') }
         if ($env:CHATGRID_TEST_ADMIN -eq '1') {
             $adminId = 0
             for ($index=0; $index -lt [ChatGridTestDesktop]::GetMenuItemCount($gridMenu); $index++) {
@@ -675,20 +691,6 @@ try {
             Invoke-Element (Find-NamedElement $editor 'No')
             Find-AdminAccount $editor 'testtarget, soundtester, active,' | Out-Null
             Write-Output 'PASS: create role, assign role, ban and unban a fixture account, and cancel account deletion.'
-        }
-        Write-Output 'PASS: real-grid login, protected password, native item property list, title editing and value-only confirmation.'
-
-        if (-not $WritingScenario) {
-        Invoke-Element (Find-NamedElement $editor 'Emit effect: off')
-        $selector=Find-NamedElement $window 'Menu' -ControlType ([Windows.Automation.ControlType]::List)
-        Invoke-Element (Find-NamedElement $selector 'off')
-        $effect=Find-NamedElement $editor 'Emit effect: off'
-        $deadline=[DateTime]::UtcNow.AddSeconds(10)
-        while (-not $effect.Current.HasKeyboardFocus) {
-            if ([DateTime]::UtcNow -ge $deadline) {throw 'The selector did not return focus to the edited property.'}
-            Start-Sleep -Milliseconds 50
-        }
-        Write-Output 'PASS: property selector returns to the edited row without a duplicate item-name announcement.'
         }
         if ($env:CHGRID_UI_RESTART_DIR) { . (Join-Path $PSScriptRoot 'reconnect-scenario.ps1') }
         if ($TestMap) { . (Join-Path $PSScriptRoot 'map-scenario.ps1') }

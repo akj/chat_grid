@@ -36,7 +36,6 @@ pub(super) fn catalog_for<'a>(app: &'a App, kind: &str) -> &'a [Value] {
         .and_then(|welcome| welcome["uiDefinitions"]["builderCatalog"][kind].as_array())
         .map_or(&[], Vec::as_slice)
 }
-
 fn catalog(app: &App) -> &[Value] {
     catalog_for(app, "platform")
 }
@@ -83,6 +82,20 @@ pub(super) fn rows(app: &App, screen: &Screen) -> Option<Vec<Row>> {
                     "platform",
                     "Platforms",
                     "Create or edit flat platforms on every elevation.",
+                ));
+            }
+            if browser::permitted(&app.state, "world.structure.edit")
+                && browser::server_supports(&app.state, "builder_authoring")
+            {
+                entries.push(browser::row(
+                    "wall",
+                    "Walls",
+                    "Create or edit wall runs and their doors on every elevation.",
+                ));
+                entries.push(browser::row(
+                    "ambiance",
+                    "Ambiances",
+                    "Create or edit looping sound areas on every elevation.",
                 ));
             }
             if browser::permitted(&app.state, "world.structure.edit")
@@ -219,7 +232,8 @@ pub(super) fn rows(app: &App, screen: &Screen) -> Option<Vec<Row>> {
 
 impl App {
     pub(super) fn navigation_rows(&self, screen: &Screen) -> Vec<Row> {
-        super::travelator_builder::rows(self, screen)
+        super::entity_builder::rows(self, screen)
+            .or_else(|| super::travelator_builder::rows(self, screen))
             .or_else(|| super::region_builder::rows(self, screen))
             .or_else(|| rows(self, screen))
             .unwrap_or_else(|| browser::rows(screen, &self.state))
@@ -238,6 +252,15 @@ impl App {
 
     pub(super) fn builder_select(&mut self, screen: Screen, selected: &str) -> bool {
         match screen {
+            Screen::Builder if matches!(selected, "wall" | "ambiance") => {
+                self.open_screen(Screen::WorldObjects {
+                    kind: if selected == "wall" {
+                        super::entity_builder::Kind::Wall
+                    } else {
+                        super::entity_builder::Kind::Ambiance
+                    },
+                })
+            }
             Screen::Builder if selected == "travelator" => {
                 self.open_screen(Screen::BuilderTravelators)
             }

@@ -71,6 +71,7 @@ jobs:
           $install = Start-Process $setup -ArgumentList /S -WindowStyle Hidden -Wait -PassThru
           if ($install.ExitCode -or !(Test-Path "$app/chatgrid.exe")) { throw 'Install failed' }
           uv run --project ../server --frozen --all-groups python scripts/test_ui.py --admin --executable "$app/chatgrid.exe"
+          uv run --project ../server --frozen --all-groups python scripts/test_ui.py --world-builders --executable "$app/chatgrid.exe"
           uv run --project ../server --frozen --all-groups python scripts/test_ui.py --map --executable "$app/chatgrid.exe"
           uv run --project ../server --frozen --all-groups python scripts/test_ui.py --writing --executable "$app/chatgrid.exe"
           uv run --project ../server --frozen --all-groups python scripts/test_ui.py --piano --executable "$app/chatgrid.exe"

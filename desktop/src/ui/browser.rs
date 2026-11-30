@@ -1,4 +1,5 @@
 //! Snapshot-backed native list rows and property descriptions.
+use super::entity_builder::{Kind, Target};
 
 use chatgrid::session::{Player, SessionState};
 use serde_json::{Value, json};
@@ -50,6 +51,23 @@ pub(super) enum Screen {
     Whiteboard {
         item_id: String,
     },
+    WorldObjects {
+        kind: Kind,
+    },
+    WorldObject {
+        target: Target,
+        properties: bool,
+    },
+    WorldOptions {
+        target: Option<Target>,
+        key: String,
+        options: Vec<Value>,
+        properties: bool,
+    },
+    WallDoors {
+        wall_id: String,
+    },
+    WallPlacement,
     Builder,
     BuilderPlatforms,
     BuilderRegions,
@@ -442,6 +460,11 @@ pub(super) fn rows(screen: &Screen, state: &SessionState) -> Vec<Row> {
         }
         Screen::GridCommands
         | Screen::Grid
+        | Screen::WorldObjects { .. }
+        | Screen::WorldObject { .. }
+        | Screen::WorldOptions { .. }
+        | Screen::WallDoors { .. }
+        | Screen::WallPlacement
         | Screen::Builder
         | Screen::BuilderPlatforms
         | Screen::BuilderTravelators
