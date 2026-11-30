@@ -374,6 +374,9 @@ pub(super) mod tests {
 
     #[test]
     fn cookie_setup_and_proxy_preserve_grid_mount_without_forwarding_bearer() {
+        let _network = crate::media::test_grid::NETWORK
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
         let (base, worker) = serve(vec![
             cookie_response(),
             "HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\nogg".into(),
@@ -395,6 +398,9 @@ pub(super) mod tests {
 
     #[test]
     fn sibling_path_is_anonymous_and_redirects_are_never_followed() {
+        let _network = crate::media::test_grid::NETWORK
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
         let (base, worker) = serve(vec![
             "HTTP/1.1 200 OK\r\nContent-Length: 1\r\nConnection: close\r\n\r\nx".into(),
         ]);
@@ -430,6 +436,9 @@ pub(super) mod tests {
 
     #[test]
     fn declared_oversize_is_rejected_before_reading_and_revocation_cancels_body() {
+        let _network = crate::media::test_grid::NETWORK
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
         let (base, worker) = serve(vec![
             cookie_response(),
             format!(
@@ -458,6 +467,9 @@ pub(super) mod tests {
     }
     #[test]
     fn a_broad_server_cookie_cannot_expand_the_native_grid_scope() {
+        let _network = crate::media::test_grid::NETWORK
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
         let body =
             "HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\nogg".to_owned();
         let (base, server) = serve(vec![

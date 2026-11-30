@@ -1,12 +1,8 @@
 use super::*;
-use crate::media::test_grid::Grid;
+use crate::media::test_grid::{Grid, NETWORK};
 use crate::session::Player;
 use crate::world_audio::{AudioLayer, AudioSettings};
 use serde_json::json;
-use std::sync::Mutex;
-
-// Concurrency is real, but worker-budget tests must not consume each other's slots.
-static TEST: Mutex<()> = Mutex::new(());
 
 fn state() -> SessionState {
     let mut state = SessionState {
@@ -52,7 +48,7 @@ fn wait_clip(events: &mut Events, cache: &mut AssetCache, name: &str) -> Clip {
 
 #[test]
 fn all_nine_custom_footsteps_prepare_without_another_world_packet() {
-    let _lock = TEST.lock().unwrap();
+    let _lock = NETWORK.lock().unwrap_or_else(|error| error.into_inner());
     let grid = Grid::new(asset("whiteboard.ogg").unwrap(), Duration::ZERO);
     let mut cache = AssetCache::default();
     cache.set_context(Some(grid.context()));
@@ -87,7 +83,7 @@ fn all_nine_custom_footsteps_prepare_without_another_world_packet() {
 
 #[test]
 fn cold_use_plays_promptly_cache_hit_is_immediate_and_scope_switch_reloads() {
-    let _lock = TEST.lock().unwrap();
+    let _lock = NETWORK.lock().unwrap_or_else(|error| error.into_inner());
     let first = Grid::new(asset("whiteboard.ogg").unwrap(), Duration::from_millis(40));
     let second = Grid::new(asset("chat.ogg").unwrap(), Duration::ZERO);
     let mut cache = AssetCache::default();
@@ -147,7 +143,7 @@ fn cold_use_plays_promptly_cache_hit_is_immediate_and_scope_switch_reloads() {
 
 #[test]
 fn pending_use_drops_on_expiry_world_restore_removal_and_layer_mute() {
-    let _lock = TEST.lock().unwrap();
+    let _lock = NETWORK.lock().unwrap_or_else(|error| error.into_inner());
     let mut events = Events::default();
     let mut cache = AssetCache::default();
     let mut state = state();

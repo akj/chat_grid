@@ -1,12 +1,11 @@
 use super::*;
 use crate::{
-    media::test_grid::Grid,
+    media::test_grid::{Grid, NETWORK},
     sound::events::Events,
     world_audio::{AudioLayer, AudioPosition, AudioScene, AudioSettings, WorldSoundCue},
 };
 use serde_json::json;
-use std::sync::{Arc, Mutex, RwLock};
-static TEST: Mutex<()> = Mutex::new(());
+use std::sync::{Arc, RwLock};
 fn runtime(
     state: &crate::session::SessionState,
 ) -> (EmitterPlayback, SharedAudioScene, rodio::mixer::MixerSource) {
@@ -50,7 +49,7 @@ fn stopped() {
 }
 #[test]
 fn custom_ambiances_share_one_real_pcm_clock_and_world_mute_cancels_it() {
-    let _lock = TEST.lock().unwrap();
+    let _lock = NETWORK.lock().unwrap_or_else(|error| error.into_inner());
     let grid = Grid::new(asset("whiteboard.ogg").unwrap(), Duration::ZERO);
     let mut cache = AssetCache::default();
     cache.set_context(Some(grid.context()));
@@ -89,7 +88,7 @@ fn custom_ambiances_share_one_real_pcm_clock_and_world_mute_cancels_it() {
 
 #[test]
 fn eight_custom_loops_leave_event_capacity_and_release_slots_out_of_range() {
-    let _lock = TEST.lock().unwrap();
+    let _lock = NETWORK.lock().unwrap_or_else(|error| error.into_inner());
     let grid = Grid::new(asset("whiteboard.ogg").unwrap(), Duration::ZERO);
     let mut cache = AssetCache::default();
     cache.set_context(Some(grid.context()));

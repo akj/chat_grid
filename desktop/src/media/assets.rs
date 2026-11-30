@@ -182,6 +182,9 @@ mod tests {
     }
     #[test]
     fn same_relative_asset_is_partitioned_by_server_and_live_login_scope() {
+        let _network = crate::media::test_grid::NETWORK
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
         let (first, first_server) = serve(vec![cookie_response(), response("first-grid")]);
         let (second, second_server) = serve(vec![cookie_response(), response("second-grid")]);
         let first = authenticated_context(&first);
@@ -218,6 +221,9 @@ mod tests {
 
     #[test]
     fn urgent_event_has_reserved_capacity_when_normal_downloads_are_pending() {
+        let _network = crate::media::test_grid::NETWORK
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
         let grid = crate::media::test_grid::Grid::new(b"priority", Duration::ZERO);
         let mut cache = AssetCache::default();
         cache.set_context(Some(grid.context()));

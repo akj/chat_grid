@@ -10,6 +10,10 @@ use std::{
     },
     time::Duration,
 };
+// Each fixture models an independent app, but unit tests share process-wide HTTP budgets.
+// Pressure within one app (eight loops plus an event) remains explicitly concurrent.
+pub(crate) static NETWORK: Mutex<()> = Mutex::new(());
+
 pub(crate) struct Grid {
     base: String,
     paths: Arc<Mutex<Vec<String>>>,
