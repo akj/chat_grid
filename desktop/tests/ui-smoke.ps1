@@ -47,6 +47,43 @@ public sealed class ChatGridTestDesktop : IDisposable {
         IntPtr result;
         return SendMessageTimeout(window, 0, IntPtr.Zero, IntPtr.Zero, 2, 10000, out result) != IntPtr.Zero;
     }
+    [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, IntPtr ignored);
+    [StructLayout(LayoutKind.Sequential)] struct GuiThreadInfo {
+        public uint size,flags;
+        public IntPtr active,focus,capture,menu,move,caret;
+        public int left,top,right,bottom;
+    }
+    [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint thread,ref GuiThreadInfo info);
+    public static bool HasThreadFocus(IntPtr window) {
+        var info=new GuiThreadInfo {size=(uint)Marshal.SizeOf<GuiThreadInfo>()};
+        return GetGUIThreadInfo(GetWindowThreadProcessId(window,IntPtr.Zero),ref info) && info.focus==window;
+    }
+    [DllImport("user32.dll", SetLastError=true)] static extern bool AttachThreadInput(uint source, uint target, bool attach);
+    [DllImport("user32.dll")] static extern bool GetKeyboardState(byte[] keys);
+    [DllImport("user32.dll")] static extern bool SetKeyboardState(byte[] keys);
+    [DllImport("user32.dll")] static extern uint MapVirtualKey(uint key, uint mode);
+    // Run in the fixture's child process on its private desktop. Set only this
+    // input queue's Shift modifier and restore it before detaching.
+    public static void ShiftKey(IntPtr window, int key) {
+        uint current = GetCurrentThreadId(), target = GetWindowThreadProcessId(window, IntPtr.Zero);
+        if (!AttachThreadInput(current,target,true)) throw new Win32Exception();
+        byte[] original = new byte[256];
+        try {
+            if (!GetKeyboardState(original)) throw new Win32Exception();
+            byte[] shifted = (byte[])original.Clone();
+            shifted[0x10] = shifted[0xA0] = 128;
+            if (!SetKeyboardState(shifted)) throw new Win32Exception();
+            IntPtr result;
+            int keyInfo=1 | ((int)MapVirtualKey((uint)key,0) << 16);
+            if (SendMessageTimeout(window,0x100,(IntPtr)key,(IntPtr)keyInfo,2,3000,out result)==IntPtr.Zero)
+                throw new Win32Exception();
+            SendMessageTimeout(window,0x101,(IntPtr)key,(IntPtr)(keyInfo | unchecked((int)0xC0000000)),2,3000,out result);
+        } finally {
+            SetKeyboardState(original);
+            AttachThreadInput(current,target,false);
+        }
+    }
     [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
     [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
     static extern bool CreateProcess(string application, StringBuilder command, IntPtr processAttributes,
@@ -357,6 +394,46 @@ try {
         Invoke-Element (Find-NamedElement $login 'Log in' -ControlType ([Windows.Automation.ControlType]::Button))
         Wait-DialogClosed 'Log in'
         Find-NamedElement $window 'Logged in' -ControlType ([Windows.Automation.ControlType]::Text) | Out-Null
+        [ChatGridTestDesktop]::ShiftKey($gridHandle, 69)
+        $effectsMenu=Find-NamedElement $window 'Menu' -ControlType ([Windows.Automation.ControlType]::List)
+        Find-NamedElement $effectsMenu 'Off' | Out-Null
+        Invoke-Element (Find-NamedElement $effectsMenu 'Echo')
+        $effectHistory=(Find-NamedElement $window 'History' -ControlType ([Windows.Automation.ControlType]::Document)).GetCurrentPattern([Windows.Automation.TextPattern]::Pattern)
+        $deadline=[DateTime]::UtcNow.AddSeconds(5)
+        while ($effectHistory.DocumentRange.GetText(-1) -notmatch '(?m)^Echo\s*$'){
+            if ([DateTime]::UtcNow -ge $deadline) {throw "Effect selection did not confirm Echo. $($effectHistory.DocumentRange.GetText(-1))"}
+            Start-Sleep -Milliseconds 50
+        }
+        [ChatGridTestDesktop]::ShiftKey($gridHandle, 187)
+        $deadline=[DateTime]::UtcNow.AddSeconds(5)
+        do {
+            $settings=Get-Content -LiteralPath $preferencesFile -Raw | ConvertFrom-Json
+            if ($settings.effect_levels.echo -eq 55) {break}
+            if ([DateTime]::UtcNow -ge $deadline) {throw "Shift+Plus did not raise Echo to 55. $($effectHistory.DocumentRange.GetText(-1))"}
+            Start-Sleep -Milliseconds 50
+        } while ($true)
+        [ChatGridTestDesktop]::ShiftKey($gridHandle, 69)
+        # Activate the current selection through the same Enter path used on the grid.
+        [void][ChatGridTestDesktop]::PostMessage([IntPtr]$effectsMenu.Current.NativeWindowHandle,0x0100,[IntPtr]13,[IntPtr]::Zero)
+        $deadline=[DateTime]::UtcNow.AddSeconds(5)
+        while ([regex]::Matches($effectHistory.DocumentRange.GetText(-1),'(?m)^Echo\s*$').Count -lt 2) {
+            if([DateTime]::UtcNow -ge $deadline){throw 'Reopening Effects did not select Echo.'}
+            Start-Sleep -Milliseconds 50
+        }
+        [ChatGridTestDesktop]::ShiftKey($gridHandle,69)
+        [void][ChatGridTestDesktop]::PostMessage([IntPtr]$effectsMenu.Current.NativeWindowHandle,0x0100,[IntPtr]27,[IntPtr]::Zero)
+        $deadline=[DateTime]::UtcNow.AddSeconds(5)
+        while(-not [ChatGridTestDesktop]::HasThreadFocus($gridHandle)) {
+            if([DateTime]::UtcNow -ge $deadline) {throw 'Escape from effects did not return focus to the grid.'}
+            Start-Sleep -Milliseconds 50
+        }
+        [ChatGridTestDesktop]::ShiftKey($gridHandle,189)
+        $deadline=[DateTime]::UtcNow.AddSeconds(5)
+        while ((Get-Content -LiteralPath $preferencesFile -Raw | ConvertFrom-Json).effect_levels.echo -ne 50) {
+            if([DateTime]::UtcNow -ge $deadline) {throw 'Shift+Minus did not restore the default Echo level.'}
+            Start-Sleep -Milliseconds 50
+        }
+        Write-Output 'PASS: Shift+E selects the current effect, Escape returns to the grid, and Shift+Plus/Minus change the saved Echo level.'
         [void][ChatGridTestDesktop]::PostMessage($gridHandle,0x0100,[IntPtr]86,[IntPtr]::Zero)
         $gainDialog = Find-NamedElement $root 'Microphone gain' -ControlType ([Windows.Automation.ControlType]::Window)
         $gainField = Find-NamedElement $gainDialog 'Gain' -ControlType ([Windows.Automation.ControlType]::Edit)
@@ -408,6 +485,15 @@ try {
             Start-Sleep -Milliseconds 50
         }
         Write-Output 'PASS: two public chat echoes, previous and next history shortcuts, and a server round-trip ping.'
+        foreach ($lookup in @(@(73, 'Beacon \(widget\), here, 0, 0, 40, Second floor'), @(76, 'Scout, 2 squares directly east, 2, 0, 40, Second floor, carrying Satchel'))) {
+            [void][ChatGridTestDesktop]::PostMessage($gridHandle, 0x0100, [IntPtr]$lookup[0], [IntPtr]::Zero)
+            $deadline = [DateTime]::UtcNow.AddSeconds(10)
+            while ($transcript.DocumentRange.GetText(-1) -notmatch $lookup[1]) {
+                if ([DateTime]::UtcNow -ge $deadline) { throw "Missing discovery result: $($transcript.DocumentRange.GetText(-1))" }
+                Start-Sleep -Milliseconds 50
+            }
+        }
+        Write-Output 'PASS: I locates a widget here and L locates a second logged-in user with direction, distance, position, and held item.'
         [void][ChatGridTestDesktop]::PostMessage($gridHandle, 0x0100, [IntPtr]79, [IntPtr]::Zero)
         $editor = Find-NamedElement $window 'Menu' -ControlType ([Windows.Automation.ControlType]::List)
         $titleRow = Find-NamedElement $editor 'Title: Beacon'
