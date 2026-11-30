@@ -1,3 +1,4 @@
+import { applyServerItemUiDefinitions } from '../../itemRegistry';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AcousticMix } from '../../../audio/acoustics';
 import type { PianoSpatialSource } from '../../../audio/pianoSynth';
@@ -68,15 +69,17 @@ function setup() {
     player: { id: 'listener', x: listener.x, y: listener.y, z: listener.z, acousticZoneId: listener.acousticZoneId },
   };
   const signalingSend = vi.fn();
+  const requestPropertyChange = vi.fn();
   const controller = new PianoController({
     state,
     audio,
     signalingSend,
+    requestPropertyChange,
     updateStatus: vi.fn(),
     openHelpViewer: vi.fn(),
     getWallAcousticMix: vi.fn(() => ({ gain: 1, lowpassHz: 20_000 })),
   });
-  return { audio, controller, item, items, listener, signalingSend, transmission, updateSpatialAudio };
+  return { audio, controller, item, items, listener, signalingSend, requestPropertyChange, transmission, updateSpatialAudio };
 }
 
 beforeEach(() => {
@@ -248,4 +251,28 @@ it('scopes remote note release by sender, item and key identity', () => {
   controller.playRemoteNote({ ...note, itemId: other.id });
   controller.stopRemoteNote('peer', item.id, 'KeyA');
   expect(piano.MockPianoSynth.instances[0].noteOff).toHaveBeenCalledExactlyOnceWith(`peer:${item.id}:KeyA`);
+});
+
+
+it('routes presets and octave shortcuts through the shared accepted-property queue', async () => {
+  applyServerItemUiDefinitions({ itemTypes: [{ type: 'piano', editableProperties: ['instrument', 'octave'], propertyMetadata: { instrument: { options: ['piano', 'electric_piano'] } } }] });
+  const { controller, item, requestPropertyChange, signalingSend } = setup();
+  await controller.startUseMode(item.id);
+  const initial = { ...item.params };
+  controller.runModeCommand('instrumentPreset2');
+  controller.runModeCommand('octaveUp');
+  expect(item.params).toEqual(initial);
+  expect(signalingSend).not.toHaveBeenCalled();
+  expect(requestPropertyChange).toHaveBeenNthCalledWith(1, expect.objectContaining({
+    itemId: item.id, key: 'instrument', value: 'electric_piano',
+  }));
+  expect(requestPropertyChange).toHaveBeenNthCalledWith(2, expect.objectContaining({
+    itemId: item.id, key: 'octave', code: 'ArrowRight',
+  }));
+  const context = requestPropertyChange.mock.calls[0][0].context;
+  expect(context.isCurrent()).toBe(true);
+  controller.stopUseMode(false);
+  await controller.startUseMode(item.id);
+  expect(context.isCurrent()).toBe(false);
+  expect(piano.MockPianoSynth.instances[0].noteOn).not.toHaveBeenCalled();
 });
