@@ -47,15 +47,18 @@ jobs:
           Expand-Archive -LiteralPath $archive -DestinationPath $fixture
           # Native WebRTC gathers adapter addresses on hosted runners. Select the
           # default IPv4 adapter so both peers and the SFU have a matching ICE path.
-          $nic = Get-NetIPConfiguration | Where-Object IPv4DefaultGateway | Select-Object -First 1
-          $mediaIp = $nic.IPv4Address.IPAddress | Select-Object -First 1
-          if (!$mediaIp) { throw 'No IPv4 adapter for the local RTC fixture' }
+          pwsh -NoProfile -File tests/rtc-ip.ps1
+          $mediaIp = & ./scripts/rtc-ip.ps1
           python scripts/test_voice.py --release --rtc-ip "$mediaIp" "$fixture/livekit-server.exe"
       - name: Build installer
         run: |
-          $compiler = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
-          if (!(Test-Path -LiteralPath $compiler)) { choco install nsis --yes --no-progress }
-          ./installer/package.ps1 -MakeNsis $compiler
+          $archive = Join-Path $env:RUNNER_TEMP 'nsis-3.13.zip'
+          curl.exe --fail --location --retry 3 --output $archive 'https://downloads.sourceforge.net/project/nsis/NSIS%203/3.13/nsis-3.13.zip'
+          if ($LASTEXITCODE -or (Get-FileHash -LiteralPath $archive).Hash -ne 'ba63dffc4410ee89193e1cb5a41989991bd77c61068da17e3156d136b7b0b3d8') {
+            throw 'NSIS compiler download or verification failed'
+          }
+          Expand-Archive -LiteralPath $archive -DestinationPath $env:RUNNER_TEMP
+          ./installer/package.ps1 -MakeNsis (Join-Path $env:RUNNER_TEMP 'nsis-3.13/Bin/makensis.exe')
       - name: Verify per-user install, upgrade, and uninstall on the runner
         run: |
           $setup = (Get-Item dist/ChatGrid-*-windows-x64.exe).FullName

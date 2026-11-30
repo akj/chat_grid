@@ -1,0 +1,117 @@
+[
+  {
+    "id": "add",
+    "label": "Add door",
+    "tooltip": "Place a door at an edge of this wall.",
+    "context": "list"
+  },
+  {
+    "id": "position",
+    "label": "Position",
+    "tooltip": "Choose the occupied wall edge coordinate for the new door.",
+    "context": "draft",
+    "valueType": "number",
+    "range": {
+      "min": -1000000,
+      "max": 1000000,
+      "step": 1,
+      "anchor": 0
+    },
+    "maxLength": 8
+  },
+  {
+    "id": "title",
+    "label": "Name",
+    "tooltip": "Set the name of this door.",
+    "valueType": "text",
+    "maxLength": 80
+  },
+  {
+    "id": "unlockMode",
+    "label": "Unlock mode",
+    "tooltip": "Choose whether the door requires a keypad.",
+    "valueType": "list",
+    "options": [
+      {
+        "id": "none",
+        "label": "None"
+      },
+      {
+        "id": "keypad",
+        "label": "Keypad"
+      }
+    ]
+  },
+  {
+    "id": "pin",
+    "label": "Set PIN",
+    "tooltip": "Enter and confirm a new four-digit PIN. The existing PIN is never displayed.",
+    "valueType": "action",
+    "maxLength": 4
+  },
+  {
+    "id": "clearPin",
+    "label": "Clear PIN",
+    "tooltip": "Remove the PIN and disable the keypad.",
+    "valueType": "action"
+  },
+  {
+    "id": "keypadSides",
+    "label": "Keypad sides",
+    "tooltip": "Choose the approaches that require the keypad.",
+    "valueType": "list",
+    "options": [
+      {
+        "id": "both",
+        "label": "Both"
+      },
+      {
+        "id": "negative",
+        "label": "Negative"
+      },
+      {
+        "id": "positive",
+        "label": "Positive"
+      }
+    ]
+  },
+  {
+    "id": "pinRequiredFor",
+    "label": "Require PIN for",
+    "tooltip": "Choose whether a PIN is required to unlock, lock, or both.",
+    "valueType": "list",
+    "options": [
+      {
+        "id": "unlock",
+        "label": "Unlock"
+      },
+      {
+        "id": "lock",
+        "label": "Lock"
+      },
+      {
+        "id": "both",
+        "label": "Both"
+      }
+    ]
+  },
+  {
+    "id": "unlockTimeoutSeconds",
+    "label": "Unlock timeout",
+    "tooltip": "Seconds before the door locks again. Zero keeps it unlocked.",
+    "valueType": "number",
+    "range": {
+      "min": 0,
+      "max": 300,
+      "step": 1,
+      "anchor": 0
+    }
+  },
+  {
+    "id": "delete",
+    "label": "Delete door",
+    "tooltip": "Remove this door from its wall after confirmation.",
+    "context": "existing",
+    "valueType": "action"
+  }
+]

@@ -1,3 +1,4 @@
+import type { BuilderField } from '../state/builderCatalog';
 import type { DoorAction, IncomingMessage } from '../network/protocol';
 import type { WallStructure } from '../state/gameState';
 import type { OptionSelectorRequest } from './optionSelector';
@@ -9,6 +10,7 @@ import type { MobileTextEntry } from './mobileController';
 
 type Result = Extract<IncomingMessage, { type: 'door_action_result' }>;
 type Deps = {
+  getFields: () => BuilderField[];
   send: (packet: DoorAction) => void;
   setMode: (mode: GameMode) => void;
   getMode: () => GameMode;

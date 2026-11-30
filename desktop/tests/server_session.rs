@@ -253,7 +253,20 @@ fn real_server_target_travel_is_server_phased() {
     }
     let (actor, mut state) = register(&url, "native_travel_actor");
     let initial = state.player.as_ref().unwrap().clone();
+    actor.send(json!({"type":"teleport_to","targetKind":"item","targetId":"missing-item","requestId":"missing"})).unwrap();
+    let unavailable = wait_for(&actor, &mut state, "teleport_target_result");
+    assert_eq!(unavailable["ok"], false);
+    assert_eq!(unavailable["requestId"], "missing");
+    assert_eq!(unavailable["message"], "Item not found.");
+
     let destination = target_state.player.as_ref().unwrap().clone();
+    actor
+        .send(json!({"type":"update_nickname","nickname":destination.nickname}))
+        .unwrap();
+    let rejected = wait_for(&actor, &mut state, "nickname_result");
+    assert_eq!(rejected["accepted"], false);
+    assert_eq!(rejected["reason"], "Nickname already in use.");
+    assert_eq!(state.player.as_ref().unwrap().nickname, initial.nickname);
     actor.send(json!({"type":"teleport_to", "targetKind":"user", "targetId":destination.id, "requestId":"native-trip"})).unwrap();
     let start = wait_for(&actor, &mut state, "teleport_transition");
     assert_eq!(start["phase"], "start");
@@ -343,6 +356,45 @@ fn real_server_travelator_moves_without_client_ticks_and_allows_walking_off() {
         .unwrap();
     wait_for(&session, &mut state, "pong");
     assert_eq!(state.player.as_ref().unwrap().x, stopped_x);
+}
+
+#[test]
+#[ignore = "requires isolated server from scripts/test_session.py"]
+fn real_server_clock_use_delivers_the_same_spatial_phrase_to_nearby_users() {
+    let url = std::env::var("CHGRID_TEST_SERVER").expect("CHGRID_TEST_SERVER");
+    let (actor, mut state) = register(&url, "clock_owner");
+    let (peer, mut peer_state) = register(&url, "clock_listener");
+    actor
+        .send(json!({"type":"item_add","itemType":"clock"}))
+        .unwrap();
+    let result = wait_for(&actor, &mut state, "item_action_result");
+    assert_eq!(result["ok"], true);
+    let item = result["itemId"].as_str().unwrap();
+    actor
+        .send(json!({"type":"item_use","itemId":item}))
+        .unwrap();
+    let phrase = wait_for(&actor, &mut state, "item_clock_announce");
+    assert_eq!(
+        phrase,
+        wait_for(&peer, &mut peer_state, "item_clock_announce")
+    );
+    assert_eq!(phrase["itemId"], item);
+    assert_eq!(phrase["sounds"][0], "/sounds/clock/el640/its.ogg");
+    assert!(phrase["range"].as_f64().unwrap() > 0.0);
+    let player = state.player.as_ref().unwrap();
+    assert_eq!(
+        (
+            phrase["x"].as_i64(),
+            phrase["y"].as_i64(),
+            phrase["z"].as_i64()
+        ),
+        (
+            Some(i64::from(player.x)),
+            Some(i64::from(player.y)),
+            Some(i64::from(player.z))
+        )
+    );
+    assert_eq!(phrase["acousticZoneId"], player.acoustic_zone_id);
 }
 
 #[test]

@@ -1,9 +1,13 @@
+import { URL as NodeURL } from 'node:url';
+import { readFileSync } from 'node:fs';
+import { builderFieldSchema } from '../state/builderCatalog';
+const sharedDoorFields = builderFieldSchema.array().parse(JSON.parse(readFileSync(new NodeURL('../../../server/app/builder_fields/door.json', import.meta.url), 'utf8')));
 import { describe, expect, it, vi } from 'vitest';
 import { applyTextInput, mapTextInputKey } from './textInput';
 import { createDoorSettingsController } from './doorSettingsController';
 import type { GameMode, WallDoor, WallStructure } from '../state/gameState';
 
-function setup(keypad = true) {
+function setup(keypad = true, fields = sharedDoorFields) {
   const door: WallDoor = {
     id: 'd',
     title: 'Studio',
@@ -35,7 +39,7 @@ function setup(keypad = true) {
     textState.nicknameInput = result.newString;
     textState.cursorPos = result.newCursorPos;
   });
-  const controller = createDoorSettingsController({
+  const controller = createDoorSettingsController({ getFields: () => fields,
     textState,
     setReplaceTextOnNextType: vi.fn(),
     applyTextInputEdit: edit,
@@ -66,6 +70,17 @@ function setup(keypad = true) {
 }
 
 describe('native door settings', () => {
+  it('takes labels, limits and arrow steps from the server catalog', () => {
+    const fields = structuredClone(sharedDoorFields);
+    fields.find((field) => field.id === 'title')!.label = 'Door label';
+    fields.find((field) => field.id === 'unlockTimeoutSeconds')!.range = { min: 0, max: 20, step: 2 };
+    const test = setup(true, fields);
+    expect(test.status).toHaveBeenLastCalledWith('Door settings. Door label, Studio');
+    for (let i = 0; i < 5; i++) test.key('ArrowDown');
+    test.key('ArrowRight');
+    expect(test.send).toHaveBeenLastCalledWith(expect.objectContaining({ unlockTimeoutSeconds: 2 }));
+  });
+
   it('reads help for the selected keypad property without editing it', () => {
     const test = setup();
     for (let i = 0; i < 3; i++) test.key('ArrowDown');
