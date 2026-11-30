@@ -4,9 +4,13 @@ use serde_json::json;
 use std::{cell::RefCell, rc::Rc};
 use wxdragon::prelude::*;
 
-fn adjusted(value: f64, delta: i32) -> Option<f32> {
-    let metadata = json!({"valueType":"number","range":{"min":0.5,"max":4.0,"step":0.05}});
-    browser::adjust(&json!(value), &metadata, delta)?
+fn metadata() -> serde_json::Value {
+    json!({"valueType":"number","range":{"min":0.5,"max":4.0,"step":0.05}})
+}
+
+fn adjusted(value: f64, key: browser::PropertyKey) -> Option<f32> {
+    browser::adjust(&json!(value), &metadata(), key)?
+        .value
         .as_f64()
         .map(|n| n as f32)
 }
@@ -16,7 +20,9 @@ fn submitted(text: &str) -> Option<f32> {
     if !(0.5..=4.0).contains(&value) {
         return None;
     }
-    adjusted(value, 0)
+    chatgrid::property_controls::normalize_numeric(&json!(value), &metadata())?
+        .as_f64()
+        .map(|n| n as f32)
 }
 
 pub(super) fn edit(state: &Rc<RefCell<App>>, generation: u64) {
@@ -58,15 +64,12 @@ pub(super) fn edit(state: &Rc<RefCell<App>>, generation: u64) {
                 let WindowEventData::Keyboard(key) = &event else {
                     return;
                 };
-                let delta = match key.get_key_code() {
-                    Some(WXK_UP) => 1,
-                    Some(WXK_DOWN) => -1,
-                    Some(WXK_PAGEUP) => 10,
-                    Some(WXK_PAGEDOWN) => -10,
-                    _ => {
-                        event.skip(true);
-                        return;
-                    }
+                let Some(property_key) = key
+                    .get_key_code()
+                    .and_then(browser::PropertyKey::from_numeric_wx)
+                else {
+                    event.skip(true);
+                    return;
                 };
                 let app = preview.borrow();
                 if app.world_generation != generation || !app.can_send_voice() {
@@ -79,7 +82,7 @@ pub(super) fn edit(state: &Rc<RefCell<App>>, generation: u64) {
                     .ok()
                     .filter(|n| n.is_finite())
                     .unwrap_or(f64::from(app.input.gain()));
-                if let Some(gain) = adjusted(current, delta) {
+                if let Some(gain) = adjusted(current, property_key) {
                     app.input.set_gain(gain);
                     let label = gain.to_string();
                     field.change_value(&label);
@@ -126,10 +129,10 @@ mod tests {
 
     #[test]
     fn gain_step_page_limits_and_typed_values() {
-        assert_eq!(adjusted(1.0, 1), Some(1.05));
-        assert_eq!(adjusted(1.0, 10), Some(1.5));
-        assert_eq!(adjusted(0.55, -10), Some(0.5));
-        assert_eq!(adjusted(3.95, 10), Some(4.0));
+        assert_eq!(adjusted(1.0, browser::PropertyKey::Right), Some(1.05));
+        assert_eq!(adjusted(1.0, browser::PropertyKey::PageUp), Some(1.5));
+        assert_eq!(adjusted(0.55, browser::PropertyKey::PageDown), Some(0.5));
+        assert_eq!(adjusted(3.95, browser::PropertyKey::PageUp), Some(4.0));
         assert_eq!(submitted(" 1.03 "), Some(1.05));
         for value in ["", "NaN", "inf", "2x", "0.4", "4.5"] {
             assert_eq!(submitted(value), None);
