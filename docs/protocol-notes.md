@@ -264,6 +264,8 @@ After durable publication, `world_restored` replaces each connected client's ite
 
 The welcome item catalog includes `interactionMetadata` alongside `propertyMetadata`. `secondaryUse` is derived from the registered item handler. A whiteboard also publishes `maxEntries` and `maxMessageLength` from its authoritative definition. Clients use these descriptors for available actions and entry controls. Every mutation is revalidated by the server.
 
+Door activation uses `door_action` with `action: "interact"` and optional `manualLock`. The server selects open/close or lock/unlock from its current state, validates the approach side and revision, and uses the existing keypad policy. `requestId` is echoed on results. Accepted keypads return a private `keypadSessionId`, which clients include with subsequent digits and cancellation. Expiry and final-digit results identify the same session, so a late reply cannot close newer input. Existing explicit door operations remain available.
+
 Wall, ambiance and region authoring packets echo an optional `requestId` in their action result, including permission and validation failures. Editors match the result to the originating editor session and entity. Concurrent arrow input remains ordered; a newer canonical result retires older previews, while an earlier rejection preserves newer input. The server publishes the complete canonical entity before a successful result.
 
 `builderCatalog.wall.type.options` and `builderCatalog.ambiance.type.options` come from this grid's configured wall presets and discovered ambiance sounds. The ordered field rows provide the labels, property help, limits and controls shared by web and native editors.

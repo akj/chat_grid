@@ -3,7 +3,9 @@
 mod admin;
 mod audio_settings;
 mod browser;
+mod builder;
 mod dialogs;
+mod doors;
 mod forms;
 mod history;
 mod listen;
@@ -34,6 +36,7 @@ const SETTINGS: i32 = 6014;
 const ADMIN: i32 = 6090;
 const CHOOSE_FLOOR: i32 = 6016;
 const QUIT: i32 = 6015;
+const BUILDER: i32 = 6017;
 const ABOUT: i32 = 6020;
 const COMMANDS: i32 = 6021;
 const CHANGELOG: i32 = 6022;
@@ -65,6 +68,8 @@ struct App {
     pending_dialog: Option<dialogs::Pending>,
     dialog_active: bool,
     world_generation: u64,
+    builder: builder::Builder,
+    builder_option_parent: Option<Option<String>>,
     history: TextCtrl,
     messages: history::Messages,
     status: StaticText,
@@ -73,6 +78,8 @@ struct App {
     disconnect_armed: bool,
     state: SessionState,
     world_audio: WorldAudioRuntime,
+    door_input: chatgrid::door_input::DoorInput,
+    keypad_audio: Option<rodio::Player>,
     teleport: TeleportPresentation,
     teleport_loop: Option<rodio::Player>,
 
@@ -226,8 +233,11 @@ impl App {
                 }
                 self.admin_request = None;
                 self.world_generation = self.world_generation.wrapping_add(1);
+                self.builder = builder::Builder::default();
+                self.builder_option_parent = None;
                 self.clear_history();
                 self.state = SessionState::default();
+                self.reset_door_context();
                 self.monitor = None;
                 self.calibration = None;
                 self.preferences.listen.clear_sessions();
@@ -295,8 +305,11 @@ impl App {
         }
         self.admin_request = None;
         self.world_generation = self.world_generation.wrapping_add(1);
+        self.builder = builder::Builder::default();
+        self.builder_option_parent = None;
         self.clear_history();
         self.state = SessionState::default();
+        self.reset_door_context();
         self.preferences.listen.clear_sessions();
         self.chat_composer.reset();
         self.reset_teleport();
@@ -354,6 +367,8 @@ impl App {
                     self.status.set_label("Disconnected");
                     self.admin_request = None;
                     self.world_generation = self.world_generation.wrapping_add(1);
+                    self.builder = builder::Builder::default();
+                    self.builder_option_parent = None;
                     self.clear_history();
                     self.state = SessionState::default();
                     self.preferences.listen.clear_sessions();
@@ -361,6 +376,7 @@ impl App {
                     self.reset_teleport();
                     self.chat_target = None;
                     self.session = None;
+                    self.reset_door_context();
                     self.walking_keys.clear();
                     self.property_requests.clear();
                     self.property_drafts.clear();
@@ -378,6 +394,14 @@ impl App {
                         Some("welcome" | "world_restored" | "auth_required")
                     ) {
                         self.world_generation = self.world_generation.wrapping_add(1);
+                        self.builder = builder::Builder::default();
+                        self.builder_option_parent = None;
+                    }
+                    if matches!(
+                        packet["type"].as_str(),
+                        Some("welcome" | "world_restored" | "auth_required")
+                    ) {
+                        self.reset_door_context();
                     }
                     if matches!(
                         packet["type"].as_str(),
@@ -424,7 +448,11 @@ impl App {
                             let _ = sounds.play_world(cue);
                         }
                     }
-                    self.present(&packet);
+                    if let Some(effects) = self.door_input.result(&packet) {
+                        self.apply_door_effects(effects);
+                    } else if !self.builder_result(&packet) {
+                        self.present(&packet);
+                    }
                     if let Some(notice) = crossing {
                         self.say(&notice, false);
                     }
@@ -632,6 +660,7 @@ impl App {
     }
 
     fn settings(&mut self) {
+        self.cancel_door_context();
         self.request_dialog(dialogs::Request::Settings);
     }
 
@@ -645,6 +674,7 @@ impl App {
     }
 
     fn update_audio_scene(&self) {
+        self.update_keypad_volume();
         if let Some(monitor) = &self.monitor {
             monitor.set_master(self.preferences.master_gain);
         }
@@ -745,6 +775,17 @@ impl App {
         let letter = char::from_u32(key.get_unicode_key().unwrap_or_default() as u32)
             .unwrap_or_default()
             .to_ascii_lowercase();
+        let door_key = if code == WXK_ESCAPE {
+            "Escape".to_owned()
+        } else {
+            char::from_u32(key.get_unicode_key().unwrap_or_default() as u32)
+                .unwrap_or_default()
+                .to_string()
+        };
+        if let Some(effects) = self.door_input.key(&door_key) {
+            self.apply_door_effects(effects);
+            return;
+        }
         if let Some(target) = history::Review::from_key(letter, key.shift_down()) {
             self.review_chat(target);
             return;
@@ -831,6 +872,7 @@ impl App {
             (_, 'l', true) => self.open_screen(Screen::Users),
             (_, 'i', true) => self.open_screen(Screen::Items),
             (_, 'a', true) => self.open_screen(Screen::AddItems),
+            (_, 'w', true) => self.open_builder(),
             (_, 'o', false) => self.select_here(ItemPurpose::Edit),
             (_, 'o', true) => self.select_here(ItemPurpose::Inspect),
             (_, 'z', true) => self.open_admin(),
@@ -950,6 +992,7 @@ pub fn run() {
             .append_item(DISCONNECT, "&Disconnect", "Leave this grid")
             .append_separator()
             .append_item(SETTINGS, "&Settings", "Open settings")
+            .append_item(BUILDER, "World &Builder", "Build and edit the world")
             .append_item(
                 ADMIN,
                 "User administration",
@@ -1060,6 +1103,8 @@ pub fn run() {
             pending_dialog: None,
             dialog_active: false,
             world_generation: 0,
+            builder: builder::Builder::default(),
+            builder_option_parent: None,
             history,
             messages: history::Messages::default(),
             status,
@@ -1068,6 +1113,8 @@ pub fn run() {
             disconnect_armed: false,
             state: SessionState::default(),
             world_audio: WorldAudioRuntime::default(),
+            door_input: chatgrid::door_input::DoorInput::default(),
+            keypad_audio: None,
             teleport: TeleportPresentation::default(),
             teleport_loop: None,
 
@@ -1218,8 +1265,8 @@ pub fn run() {
                     let mut app = state.borrow_mut();
                     match command {
                         CONNECT => app.connect(), LOGIN => app.authenticate(false), REGISTER => app.authenticate(true),
+                        DISCONNECT => app.disconnect(), SETTINGS => app.settings(), BUILDER => app.open_builder(),
                         ADMIN => app.open_admin(),
-                        DISCONNECT => app.disconnect(), SETTINGS => app.settings(),
                         CHOOSE_FLOOR => app.choose_floor(),
                         UPDATES if app.update_check.is_none() => {
                             let (tx, rx) = mpsc::channel(); app.update_check = Some(rx);
