@@ -86,7 +86,7 @@ type FakeMedia = {
 function installMedia(): { media: FakeMedia[]; restore: () => void } {
   const media: FakeMedia[] = [];
   const OriginalAudio = globalThis.Audio;
-  vi.stubGlobal('Audio', vi.fn((url: string) => {
+  vi.stubGlobal('Audio', vi.fn(function (url: string) {
     const element: FakeMedia = {
       src: url,
       loop: false,
@@ -251,7 +251,7 @@ describe('AmbianceRuntime', () => {
     let resolvePlay: (() => void) | null = null;
     mediaInstall.media.length = 0;
     mediaInstall.restore();
-    vi.stubGlobal('Audio', vi.fn((url: string) => {
+    vi.stubGlobal('Audio', vi.fn(function (url: string) {
       const element = {
         src: url,
         loop: false,
@@ -292,17 +292,19 @@ describe('AmbianceRuntime', () => {
     const mediaInstall = installMedia();
     mediaInstall.restore();
     const play = vi.fn(() => Promise.reject(new Error('blocked')));
-    vi.stubGlobal('Audio', vi.fn((url: string) => ({
-      src: url,
-      loop: false,
-      preload: '',
-      crossOrigin: '',
-      paused: true,
-      play,
-      pause: vi.fn(),
-      removeAttribute: vi.fn(),
-      load: vi.fn(),
-    })));
+    vi.stubGlobal('Audio', vi.fn(function (url: string) {
+      return {
+        src: url,
+        loop: false,
+        preload: '',
+        crossOrigin: '',
+        paused: true,
+        play,
+        pause: vi.fn(),
+        removeAttribute: vi.fn(),
+        load: vi.fn(),
+      };
+    }));
     const runtime = new AmbianceRuntime(audio, () => ({ gain: 1, lowpassHz: 20_000 }));
     runtime.setTypes([{ id: 'water', title: 'Water', url: '/sounds/water.ogg' }]);
     runtime.update([region()], listener(), true);
