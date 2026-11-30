@@ -67,6 +67,18 @@ function setupRemoteMovement() {
 }
 
 describe('travelator position audio', () => {
+  it('plays the platform footstep for a manual step between two belt-driven moves', async () => {
+    const { handler, playWorldSound, state } = setupRemoteMovement();
+    state.travelators.set('belt', { id: 'belt', name: 'Bridge belt', startX: 3, startY: 4, endX: 9, endY: 4, floorZ: 0 });
+    const position = { type: 'update_position', id: 'peer-1', y: 4, z: 0, facingDeg: 0, acousticZoneId: 'floor:0' };
+    await handler(incomingMessageSchema.parse({ ...position, x: 5, travelatorId: 'belt' }));
+    await handler(incomingMessageSchema.parse({ ...position, x: 6, travelatorId: 'belt' }));
+    await handler(incomingMessageSchema.parse({ ...position, x: 5 }));
+    await handler(incomingMessageSchema.parse({ ...position, x: 6, travelatorId: 'belt' }));
+    expect(playWorldSound).toHaveBeenCalledTimes(1);
+    expect(playWorldSound).toHaveBeenCalledWith('/sounds/steps/bridge/plank.ogg', expect.objectContaining({ x: 5, y: 4 }));
+  });
+
   it('updates a carried peer without generating a walking footstep', async () => {
     const { handler, playWorldSound, state } = setupRemoteMovement();
     await handler(incomingMessageSchema.parse({

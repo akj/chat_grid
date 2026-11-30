@@ -103,6 +103,7 @@ type MessageHandlerDeps = {
   handlePlatformGeometryChanged?: () => void;
   handleAmbianceActionResult: (message: Extract<IncomingMessage, { type: 'ambiance_action_result' }>) => void;
   handleTeleportTransition: (message: Extract<IncomingMessage, { type: 'teleport_transition' }>) => void;
+  handlePeerTeleport: (message: Extract<IncomingMessage, { type: 'teleport_complete' }>) => void;
   connectToLiveKit: (url: string, token: string) => void;
 };
 
@@ -355,6 +356,7 @@ export function createOnMessageHandler(deps: MessageHandlerDeps): (message: Inco
         const peer = deps.state.peers.get(message.id);
         if (peer) {
           peer.facingDeg = message.facingDeg;
+          deps.handlePeerTeleport(message);
         }
         deps.playWorldSound(deps.TELEPORT_SOUND_URL, message);
         break;
