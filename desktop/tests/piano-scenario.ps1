@@ -26,6 +26,17 @@ Piano-Key $gridHandle 39
 Piano-WaitHistory 'Piano fixture'
 Piano-Key $gridHandle 13
 Piano-WaitHistory 'begin playing Piano fixture'
+[void][ChatGridTestDesktop]::PostMessage($gridHandle, 0x007B, $gridHandle, [IntPtr](-1))
+$pianoCommands = Find-NamedElement $window 'Menu' -ControlType ([Windows.Automation.ControlType]::List)
+Find-NamedElement $pianoCommands 'Play demo: Enter' | Out-Null
+Invoke-Element (Find-NamedElement $pianoCommands 'Open piano help: ?')
+$pianoHelp = Find-NamedElement $root 'Piano commands' -ControlType ([Windows.Automation.ControlType]::Window)
+$helpDocument = $pianoHelp.FindFirst([Windows.Automation.TreeScope]::Descendants, $documentCondition)
+if (-not $helpDocument.GetCurrentPattern([Windows.Automation.TextPattern]::Pattern).DocumentRange.GetText(-1).Contains('Start, pause, or resume recording')) { throw 'Piano help did not use the shared command document.' }
+Invoke-Element (Find-NamedElement $pianoHelp 'Close' -ControlType ([Windows.Automation.ControlType]::Button))
+Wait-DialogClosed 'Piano commands'
+Wait-MainReady $window
+
 Piano-Key $gridHandle 50
 Piano-WaitHistory 'electric_piano'
 $preferences = Get-Content -LiteralPath $preferencesFile -Raw | ConvertFrom-Json
@@ -48,7 +59,11 @@ Piano-Key $gridHandle 67
 Piano-WaitHistory 'Recording stopped.'
 Piano-Key $gridHandle 88
 Piano-WaitHistory 'Playback started.'
-Start-Sleep -Milliseconds 250
+$deadline = [DateTime]::UtcNow.AddSeconds(10)
+while (-not (Test-Path -LiteralPath $env:CHGRID_UI_PIANO_PLAYBACK_MARKER)) {
+    if ([DateTime]::UtcNow -ge $deadline) { throw 'The second real client did not receive the recorded piano note.' }
+    Start-Sleep -Milliseconds 25
+}
 Piano-Key $gridHandle 13
 Piano-WaitHistory 'Demo playback started.'
 Start-Sleep -Milliseconds 100
@@ -56,4 +71,9 @@ Piano-Key $gridHandle 27
 Piano-WaitHistory 'Stopped piano.'
 Piano-Key $gridHandle 67
 Piano-WaitHistory '2, 0, 40'
+[void][ChatGridTestDesktop]::PostMessage($gridHandle, 0x007B, $gridHandle, [IntPtr](-1))
+$actions = Find-NamedElement $window 'Menu' -ControlType ([Windows.Automation.ControlType]::List)
+Find-NamedElement $actions 'Edit' | Out-Null
+Find-NamedElement $actions 'Pick up' | Out-Null
+
 Write-Output 'PASS: native piano entry, preset routing, live keys, repeat-safe recording/pause/resume, recording policy, playback, demo and exit.'

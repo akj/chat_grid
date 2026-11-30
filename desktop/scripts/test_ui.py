@@ -94,6 +94,9 @@ def main() -> None:
             LIVEKIT_API_KEY="native-ui-test",
             LIVEKIT_API_SECRET=secrets.token_urlsafe(32),
         )
+        playback_marker = runtime / "piano-playback-observed"
+        if args.piano:
+            environment["CHGRID_UI_PIANO_PLAYBACK_MARKER"] = str(playback_marker)
         observer = None
         observer_stop = threading.Event()
         marker = runtime / "dialog-open"
@@ -206,6 +209,14 @@ def main() -> None:
                                     observer_ready.set()
                                 if packet["type"] == "item_piano_note":
                                     notes.append(packet)
+                                    if (
+                                        packet["on"]
+                                        and packet["instrument"] == "electric_piano"
+                                        and packet["senderId"].startswith("item:")
+                                    ):
+                                        playback_marker.write_text(
+                                            "observed", encoding="utf-8"
+                                        )
                     except Exception as error:
                         observer_errors.append(str(error))
                         observer_ready.set()
@@ -253,6 +264,30 @@ def main() -> None:
                     raise failures.get()
                 print(result.stdout)
                 if observer is not None:
+                    deadline = time.monotonic() + 2
+                    while time.monotonic() < deadline:
+                        started = {
+                            (note["senderId"], note["keyId"])
+                            for note in notes
+                            if note["on"]
+                        }
+                        stopped = {
+                            (note["senderId"], note["keyId"])
+                            for note in notes
+                            if not note["on"]
+                        }
+                        if started <= stopped:
+                            break
+                        time.sleep(0.01)
+                    registry = json.loads(
+                        (data / "piano_songs.json").read_text(encoding="utf-8")
+                    )
+                    first_note_times = [
+                        min(event[0] for event in song["events"] if event[3])
+                        for song in registry.values()
+                        if any(event[3] for event in song["events"])
+                    ]
+                    print(f"Recorded first note offsets: {first_note_times} ms.")
                     observer_stop.set()
                     observer.join(timeout=2)
                     assert not observer_errors, observer_errors
@@ -271,6 +306,7 @@ def main() -> None:
                         for note in live
                     ), live
                     assert any(not note["on"] for note in live), live
+                    assert all(note["keyId"] == "KeyA" for note in live), live
                     assert len({note["senderId"] for note in playback}) >= 2, playback
                     assert any(not note["on"] for note in playback), playback
                     assert {note["instrument"] for note in playback if note["on"]} >= {

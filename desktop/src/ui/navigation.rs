@@ -64,6 +64,7 @@ impl App {
         self.menu_rows = rows;
         self.menu_label.set_label(match self.screen {
             Screen::ElevatorFloors { .. } => "Choose floor",
+            Screen::PianoCommands { .. } => "Piano commands",
             Screen::Users => "Users",
             Screen::Items => "Items",
             Screen::AddItems => "Add item",
@@ -219,6 +220,10 @@ impl App {
             return;
         };
         match self.screen.clone() {
+            Screen::PianoCommands { .. } => {
+                self.close_screen();
+                self.piano_command(&id);
+            }
             Screen::ElevatorFloors { item_id } => {
                 if browser::occupied_elevator(&self.state) == Some(item_id.as_str())
                     && let Ok(z) = id.parse::<i64>()

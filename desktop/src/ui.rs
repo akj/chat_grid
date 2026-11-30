@@ -1082,6 +1082,16 @@ pub fn run() {
             }
         });
         let state = app.clone();
+        wxdragon::event::WxEvtHandler::bind_internal(
+            &grid,
+            wxdragon::event::EventType::CONTEXT_MENU,
+            move |_event| {
+                if let Ok(mut app) = state.try_borrow_mut() {
+                    app.grid_context();
+                }
+            },
+        );
+        let state = app.clone();
         grid.on_key_down(move |event| {
             if let Ok(mut app) = state.try_borrow_mut() {
                 app.grid_key(&event);
@@ -1178,7 +1188,7 @@ pub fn run() {
                 ABOUT => {
                     state.borrow_mut().request_dialog(dialogs::Request::Document { title:"About ChatGrid".into(), body:format!("ChatGrid\nAn Audio-first, Multiplayer Interactive Playground\nWindows version {}\nBy jage9\nBridge footsteps by Zapsplat (www.zapsplat.com). See Third-party notices.txt in the installation folder for credits.", env!("CARGO_PKG_VERSION")) });
                 }
-                COMMANDS => state.borrow_mut().request_dialog(dialogs::Request::Document {title:"Commands".into(), body:crate::resources::commands()}),
+                COMMANDS => { let mut app = state.borrow_mut(); let body = if app.piano.is_some() { crate::resources::piano_commands() } else { crate::resources::commands() }; app.request_dialog(dialogs::Request::Document {title:"Commands".into(), body}); },
                 CHANGELOG => state.borrow_mut().request_dialog(dialogs::Request::Document {title:"Changelog".into(), body:crate::resources::changelog()}),
                 QUIT => { frame.close(false); }
                 command => {

@@ -101,11 +101,41 @@ impl App {
         self.piano_events(&sender, &item, events, true);
     }
 
+    pub(super) fn open_piano_commands(&mut self) {
+        if matches!(self.screen, Screen::PianoCommands { .. }) {
+            return;
+        }
+        let Some(piano) = &self.piano else {
+            return;
+        };
+        let screen = Screen::PianoCommands {
+            item_id: piano.item_id.clone(),
+            recording_state: piano.recording_state.clone(),
+        };
+        self.release_piano_keys();
+        self.open_screen(screen);
+    }
+
+    pub(super) fn grid_context(&mut self) {
+        if self.piano.is_some() {
+            self.open_piano_commands();
+        } else if self.screen == Screen::Grid {
+            self.select_here(ItemPurpose::Manage);
+        }
+    }
+
     pub(super) fn piano_key(&mut self, key: &wxdragon::event::KeyboardEvent) -> bool {
         if self.piano.is_none() {
             return false;
         }
         if self.teleport.is_active() {
+            return true;
+        }
+        let native = key.get_key_code().unwrap_or_default();
+        if matches!(native, WXK_WINDOWS_MENU | WXK_MENU)
+            || (key.shift_down() && matches!(native, 75 | WXK_F10))
+        {
+            self.open_piano_commands();
             return true;
         }
         let Some(code) = input::native_code(
@@ -152,7 +182,7 @@ impl App {
             .is_some_and(|capabilities| capabilities.iter().any(|value| value == "piano_demo"))
     }
 
-    fn piano_command(&mut self, command: &str) {
+    pub(super) fn piano_command(&mut self, command: &str) {
         let Some(piano) = &self.piano else {
             return;
         };
@@ -191,7 +221,7 @@ impl App {
                 let Some(item) = self.state.items.get(&item_id) else {
                     return;
                 };
-                if !browser::item_permitted(&self.state, item, "edit") {
+                if !browser::can_edit_item(&self.state, item) {
                     self.say("Item editing permission required.", true);
                     return;
                 }
@@ -217,7 +247,7 @@ impl App {
                 let Some(item) = self.state.items.get(&item_id) else {
                     return;
                 };
-                if !browser::item_permitted(&self.state, item, "edit") {
+                if !browser::can_edit_item(&self.state, item) {
                     self.say("Item editing permission required.", true);
                     return;
                 }
@@ -242,8 +272,65 @@ impl App {
         }
     }
 
+    fn preview_piano_property(&self, packet: &Value) {
+        if packet["ok"] != true {
+            return;
+        }
+        let Some(request) = self
+            .property_requests
+            .values()
+            .find(|request| packet["requestId"] == request.request_id)
+        else {
+            return;
+        };
+        if !matches!(
+            request.key.as_str(),
+            "instrument" | "octave" | "attack" | "decay" | "release" | "brightness"
+        ) {
+            return;
+        }
+        let playing = self
+            .piano
+            .as_ref()
+            .is_some_and(|piano| piano.item_id == request.item_id);
+        let selected = matches!(&self.screen, Screen::Properties { item_id, inspect: false } if item_id == &request.item_id)
+            && self.menu.selected().as_deref() == Some(request.key.as_str());
+        if !playing && !selected {
+            return;
+        }
+        let Some(item) = self
+            .state
+            .items
+            .get(&request.item_id)
+            .filter(|item| item["type"] == "piano")
+        else {
+            return;
+        };
+        let Some(player) = &self.state.player else {
+            return;
+        };
+        let Some(position) = self.piano_position(&request.item_id) else {
+            return;
+        };
+        let midi = (60 + item["params"]["octave"].as_i64().unwrap_or(0) * 12).clamp(0, 127) as u8;
+        if let Some(note) = PianoNote::from_values(
+            &format!("preview:{}", player.id),
+            &request.item_id,
+            "__piano_preview_c4__",
+            midi,
+            &item["params"],
+            position,
+        ) && let Some(sounds) = &self.sounds
+        {
+            sounds.piano_preview(&note);
+        }
+    }
+
     pub(super) fn present_piano(&mut self, packet: &Value) {
         let kind = packet["type"].as_str().unwrap_or_default();
+        if kind == "item_action_result" {
+            self.preview_piano_property(packet);
+        }
         if kind == "item_piano_status" {
             let item_id = packet["itemId"].as_str().unwrap_or_default();
             if packet["event"] == "use_mode_entered"
@@ -264,6 +351,14 @@ impl App {
                 && piano.item_id == item_id
             {
                 piano.recording_state = packet["recordingState"].as_str().unwrap_or("idle").into();
+                if let Screen::PianoCommands {
+                    item_id: selected,
+                    recording_state,
+                } = &mut self.screen
+                    && selected == item_id
+                {
+                    *recording_state = piano.recording_state.clone();
+                }
             }
         }
         if kind == "item_piano_note" {

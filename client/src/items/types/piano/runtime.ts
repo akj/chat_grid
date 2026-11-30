@@ -148,78 +148,18 @@ export class PianoController {
     if (!this.activePianoItemId) {
       return [];
     }
-    const commands: CommandDescriptor<PianoModeCommandId>[] = [
-      {
-        id: 'openHelp',
-        label: 'Open piano help',
-        shortcut: '?',
-        tooltip: 'Open piano help.',
-        section: 'Piano',
-      },
-      {
-        id: 'stopUseMode',
-        label: 'Exit piano mode',
-        shortcut: 'Escape',
-        tooltip: 'Stop using the current piano.',
-        section: 'Piano',
-      },
-      {
-        id: 'playDemo',
-        label: 'Play demo',
-        shortcut: 'Enter',
-        tooltip: 'Play the piano demo melody.',
-        section: 'Piano',
-      },
-      {
-        id: 'toggleRecord',
-        label: 'Toggle recording',
-        shortcut: 'Z',
-        tooltip: 'Start, pause, or resume piano recording.',
-        section: 'Piano',
-      },
-      {
-        id: 'playbackRecording',
-        label: 'Play recording',
-        shortcut: 'X',
-        tooltip: 'Play the saved piano recording.',
-        section: 'Piano',
-      },
-      {
-        id: 'stopPlaybackAndRecording',
-        label: 'Stop playback or recording',
-        shortcut: 'C',
-        tooltip: 'Stop demo playback, recording playback, and active recording.',
-        section: 'Piano',
-      },
-      {
-        id: 'octaveDown',
-        label: 'Lower octave',
-        shortcut: '-',
-        tooltip: 'Shift the piano octave down.',
-        section: 'Piano',
-      },
-      {
-        id: 'octaveUp',
-        label: 'Raise octave',
-        shortcut: '=',
-        tooltip: 'Shift the piano octave up.',
-        section: 'Piano',
-      },
-    ];
     const instruments = this.getShortcutInstruments();
-    for (let index = 0; index < instruments.length; index += 1) {
-      const slot = index + 1;
-      const instrument = instruments[index];
-      if (!instrument) continue;
-      commands.push({
-        id: `instrumentPreset${slot}` as PianoModeCommandId,
-        label: `Switch to ${this.formatInstrumentLabel(instrument)} preset`,
-        shortcut: slot === 10 ? '0' : String(slot),
-        tooltip: `Switch to instrument preset ${slot}: ${this.formatInstrumentLabel(instrument)}.`,
+    return keyboard.commands.filter((command) => this.isCommandAvailable(command.id as PianoModeCommandId)).map((command) => {
+      const slot = Number(command.id.replace('instrumentPreset', ''));
+      const instrument = this.formatInstrumentLabel(instruments[slot - 1] ?? 'piano');
+      return {
+        id: command.id as PianoModeCommandId,
+        label: command.label.replace('{instrument}', instrument),
+        shortcut: command.shortcut,
+        tooltip: command.tooltip.replace('{instrument}', instrument).replace('{slot}', String(slot)),
         section: 'Piano',
-      });
-    }
-    return commands.filter((command) => this.isCommandAvailable(command.id));
+      };
+    });
   }
 
   /** Runs one piano mode command by id. */
