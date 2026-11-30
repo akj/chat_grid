@@ -130,6 +130,7 @@ class TeleportRuntime:
             arrival_check=arrival_check,
             completion_message=completion_message,
         )
+        client.motion_generation += 1
         self._active[client.id] = state
         try:
             await self.delivery.send(

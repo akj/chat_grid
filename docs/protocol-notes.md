@@ -259,3 +259,11 @@ A client sends `checkpoint_action` with `capture`, `list`, `preview`, or `restor
 After durable publication, `world_restored` replaces each connected client's items, structures (including doors), ambiances, and regions using the public welcome representation. Position updates reconcile affected players. Door PIN verification data and recorded song data stay server-side.
 
 - `item_update` applies to ground items regardless of the caller's position and to items held by the caller. Each request validates the item's current carrier and the caller's edit permissions, including ownership for `item.edit.own`.
+
+### Server-owned travelator movement
+
+The server runs belt motion independently of each rider's manual walking budget. Landing on the directed entrance waits for a walking step onto the belt; landing anywhere else on it (including the opposite end or a teleport arrival) boards automatically. Belt timing uses `secondsPerSquare`, attempts at most one step when due, and does not catch up missed ticks. Manual walking can oppose the belt or leave sideways. A blocked belt continues retrying, so opening a door lets a waiting rider move without pressing a direction again. One wall-contact cue is emitted per unchanged obstruction; there is no spoken blockage message.
+
+Welcome users/player and every canonical `update_position` include nullable `ridingTravelatorId`. Clients use that server state to present start/slide audio, including already-riding peers when joining. Outbound `travelatorId` identifies an automatic belt step and suppresses normal footsteps; manual walking still plays footsteps. The browser keeps its existing entrance, tile-discovery and other-rider cues without owning a second motion clock. The optional `travelator_motion` server capability advertises this behavior.
+
+Deploy client and server together and reload cached browsers. Legacy inbound positions tagged with `travelatorId` receive a canonical correction and cannot add a second automatic step. Elevator passengers, active teleports, clients waiting for the world, and revoked sessions do not ride. Teleport reservations reset boarding even when a very short trip completes between periodic observations. Deleting/editing a belt and restoring the world reconcile boarding without requiring user input. No data migration is needed.
