@@ -1633,7 +1633,11 @@ class SignalingServer:
                 }
             )
         return {
-            "builderCatalog": builder_catalog(self.platform_service.footstep_sets),
+            "builderCatalog": builder_catalog(
+                self.platform_service.footstep_sets,
+                wall_presets=self.structure_service.preset_snapshot(),
+                ambiance_types=self.ambiance_service.ambiance_type_snapshot(),
+            ),
             "itemTypeOrder": list(ITEM_TYPE_SEQUENCE),
             "itemTypes": item_types,
             "commandMetadata": {
@@ -1694,6 +1698,7 @@ class SignalingServer:
             await self.delivery.send(
                 client,
                 StructureActionResultPacket(
+                    requestId=packet.requestId,
                     type="structure_action_result",
                     ok=False,
                     action=action,
@@ -1755,6 +1760,7 @@ class SignalingServer:
                 await self.delivery.send(
                     client,
                     StructureActionResultPacket(
+                        requestId=packet.requestId,
                         type="structure_action_result",
                         ok=True,
                         action=action,
@@ -1767,6 +1773,7 @@ class SignalingServer:
             await self.delivery.send(
                 client,
                 StructureActionResultPacket(
+                    requestId=packet.requestId,
                     type="structure_action_result",
                     ok=False,
                     action=action,
@@ -1782,6 +1789,7 @@ class SignalingServer:
         await self.delivery.send(
             client,
             StructureActionResultPacket(
+                requestId=packet.requestId,
                 type="structure_action_result",
                 ok=True,
                 action=action,
@@ -1822,6 +1830,7 @@ class SignalingServer:
             await self.delivery.send(
                 client,
                 AmbianceActionResultPacket(
+                    requestId=packet.requestId,
                     type="ambiance_action_result",
                     ok=False,
                     action=action,
@@ -1889,6 +1898,7 @@ class SignalingServer:
                 await self.delivery.send(
                     client,
                     AmbianceActionResultPacket(
+                        requestId=packet.requestId,
                         type="ambiance_action_result",
                         ok=True,
                         action=action,
@@ -1901,6 +1911,7 @@ class SignalingServer:
             await self.delivery.send(
                 client,
                 AmbianceActionResultPacket(
+                    requestId=packet.requestId,
                     type="ambiance_action_result",
                     ok=False,
                     action=action,
@@ -1916,6 +1927,7 @@ class SignalingServer:
         await self.delivery.send(
             client,
             AmbianceActionResultPacket(
+                requestId=packet.requestId,
                 type="ambiance_action_result",
                 ok=True,
                 action=action,
@@ -2239,6 +2251,7 @@ class SignalingServer:
             await self.delivery.send(
                 client,
                 RegionActionResultPacket(
+                    requestId=packet.requestId,
                     type="region_action_result",
                     ok=False,
                     action=action,
@@ -2289,6 +2302,7 @@ class SignalingServer:
                 await self.delivery.send(
                     client,
                     RegionActionResultPacket(
+                        requestId=packet.requestId,
                         type="region_action_result",
                         ok=True,
                         action=action,
@@ -2301,6 +2315,7 @@ class SignalingServer:
             await self.delivery.send(
                 client,
                 RegionActionResultPacket(
+                    requestId=packet.requestId,
                     type="region_action_result",
                     ok=False,
                     action=action,
@@ -2316,6 +2331,7 @@ class SignalingServer:
         await self.delivery.send(
             client,
             RegionActionResultPacket(
+                requestId=packet.requestId,
                 type="region_action_result",
                 ok=True,
                 action=action,

@@ -260,3 +260,7 @@ A client sends `checkpoint_action` with `capture`, `list`, `preview`, or `restor
 After durable publication, `world_restored` replaces each connected client's items, structures (including doors), ambiances, and regions using the public welcome representation. Position updates reconcile affected players. Door PIN verification data and recorded song data stay server-side.
 
 - `item_update` applies to ground items regardless of the caller's position and to items held by the caller. Each request validates the item's current carrier and the caller's edit permissions, including ownership for `item.edit.own`.
+
+Wall, ambiance and region authoring packets echo an optional `requestId` in their action result, including permission and validation failures. Editors match the result to the originating editor session and entity. Concurrent arrow input remains ordered; a newer canonical result retires older previews, while an earlier rejection preserves newer input. The server publishes the complete canonical entity before a successful result.
+
+`builderCatalog.wall.type.options` and `builderCatalog.ambiance.type.options` come from this grid's configured wall presets and discovered ambiance sounds. The ordered field rows provide the labels, property help, limits and controls shared by web and native editors.
