@@ -467,8 +467,10 @@ export class AudioEngine {
     this.playSound({ freq: isDefault ? 659.25 : 440, duration: 0.1, type: 'sine', gain: 0.35 });
   }
 
-  sfxTileDiscoveryPing(hasDoor: boolean): void {
-    this.playSound({ freq: hasDoor ? 1760 : 1320, duration: 0.12, type: 'sine', gain: 0.45 });
+  sfxTileDiscoveryPing({ hasItem, hasDoor }: { hasItem: boolean; hasDoor: boolean }): void {
+    const duration = 0.12;
+    if (hasItem) this.playSound({ freq: 1320, duration, type: 'sine', gain: 0.45 });
+    if (hasDoor) this.playSound({ freq: 1760, duration, type: 'sine', gain: 0.45, delay: hasItem ? duration : 0 });
   }
 
   sfxTileUserPing(): void {

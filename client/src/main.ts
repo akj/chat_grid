@@ -1681,12 +1681,12 @@ function attemptMovement(dx: number, dy: number, now: number, travelatorId?: str
   announceLanding(namesOnTile.join(', '), itemsToAnnounce.map(itemLabel));
 }
 
-/** Speak one arrival message and play one discovery cue for items and doors together. */
+/** Speak one arrival message and play the discovery tones for its items and doors. */
 function announceLanding(prefix = '', itemLabels: string[] = []): void {
   const { x, y, z } = state.player;
   const doors = landingDoorLabels(state.structures.values(), x, y, z);
   const features = [...itemLabels, ...doors];
-  if (features.length) audio.sfxTileDiscoveryPing(doors.length > 0);
+  audio.sfxTileDiscoveryPing({ hasItem: itemLabels.length > 0, hasDoor: doors.length > 0 });
   const message = formatLandingAnnouncement(prefix, features);
   if (message) updateStatus(message);
 }

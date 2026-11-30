@@ -23,6 +23,7 @@ class FakeAudioContext {
       setTargetAtTime: vi.fn(function (this: { value: number }, value: number) { this.value = value; }),
       setValueAtTime: vi.fn(function (this: { value: number }, value: number) { this.value = value; }),
       cancelScheduledValues: vi.fn(),
+      exponentialRampToValueAtTime: vi.fn(),
       linearRampToValueAtTime: vi.fn(function (this: { value: number }, value: number) { this.value = value; }),
     });
     return { gain: param(), connect: vi.fn() };
@@ -30,6 +31,27 @@ class FakeAudioContext {
 }
 
 afterEach(() => vi.unstubAllGlobals());
+
+describe('tile discovery cues', () => {
+  it.each([
+    { hasItem: true, hasDoor: true, notes: [[1320, 0], [1760, 0.12]] },
+    { hasItem: true, hasDoor: false, notes: [[1320, 0]] },
+    { hasItem: false, hasDoor: true, notes: [[1760, 0]] },
+    { hasItem: false, hasDoor: false, notes: [] },
+  ])('plays the available tones in order for item=$hasItem and door=$hasDoor', async ({ hasItem, hasDoor, notes }) => {
+    const scheduleFrequency = vi.fn();
+    class CueContext extends FakeAudioContext {
+      createOscillator() {
+        return { frequency: { setValueAtTime: scheduleFrequency }, connect: vi.fn(), start: vi.fn(), stop: vi.fn() };
+      }
+    }
+    vi.stubGlobal('window', { AudioContext: CueContext });
+    const audio = new AudioEngine();
+    await audio.ensureContext();
+    audio.sfxTileDiscoveryPing({ hasItem, hasDoor });
+    expect(scheduleFrequency.mock.calls).toEqual(notes);
+  });
+});
 
 describe('AudioEngine output device', () => {
   it.each(['subscription ended', 'audio suspended'])('abandons pending remote playback after %s', async (reason) => {
