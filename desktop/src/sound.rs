@@ -124,6 +124,13 @@ impl SoundPlayer {
         self.piano.borrow().note_off(sender, item, key);
     }
 
+    /// Play a local, self-releasing property audition in the item's sound layer.
+    pub fn piano_preview(&self, note: &crate::piano::PianoNote) {
+        self.piano
+            .borrow_mut()
+            .preview(note, self.mixer(), self.scene());
+    }
+
     pub fn piano_stop_source(&self, sender: &str, item: &str) {
         self.piano.borrow().stop_source(sender, item);
     }
