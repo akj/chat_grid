@@ -21,7 +21,14 @@ from typing import cast
 def main() -> None:
     """Seed one owned widget and test the normal login and editing entry points."""
     parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "--admin",
+        action="store_true",
+        help="Exercise administration in the temporary account database.",
+    )
     parser.add_argument("--executable", required=True, type=Path)
+    parser.add_argument("--doors", action="store_true")
+
     parser.add_argument("--dialog-packets", action="store_true")
     parser.add_argument("--builder", action="store_true")
     args = parser.parse_args()
@@ -48,6 +55,9 @@ def main() -> None:
         account = auth.register("NativeUi", "Native-Test-Password")
         if args.builder:
             auth.set_user_role("NativeUi", "admin")
+        if args.admin:
+            auth.set_user_role("NativeUi", "admin")
+            auth.register("TestTarget", "Native-Test-Password")
         auth.set_last_position(account.user.id, 0, 0, 40)
         owner = ClientConnection(
             websocket=cast(ServerConnection, None),
@@ -63,6 +73,8 @@ def main() -> None:
         widget = items.default_item(owner, "widget")
         widget.title = "Beacon"
         widget.params["emitSound"] = "/sounds/chat.ogg"
+        if args.doors:
+            widget.params["useSound"] = "/sounds/chat.ogg"
         items.add_item(widget)
         owner.x = 1
         owner.z = 0
@@ -71,6 +83,36 @@ def main() -> None:
         elevator.params.update(floorZs=[0, 20, 40], doorOpenSeconds=10)
         items.add_item(elevator)
         items.save_state()
+        if args.doors:
+            from argon2 import PasswordHasher
+            from app.models import WallDoor
+            from app.structure_service import StructureService
+
+            owner.x = 0
+            owner.z = 40
+            structures = StructureService(
+                state_file=data / "structures.json",
+                grid_size=41,
+                presets={"solid": {"title": "Wall", "movementBlocked": True}},
+            )
+            wall = structures.add_wall(owner, preset_id="solid", direction="north")
+            wall.doors.append(
+                WallDoor(
+                    id="fixture-door",
+                    offset=0,
+                    unlockMode="keypad",
+                    hasPin=True,
+                    isLocked=True,
+                    unlockTimeoutSeconds=0,
+                )
+            )
+            structures.door_pins["fixture-door"] = PasswordHasher(
+                time_cost=2,
+                memory_cost=8192,
+                parallelism=1,
+            ).hash("0042")
+            structures.save_state()
+
         if args.dialog_packets:
             auth.register("Observer", "Native-Test-Password")
         auth.close()
@@ -81,6 +123,7 @@ def main() -> None:
             encoding="utf-8",
         )
         environment = os.environ.copy()
+        environment["CHATGRID_TEST_ADMIN"] = "1" if args.admin else "0"
         environment.update(
             CHGRID_AUTH_SECRET=secret,
             CHGRID_HOST_ORIGIN=f"http://127.0.0.1:{port}",
@@ -183,6 +226,7 @@ def main() -> None:
                         "-ServerUrl",
                         f"http://127.0.0.1:{port}/native-ui/",
                         *(["-TestBuilder"] if args.builder else []),
+                        *(["-TestDoors"] if args.doors else []),
                     ],
                     cwd=desktop,
                     env=environment,

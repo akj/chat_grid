@@ -1,11 +1,15 @@
 //! Native accessible windows and input presentation for ChatGrid.
 
+mod admin;
+mod audio_settings;
 mod browser;
 mod builder;
 mod checkpoints;
 mod dialogs;
+mod doors;
 mod forms;
 mod history;
+mod listen;
 mod navigation;
 mod teleport;
 
@@ -30,6 +34,7 @@ const LOGIN: i32 = 6011;
 const REGISTER: i32 = 6012;
 const DISCONNECT: i32 = 6013;
 const SETTINGS: i32 = 6014;
+const ADMIN: i32 = 6090;
 const CHOOSE_FLOOR: i32 = 6016;
 const QUIT: i32 = 6015;
 const BUILDER: i32 = 6017;
@@ -47,6 +52,7 @@ struct App {
     menu_label: StaticText,
     menu: Rc<QuietList<String>>,
     screen: Screen,
+    admin_request: Option<admin::Pending>,
     menu_rows: Vec<browser::Row>,
     property_requests: BTreeMap<u64, navigation::PropertyRequest>,
     property_drafts: BTreeMap<(String, String), String>,
@@ -74,6 +80,8 @@ struct App {
     disconnect_armed: bool,
     state: SessionState,
     world_audio: WorldAudioRuntime,
+    door_input: chatgrid::door_input::DoorInput,
+    keypad_audio: Option<rodio::Player>,
     teleport: TeleportPresentation,
     teleport_loop: Option<rodio::Player>,
 
@@ -225,12 +233,17 @@ impl App {
                 if let Some(previous) = self.session.take() {
                     previous.disconnect();
                 }
+                self.admin_request = None;
                 self.world_generation = self.world_generation.wrapping_add(1);
                 self.checkpoint_request = None;
                 self.builder = builder::Builder::default();
                 self.builder_option_parent = None;
                 self.clear_history();
                 self.state = SessionState::default();
+                self.reset_door_context();
+                self.monitor = None;
+                self.calibration = None;
+                self.preferences.listen.clear_sessions();
                 self.reset_teleport();
                 self.property_requests.clear();
                 self.property_drafts.clear();
@@ -238,8 +251,7 @@ impl App {
                 self.board_drafts.clear();
                 self.board_expected.clear();
                 self.close_screen();
-                self.monitor = None;
-                self.calibration = None;
+
                 self.update_audio_scene();
 
                 self.chat_composer.reset();
@@ -294,12 +306,15 @@ impl App {
         if let Some(session) = self.session.take() {
             session.disconnect();
         }
+        self.admin_request = None;
         self.world_generation = self.world_generation.wrapping_add(1);
         self.checkpoint_request = None;
         self.builder = builder::Builder::default();
         self.builder_option_parent = None;
         self.clear_history();
         self.state = SessionState::default();
+        self.reset_door_context();
+        self.preferences.listen.clear_sessions();
         self.chat_composer.reset();
         self.reset_teleport();
         self.property_requests.clear();
@@ -319,6 +334,9 @@ impl App {
     }
 
     fn poll(&mut self) {
+        if let Some(sounds) = &self.sounds {
+            sounds.recover_output();
+        }
         if self.reconnect.due(std::time::Instant::now()) {
             match Session::connect(&self.reconnect.url) {
                 Ok(session) => self.session = Some(session),
@@ -351,16 +369,19 @@ impl App {
                     self.calibration = None;
                     self.voice = None;
                     self.status.set_label("Disconnected");
+                    self.admin_request = None;
                     self.world_generation = self.world_generation.wrapping_add(1);
                     self.checkpoint_request = None;
                     self.builder = builder::Builder::default();
                     self.builder_option_parent = None;
                     self.clear_history();
                     self.state = SessionState::default();
+                    self.preferences.listen.clear_sessions();
                     self.chat_composer.reset();
                     self.reset_teleport();
                     self.chat_target = None;
                     self.session = None;
+                    self.reset_door_context();
                     self.walking_keys.clear();
                     self.property_requests.clear();
                     self.property_drafts.clear();
@@ -381,6 +402,12 @@ impl App {
                         self.checkpoint_world_restored();
                         self.builder = builder::Builder::default();
                         self.builder_option_parent = None;
+                    }
+                    if matches!(
+                        packet["type"].as_str(),
+                        Some("welcome" | "world_restored" | "auth_required")
+                    ) {
+                        self.reset_door_context();
                     }
                     if matches!(
                         packet["type"].as_str(),
@@ -427,7 +454,9 @@ impl App {
                             let _ = sounds.play_world(cue);
                         }
                     }
-                    if !self.checkpoint_result(&packet) && !self.builder_result(&packet) {
+                    if let Some(effects) = self.door_input.result(&packet) {
+                        self.apply_door_effects(effects);
+                    } else if !self.checkpoint_result(&packet) && !self.builder_result(&packet) {
                         self.present(&packet);
                     }
                     if let Some(notice) = crossing {
@@ -491,6 +520,7 @@ impl App {
     }
 
     fn present(&mut self, packet: &Value) {
+        self.admin_packet(packet);
         if packet["type"] == "item_elevator_status"
             && packet["event"] == "entered"
             && let Some(id) = browser::occupied_elevator(&self.state)
@@ -636,6 +666,7 @@ impl App {
     }
 
     fn settings(&mut self) {
+        self.cancel_door_context();
         self.request_dialog(dialogs::Request::Settings);
     }
 
@@ -649,18 +680,36 @@ impl App {
     }
 
     fn update_audio_scene(&self) {
+        self.update_keypad_volume();
         if let Some(monitor) = &self.monitor {
             monitor.set_master(self.preferences.master_gain);
         }
         if let Some(sounds) = &self.sounds {
+            let (grid, listener) = self.listen_scope();
+            let volumes = self
+                .state
+                .users
+                .iter()
+                .filter_map(|(id, user)| {
+                    let gain = if self.preferences.listen.muted(grid, listener, user) {
+                        0.0
+                    } else {
+                        self.preferences.listen.gain(user)
+                    };
+                    (gain != 1.0).then(|| (id.clone(), gain))
+                })
+                .collect();
+            sounds.set_http_context(self.session.as_ref().map(Session::http_context));
             sounds.update_world(
                 &self.state,
+                volumes,
                 AudioSettings {
                     enabled: true,
                     hrtf: self.preferences.hrtf,
                     mono: self.preferences.mono,
                     world_enabled: self.preferences.world_enabled,
                     item_enabled: self.preferences.item_enabled,
+                    media_enabled: self.preferences.media_enabled,
                     voice_enabled: self.preferences.voice_enabled,
                     master_gain: self.preferences.master_gain,
                 },
@@ -669,7 +718,7 @@ impl App {
     }
 
     fn audio_key(&mut self, letter: char, code: i32) -> bool {
-        if matches!(letter, '1' | '2' | '4') {
+        if matches!(letter, '1' | '2' | '3' | '4') {
             if !self.pressed_audio_keys.insert(code) {
                 return true;
             }
@@ -681,6 +730,10 @@ impl App {
                 '2' => {
                     self.preferences.item_enabled = !self.preferences.item_enabled;
                     ("Item sounds", self.preferences.item_enabled)
+                }
+                '3' => {
+                    self.preferences.media_enabled = !self.preferences.media_enabled;
+                    ("Media", self.preferences.media_enabled)
                 }
                 _ => {
                     self.preferences.world_enabled = !self.preferences.world_enabled;
@@ -728,6 +781,17 @@ impl App {
         let letter = char::from_u32(key.get_unicode_key().unwrap_or_default() as u32)
             .unwrap_or_default()
             .to_ascii_lowercase();
+        let door_key = if code == WXK_ESCAPE {
+            "Escape".to_owned()
+        } else {
+            char::from_u32(key.get_unicode_key().unwrap_or_default() as u32)
+                .unwrap_or_default()
+                .to_string()
+        };
+        if let Some(effects) = self.door_input.key(&door_key) {
+            self.apply_door_effects(effects);
+            return;
+        }
         if let Some(target) = history::Review::from_key(letter, key.shift_down()) {
             self.review_chat(target);
             return;
@@ -817,6 +881,7 @@ impl App {
             (_, 'w', true) => self.open_builder(),
             (_, 'o', false) => self.select_here(ItemPurpose::Edit),
             (_, 'o', true) => self.select_here(ItemPurpose::Inspect),
+            (_, 'z', true) => self.open_admin(),
             (_, 'z', false) => self.select_here(ItemPurpose::Manage),
             (_, 'd', true) => self.select_here(ItemPurpose::Pickup),
             (_, 'h', false) => {
@@ -935,6 +1000,11 @@ pub fn run() {
             .append_item(SETTINGS, "&Settings", "Open settings")
             .append_item(BUILDER, "World &Builder", "Build and edit the world")
             .append_item(
+                ADMIN,
+                "User administration",
+                "Manage registered accounts and roles",
+            )
+            .append_item(
                 CHOOSE_FLOOR,
                 "Choose &floor",
                 "Choose a stop in the elevator you are riding",
@@ -1006,8 +1076,15 @@ pub fn run() {
         let servers_path = profile_path().join("servers.json");
         let servers = SavedServers::load(&servers_path).unwrap_or_default();
         let preferences = Preferences::load();
+        let input = crate::input_audio::InputAudio::new(preferences.microphone_gain);
+        input.set_initial_device(preferences.input_device.clone());
+        let sounds =
+            crate::sound::SoundPlayer::with_output(preferences.output_device.as_deref()).ok();
+        if let Some(sounds) = &sounds {
+            sounds.set_mono(preferences.mono);
+        }
         let app = Rc::new(RefCell::new(App {
-            input: crate::input_audio::InputAudio::new(preferences.microphone_gain),
+            input,
             calibration: None,
             monitor: None,
             frame,
@@ -1015,6 +1092,7 @@ pub fn run() {
             menu_label,
             menu: menu.clone(),
             screen: Screen::Grid,
+            admin_request: None,
             menu_rows: vec![],
             property_requests: BTreeMap::new(),
             property_drafts: BTreeMap::new(),
@@ -1042,12 +1120,14 @@ pub fn run() {
             disconnect_armed: false,
             state: SessionState::default(),
             world_audio: WorldAudioRuntime::default(),
+            door_input: chatgrid::door_input::DoorInput::default(),
+            keypad_audio: None,
             teleport: TeleportPresentation::default(),
             teleport_loop: None,
 
             pressed_audio_keys: HashSet::new(),
             speech,
-            sounds: crate::sound::SoundPlayer::new().ok(),
+            sounds,
             voice: None,
             servers,
             servers_path,
@@ -1055,6 +1135,15 @@ pub fn run() {
             update_check: None,
             update_install: None,
         }));
+        let state = app.clone();
+        frame.on_menu_opened(move |event| {
+            if let Ok(app) = state.try_borrow()
+                && let Some(bar) = app.frame.get_menu_bar()
+            {
+                bar.enable_item(ADMIN, !app.state.admin_actions.is_empty());
+            }
+            event.skip(true);
+        });
         let state = app.clone();
         connect.on_click(move |_| state.borrow_mut().connect());
         let state = app.clone();
@@ -1184,6 +1273,7 @@ pub fn run() {
                     match command {
                         CONNECT => app.connect(), LOGIN => app.authenticate(false), REGISTER => app.authenticate(true),
                         DISCONNECT => app.disconnect(), SETTINGS => app.settings(), BUILDER => app.open_builder(),
+                        ADMIN => app.open_admin(),
                         CHOOSE_FLOOR => app.choose_floor(),
                         UPDATES if app.update_check.is_none() => {
                             let (tx, rx) = mpsc::channel(); app.update_check = Some(rx);
@@ -1227,6 +1317,9 @@ fn profile_path() -> PathBuf {
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 struct Preferences {
+    input_device: Option<String>,
+    output_device: Option<String>,
+    listen: listen::Listen,
     microphone_gain: f32,
     hrtf: bool,
     mono: bool,
@@ -1234,6 +1327,7 @@ struct Preferences {
     sounds_enabled: bool,
     world_enabled: bool,
     item_enabled: bool,
+    media_enabled: bool,
     voice_enabled: bool,
     master_gain: f32,
 }
@@ -1241,6 +1335,9 @@ struct Preferences {
 impl Default for Preferences {
     fn default() -> Self {
         Self {
+            input_device: None,
+            output_device: None,
+            listen: Default::default(),
             microphone_gain: 1.0,
             hrtf: false,
             mono: false,
@@ -1248,6 +1345,7 @@ impl Default for Preferences {
             sounds_enabled: true,
             world_enabled: true,
             item_enabled: true,
+            media_enabled: true,
             voice_enabled: true,
             master_gain: 0.5,
         }

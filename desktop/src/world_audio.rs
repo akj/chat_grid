@@ -51,6 +51,7 @@ pub enum AudioLayer {
     Feedback,
     World,
     Item,
+    Media,
     Voice,
 }
 
@@ -61,6 +62,7 @@ pub struct AudioSettings {
     pub enabled: bool,
     pub world_enabled: bool,
     pub item_enabled: bool,
+    pub media_enabled: bool,
     pub voice_enabled: bool,
     pub master_gain: f32,
 }
@@ -73,6 +75,7 @@ impl Default for AudioSettings {
             enabled: true,
             world_enabled: true,
             item_enabled: true,
+            media_enabled: true,
             voice_enabled: true,
             master_gain: 1.0,
         }
@@ -121,6 +124,7 @@ struct Cabin {
 /// Reusable acoustic state for positional recordings and remote voice tracks.
 #[derive(Default)]
 pub struct AudioScene {
+    voice_gains: BTreeMap<String, f32>,
     heading: f32,
     listener: Option<AudioPosition>,
     listener_id: Option<String>,
@@ -229,6 +233,7 @@ impl AudioScene {
                 AudioLayer::Feedback => true,
                 AudioLayer::World => self.settings.world_enabled,
                 AudioLayer::Item => self.settings.item_enabled,
+                AudioLayer::Media => self.settings.media_enabled,
                 AudioLayer::Voice => self.settings.voice_enabled,
             }
     }
@@ -282,7 +287,16 @@ impl AudioScene {
         }
     }
 
+    pub fn set_voice_gains(&mut self, gains: BTreeMap<String, f32>) {
+        self.voice_gains = gains;
+    }
+
     pub fn mix_user(&self, id: &str, range: f64, gain: f32, layer: AudioLayer) -> SpatialMix {
+        let gain = if layer == AudioLayer::Voice {
+            gain * self.voice_gains.get(id).copied().unwrap_or(1.0)
+        } else {
+            gain
+        };
         self.users
             .get(id)
             .map(|source| self.mix(source, range, gain, layer))

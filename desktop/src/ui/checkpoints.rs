@@ -257,7 +257,7 @@ impl App {
                 }));
                 self.say(&prompt, true);
             }
-            (Page::Confirm { parent }, "no") => self.open_screen(Screen::Checkpoints(*parent)),
+            (page @ Page::Confirm { .. }, "no") => self.checkpoint_back(page),
             (Page::Confirm { parent }, "yes") => {
                 if let Page::Preview { preview, .. } = parent.as_ref() {
                     let packet = json!({"worldRevision":preview["worldRevision"],"checkpointId":preview["checkpoint"]["id"]});
@@ -271,12 +271,16 @@ impl App {
 
     pub(super) fn checkpoint_back(&mut self, page: Page) {
         self.checkpoint_request = None;
-        self.open_screen(match page {
-            Page::Home => Screen::Builder,
-            Page::List { .. } => Screen::Checkpoints(Page::Home),
-            Page::Preview { list, .. } => Screen::Checkpoints(*list),
-            Page::Confirm { parent } => Screen::Checkpoints(*parent),
-        });
+        let (screen, key) = match page {
+            Page::Home => (Screen::Builder, "checkpoints".to_owned()),
+            Page::List { .. } => (Screen::Checkpoints(Page::Home), "browse".to_owned()),
+            Page::Preview { list, preview } => (
+                Screen::Checkpoints(*list),
+                text(&preview["checkpoint"], "id").to_owned(),
+            ),
+            Page::Confirm { parent } => (Screen::Checkpoints(*parent), "restore".to_owned()),
+        };
+        self.open_screen_at(screen, quiet_list::Select::Key(key));
     }
 
     pub(super) fn checkpoint_result(&mut self, packet: &Value) -> bool {
