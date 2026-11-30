@@ -152,6 +152,7 @@ fn only_real_confirmed_steps_play_and_platform_selects_the_recording() {
     assert_eq!(cues.len(), 1);
     assert_eq!(cues[0].sound, "/sounds/steps/bridge/step-1.ogg");
     assert!(cues[0].source.is_none());
+    assert_eq!(cues[0].layer, AudioLayer::Feedback);
     state.apply(&packet).unwrap();
     assert!(runtime.handle_packet(&state, &packet).is_empty());
     for changed in [
@@ -202,7 +203,7 @@ fn travelator_entry_replaces_a_step_and_unavailable_surface_falls_back() {
 }
 
 #[test]
-fn canonical_contact_sources_use_listener_side_and_item_sounds_use_their_layer() {
+fn canonical_contact_sources_use_listener_side_and_the_shared_world_layer() {
     let mut runtime = WorldAudioRuntime::default();
     let state = world();
     let mut packet = json!({"type":"world_sound","sound":"/sounds/door_open.ogg","x":0,"y":1,"z":0,"acousticZoneId":"floor:0","doorOrientation":"horizontal","range":8});
@@ -212,7 +213,7 @@ fn canonical_contact_sources_use_listener_side_and_item_sounds_use_their_layer()
     packet["type"] = json!("item_use_sound");
     assert_eq!(
         runtime.handle_packet(&state, &packet)[0].layer,
-        AudioLayer::Item
+        AudioLayer::World
     );
     packet["x"] = json!("bad");
     assert!(runtime.handle_packet(&state, &packet).is_empty());
