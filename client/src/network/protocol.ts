@@ -603,6 +603,13 @@ export const ambianceActionResultSchema = z.object({
 
 export const travelatorUpsertSchema = z.object({ type: z.literal('travelator_upsert'), travelator: travelatorSchema });
 export const travelatorRemoveSchema = z.object({ type: z.literal('travelator_remove'), travelatorId: z.string() });
+export const travelatorAuthoringResultSchema = z.object({
+  type: z.literal('travelator_authoring_result'), action: z.enum(['new', 'inspect', 'set', 'create']),
+  requestId: z.string(), ok: z.boolean(), message: z.string(), travelatorId: z.string().optional(),
+  draft: travelatorSchema.omit({ id: true }).optional(),
+  fields: z.array(builderFieldSchema.extend({ value: z.union([z.string(), z.number(), z.boolean()]).optional(), displayValue: z.string().optional() })).optional(),
+  revision: z.string().optional(),
+});
 export const travelatorActionResultSchema = z.object({
   type: z.literal('travelator_action_result'), ok: z.boolean(), action: z.enum(['add', 'update', 'delete']),
   message: z.string(), travelatorId: z.string().optional(), requestId: z.string().optional(),
@@ -712,6 +719,7 @@ export const incomingMessageSchema = z.discriminatedUnion('type', [
   travelatorUpsertSchema,
   travelatorRemoveSchema,
   travelatorActionResultSchema,
+  travelatorAuthoringResultSchema,
   regionUpsertSchema,
   regionRemoveSchema,
   regionActionResultSchema,
@@ -775,6 +783,7 @@ export type OutgoingMessage =
   | { type: 'item_hand'; itemId: string; targetUserId: string }
   | { type: 'item_use'; itemId: string }
   | { type: 'item_secondary_use'; itemId: string }
+  | { type: 'travelator_authoring'; action: 'new' | 'inspect' | 'set' | 'create'; requestId: string; travelatorId?: string; draft?: Omit<z.infer<typeof travelatorSchema>, 'id'>; field?: string; value?: string | number | boolean; expectedRevision?: string }
   | { type: 'travelator_add'; name: string; startX: number; startY: number; endX: number; endY: number; floorZ: number; secondsPerSquare?: number; requestId?: string }
   | { type: 'travelator_update'; travelatorId: string; name?: string; startX?: number; startY?: number; endX?: number; endY?: number; floorZ?: number; secondsPerSquare?: number; requestId?: string }
   | { type: 'travelator_delete'; travelatorId: string; requestId?: string }

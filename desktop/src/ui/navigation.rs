@@ -1,5 +1,5 @@
 //! Native interactions share one menu control and consume server catalog metadata.
-use super::{App, Duration, Instant, ItemPurpose, Screen, browser, forms};
+use super::{App, Duration, Instant, ItemPurpose, Screen, browser, dialogs};
 use quiet_list::Select;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -20,7 +20,11 @@ pub(super) struct BoardRequest {
 
 impl App {
     pub(super) fn advance_movement(&mut self) {
-        if self.teleport.is_active() || self.screen != Screen::Grid || !self.grid.has_focus() {
+        if self.dialog_active
+            || self.teleport.is_active()
+            || self.screen != Screen::Grid
+            || !self.grid.has_focus()
+        {
             return;
         }
         let (dx, dy) = walking_delta(&self.walking_keys);
@@ -63,6 +67,7 @@ impl App {
         self.screen = screen;
         self.menu_rows = rows;
         self.menu_label.set_label(match self.screen {
+            Screen::ElevatorFloors { .. } => "Choose floor",
             Screen::Users => "Users",
             Screen::Items => "Items",
             Screen::AddItems => "Add item",
@@ -83,6 +88,7 @@ impl App {
             Select::Start,
         );
         self.grid.show(false);
+        self.update_floor_title();
         self.menu_label.show(true);
         self.menu.show(true);
         self.panel.layout();
@@ -99,6 +105,7 @@ impl App {
             return;
         }
         self.menu_rows = rows;
+        self.update_floor_title();
         self.menu.update_labelled(
             self.menu_rows
                 .iter()
@@ -119,6 +126,12 @@ impl App {
     }
 
     pub(super) fn select_here(&mut self, purpose: ItemPurpose) {
+        if matches!(purpose, ItemPurpose::Use | ItemPurpose::SecondaryUse)
+            && let Some(id) = browser::occupied_elevator(&self.state).map(str::to_owned)
+        {
+            self.perform_item(&id, purpose);
+            return;
+        }
         let screen = Screen::SelectItem { purpose };
         let rows = browser::rows(&screen, &self.state);
         if rows.len() == 1 {
@@ -218,6 +231,14 @@ impl App {
             return;
         };
         match self.screen.clone() {
+            Screen::ElevatorFloors { item_id } => {
+                if browser::occupied_elevator(&self.state) == Some(item_id.as_str())
+                    && let Ok(z) = id.parse::<i64>()
+                {
+                    self.send(json!({"type":"elevator_select_floor","itemId":item_id,"z":z}));
+                }
+                self.close_screen();
+            }
             Screen::Users => {
                 self.teleport_to("user", &id);
             }
@@ -278,9 +299,12 @@ impl App {
                     }
                 }
                 "delete" => {
-                    if forms::confirm(&self.frame, "Delete item?", "Delete the selected item?") {
-                        self.send(json!({"type":"item_delete","itemId":item_id}));
-                    }
+                    self.request_dialog(dialogs::Request::Confirm {
+                        title: "Delete item?".into(),
+                        message: "Delete the selected item?".into(),
+                        packet: json!({"type":"item_delete","itemId":item_id}),
+                        close: false,
+                    });
                 }
                 "transfer" | "hand" => {
                     self.send(json!({"type":if id=="transfer"{"item_transfer_targets"}else{"item_hand_targets"},"itemId":item_id}));
@@ -290,16 +314,17 @@ impl App {
             Screen::Targets {
                 item_id, action, ..
             } => {
-                if action == "transfer"
-                    && !forms::confirm(
-                        &self.frame,
-                        "Transfer ownership?",
-                        "Transfer this item's ownership to the selected user?",
-                    )
-                {
-                    return;
+                let packet = json!({"type":if action=="transfer"{"item_transfer"}else{"item_hand"},"itemId":item_id,"targetUserId":id});
+                if action == "transfer" {
+                    self.request_dialog(dialogs::Request::Confirm {
+                        title: "Transfer ownership?".into(),
+                        message: "Transfer this item's ownership to the selected user?".into(),
+                        packet,
+                        close: true,
+                    });
+                } else if self.send(packet) {
+                    self.close_screen();
                 }
-                if self.send(json!({"type":if action=="transfer"{"item_transfer"}else{"item_hand"},"itemId":item_id,"targetUserId":id})){self.close_screen();}
             }
             Screen::UserActions { user_id } => match id.as_str() {
                 "teleport" => self.teleport_to("user", &user_id),
@@ -337,7 +362,6 @@ impl App {
                 if id == "replace" {
                     self.write_whiteboard(&item_id, Some(&entry_id));
                 } else if id == "remove"
-                    && forms::confirm(&self.frame, "Erase message?", "Erase the selected message?")
                     && let Some(entry) = self.board_entry(&item_id, &entry_id)
                 {
                     let expected = self
@@ -346,7 +370,10 @@ impl App {
                         .cloned()
                         .unwrap_or_else(|| browser::text(entry, "text").into());
                     let request_id = self.next_request_id("board");
-                    self.send(json!({"type":"whiteboard_action","itemId":item_id,"requestId":request_id,"action":"remove","entryId":entry_id,"expectedText":expected}));
+                    self.request_dialog(dialogs::Request::Confirm {
+                        title:"Erase message?".into(), message:"Erase the selected message?".into(),
+                        packet:json!({"type":"whiteboard_action","itemId":item_id,"requestId":request_id,"action":"remove","entryId":entry_id,"expectedText":expected}), close:false,
+                    });
                 }
             }
             Screen::Grid => {}
@@ -400,12 +427,27 @@ impl App {
         }
     }
 
-    fn next_request_id(&mut self, kind: &str) -> String {
+    fn update_floor_title(&self) {
+        if let Screen::ElevatorFloors { item_id } = &self.screen
+            && let Some((title, _)) = browser::elevator_floors(&self.state, item_id)
+            && self.menu_label.get_label() != title
+        {
+            self.menu_label.set_label(&title);
+        }
+    }
+
+    pub(super) fn choose_floor(&mut self) {
+        if let Some(id) = browser::occupied_elevator(&self.state).map(str::to_owned) {
+            self.open_screen(Screen::ElevatorFloors { item_id: id });
+        }
+    }
+
+    pub(super) fn next_request_id(&mut self, kind: &str) -> String {
         self.request_sequence = self.request_sequence.wrapping_add(1);
         format!("native-{kind}-{}", self.request_sequence)
     }
 
-    fn queue_property(&mut self, item_id: &str, key: &str, value: Value) {
+    pub(super) fn queue_property(&mut self, item_id: &str, key: &str, value: Value) {
         let request_id = self.next_request_id("property");
         let packet = if key == "title" {
             json!({"type":"item_update","itemId":item_id,"requestId":request_id,"title":value})
@@ -493,40 +535,28 @@ impl App {
             .as_u64()
             .and_then(|maximum| usize::try_from(maximum).ok())
             .unwrap_or_default();
-        if let Some(value) = forms::text(
-            &self.frame,
-            &label,
-            &label,
-            &self
-                .property_drafts
-                .get(&(item_id.into(), key.into()))
-                .cloned()
-                .unwrap_or_else(|| {
-                    if current.is_null() {
-                        String::new()
-                    } else {
-                        browser::value_label(&current)
-                    }
-                }),
-            maximum,
-        ) {
-            self.property_drafts
-                .insert((item_id.into(), key.into()), value.clone());
-            let value = if metadata["valueType"] == "number" {
-                let Ok(number) = value.trim().parse::<f64>() else {
-                    self.say("Enter a number.", true);
-                    return;
-                };
-                if !number.is_finite() {
-                    self.say("Enter a finite number.", true);
-                    return;
+        let initial = self
+            .property_drafts
+            .get(&(item_id.into(), key.into()))
+            .cloned()
+            .unwrap_or_else(|| {
+                if current.is_null() {
+                    String::new()
+                } else {
+                    browser::value_label(&current)
                 }
-                browser::number_value(number)
-            } else {
-                json!(value)
-            };
-            self.queue_property(item_id, key, value);
-        }
+            });
+        self.request_dialog(dialogs::Request::Text {
+            title: label.clone(),
+            label,
+            initial,
+            maximum,
+            action: dialogs::TextAction::Property {
+                item_id: item_id.into(),
+                key: key.into(),
+                numeric: metadata["valueType"] == "number",
+            },
+        });
     }
 
     fn board_entry(&self, item_id: &str, entry_id: &str) -> Option<&Value> {
@@ -566,25 +596,17 @@ impl App {
             );
             return;
         }
-        if let Some(value) = forms::text(
-            &self.frame,
-            "Whiteboard message",
-            "Message",
-            &initial,
+        self.request_dialog(dialogs::Request::Text {
+            title: "Whiteboard message".into(),
+            label: "Message".into(),
+            initial,
             maximum,
-        ) {
-            self.board_drafts.insert(key.clone(), value.clone());
-            let request_id = self.next_request_id("board");
-            let mut packet = json!({"type":"whiteboard_action","itemId":item_id,"requestId":request_id,"action":if entry_id.is_some(){"replace"}else{"add"},"text":value});
-            if let Some(entry_id) = entry_id {
-                packet["entryId"] = json!(entry_id);
-                packet["expectedText"] = json!(expected);
-            }
-            if self.send(packet) {
-                self.board_requests
-                    .insert(request_id, BoardRequest { key, text: value });
-            }
-        }
+            action: dialogs::TextAction::Whiteboard {
+                item_id: item_id.into(),
+                entry_id: entry_id.map(str::to_owned),
+                expected,
+            },
+        });
     }
 
     pub(super) fn present_navigation(
