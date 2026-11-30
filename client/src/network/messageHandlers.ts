@@ -69,6 +69,7 @@ type MessageHandlerDeps = {
   classifySystemMessageSound: (message: string) => 'logon' | 'logout' | 'notify' | null;
   ACTION_SOUND_URL: string;
   CHAT_SOUND_URL: string;
+  PRIVATE_SOUND_URL: string;
   SYSTEM_SOUND_URLS: { logon: string; logout: string; notify: string };
   playSample: (url: string, gain?: number) => void;
   updateStatus: (message: string) => void;
@@ -356,6 +357,12 @@ export function createOnMessageHandler(deps: MessageHandlerDeps): (message: Inco
         deps.handleItemBehaviorPeerLeft(message.id);
         deps.state.peers.delete(message.id);
         deps.peerManager.removePeer(message.id);
+        break;
+      }
+
+      case 'private_message': {
+        deps.pushChatMessage(`Private ${message.direction === 'incoming' ? 'from' : 'to'} ${message.peerNickname}: ${message.message}`);
+        deps.playSample(deps.PRIVATE_SOUND_URL, 1);
         break;
       }
 

@@ -343,6 +343,13 @@ export const chatMessageSchema = z.object({
   action: z.boolean().optional(),
 });
 
+export const privateMessageSchema = z.object({
+  type: z.literal('private_message'),
+  direction: z.enum(['incoming', 'outgoing']),
+  peerNickname: z.string(),
+  message: z.string(),
+});
+
 export const pongSchema = z.object({
   type: z.literal('pong'),
   clientSentAt: z.number().int(),
@@ -610,6 +617,7 @@ export const incomingMessageSchema = z.discriminatedUnion('type', [
   updateNicknameSchema,
   userLeftSchema,
   chatMessageSchema,
+  privateMessageSchema,
   pongSchema,
   nicknameResultSchema,
   itemUpsertSchema,
@@ -677,6 +685,7 @@ export type OutgoingMessage =
   | { type: 'teleport_complete'; x: number; y: number; z: number }
   | { type: 'update_nickname'; nickname: string }
   | { type: 'chat_message'; message: string }
+  | { type: 'private_message'; targetId: string; message: string }
   | { type: 'ping'; clientSentAt: number }
   | { type: 'item_add'; itemType: string }
   | { type: 'item_pickup'; itemId: string }

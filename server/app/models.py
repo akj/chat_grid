@@ -57,6 +57,14 @@ class ChatMessagePacket(BasePacket):
     message: str = Field(min_length=1, max_length=500)
 
 
+class PrivateMessagePacket(BasePacket):
+    """Send text to one currently connected recipient."""
+
+    type: Literal["private_message"]
+    targetId: str = Field(min_length=1, max_length=128)
+    message: str = Field(min_length=1, max_length=500)
+
+
 class AuthRegisterPacket(BasePacket):
     type: Literal["auth_register"]
     username: str = Field(min_length=1, max_length=128)
@@ -465,6 +473,7 @@ ClientPacket = (
     | TeleportCompletePacket
     | UpdateNicknamePacket
     | ChatMessagePacket
+    | PrivateMessagePacket
     | AuthRegisterPacket
     | AuthLoginPacket
     | AuthResumePacket
@@ -638,6 +647,15 @@ class BroadcastChatMessagePacket(BasePacket):
     senderNickname: str | None = None
     system: bool = False
     action: bool = False
+
+
+class PrivateMessageDeliveryPacket(BasePacket):
+    """Deliver one private line to its sender or intended recipient."""
+
+    type: Literal["private_message"]
+    direction: Literal["incoming", "outgoing"]
+    peerNickname: str
+    message: str
 
 
 class PongPacket(BasePacket):

@@ -106,6 +106,8 @@ from .models import (
     BroadcastNicknamePacket,
     BroadcastTeleportCompletePacket,
     ChatMessagePacket,
+    PrivateMessagePacket,
+    PrivateMessageDeliveryPacket,
     CheckpointActionPacket,
     CheckpointResultPacket,
     CheckpointPreview,
@@ -2236,11 +2238,30 @@ class SignalingServer:
         )
         return True
 
+    @staticmethod
+    def _is_private_chat_command(message: str) -> bool:
+        """Recognize private compose prefixes before any public delivery."""
+
+        text = message.lstrip()
+        return text.startswith("'") or (
+            bool(text) and text.split(maxsplit=1)[0].casefold() == "/msg"
+        )
+
     async def _handle_chat_command(
         self, client: ClientConnection, message: str
     ) -> bool:
         """Handle slash commands in chat input; return True when handled."""
 
+        if self._is_private_chat_command(message):
+            await self.delivery.send(
+                client,
+                BroadcastChatMessagePacket(
+                    type="chat_message",
+                    message="Use /msg <nickname> <message> in an updated client to send privately.",
+                    system=True,
+                ),
+            )
+            return True
         if not message.startswith("/"):
             return False
         command_line = message[1:]
@@ -2332,6 +2353,50 @@ class SignalingServer:
             ),
         )
         return True
+
+    async def _handle_private_message(
+        self, client: ClientConnection, packet: PrivateMessagePacket
+    ) -> None:
+        """Validate and send a private line using the shared chat quota."""
+
+        recipient = self._find_by_id(packet.targetId)
+        if not packet.message.strip():
+            rejection = "A private message cannot be empty."
+        elif recipient is client:
+            rejection = "Choose another person to send a private message."
+        elif (
+            recipient is None
+            or not recipient.authenticated
+            or not recipient.world_ready
+            or recipient.revoked
+        ):
+            rejection = "That person is no longer connected."
+        else:
+            await self.delivery.send(
+                recipient,
+                PrivateMessageDeliveryPacket(
+                    type="private_message",
+                    direction="incoming",
+                    peerNickname=client.nickname,
+                    message=packet.message,
+                ),
+            )
+            await self.delivery.send(
+                client,
+                PrivateMessageDeliveryPacket(
+                    type="private_message",
+                    direction="outgoing",
+                    peerNickname=recipient.nickname,
+                    message=packet.message,
+                ),
+            )
+            return
+        await self.delivery.send(
+            client,
+            BroadcastChatMessagePacket(
+                type="chat_message", message=rejection, system=True
+            ),
+        )
 
     async def _handle_admin_packet(
         self, client: ClientConnection, packet: ClientPacket
@@ -2713,7 +2778,25 @@ class SignalingServer:
         try:
             packet = CLIENT_PACKET_ADAPTER.validate_python(payload)
         except ValidationError as exc:
-            if isinstance(payload, dict) and payload.get("type") == "door_action":
+            private_payload = isinstance(payload, dict) and (
+                payload.get("type") == "private_message"
+                or (
+                    payload.get("type") == "chat_message"
+                    and isinstance(payload.get("message"), str)
+                    and self._is_private_chat_command(payload["message"])
+                )
+            )
+            if private_payload:
+                PACKET_LOGGER.warning("invalid private message from id=%s", client.id)
+                await self.delivery.send(
+                    client,
+                    BroadcastChatMessagePacket(
+                        type="chat_message",
+                        message="A private message needs a recipient and 1 to 500 characters of text.",
+                        system=True,
+                    ),
+                )
+            elif isinstance(payload, dict) and payload.get("type") == "door_action":
                 PACKET_LOGGER.warning("invalid door packet from id=%s", client.id)
             else:
                 PACKET_LOGGER.warning("invalid packet from id=%s: %s", client.id, exc)
@@ -3143,7 +3226,7 @@ class SignalingServer:
             )
             return
 
-        if isinstance(packet, ChatMessagePacket):
+        if isinstance(packet, (ChatMessagePacket, PrivateMessagePacket)):
             if not self._client_has_permission(client, "chat.send"):
                 await self.delivery.send(
                     client,
@@ -3163,6 +3246,9 @@ class SignalingServer:
                         system=True,
                     ),
                 )
+                return
+            if isinstance(packet, PrivateMessagePacket):
+                await self._handle_private_message(client, packet)
                 return
             if await self._handle_chat_command(client, packet.message):
                 return

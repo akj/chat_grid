@@ -37,6 +37,7 @@ This is a behavior guide for packet semantics beyond raw schemas.
 - `teleport_complete`: client signals an `x`, `y`, `z` teleport landing; server rejects direct floor changes and rebroadcasts the spatial cue.
 - `update_nickname`: nickname change request (server enforces uniqueness).
 - `chat_message`: player chat.
+- `private_message` carries the recipient's live connection ID in `targetId` and the text in `message`. The server checks the sender's `chat.send` permission, uses the same rate limit as public chat, and accepts a nonblank body of up to 500 characters.
 - `ping`: latency measurement.
 - `item_add`, `item_pickup`, `item_drop`, `item_delete`, `item_use`, `item_update`: item actions.
 - `item_transfer_targets`: request active ownership-transfer accounts, including offline accounts and excluding the current owner. The item must be on the ground at the sender’s square or held by the sender.
@@ -74,6 +75,7 @@ This is a behavior guide for packet semantics beyond raw schemas.
 - `teleport_complete`: peer teleport landing event with spatial coordinates, preserved `facingDeg`, and source `acousticZoneId`.
 - `teleport_transition`: actor-only server transition with `phase` (`start`, `arrive`, `complete`, or `cancel`), destination `x`, `y`, `z`, and `durationMs` (2000). The server publishes the authoritative position before `arrive`, halfway through the transition. The browser fades location audio and blocks movement until completion or cancellation; it does not send a destination or completion response for this flow.
 - `chat_message`: system and user chat stream.
+- `private_message` carries `direction`, `peerNickname` and `message`. Only the recipient gets the incoming copy and only the sender gets the outgoing copy. If the target has disconnected, the sender receives a private error.
 - `pong`: ping response.
 - `nickname_result`: accepted/rejected nickname result.
 - `item_upsert`: full item replacement after mutation.
@@ -188,7 +190,7 @@ This is a behavior guide for packet semantics beyond raw schemas.
   - Authentication logs and throttling use the same client address. Native loopback proxies can forward the nearest client address. For a public Compose installation, configure the upstream proxy as described in the [Docker guide](../deploy/docker/README.md#client-addresses-behind-a-host-proxy).
   - auth failures include small randomized response jitter to reduce high-resolution probing
 - Server rate-limits each connection in fixed windows configured under `[rate_limits]`:
-  - `chat_message`: default 5 per 5 seconds, including chat commands. Extra messages are not broadcast; the sender gets one system `chat_message`: "You are sending messages too quickly. Please wait a moment."
+  - `chat_message` and `private_message` share a quota of 5 per 5 seconds by default, including chat commands. When the quota is exhausted, only the sender receives the rate-limit message.
   - `item_piano_note`: default 40 note-ons per second. Extra notes are dropped without a reply. A note-off that releases a key the sender is holding always passes, so listeners are not left with stuck notes; a note-off for a key the server never started is dropped.
   - Platform property edits use `item_updates` (default 60 per second). Platform creation and deletion use `item_changes` (default 10 per 10 seconds). Rejections return a failed `platform_action_result` with the request ID.
   - `item_add` and `item_delete` share one budget, default 10 per 10 seconds. `item_update` has its own budget, default 60 per second, because property editing sends one update per arrow-key press. Extra requests get a failed `item_action_result` for that action: "You are changing items too quickly. Please wait a moment."

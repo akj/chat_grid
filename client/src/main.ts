@@ -108,6 +108,7 @@ import { ItemBehaviorRegistry } from './items/types/behaviorRegistry';
 import { SettingsStore } from './settings/settingsStore';
 import { VoiceMutePreferences } from './settings/voiceMutePreferences';
 import { getUserActions } from './input/userActions';
+import { CHAT_COMPOSE_MAX_LENGTH, PRIVATE_MESSAGE_MAX_LENGTH, parseChatSubmission } from './input/privateMessages';
 import { createAuthController } from './session/authController';
 import { runConnectFlow, runDisconnectFlow, type ConnectFlowDeps } from './session/connectionFlow';
 import { RECONNECT_MAX_ATTEMPTS, runReconnectAttempts } from './session/reconnect';
@@ -327,6 +328,7 @@ const AUTH_SESSION_COOKIE_CLEAR_URL = withBase('auth/session/clear');
 const AUTH_SESSION_COOKIE_CLIENT_HEADER = 'X-Chgrid-Auth-Client';
 const ACTION_SOUND_URL = withBase('sounds/action.ogg');
 const CHAT_SOUND_URL = withBase('sounds/chat.ogg');
+const PRIVATE_SOUND_URL = withBase('sounds/private.ogg');
 let footstepSets: FootstepSet[] = [];
 const TELEPORT_START_SOUND_URL = withBase('sounds/teleport_start.ogg');
 const TELEPORT_START_GAIN = 0.1;
@@ -346,11 +348,14 @@ let statusTimeout: number | null = null;
 let lastFocusedElement: Element | null = null;
 let lastAnnouncementText = '';
 let lastAnnouncementAt = 0;
+let chatHistoryGeneration = 0;
 let outputMode = settings.loadOutputMode();
 let activeGridName = DEFAULT_GRID_NAME;
 let activeWelcomeMessage = DEFAULT_WELCOME_MESSAGE;
 const messageBuffer: string[] = [];
 let messageCursor = -1;
+let privateChatTarget: { id: string; nickname: string } | null = null;
+let privateNicknameCompose = false;
 const acousticZoneRuntime = new AcousticZoneRuntime();
 let audioLayers: AudioLayerState = {
   voice: true,
@@ -627,6 +632,18 @@ const authController = createAuthController({
   setConnectionStatus,
   updateStatus,
   pushChatMessage,
+  clearChatHistory: () => {
+    messageBuffer.length = 0;
+    messageCursor = -1;
+    chatHistoryGeneration += 1;
+    lastAnnouncementText = '';
+    lastAnnouncementAt = 0;
+    privateChatTarget = null;
+    privateNicknameCompose = false;
+    state.nicknameInput = '';
+    state.cursorPos = 0;
+    dom.status.textContent = '';
+  },
   onServerAdminMenuActions: (actions) => {
     adminController.setServerAdminMenuActions(actions);
   },
@@ -851,8 +868,9 @@ function updateStatus(message: string): void {
     window.clearTimeout(statusTimeout);
   }
   dom.status.textContent = '';
+  const generation = chatHistoryGeneration;
   requestAnimationFrame(() => {
-    dom.status.textContent = normalized;
+    if (generation === chatHistoryGeneration) dom.status.textContent = normalized;
   });
   statusTimeout = window.setTimeout(() => {
     if (dom.status.textContent === normalized) {
@@ -1265,7 +1283,7 @@ function secondaryUseItem(item: WorldItem): void {
 function textInputMaxLengthForMode(mode: typeof state.mode): number | null {
   if (mode === 'doorSettingsEdit' && !doorControls.isSecretSettingsEdit()) return doorControls.getSettingsTextEntry()?.maxLength ?? null;
   if (mode === 'nickname') return NICKNAME_MAX_LENGTH;
-  if (mode === 'chat') return 500;
+  if (mode === 'chat') return privateChatTarget ? PRIVATE_MESSAGE_MAX_LENGTH : CHAT_COMPOSE_MAX_LENGTH;
   if (mode === 'itemPropertyEdit') return 500;
   if (mode === 'micGainEdit') return 8;
   if (mode === 'adminRoleNameEdit') return 32;
@@ -1858,6 +1876,8 @@ function cancelReconnect(): void {
 
 /** Tears down active session state, media, peers, and UI back to pre-connect mode. */
 function disconnect(): void {
+  privateChatTarget = null;
+  privateNicknameCompose = false;
   itemPropertyEditor.reset();
   elevatorControls.reset();
   worldBuilderController.resetPlatformEditor();
@@ -1944,6 +1964,7 @@ const onAppMessage = createOnMessageHandler({
   classifySystemMessageSound,
   ACTION_SOUND_URL,
   CHAT_SOUND_URL,
+  PRIVATE_SOUND_URL,
   SYSTEM_SOUND_URLS,
   playSample: (url, gain = 1) => {
     void audio.playSample(url, gain);
@@ -2497,13 +2518,29 @@ function openHelpCommand(): void {
   openHelpViewer(mainHelpViewerLines);
 }
 
-function openChatCommand(): void {
+function startChat(label: string, input = ''): void {
+  privateChatTarget = null;
+  privateNicknameCompose = false;
   state.mode = 'chat';
-  state.nicknameInput = '';
-  state.cursorPos = 0;
+  state.nicknameInput = input;
+  state.cursorPos = input.length;
   replaceTextOnNextType = false;
-  updateStatus('Chat.');
+  updateStatus(label);
   audio.sfxUiBlip();
+}
+
+function openChatCommand(): void {
+  startChat('Chat.');
+}
+
+function openPrivateChatCommand(): void {
+  startChat('Private message. Enter the full nickname, then your message.', "'");
+  privateNicknameCompose = true;
+}
+
+function openPrivateChat(peer: PeerState): void {
+  startChat(`Private message to ${peer.nickname}.`);
+  privateChatTarget = { id: peer.id, nickname: peer.nickname };
 }
 
 function escapeCommand(): void {
@@ -2554,6 +2591,7 @@ const mainModeCommandHandlers: Record<MainModeCommand, () => void> = {
   listUsers: listUsersCommand,
   openHelp: openHelpCommand,
   openChat: openChatCommand,
+  openPrivateChat: openPrivateChatCommand,
   openAdminMenu: openAdminMenuCommand,
   openWorldBuilder: openWorldBuilderCommand,
   chatPrev: () => navigateChatBuffer('prev'),
@@ -2573,6 +2611,7 @@ function getAvailableCommandPaletteEntriesForMode(mode: GameMode): Array<Command
         peerManager.refreshVoiceMutes();
       },
       announce: updateStatus,
+      sendPrivateMessage: openPrivateChat,
     });
   }
   if (mode === 'normal') {
@@ -2727,6 +2766,38 @@ function handleChatModeInput(code: string, key: string, ctrlKey: boolean): void 
   const editAction = getEditSessionAction(code);
   if (editAction === 'submit') {
     const rawMessage = state.nicknameInput;
+    const submission = privateChatTarget
+      ? { kind: 'private' as const, targetId: privateChatTarget.id, message: rawMessage }
+      : parseChatSubmission(rawMessage, state.peers.values(), privateNicknameCompose);
+    if (submission.kind === 'error') {
+      updateStatus(submission.message);
+      audio.sfxUiCancel();
+      return;
+    }
+    if (submission.kind === 'private') {
+      if (!submission.message.trim()) {
+        updateStatus('Enter a private message.');
+        audio.sfxUiCancel();
+        return;
+      }
+      if (submission.message.length > PRIVATE_MESSAGE_MAX_LENGTH) {
+        updateStatus('Private messages can have up to 500 characters.');
+        audio.sfxUiCancel();
+        return;
+      }
+      if (!state.peers.has(submission.targetId)) {
+        updateStatus('That user has left.');
+        audio.sfxUiCancel();
+        return;
+      }
+      signaling.send({ type: 'private_message', targetId: submission.targetId, message: submission.message });
+      state.mode = privateChatTarget ? 'listUsers' : 'normal';
+      privateChatTarget = null;
+      privateNicknameCompose = false;
+      state.nicknameInput = '';
+      state.cursorPos = 0;
+      return;
+    }
     if (rawMessage.trim().length > 0) {
       signaling.send({ type: 'chat_message', message: rawMessage });
       state.mode = 'normal';
@@ -2744,7 +2815,9 @@ function handleChatModeInput(code: string, key: string, ctrlKey: boolean): void 
   }
 
   if (editAction === 'cancel') {
-    state.mode = 'normal';
+    state.mode = privateChatTarget ? 'listUsers' : 'normal';
+    privateChatTarget = null;
+    privateNicknameCompose = false;
     state.nicknameInput = '';
     state.cursorPos = 0;
     updateStatus('Cancelled.');
@@ -2752,7 +2825,7 @@ function handleChatModeInput(code: string, key: string, ctrlKey: boolean): void 
     return;
   }
 
-  applyTextInputEdit(code, key, 500, ctrlKey);
+  applyTextInputEdit(code, key, textInputMaxLengthForMode('chat')!, ctrlKey);
 }
 
 /** Handles direct microphone gain editing mode with keyboard stepping and validation. */
@@ -3190,7 +3263,8 @@ function getMobileTextEntry(): MobileTextEntry | null {
   const maxLength = textInputMaxLengthForMode(state.mode);
   if (maxLength === null) return null;
   if (state.mode === 'chat') {
-    return { label: 'Chat message', value: state.nicknameInput, maxLength, inputMode: 'text', submitLabel: 'Send' };
+    const label = privateChatTarget ? `Private message to ${privateChatTarget.nickname}` : privateNicknameCompose ? 'Private message. Full nickname then message' : 'Chat message';
+    return { label, value: state.nicknameInput, maxLength, inputMode: 'text', submitLabel: 'Send' };
   }
   if (state.mode === 'nickname') {
     return { label: 'Nickname', value: state.nicknameInput, maxLength, inputMode: 'text', submitLabel: 'Save' };

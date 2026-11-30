@@ -45,6 +45,7 @@ type AuthControllerDeps = {
   setConnectionStatus: (message: string) => void;
   updateStatus: (message: string) => void;
   pushChatMessage: (message: string) => void;
+  clearChatHistory?: () => void;
   onServerAdminMenuActions: (actions: Array<{ id: string; label: string; tooltip?: string }> | null | undefined) => void;
 };
 
@@ -79,6 +80,7 @@ export function createAuthController(deps: AuthControllerDeps): {
   let authMode: AuthMode = 'login';
   let authUsername = deps.initialAuthUsername;
   let authUserId = '';
+  let historyOwnerId = '';
   let authPolicy: AuthPolicy | null = null;
   let authPermissions = new Set<string>();
   let voiceSendAllowed = true;
@@ -371,12 +373,16 @@ export function createAuthController(deps: AuthControllerDeps): {
     adminMenuActions: Array<{ id: string; label: string; tooltip?: string }> | null | undefined,
   ): void {
     authUserId = String(auth?.userId || '').trim();
+    if (historyOwnerId !== authUserId) deps.clearChatHistory?.();
+    historyOwnerId = authUserId;
     applyAuthPolicy(auth?.policy);
     applyAuthPermissions(auth?.role, auth?.permissions);
     deps.onServerAdminMenuActions(adminMenuActions);
   }
 
   function logOutAccount(): void {
+    deps.clearChatHistory?.();
+    historyOwnerId = '';
     authUserId = '';
     authUsername = '';
     void clearHttpOnlySessionCookie();

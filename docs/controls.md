@@ -40,6 +40,9 @@ For saved platforms and items, you can press adjustment keys again or move to an
 - `N`: Edit nickname
 - `/`: Start chat
 - Each regular chat message plays a sound, including your own when it arrives.
+- To message one online user, type `/msg Alex Hello` in chat, or press the apostrophe key during play and type `Alex Hello`. In chat, `'Alex Hello` works too. Match the full displayed nickname. Quote a name with spaces, for example `/msg "Alex Lee" Hello`.
+- You can also open the user's **Actions** menu and choose **Send private message**. Enter sends and Escape cancels. On touch, use the same action and the native text field.
+- A delivered private message plays a distinct sound. The sender hears “Private to” and the recipient hears “Private from.” Use the ordinary chat history keys to review either line.
 - In chat, commands are supported when `/` is the first character:
   - `/me <action>`: Send action text without `name:`
   - `/up`: Show server uptime (self only)
