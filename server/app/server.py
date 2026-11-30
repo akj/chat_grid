@@ -1801,6 +1801,12 @@ class SignalingServer:
                     self.auth_service.revoke(client.session_token)
                     client.session_token = None
                 client.permissions = set()
+                LOGGER.info(
+                    "auth logout id=%s ip=%s username=%s",
+                    client.id,
+                    self._client_ip(client),
+                    client.username,
+                )
                 await self.delivery.send(
                     client,
                     AuthResultPacket(
@@ -1828,6 +1834,14 @@ class SignalingServer:
             session = admission.result()
             if interrupted:
                 raise asyncio.CancelledError
+            LOGGER.info(
+                "auth %s success id=%s ip=%s username=%s user_id=%s",
+                packet.type.removeprefix("auth_"),
+                client.id,
+                self._client_ip(client),
+                session.user.username,
+                session.user.id,
+            )
         except AuthError as exc:
             if isinstance(
                 packet, (AuthLoginPacket, AuthRegisterPacket, AuthResumePacket)
