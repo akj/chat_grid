@@ -58,7 +58,7 @@ jobs:
           if (Test-Path $app) { throw 'Expected a fresh runner' }
           $install = Start-Process $setup -ArgumentList /S -WindowStyle Hidden -Wait -PassThru
           if ($install.ExitCode -or !(Test-Path "$app/chatgrid.exe")) { throw 'Install failed' }
-          uv run --project ../server --frozen --all-groups python scripts/test_ui.py --executable "$app/chatgrid.exe"
+          uv run --project ../server --frozen --all-groups python scripts/test_ui.py --dialog-packets --executable "$app/chatgrid.exe"
           $uninstall = Start-Process "$app/Uninstall.exe" -ArgumentList '/S',("_?=" + $app) -WindowStyle Hidden -Wait -PassThru
           if ($uninstall.ExitCode -or (Test-Path "$app/chatgrid.exe")) { throw 'Uninstall failed' }
       - uses: actions/upload-artifact@v4

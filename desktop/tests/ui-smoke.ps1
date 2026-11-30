@@ -266,6 +266,20 @@ try {
         $titleRow = Find-NamedElement $editor 'Title: Beacon'
         Invoke-Element $titleRow
         $titleDialog = Find-NamedElement $root 'Title' -ControlType ([Windows.Automation.ControlType]::Window)
+        if ($env:CHGRID_UI_DIALOG_MARKER) {
+            [IO.File]::WriteAllText($env:CHGRID_UI_DIALOG_MARKER, 'opened')
+            $documentCondition = New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Document)
+            $deadline = [DateTime]::UtcNow.AddSeconds(10)
+            do {
+                $history = $window.FindFirst([Windows.Automation.TreeScope]::Descendants, $documentCondition)
+                $text = $history.GetCurrentPattern([Windows.Automation.TextPattern]::Pattern).DocumentRange.GetText(-1)
+                if ($text.Contains('World packets continue while editing')) { break }
+                if ([DateTime]::UtcNow -ge $deadline) { throw 'Inbound world packets stopped while the item editor was open.' }
+                Start-Sleep -Milliseconds 50
+            } while ($true)
+            if (-not $titleDialog.Current.IsEnabled) { throw 'The edit form did not remain usable.' }
+            Write-Output 'PASS: inbound real-grid chat is processed while the native edit form remains open.'
+        }
         (Editable-Value (Find-NamedElement $titleDialog 'Title' -ControlType ([Windows.Automation.ControlType]::Edit))).SetValue('Renamed Beacon')
         Invoke-Element (Find-NamedElement $titleDialog 'Save' -ControlType ([Windows.Automation.ControlType]::Button))
         Wait-DialogClosed 'Title'

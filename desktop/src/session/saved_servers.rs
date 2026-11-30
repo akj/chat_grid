@@ -10,7 +10,7 @@ pub struct SavedServer {
     pub url: String,
 }
 
-#[derive(Default, Debug, Serialize, Deserialize)]
+#[derive(Clone, Default, Debug, Serialize, Deserialize)]
 pub struct SavedServers {
     pub entries: Vec<SavedServer>,
 }
