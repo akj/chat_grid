@@ -1,0 +1,8 @@
+[
+  { "id": "reverb", "label": "Reverb", "defaultValue": 50 },
+  { "id": "echo", "label": "Echo", "defaultValue": 50 },
+  { "id": "flanger", "label": "Flanger", "defaultValue": 50 },
+  { "id": "high_pass", "label": "High Pass", "defaultValue": 50 },
+  { "id": "low_pass", "label": "Low Pass", "defaultValue": 50 },
+  { "id": "off", "label": "Off", "defaultValue": 0 }
+]

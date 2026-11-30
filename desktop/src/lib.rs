@@ -8,6 +8,7 @@ pub mod world_audio;
 pub mod audio_render;
 mod binaural;
 mod biquad;
+pub mod effects;
 
 pub mod sound;
 

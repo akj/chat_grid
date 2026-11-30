@@ -12,6 +12,8 @@ On a voice-enabled grid, Windows joins the same LiveKit room as the browser. Pre
 
 Press **Shift+1** to hear your own microphone locally. Press **Shift+V** and speak for five seconds to calibrate its gain. Calibration saves the gain for future sessions. Both controls work while transmission is muted. Use headphones for local monitoring. If an active microphone disconnects, Windows tries the current default input. If the replacement fails immediately, transmission returns to muted.
 
+Press **Shift+E** to choose a microphone effect. **Shift+Plus** and **Shift+Minus** change its strength by five. The client remembers the level for each effect. The effect applies to local loopback and to the voice other people hear.
+
 Install the x64 MSVC Build Tools with the Windows SDK and redistributables, Rust via rustup, CMake and Ninja. Run these commands in `desktop`. Rustup reads the pinned version from `rust-toolchain.toml`.
 
 ```powershell
@@ -141,6 +143,8 @@ New one-shot cues are skipped while output is unavailable. Shutdown also joins t
 consumer; it never competes with the physical sink.
 
 Playback budgets prioritize currently audible sources ahead of silent preload.
+Widgets use their emitted-sound effect and radio stations use their media effect.
+Changing the effect or its strength keeps the recording or station playing at its current position.
 Compressed loops use at most 64 outputs and 128 MiB of active encoded data; radios use
 at most 8 shared URL decoders and 64 positional outputs. Out-of-range and departed
 sources release their playback slots. Failed radio starts in cooldown do not reserve

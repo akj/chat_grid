@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 pub(super) enum Screen {
     Admin(super::admin::Page),
     Grid,
+    VoiceEffects,
     PianoCommands {
         item_id: String,
         recording_state: String,
@@ -373,6 +374,16 @@ pub(super) fn adjust(current: &Value, metadata: &Value, delta: i32) -> Option<Va
 
 pub(super) fn rows(screen: &Screen, state: &SessionState) -> Vec<Row> {
     match screen {
+        Screen::VoiceEffects => chatgrid::effects::PRESETS
+            .iter()
+            .map(|preset| {
+                row(
+                    &preset.label,
+                    &preset.label,
+                    "Enter selects this microphone effect.",
+                )
+            })
+            .collect(),
         Screen::PianoCommands {
             item_id,
             recording_state,
