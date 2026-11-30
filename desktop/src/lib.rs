@@ -10,3 +10,5 @@ mod binaural;
 
 pub mod sound;
 pub mod teleport;
+
+pub mod piano;
