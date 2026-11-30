@@ -33,6 +33,8 @@ After a network interruption, Windows retries your last authenticated grid up to
 
 Walking uses confirmed server movement. Local footsteps use the landing platform's sound set, and a travelator entrance replaces its normal step recording. Nearby users' footsteps and canonical world sounds use the web client's three-dimensional distance falloff, stereo positioning, wall filtering, and elevator cabin transmission. Opening and closing cabin doors fade cross-zone sound using the same timing as the browser.
 
+Generic item emitters use the server's sound, volume, range, and horizontal direction settings. Their source follows the nearest point of a multi-square footprint or the current carrier. Ambiance rectangles use their configured volume and edge fade, and matching recordings share a playback clock. Compressed recordings are decoded as they play. Item audio uses layer 2, and ambiances use layer 4.
+
 The shared renderer also exposes canonical per-user gain, pan, and filtering for native voice tracks. Sound settings apply to active sources as well as new recordings.
 
 Press Shift+4 to toggle headphone HRTF. In this mode Q and E turn, movement follows your facing direction, and positional sounds use measured ear responses for direction and height. When you stand on an item's sound source, you hear its original stereo recording. Shift+M toggles mono. Both preferences are also available in Settings and persist between sessions.
@@ -69,3 +71,11 @@ Mono output folds the full application mix, including interface cues, and retain
 that mode when the playback device changes.
 
 Native user/item lists and property editors share the upstream `quiet-list` control. Stable server entity IDs retain the selected row through updates. The server catalog supplies the item types, property metadata and whiteboard interaction limits, while the server validates every action. Failed property and whiteboard text edits retain their drafts for another attempt. `C` reads overlapping region names from smallest to largest before the platform and coordinates.
+
+Native travelator presentation follows the server's canonical `ridingTravelatorId`.
+The rider and nearby listeners hear its start and moving slide loop; automatic belt
+steps stay silent, while manual walking retains footsteps. Landing on an entrance
+replaces that landing's ordinary step. Leaving, teleporting, muting the world layer,
+and removing the belt stop its loop. Elevator cabin ambience uses item sound layer2:
+centered for occupants, and positional through the timed open/close door fade outside.
+Cabin loops start at a random nonzero recording offset, matching the browser.

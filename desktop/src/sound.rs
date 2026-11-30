@@ -1,3 +1,4 @@
+mod loops;
 mod output;
 use crate::audio_render::StandardSource;
 use crate::session::SessionState;
@@ -15,7 +16,10 @@ use std::{
 include!(concat!(env!("OUT_DIR"), "/sounds.rs"));
 
 fn asset(name: &str) -> Option<&'static [u8]> {
-    let name = name.strip_prefix("/sounds/").unwrap_or(name);
+    let name = name
+        .strip_prefix("/sounds/")
+        .or_else(|| name.strip_prefix("sounds/"))
+        .unwrap_or(name);
     let index = SOUNDS.binary_search_by_key(&name, |(key, _)| key).ok()?;
     Some(SOUNDS[index].1)
 }
@@ -24,6 +28,7 @@ pub struct SoundPlayer {
     output: RefCell<output::Output>,
     scene: SharedAudioScene,
     clips: RefCell<BTreeMap<String, (SamplesBuffer, bool)>>,
+    emitters: RefCell<loops::EmitterPlayback>,
 }
 
 impl SoundPlayer {
@@ -38,10 +43,7 @@ impl SoundPlayer {
     pub fn play(&self, name: &str, gain: f32) -> Result<(), String> {
         let bytes = asset(name).ok_or_else(|| format!("Unknown bundled sound: {name}"))?;
         let decoder = Decoder::new(Cursor::new(bytes)).map_err(|e| e.to_string())?;
-        self.output
-            .borrow()
-            .mixer
-            .add(decoder.amplify(gain.clamp(0.0, 1.0)));
+        self.mixer().add(decoder.amplify(gain.clamp(0.0, 1.0)));
         Ok(())
     }
 
@@ -53,10 +55,16 @@ impl SoundPlayer {
         Self::with_engine(output::Output::from_candidate(candidate))
     }
     fn with_engine(output: output::Output) -> Self {
+        let scene = Arc::new(RwLock::new(AudioScene::default()));
+        let emitters = RefCell::new(loops::EmitterPlayback::new(
+            output.mixer.clone(),
+            scene.clone(),
+        ));
         Self {
             output: RefCell::new(output),
-            scene: Arc::new(RwLock::new(AudioScene::default())),
+            scene,
             clips: RefCell::new(BTreeMap::new()),
+            emitters,
         }
     }
     pub fn output_matches(&self, preferred: Option<&str>) -> bool {
@@ -81,6 +89,18 @@ impl SoundPlayer {
         self.set_mono(settings.mono);
         if let Ok(mut scene) = self.scene.write() {
             scene.update(state, settings);
+        }
+        self.tick_world();
+    }
+
+    pub fn tick_world(&self) {
+        self.emitters.borrow_mut().sync();
+    }
+
+    pub fn reset_world(&self) {
+        self.emitters.borrow_mut().reset();
+        if let Ok(mut scene) = self.scene.write() {
+            scene.reset_world();
         }
     }
 
@@ -121,7 +141,7 @@ impl SoundPlayer {
             gain,
             cue.layer,
         );
-        self.output.borrow().mixer.add(
+        self.mixer().add(
             source.preserve_stereo_at_source(cue.source.is_none() || cue.preserve_stereo_at_source),
         );
         Ok(())
@@ -134,6 +154,7 @@ mod tests {
     #[test]
     fn bundled_web_cues_decode_without_a_playback_device() {
         assert_eq!(asset("chat.ogg"), asset("/sounds/chat.ogg"));
+        assert_eq!(asset("chat.ogg"), asset("sounds/chat.ogg"));
         assert!(asset("../chat.ogg").is_none());
         for (name, bytes) in SOUNDS {
             assert!(

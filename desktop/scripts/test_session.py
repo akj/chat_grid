@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 from pathlib import Path
 import secrets
@@ -30,6 +31,25 @@ def main() -> None:
             f'[server]\nport = {port}\nbase_path = "/native-test/"\n'
             "[network]\nallow_insecure_ws = true\n"
             '[storage]\ndata_dir = "runtime"\n',
+            encoding="utf-8",
+        )
+        data = runtime / "runtime"
+        data.mkdir()
+        (data / "travelators.json").write_text(
+            json.dumps(
+                [
+                    {
+                        "id": "smoke-belt",
+                        "name": "Transport fixture",
+                        "startX": 0,
+                        "startY": 1,
+                        "endX": 8,
+                        "endY": 1,
+                        "floorZ": 0,
+                        "secondsPerSquare": 0.1,
+                    }
+                ]
+            ),
             encoding="utf-8",
         )
         environment = os.environ.copy()

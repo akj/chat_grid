@@ -34,6 +34,7 @@ This is a behavior guide for packet semantics beyond raw schemas.
 - `update_position`: client movement intent with `x`, `y`, and `z`; server enforces bounds, wall crossings, rate policy, and an unchanged floor. Movement does not change the server-owned facing.
 - `turn`: request a validated 45-degree relative turn in either audio mode with `{ "type": "turn", "direction": "left" | "right" }`; the server persists the resulting facing and republishes the canonical position.
 - `update_facing`: retained absolute-facing packet for one of the eight headings with `facingDeg` in 45-degree steps. The server validates the heading and republishes the canonical position.
+- `locate` takes `kind` of `user` or `item`. The server replies only to the requester with `locate_result`, the same `kind`, and a `target` containing `id`, `x`, `y`, and `z`, or null when none is on this level. Items use the nearest occupied square, including configured elevator stops. Carried items and the requesting player are excluded.
 - `teleport_to` sends `targetKind` (`user` or `item`) and `targetId`, with optional `requestId`. The server resolves a target snapshot, selects a permitted landing, and owns timing. Users can be on another elevation. Ground items use the nearest permitted occupied cell at the actor's elevation. The actor must leave an elevator first. Travel uses 3D distance at 20 squares per second, capped at three seconds.
 - Deploy the matching client and server together through the normal deploy scripts for this protocol update. Reload older cached browser clients. `teleport_complete` is now a server-to-client landing cue.
 - `update_nickname`: nickname change request (server enforces uniqueness).
@@ -170,7 +171,8 @@ This is a behavior guide for packet semantics beyond raw schemas.
   - `expectedClientRevision`: browser asset revision required by this server instance
   - `gridName`: server-owned user-facing grid name
   - `welcomeMessage`: server-owned pre-login welcome string
-- `welcome.uiDefinitions`: server-provided item UI definitions:
+- `welcome.uiDefinitions` supplies shared editor definitions.
+  - `builderCatalog` supplies ordered World Builder rows for platforms, regions and travelators. Each row provides its label, tooltip and value type. Fields may include a range, choices, a default or a text length limit. A contextual action appears only in the object list, new draft or existing object editor. Platform footstep choices come from the connected grid.
   - `itemTypeOrder`: add-item menu order, alphabetical by displayed type label
   - `itemTypes[].tooltip`: item-level tooltip/help text
   - `itemTypes[].capabilities`: server-declared actions supported by the type
@@ -261,3 +263,11 @@ After durable publication, `world_restored` replaces each connected client's ite
 - `item_update` applies to ground items regardless of the caller's position and to items held by the caller. Each request validates the item's current carrier and the caller's edit permissions, including ownership for `item.edit.own`.
 
 The welcome item catalog includes `interactionMetadata` alongside `propertyMetadata`. `secondaryUse` is derived from the registered item handler. A whiteboard also publishes `maxEntries` and `maxMessageLength` from its authoritative definition. Clients use these descriptors for available actions and entry controls. Every mutation is revalidated by the server.
+
+### Server-owned travelator movement
+
+The server runs belt motion independently of each rider's manual walking budget. Landing on the directed entrance waits for a walking step onto the belt; landing anywhere else on it (including the opposite end or a teleport arrival) boards automatically. Belt timing uses `secondsPerSquare`, attempts at most one step when due, and does not catch up missed ticks. Manual walking can oppose the belt or leave sideways. A blocked belt continues retrying, so opening a door lets a waiting rider move without pressing a direction again. One wall-contact cue is emitted per unchanged obstruction; there is no spoken blockage message.
+
+Welcome users/player and every canonical `update_position` include nullable `ridingTravelatorId`. Clients use that server state to present start/slide audio, including already-riding peers when joining. Outbound `travelatorId` identifies an automatic belt step and suppresses normal footsteps; manual walking still plays footsteps. The browser keeps its existing entrance, tile-discovery and other-rider cues without owning a second motion clock. The optional `travelator_motion` server capability advertises this behavior.
+
+Deploy client and server together and reload cached browsers. Legacy inbound positions tagged with `travelatorId` receive a canonical correction and cannot add a second automatic step. Elevator passengers, active teleports, clients waiting for the world, and revoked sessions do not ride. Teleport reservations reset boarding even when a very short trip completes between periodic observations. Deleting/editing a belt and restoring the world reconcile boarding without requiring user input. No data migration is needed.

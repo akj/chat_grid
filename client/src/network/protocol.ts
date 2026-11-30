@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { builderFieldSchema } from '../state/builderCatalog';
 import { TRAVELATOR_SPEED } from '../state/travelators';
 
 export const facingDegSchema = z.union([
@@ -136,6 +137,7 @@ export const welcomeMessageSchema = z.object({
     z: z.number().int(),
     facingDeg: facingDegSchema,
     acousticZoneId: z.string().min(1),
+    ridingTravelatorId: z.string().nullable().optional(),
   }),
   users: z.array(
     z.object({
@@ -147,6 +149,7 @@ export const welcomeMessageSchema = z.object({
       z: z.number().int(),
       facingDeg: facingDegSchema,
       acousticZoneId: z.string().min(1),
+      ridingTravelatorId: z.string().nullable().optional(),
     }),
   ),
   items: z.array(itemSchema).optional(),
@@ -204,6 +207,7 @@ export const welcomeMessageSchema = z.object({
   uiDefinitions: z
     .object({
       itemTypeOrder: z.array(z.string().min(1)),
+      builderCatalog: z.record(z.string(), z.array(builderFieldSchema)).optional(),
       itemTypes: z.array(
         z.object({
           type: z.string().min(1),
@@ -322,6 +326,7 @@ export const updatePositionSchema = z.object({
   z: z.number().int(),
   facingDeg: facingDegSchema,
   acousticZoneId: z.string().min(1),
+  ridingTravelatorId: z.string().nullable().optional(),
   travelatorId: z.string().nullable().optional(),
 });
 
@@ -384,6 +389,12 @@ export const privateRecipientResultSchema = z.object({
   targetId: z.string().optional(),
   peerNickname: z.string().optional(),
   error: z.string().optional(),
+});
+
+const locateResultSchema = z.object({
+  type: z.literal('locate_result'),
+  kind: z.enum(['user', 'item']),
+  target: z.object({ id: z.string(), x: z.number().int(), y: z.number().int(), z: z.number().int() }).nullable(),
 });
 
 export const pongSchema = z.object({
@@ -670,6 +681,7 @@ export const incomingMessageSchema = z.discriminatedUnion('type', [
   chatMessageSchema,
   privateMessageSchema,
   privateRecipientResultSchema,
+  locateResultSchema,
   pongSchema,
   nicknameResultSchema,
   itemUpsertSchema,
@@ -736,7 +748,7 @@ export type OutgoingMessage =
   | { type: 'admin_user_unban'; username: string }
   | { type: 'admin_user_delete'; username: string }
   | { type: 'move'; dx: -1 | 0 | 1; dy: -1 | 0 | 1; relativeToFacing?: boolean }
-  | { type: 'update_position'; x: number; y: number; z: number; travelatorId?: string }
+  | { type: 'update_position'; x: number; y: number; z: number }
   | { type: 'update_facing'; facingDeg: FacingDeg }
   | { type: 'turn'; direction: 'left' | 'right' }
   | { type: 'teleport_to'; targetKind: 'user' | 'item'; targetId: string; requestId?: string }
@@ -745,6 +757,7 @@ export type OutgoingMessage =
   | { type: 'chat_message'; message: string }
   | { type: 'private_message'; targetId: string; message: string }
   | { type: 'private_recipient_lookup'; requestId: string; nickname: string }
+  | { type: 'locate'; kind: 'user' | 'item' }
   | { type: 'ping'; clientSentAt: number }
   | { type: 'item_add'; itemType: string }
   | { type: 'item_pickup'; itemId: string }

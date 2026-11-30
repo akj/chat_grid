@@ -15,6 +15,8 @@ pub struct Player {
     pub z: i32,
     pub facing_deg: i32,
     pub acoustic_zone_id: String,
+    #[serde(default)]
+    pub riding_travelator_id: Option<String>,
 }
 
 #[derive(Default, Debug)]
@@ -59,6 +61,9 @@ impl SessionState {
                     ("regions", &mut self.regions),
                     ("travelators", &mut self.travelators),
                 ] {
+                    if name == "users" && !welcome {
+                        continue;
+                    }
                     map.clear();
                     if let Some(values) = packet[name].as_array() {
                         for value in values {
@@ -166,6 +171,53 @@ fn remove(map: &mut BTreeMap<String, Value>, packet: &Value, field: &str) {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn authored_world_restore_preserves_peer_identity_and_voice_positions() {
+        let mut state = SessionState::default();
+        state.apply(&json!({"type":"welcome","player":{"id":"self","x":0,"y":0,"z":0,"facingDeg":0,"acousticZoneId":"floor:0"},"users":[{"id":"peer","nickname":"Friend","x":3,"y":4,"z":0,"facingDeg":0,"acousticZoneId":"floor:0"}],"items":[{"id":"old"}]})).unwrap();
+        state.apply(&json!({"type":"world_restored","items":[{"id":"new"}],"platforms":[],"structures":[],"regions":[],"ambiances":[],"travelators":[]})).unwrap();
+        assert_eq!(state.users["peer"]["nickname"], "Friend");
+        assert_eq!(state.users["peer"]["x"], 3);
+        assert_eq!(state.player.as_ref().unwrap().id, "self");
+        assert!(!state.items.contains_key("old"));
+        assert!(state.items.contains_key("new"));
+        state.apply(&json!({"type":"auth_required"})).unwrap();
+        assert!(state.users.is_empty());
+    }
+
+    #[test]
+    fn presence_keeps_server_boarding_state_and_defaults_to_not_riding() {
+        let mut state = SessionState::default();
+        state.apply(&json!({"type":"welcome","player":{"id":"self","x":1,"y":2,"z":0,"facingDeg":0,"acousticZoneId":"floor:0"}})).unwrap();
+        assert!(
+            state
+                .player
+                .as_ref()
+                .unwrap()
+                .riding_travelator_id
+                .is_none()
+        );
+        state.apply(&json!({"type":"update_position","id":"self","x":2,"y":2,"z":0,"facingDeg":0,"acousticZoneId":"floor:0","ridingTravelatorId":"belt"})).unwrap();
+        assert_eq!(
+            state
+                .player
+                .as_ref()
+                .unwrap()
+                .riding_travelator_id
+                .as_deref(),
+            Some("belt")
+        );
+        state.apply(&json!({"type":"update_position","id":"self","x":3,"y":2,"z":0,"facingDeg":0,"acousticZoneId":"floor:0","ridingTravelatorId":null})).unwrap();
+        assert!(
+            state
+                .player
+                .as_ref()
+                .unwrap()
+                .riding_travelator_id
+                .is_none()
+        );
+    }
 
     #[test]
     fn snapshots_and_corrections_replace_authoritative_state() {
