@@ -13,7 +13,7 @@ use std::sync::{
     Arc,
     atomic::{AtomicBool, AtomicU64, Ordering},
 };
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tungstenite::client::IntoClientRequest;
 use tungstenite::stream::MaybeTlsStream;
 use tungstenite::{Message, WebSocket};
@@ -239,7 +239,13 @@ fn run(
     events
         .send(SessionEvent::Connected)
         .map_err(|_| "Disconnected.")?;
+    let mut heartbeat = Heartbeat::new(Instant::now());
     loop {
+        if let Some(sequence) = heartbeat.tick(Instant::now())? {
+            socket
+                .send(Message::Ping(sequence.to_be_bytes().to_vec().into()))
+                .map_err(|_| "Connection was interrupted.".to_owned())?;
+        }
         loop {
             match commands.try_recv() {
                 Ok(Command::Packet(packet)) => socket
@@ -282,6 +288,7 @@ fn run(
                 return Ok(());
             }
             Ok(Message::Ping(_)) => socket.flush().map_err(|_| "Connection was interrupted.")?,
+            Ok(Message::Pong(payload)) => heartbeat.acknowledge(&payload),
             Ok(_) => {}
             Err(tungstenite::Error::Io(error))
                 if matches!(
@@ -306,11 +313,61 @@ fn run(
     }
 }
 
+struct Heartbeat {
+    next: Instant,
+    sent: u64,
+    acknowledged: u64,
+}
+
+impl Heartbeat {
+    fn new(now: Instant) -> Self {
+        Self {
+            next: now + Duration::from_secs(10),
+            sent: 0,
+            acknowledged: 0,
+        }
+    }
+
+    fn tick(&mut self, now: Instant) -> Result<Option<u64>, String> {
+        if now < self.next {
+            return Ok(None);
+        }
+        if self.sent - self.acknowledged >= 2 {
+            return Err("The server stopped responding.".into());
+        }
+        self.next = now + Duration::from_secs(10);
+        self.sent += 1;
+        Ok(Some(self.sent))
+    }
+
+    fn acknowledge(&mut self, payload: &[u8]) {
+        if let Ok(bytes) = payload.try_into() {
+            let id = u64::from_be_bytes(bytes);
+            if (self.acknowledged..=self.sent).contains(&id) {
+                self.acknowledged = id;
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::net::TcpListener;
-    use std::time::Instant;
+
+    #[test]
+    fn two_unanswered_heartbeats_end_a_silent_connection() {
+        let start = Instant::now();
+        let mut heart = Heartbeat::new(start);
+        let at = |n| start + Duration::from_secs(n);
+        assert_eq!(heart.tick(at(9)).unwrap(), None);
+        assert_eq!(heart.tick(at(10)).unwrap(), Some(1));
+        heart.acknowledge(&1u64.to_be_bytes());
+        assert_eq!(heart.tick(at(20)).unwrap(), Some(2));
+        heart.acknowledge(&9u64.to_be_bytes());
+        assert_eq!(heart.tick(at(30)).unwrap(), Some(3));
+        assert!(heart.tick(at(40)).is_err());
+    }
 
     fn next_event(session: &Session) -> SessionEvent {
         let deadline = Instant::now() + Duration::from_secs(5);
