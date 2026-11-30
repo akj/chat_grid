@@ -96,8 +96,9 @@ PROPERTY_METADATA: dict[str, dict[str, object]] = {
         "visibleWhen": {"directional": True},
     },
     "emitRange": {
+        "label": "Sound range",
         "valueType": "number",
-        "tooltip": "Maximum distance in squares for emitted sound.",
+        "tooltip": "Maximum distance in squares for emitted and use sounds, measured from the nearest edge of the widget. Sound stays at full volume inside its area.",
         "range": {"min": 1, "max": 20, "step": 1},
     },
     "emitVolume": {
