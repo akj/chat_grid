@@ -2,9 +2,13 @@
 
 The native x64 Windows client is in development. Open **Connect to server** and enter the same grid URL you would visit in your browser, including its path. Each new installation starts with an empty list. After connecting, choose **Register** for a new account or **Log in** for an existing account on that grid.
 
-The first milestone covers connecting, registration, login, movement, facing, public chat, speech announcements, and focus shortcuts. The Help menu uses the web client's command reference and changelog. The command reference describes the full game. Individual Windows features are being brought online in stages.
+The first milestone covers connecting, registration, login, movement, facing, public and private chat, speech announcements, and focus shortcuts. The Help menu uses the web client's command reference and changelog. The command reference describes the full game. Individual Windows features are being brought online in stages.
+
+Use `/msg Alex Hello` or `'Alex Hello` in chat. Quote full names containing spaces, for example `/msg "Alex Lee" Hello`. The server owns command syntax and recipient matching. Sending keeps the compose draft until the server confirms delivery. Validation or delivery errors keep it for correction, and changing focus while waiting does not redirect focus when the result arrives. The connected server must advertise `chat_submit` support before the native client transmits compose text.
 
 ## Building and checking
+
+On a voice-enabled grid, Windows joins the same LiveKit room as the browser. Press **M** to start transmitting on the default Windows microphone and press **M** again to mute. Microphone transmission starts muted on each connection. Remote voices use each speaker's confirmed grid position.
 
 Install the x64 MSVC Build Tools with the Windows SDK and redistributables, Rust via rustup, CMake and Ninja. Run these commands in `desktop`. Rustup reads the pinned version from `rust-toolchain.toml`.
 
@@ -14,10 +18,12 @@ cargo fmt --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 uv run --project ../server --frozen --all-groups python scripts/test_session.py
-./tests/ui-smoke.ps1 -Executable ./target/debug/chatgrid.exe
+./tests/ui-smoke.ps1 -Executable ./target/x86_64-pc-windows-msvc/debug/chatgrid.exe
 ```
 
 The session test starts the actual signaling service with a temporary database and two independent logins. UI Automation checks native accessible controls on an interactive Windows desktop. Use headphones and a screen reader for the listening and speech checks.
+
+Run `python scripts/test_voice.py <path-to-livekit-server.exe>` for the media integration test. It starts a temporary local LiveKit server, sends a generated tone from a second participant, and checks stereo position and silence outside hearing range. CI pins the server binary and verifies its SHA-256 digest.
 
 ## World sound
 
@@ -26,6 +32,8 @@ In the user list (Shift+L), Left and Right adjust the selected person's voice fr
 Walking uses confirmed server movement. Local footsteps use the landing platform's sound set, and a travelator entrance replaces its normal step recording. Nearby users' footsteps and canonical world sounds use the web client's three-dimensional distance falloff, stereo positioning, wall filtering, and elevator cabin transmission. Opening and closing cabin doors fade cross-zone sound using the same timing as the browser.
 
 The shared renderer also exposes canonical per-user gain, pan, and filtering for native voice tracks. Sound settings apply to active sources as well as new recordings.
+
+Press Shift+4 to toggle headphone HRTF. In this mode Q and E turn, movement follows your facing direction, and positional sounds use measured ear responses for direction and height. When you stand on an item's sound source, you hear its original stereo recording. Shift+M toggles mono. Both preferences are also available in Settings and persist between sessions.
 
 ## Installer and updates
 
@@ -37,7 +45,7 @@ For a public release, set the Cargo package version, build and test that version
 
 The desktop client uses the existing grid WebSocket under the selected URL, including path-based deployments. The server authenticates users, checks permissions, validates actions, and publishes the resulting state. The desktop process owns Windows controls, focus, speech, and sound playback. Shared help, changelog, and bundled Ogg recordings come directly from `client/public`.
 
-Web parity work includes the full item and builder menus, travelator and elevator controls, positional world and streaming audio, LiveKit microphone and remote voice tracks, and device calibration. Keep the server authoritative for actions in both clients. Where the browser predicts movement for responsiveness, native input should consume a confirmed outcome before reporting it.
+Web parity work includes the full item and builder menus, travelator and elevator controls, continuous item and ambiance playback, radio streams, HRTF, and device calibration. Keep the server authoritative for actions in both clients. Where the browser predicts movement for responsiveness, native input should consume a confirmed outcome before reporting it.
 
 The native window routes world and item one-shot cues through the shared positional renderer. The listener and acoustic scene follow confirmed server updates, including platform footsteps and elevator zones. Settings contains master volume and separate interface, world, item and voice switches. The grid uses the web commands `1`, `2`, `4`, `-` and `=` for these layers and master volume. Number toggles act once per keypress.
 

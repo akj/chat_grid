@@ -187,6 +187,14 @@ pub(super) fn settings(parent: &Frame, current: &super::Preferences) -> Option<s
         .build();
     sounds.set_value(current.sounds_enabled);
     layout.add(&sounds, 0, SizerFlag::All, 8);
+    let hrtf = CheckBox::builder(&dialog)
+        .with_label("HRTF directional audio")
+        .build();
+    hrtf.set_value(current.hrtf);
+    layout.add(&hrtf, 0, SizerFlag::All, 8);
+    let mono = CheckBox::builder(&dialog).with_label("Mono output").build();
+    mono.set_value(current.mono);
+    layout.add(&mono, 0, SizerFlag::All, 8);
     let world = CheckBox::builder(&dialog)
         .with_label("World sounds")
         .build();
@@ -227,6 +235,8 @@ pub(super) fn settings(parent: &Frame, current: &super::Preferences) -> Option<s
     speech.set_focus();
     let result = (dialog.show_modal() == ID_OK).then(|| super::Preferences {
         listen: current.listen.clone(),
+        hrtf: hrtf.get_value(),
+        mono: mono.get_value(),
         speech_enabled: speech.get_value(),
         sounds_enabled: sounds.get_value(),
         world_enabled: world.get_value(),

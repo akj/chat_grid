@@ -175,6 +175,7 @@ export const welcomeMessageSchema = z.object({
   serverInfo: z
     .object({
       instanceId: z.string(),
+      capabilities: z.array(z.string()).optional(),
       releaseVersion: z.string().optional(),
       serverVersion: z.string().optional(),
       expectedClientRevision: z.string().optional(),

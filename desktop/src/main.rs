@@ -4,6 +4,7 @@ mod resources;
 use chatgrid::sound;
 mod ui;
 mod updates;
+mod voice;
 
 fn main() {
     ui::run();
