@@ -68,6 +68,8 @@ export const namedRegionSchema = z.object({
   endY: z.number().int(),
 });
 
+export const travelatorSchema = namedRegionSchema;
+
 export const ambianceTypeSchema = z.object({ id: z.string(), title: z.string(), url: z.string() });
 
 export const platformSchema = z.object({
@@ -146,6 +148,7 @@ export const welcomeMessageSchema = z.object({
   structures: z.array(wallStructureSchema).optional(),
   ambiances: z.array(ambianceRegionSchema).optional(),
   regions: z.array(namedRegionSchema).optional(),
+  travelators: z.array(travelatorSchema).optional(),
   platforms: z.array(platformSchema).optional(),
   worldConfig: z
     .object({
@@ -302,6 +305,7 @@ export const updatePositionSchema = z.object({
   z: z.number().int(),
   facingDeg: facingDegSchema,
   acousticZoneId: z.string().min(1),
+  travelatorId: z.string().nullable().optional(),
 });
 
 export const teleportTransitionSchema = z.object({
@@ -559,6 +563,13 @@ export const ambianceActionResultSchema = z.object({
   ambianceId: z.string().optional(),
 });
 
+export const travelatorUpsertSchema = z.object({ type: z.literal('travelator_upsert'), travelator: travelatorSchema });
+export const travelatorRemoveSchema = z.object({ type: z.literal('travelator_remove'), travelatorId: z.string() });
+export const travelatorActionResultSchema = z.object({
+  type: z.literal('travelator_action_result'), ok: z.boolean(), action: z.enum(['add', 'update', 'delete']),
+  message: z.string(), travelatorId: z.string().optional(), requestId: z.string().optional(),
+});
+
 export const regionUpsertSchema = z.object({
   type: z.literal('region_upsert'),
   region: namedRegionSchema,
@@ -609,6 +620,7 @@ const checkpointResultSchema = z.object({
 const worldRestoredSchema = z.object({
   type: z.literal('world_restored'), items: z.array(itemSchema), structures: z.array(wallStructureSchema),
   ambiances: z.array(ambianceRegionSchema), regions: z.array(namedRegionSchema),
+  travelators: z.array(travelatorSchema).optional(),
   platforms: z.array(platformSchema).optional(),
 });
 export type CheckpointSummary = z.infer<typeof checkpointSummarySchema>;
@@ -655,6 +667,9 @@ export const incomingMessageSchema = z.discriminatedUnion('type', [
   ambianceUpsertSchema,
   ambianceRemoveSchema,
   ambianceActionResultSchema,
+  travelatorUpsertSchema,
+  travelatorRemoveSchema,
+  travelatorActionResultSchema,
   regionUpsertSchema,
   regionRemoveSchema,
   regionActionResultSchema,
@@ -694,7 +709,7 @@ export type OutgoingMessage =
   | { type: 'admin_user_ban'; username: string }
   | { type: 'admin_user_unban'; username: string }
   | { type: 'admin_user_delete'; username: string }
-  | { type: 'update_position'; x: number; y: number; z: number }
+  | { type: 'update_position'; x: number; y: number; z: number; travelatorId?: string }
   | { type: 'update_facing'; facingDeg: FacingDeg }
   | { type: 'turn'; direction: 'left' | 'right' }
   | { type: 'teleport_complete'; x: number; y: number; z: number }
@@ -714,6 +729,9 @@ export type OutgoingMessage =
   | { type: 'item_hand'; itemId: string; targetUserId: string }
   | { type: 'item_use'; itemId: string }
   | { type: 'item_secondary_use'; itemId: string }
+  | { type: 'travelator_add'; name: string; startX: number; startY: number; endX: number; endY: number; floorZ: number; requestId?: string }
+  | { type: 'travelator_update'; travelatorId: string; name?: string; startX?: number; startY?: number; endX?: number; endY?: number; floorZ?: number; requestId?: string }
+  | { type: 'travelator_delete'; travelatorId: string; requestId?: string }
   | { type: 'region_add' }
   | { type: 'platform_add'; requestId?: string; name: string; startX: number; startY: number; endX: number; endY: number; z: number; footstepSet?: string }
   | { type: 'platform_update'; platformId: string; requestId?: string; name?: string; startX?: number; startY?: number; endX?: number; endY?: number; z?: number; footstepSet?: string }

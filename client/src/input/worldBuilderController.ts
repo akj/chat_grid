@@ -18,6 +18,7 @@ import {
 } from './propertyControls';
 import { createCheckpointController } from './checkpointController';
 import { createRegionBuilderController } from './regionBuilderController';
+import { createTravelatorBuilderController } from './travelatorBuilderController';
 import { createPlatformBuilderController } from './platformBuilderController';
 import type { FootstepSet } from '../state/platformGeometry';
 import { createAmbianceBuilderController } from './ambianceBuilderController';
@@ -49,6 +50,7 @@ const ROOT_ACTIONS = [
   { id: 'addRegion', label: 'Add region', tooltip: 'Create a one-square named region at your current position.' },
   { id: 'editRegions', label: 'Edit regions', tooltip: 'Choose a named region on this floor to edit.' },
   { id: 'checkpoints', label: 'World checkpoints', tooltip: 'Save the authored world, preview checkpoints, or restore one.' },
+  { id: 'travelators', label: 'Travelators', tooltip: 'Create or edit a straight moving sidewalk. Endpoint order sets its direction.' },
   { id: 'platforms', label: 'Platforms', tooltip: 'Create or edit flat platforms, including disconnected islands.' },
 ] as const;
 const DIRECTIONS = [
@@ -147,6 +149,7 @@ export function createWorldBuilderController(deps: WorldBuilderDeps) {
   }
   const checkpointController = createCheckpointController(deps, open);
   const regionBuilderController = createRegionBuilderController(deps, open);
+  const travelatorBuilderController = createTravelatorBuilderController(deps, open);
   const platformBuilderController = createPlatformBuilderController(deps, open);
   const ambianceBuilderController = createAmbianceBuilderController({
     ...deps,
@@ -277,6 +280,7 @@ export function createWorldBuilderController(deps: WorldBuilderDeps) {
     index = Math.min(index, Math.max(0, rootActions().length - 1));
     handleList(code, key, rootActions(), (entry) => {
       if (entry === 'checkpoints') { checkpointController.open(); return; }
+      if (entry === 'travelators') { travelatorBuilderController.openList(); return; }
       if (entry === 'platforms') { platformBuilderController.openList(); return; }
       if (entry === 'addRegion') {
         regionBuilderController.requestAdd();
@@ -583,6 +587,14 @@ export function createWorldBuilderController(deps: WorldBuilderDeps) {
     handlePropertyList,
     handlePropertyEdit,
     handleRegionList: regionBuilderController.handleList,
+    handleTravelatorList: travelatorBuilderController.handleList,
+    handleTravelatorActions: travelatorBuilderController.handleActions,
+    handleTravelatorEdit: travelatorBuilderController.handleEdit,
+    handleTravelatorActionResult: travelatorBuilderController.handleActionResult,
+    resetTravelatorEditor: travelatorBuilderController.reset,
+    reconcileTravelators: travelatorBuilderController.reconcileWorld,
+    getEditingTravelatorMaxLength: travelatorBuilderController.getEditingMaxLength,
+    getTravelatorTextEntry: travelatorBuilderController.getTextEntry,
     handlePlatformList: platformBuilderController.handleList,
     handlePlatformActions: platformBuilderController.handleActions,
     handlePlatformEdit: platformBuilderController.handleEdit,

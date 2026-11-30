@@ -56,6 +56,17 @@ export class CanvasRenderer {
         (ambiance.endY - ambiance.startY + 1) * this.squarePixelSize,
       );
     }
+    for (const belt of state.travelators.values()) {
+      if (belt.floorZ !== state.player.z) continue;
+      const size = this.squarePixelSize;
+      ctx.fillStyle = '#365478';
+      ctx.fillRect(Math.min(belt.startX, belt.endX) * size, this.canvas.height - (Math.max(belt.startY, belt.endY) + 1) * size,
+        (Math.abs(belt.endX - belt.startX) + 1) * size, (Math.abs(belt.endY - belt.startY) + 1) * size);
+      ctx.fillStyle = '#fff';
+      ctx.font = `${size * 0.85}px sans-serif`;
+      const arrow = belt.startX === belt.endX ? (belt.endY > belt.startY ? '↑' : '↓') : (belt.endX > belt.startX ? '→' : '←');
+      ctx.fillText(arrow, (belt.startX + 0.1) * size, this.canvas.height - (belt.startY + 0.15) * size);
+    }
     ctx.strokeStyle = '#374151';
     for (let i = 0; i <= this.gridSize; i += 1) {
       ctx.beginPath();
@@ -104,7 +115,7 @@ export class CanvasRenderer {
     this.drawObject(state.player, '#34d399', state.player.nickname);
     ctx.restore();
 
-    if (state.mode === 'nickname' || state.mode === 'chat' || state.mode === 'itemPropertyEdit' || state.mode === 'worldBuilderAmbianceEdit' || state.mode === 'worldBuilderRegionEdit' || state.mode === 'worldBuilderPlatformEdit') {
+    if (state.mode === 'nickname' || state.mode === 'chat' || state.mode === 'itemPropertyEdit' || state.mode === 'worldBuilderAmbianceEdit' || state.mode === 'worldBuilderRegionEdit' || state.mode === 'worldBuilderPlatformEdit' || state.mode === 'worldBuilderTravelatorEdit') {
       const label =
         state.mode === 'nickname' ? 'New Nickname' : state.mode === 'chat' ? 'Message' : 'Property Value';
       this.drawTextOverlay(state, label);

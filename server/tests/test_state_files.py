@@ -19,6 +19,7 @@ STATE_FILES = [
     "regions.json",
     "piano_songs.json",
     "platforms.json",
+    "travelators.json",
 ]
 # A save cut off partway through, well-formed JSON of the wrong shape, and the
 # right shape holding an invalid entry.
@@ -71,6 +72,16 @@ def change_everything(world: World) -> None:
     server.item_service.add_item(server.item_service.default_item(builder, "dice"))
     server.structure_service.add_wall(builder, preset_id="brick", direction="north")
     server.ambiance_service.add_ambiance(builder)
+    server.travelator_service.add(
+        {
+            "name": "Walkway",
+            "startX": builder.x,
+            "endX": builder.x + 1,
+            "startY": builder.y,
+            "endY": builder.y,
+            "floorZ": builder.z,
+        }
+    )
     server.item_service.piano_songs[f"song-{uuid.uuid4().hex}"] = {"notes": []}
 
 
@@ -117,6 +128,7 @@ def test_readable_state_files_are_not_set_aside(
     assert len(reloaded.server.item_service.items) == 2
     assert len(reloaded.server.structure_service.structures) == 2
     assert len(reloaded.server.ambiance_service.ambiances) == 2
+    assert len(reloaded.server.travelator_service.travelators) == 2
     assert len(reloaded.server.item_service.piano_songs) == 2
 
 
@@ -247,6 +259,7 @@ def test_symlinked_state_file_keeps_its_link(
     assert len(reloaded.server.item_service.items) == 1
     assert len(reloaded.server.structure_service.structures) == 1
     assert len(reloaded.server.ambiance_service.ambiances) == 1
+    assert len(reloaded.server.travelator_service.travelators) == 1
     assert len(reloaded.server.item_service.piano_songs) == 1
 
 

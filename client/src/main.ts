@@ -1,6 +1,7 @@
 import { formatCoordinate, formatLocationReadout } from './state/locationReadout';
 import './styles.css';
 import { MOVEMENT_KEYS, resolveArrowMovement, WALKING_LETTERS } from './input/movement';
+import { TravelatorMovement, isTravelatorEntrance, travelatorAt } from './input/travelatorMovement';
 import { AudioEngine, type SpatialAudioPosition } from './audio/audioEngine';
 import { resolveWorldItemSourcePosition } from './audio/worldItemPosition';
 import {
@@ -364,6 +365,15 @@ let audioLayers: AudioLayerState = {
   media: true,
   world: true,
 };
+const travelatorMovement = new TravelatorMovement({
+  paths: () => state.travelators.values(),
+  position: () => state.player,
+  intervalMs: () => Math.max(1, movementTickMs / 2),
+  move: (dx, dy, travelatorId) => attemptMovement(dx, dy, Date.now(), travelatorId),
+  playEntrance: () => { void audio.playSample(withBase('/sounds/travelator_entrance.ogg'), WORLD_FOOTSTEP_GAIN); },
+  playStart: () => { void audio.playSample(withBase('/sounds/travelator_start.ogg'), WORLD_FOOTSTEP_GAIN); },
+  startLoop: () => audio.startLoopingSample(withBase('/sounds/travelator_slide.ogg'), WORLD_FOOTSTEP_GAIN),
+});
 
 function wallAcousticMixTo(sourceX: number, sourceY: number, sourceZ: number) {
   return wallAcousticMixBetween(
@@ -510,7 +520,8 @@ peerManager.setVoiceMuteResolver((peer) => voiceMutes.isMuted(state.peers.get(pe
 
 const teleportTransition = new TeleportTransitionController({
   setWorldTransitionGain: (gain, durationMs) => audio.setWorldTransitionGain(gain, durationMs),
-  onStart: () => {
+  onStart: (destination) => {
+    travelatorMovement.prepareTeleport(destination);
     activeTeleport = null;
     stopTeleportLoopAudio();
     const token = ++activeTeleportLoopToken;
@@ -1316,6 +1327,7 @@ function textInputMaxLengthForMode(mode: typeof state.mode): number | null {
   if (mode === 'micGainEdit') return 8;
   if (mode === 'adminRoleNameEdit') return 32;
   if (mode === 'checkpointLabel') return 100;
+  if (mode === 'worldBuilderTravelatorEdit') return worldBuilderController.getEditingTravelatorMaxLength();
   if (mode === 'worldBuilderPlatformEdit') return worldBuilderController.getEditingPlatformMaxLength();
   if (mode === 'worldBuilderPropertyEdit') return 200;
   if (mode === 'worldBuilderAmbianceEdit' || mode === 'worldBuilderRegionEdit') return 100;
@@ -1350,6 +1362,7 @@ function isTextEditingMode(mode: typeof state.mode): boolean {
     mode === 'checkpointLabel' ||
     mode === 'worldBuilderPropertyEdit' ||
     mode === 'worldBuilderAmbianceEdit' ||
+    mode === 'worldBuilderTravelatorEdit' ||
     mode === 'worldBuilderPlatformEdit' ||
     mode === 'worldBuilderRegionEdit'
   );
@@ -1421,6 +1434,8 @@ function distanceDirectionPhrase(px: number, py: number, tx: number, ty: number)
 
 /** Picks one random footstep sample URL. */
 function randomFootstepUrl(x: number, y: number, z: number): string {
+  const travelator = travelatorAt(state.travelators.values(), { x, y, z });
+  if (travelator && isTravelatorEntrance(travelator, { x, y, z })) return withBase('/sounds/travelator_entrance.ogg');
   return resolveIncomingSoundUrl(footstepSample(footstepSets, platformAt(state.platforms, x, y, z)?.footstepSet));
 }
 
@@ -1443,6 +1458,7 @@ function startTeleportTo(targetX: number, targetY: number, completionStatus: str
     return;
   }
   const nowMs = performance.now();
+  travelatorMovement.prepareTeleport({ x: targetX, y: targetY, z: state.player.z });
   activeTeleport = {
     startX,
     startY,
@@ -1521,9 +1537,16 @@ function updateTeleport(): void {
 /** Main animation/update loop for movement, spatial audio, and rendering. */
 function gameLoop(): void {
   mobileControls?.sync();
-  if (!state.running) return;
+  if (!state.running) {
+    travelatorMovement.cleanup();
+    return;
+  }
   updateTeleport();
+  const canRideTravelator = !activeTeleport && !teleportTransition.isActive() && !state.elevatorItemId;
+  if (state.elevatorItemId) travelatorMovement.cleanup();
+  if (canRideTravelator) travelatorMovement.observe(Date.now(), audioLayers.world);
   handleMovement();
+  if (canRideTravelator) travelatorMovement.tick(Date.now(), audioLayers.world);
   if (!activeTeleport) {
     void refreshAudioSubscriptions();
   }
@@ -1566,15 +1589,19 @@ function handleMovement(): void {
   );
 
   if (dx === 0 && dy === 0) {
-    lastWallCollisionDirection = null;
+    if (!travelatorMovement.riding) lastWallCollisionDirection = null;
     return;
   }
+  attemptMovement(dx, dy, now);
+}
 
+/** Apply manual and belt movement through the same collision, sound, and tile cues. */
+function attemptMovement(dx: number, dy: number, now: number, travelatorId?: string): void {
   const nextX = state.player.x + dx;
   const nextY = state.player.y + dy;
   const attemptedDirection = `${dx},${dy}`;
   if (!canWalkTo(state.platforms, state.player.x, state.player.y, state.player.z, nextX, nextY)) {
-    state.player.lastMoveTime = now;
+    if (!travelatorId) state.player.lastMoveTime = now;
     if (lastWallCollisionDirection !== attemptedDirection) {
       void audio.playSample(WALL_SOUND_URL, 1);
       lastWallCollisionDirection = attemptedDirection;
@@ -1591,13 +1618,13 @@ function handleMovement(): void {
     wallEdgeIndex,
   );
   if (blockingWall) {
-    state.player.lastMoveTime = now;
+    if (!travelatorId) state.player.lastMoveTime = now;
     if (lastWallCollisionDirection !== attemptedDirection) {
       const contactSound = blockingWall.contactSound.trim();
       if (contactSound) {
         void audio.playSample(resolveIncomingSoundUrl(contactSound), 1);
       }
-      signaling.send({ type: 'update_position', x: nextX, y: nextY, z: state.player.z });
+      signaling.send({ type: 'update_position', x: nextX, y: nextY, z: state.player.z, travelatorId });
       lastWallCollisionDirection = attemptedDirection;
     }
     return;
@@ -1625,10 +1652,14 @@ function handleMovement(): void {
   state.player.x = nextX;
   state.player.y = nextY;
   lastWallCollisionDirection = null;
-  state.player.lastMoveTime = now;
+  if (!travelatorId) state.player.lastMoveTime = now;
   void refreshAudioSubscriptions(true);
-  void audio.playSample(randomFootstepUrl(nextX, nextY, state.player.z), WORLD_FOOTSTEP_GAIN, movementTickMs);
-  signaling.send({ type: 'update_position', x: nextX, y: nextY, z: state.player.z });
+  const nextTravelator = travelatorAt(state.travelators.values(), state.player);
+  if (!travelatorId && !(nextTravelator && isTravelatorEntrance(nextTravelator, state.player))) {
+    void audio.playSample(randomFootstepUrl(nextX, nextY, state.player.z), WORLD_FOOTSTEP_GAIN, movementTickMs);
+  }
+  signaling.send({ type: 'update_position', x: nextX, y: nextY, z: state.player.z, travelatorId });
+  travelatorMovement.observe(now, audioLayers.world);
 
   const namesOnTile = getPeerNamesAtPosition(nextX, nextY);
   const tileAnnouncements: string[] = [];
@@ -1864,6 +1895,7 @@ function getConnectionFlowDeps(): ConnectFlowDeps {
     },
     radioCleanupAll: () => radioRuntime.cleanupAll(),
     emitCleanupAll: () => {
+      travelatorMovement.cleanup();
       teleportTransition.reset();
       stopTeleportLoopAudio();
       activeTeleportLoopToken += 1;
@@ -1909,6 +1941,7 @@ function disconnect(): void {
   privateNicknameCompose = false;
   itemPropertyEditor.reset();
   elevatorControls.reset();
+  worldBuilderController.resetTravelatorEditor();
   worldBuilderController.resetPlatformEditor();
   cancelReconnect();
   connectionAbort?.abort();
@@ -2024,8 +2057,10 @@ const onAppMessage = createOnMessageHandler({
   handleCheckpointResult: (message) => worldBuilderController.handleCheckpointResult(message),
   handleElevatorStatus: (message) => elevatorControls.handleStatus(message),
   handleWorldRestored: () => {
+    travelatorMovement.cleanup();
     itemPropertyEditor.reset();
     elevatorControls.reset();
+    worldBuilderController.resetTravelatorEditor();
     worldBuilderController.resetPlatformEditor();
     worldBuilderController.resetCheckpoints(true);
     doorControls.close();
@@ -2045,6 +2080,7 @@ const onAppMessage = createOnMessageHandler({
     state.elevatorItemId = null;
   },
   handleStructureActionResult: (message) => worldBuilderController.handleActionResult(message),
+  handleTravelatorActionResult: (message) => worldBuilderController.handleTravelatorActionResult(message),
   handleRegionActionResult: (message) => worldBuilderController.handleRegionActionResult(message),
   handlePlatformActionResult: (message) => worldBuilderController.handlePlatformActionResult(message),
   handlePlatformGeometryChanged: () => {
@@ -2122,6 +2158,7 @@ async function onSignalingMessage(message: IncomingMessage, onWelcome?: () => vo
   itemBehaviorRegistry.onUseResultMessage(message);
   itemBehaviorRegistry.onWorldUpdate();
   elevatorControls.reconcile();
+  worldBuilderController.reconcileTravelators();
   worldBuilderController.reconcilePlatforms();
   applyConfiguredPeerListenGains();
   if (restartAnnouncement) {
@@ -3262,6 +3299,9 @@ function handleModeInput(input: ModeInput): void {
       worldBuilderWallActions: ({ code: currentCode, key: currentKey }) => worldBuilderController.handleWallActions(currentCode, currentKey),
       worldBuilderPropertyList: ({ code: currentCode, key: currentKey }) => worldBuilderController.handlePropertyList(currentCode, currentKey),
       worldBuilderRegionList: ({ code, key }) => worldBuilderController.handleRegionList(code, key),
+      worldBuilderTravelatorList: ({ code, key }) => worldBuilderController.handleTravelatorList(code, key),
+      worldBuilderTravelatorActions: ({ code, key }) => worldBuilderController.handleTravelatorActions(code, key),
+      worldBuilderTravelatorEdit: ({ code, key, ctrlKey }) => worldBuilderController.handleTravelatorEdit(code, key, ctrlKey),
       worldBuilderPlatformList: ({ code, key }) => worldBuilderController.handlePlatformList(code, key),
       worldBuilderPlatformActions: ({ code, key }) => worldBuilderController.handlePlatformActions(code, key),
       worldBuilderPlatformEdit: ({ code, key, ctrlKey }) => worldBuilderController.handlePlatformEdit(code, key, ctrlKey),
@@ -3337,6 +3377,7 @@ function getMobileTextEntry(): MobileTextEntry | null {
   if (state.mode === 'worldBuilderRegionEdit') {
     return { label: 'Region name', value: state.nicknameInput, maxLength, inputMode: 'text', submitLabel: 'Save' };
   }
+  if (state.mode === 'worldBuilderTravelatorEdit') return worldBuilderController.getTravelatorTextEntry();
   if (state.mode === 'worldBuilderPlatformEdit') {
     return worldBuilderController.getPlatformTextEntry();
   }
