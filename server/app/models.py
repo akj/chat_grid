@@ -31,6 +31,15 @@ class UpdatePositionPacket(BasePacket):
     travelatorId: str | None = None
 
 
+class MovePacket(BasePacket):
+    """Request one walking step from the server's current position and heading."""
+
+    type: Literal["move"]
+    dx: StrictInt = Field(ge=-1, le=1)
+    dy: StrictInt = Field(ge=-1, le=1)
+    relativeToFacing: bool = Field(default=False, strict=True)
+
+
 class UpdateFacingPacket(BasePacket):
     """Request one of the eight canonical player facing headings."""
 
@@ -60,6 +69,27 @@ class UpdateNicknamePacket(BasePacket):
 class ChatMessagePacket(BasePacket):
     type: Literal["chat_message"]
     message: str = Field(min_length=1, max_length=500)
+
+
+class ChatSubmitPacket(BasePacket):
+    """Submit raw compose text for server-owned command parsing and delivery."""
+
+    type: Literal["chat_submit"]
+    requestId: str = Field(min_length=1, max_length=128)
+    message: str = Field(max_length=4096)
+    privateOnly: bool = False
+    targetId: str | None = Field(default=None, min_length=1, max_length=128)
+
+
+class ChatSubmitResultPacket(BasePacket):
+    """Correlate delivery or an actionable compose error with its original draft."""
+
+    type: Literal["chat_submit_result"] = "chat_submit_result"
+    requestId: str
+    ok: bool
+    message: str = ""
+    private: bool = False
+    action: bool = False
 
 
 class PrivateRecipientLookupPacket(BasePacket):
@@ -542,11 +572,13 @@ class CheckpointActionPacket(BasePacket):
 
 ClientPacket = (
     UpdatePositionPacket
+    | MovePacket
     | UpdateFacingPacket
     | TurnPacket
     | TeleportCompletePacket
     | UpdateNicknamePacket
     | ChatMessagePacket
+    | ChatSubmitPacket
     | PrivateMessagePacket
     | PrivateRecipientLookupPacket
     | AuthRegisterPacket
