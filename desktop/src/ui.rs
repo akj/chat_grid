@@ -553,6 +553,17 @@ impl App {
                     self.say(message, false);
                 }
             }
+            "nickname_result" if packet["accepted"] == false => {
+                self.chat_line(packet["reason"].as_str().unwrap_or("Nickname unavailable."));
+                self.ui_cue(crate::sound::UiCue::Cancel);
+            }
+            "teleport_target_result" if packet["ok"] == false => {
+                if let Some(message) = packet["message"].as_str() {
+                    self.status.set_label(message);
+                    self.say(message, true);
+                }
+                self.ui_cue(crate::sound::UiCue::Cancel);
+            }
             "chat_submit_result" => match self
                 .chat_composer
                 .acknowledge(packet, &self.chat.get_value())

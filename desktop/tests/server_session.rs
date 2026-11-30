@@ -253,7 +253,20 @@ fn real_server_target_travel_is_server_phased() {
     }
     let (actor, mut state) = register(&url, "native_travel_actor");
     let initial = state.player.as_ref().unwrap().clone();
+    actor.send(json!({"type":"teleport_to","targetKind":"item","targetId":"missing-item","requestId":"missing"})).unwrap();
+    let unavailable = wait_for(&actor, &mut state, "teleport_target_result");
+    assert_eq!(unavailable["ok"], false);
+    assert_eq!(unavailable["requestId"], "missing");
+    assert_eq!(unavailable["message"], "Item not found.");
+
     let destination = target_state.player.as_ref().unwrap().clone();
+    actor
+        .send(json!({"type":"update_nickname","nickname":destination.nickname}))
+        .unwrap();
+    let rejected = wait_for(&actor, &mut state, "nickname_result");
+    assert_eq!(rejected["accepted"], false);
+    assert_eq!(rejected["reason"], "Nickname already in use.");
+    assert_eq!(state.player.as_ref().unwrap().nickname, initial.nickname);
     actor.send(json!({"type":"teleport_to", "targetKind":"user", "targetId":destination.id, "requestId":"native-trip"})).unwrap();
     let start = wait_for(&actor, &mut state, "teleport_transition");
     assert_eq!(start["phase"], "start");
