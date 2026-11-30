@@ -231,6 +231,7 @@ impl App {
     fn connect_to(&mut self, url: &str) {
         match Session::connect(url) {
             Ok(session) => {
+                self.frame.set_title("ChatGrid");
                 self.reconnect = Default::default();
                 self.voice = None;
                 self.stop_piano(true, false);
@@ -303,6 +304,7 @@ impl App {
     }
 
     fn disconnect(&mut self) {
+        self.frame.set_title("ChatGrid");
         self.stop_piano(true, false);
         self.monitor = None;
         self.calibration = None;
@@ -524,6 +526,7 @@ impl App {
         } else {
             self.reconnect = Default::default();
             self.say(&format!("Disconnected. {reason}"), true);
+            self.frame.set_title("ChatGrid");
         }
     }
 
@@ -556,10 +559,27 @@ impl App {
                 }
             }
             "teleport_transition" => self.handle_teleport(packet),
-            "auth_required" | "world_restored" => {
-                if kind == "auth_required" {
-                    self.voice = None;
+            "auth_required" => {
+                self.voice = None;
+                self.reset_teleport();
+                if let Some(name) = packet["gridName"]
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    self.frame.set_title(&format!("{name} | ChatGrid"));
                 }
+                if self.reconnect.attempts == 0
+                    && let Some(greeting) = packet["welcomeMessage"]
+                        .as_str()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .or_else(|| packet["message"].as_str())
+                {
+                    self.say(greeting, false);
+                }
+            }
+            "world_restored" => {
                 self.reset_teleport();
                 if let Some(message) = packet["message"].as_str() {
                     self.say(message, false);
