@@ -75,6 +75,9 @@ station outputs and stereo/mono/left/right routing. `3` toggles media independen
 of item/world sound. This milestone supports Ogg Vorbis and MP3; other codecs and
 per-item DSP effect/tempo controls remain follow-up parity work.
 
+Server teleport phases drive the same start loop and arrival recording as the web client. Item teleporters fade location audio out and back in. List travel animates the listening position while retained coordinates continue to reflect the server. Completion, cancellation, disconnection and world restores clear the listening override and stop the loop.
+
+Native user/item lists and property editors share the upstream `quiet-list` control. Stable server entity IDs retain the selected row through updates. The server catalog supplies the item types, property metadata and whiteboard interaction limits, while the server validates every action. Failed property and whiteboard text edits retain their drafts for another attempt. `C` reads overlapping region names from smallest to largest before the platform and coordinates.
 Native travelator presentation follows the server's canonical `ridingTravelatorId`.
 The rider and nearby listeners hear its start and moving slide loop; automatic belt
 steps stay silent, while manual walking retains footsteps. Landing on an entrance

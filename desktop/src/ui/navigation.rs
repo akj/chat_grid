@@ -1,0 +1,706 @@
+//! Native interactions share one menu control and consume server catalog metadata.
+use super::{App, Duration, Instant, ItemPurpose, Screen, browser, forms};
+use quiet_list::Select;
+use serde_json::{Value, json};
+use std::collections::BTreeSet;
+use wxdragon::prelude::*;
+
+pub(super) struct PropertyRequest {
+    pub item_id: String,
+    pub key: String,
+    pub value: Value,
+    pub request_id: String,
+    pub draft_text: Option<String>,
+}
+
+pub(super) struct BoardRequest {
+    pub key: (String, String),
+    pub text: String,
+}
+
+impl App {
+    pub(super) fn advance_movement(&mut self) {
+        if self.teleport.is_active() || self.screen != Screen::Grid || !self.grid.has_focus() {
+            return;
+        }
+        let (dx, dy) = walking_delta(&self.walking_keys);
+        if dx == 0 && dy == 0 {
+            return;
+        }
+        let tick = self
+            .state
+            .welcome
+            .as_ref()
+            .and_then(|welcome| welcome["worldConfig"]["movementTickMs"].as_u64())
+            .unwrap_or(200);
+        if self
+            .last_move_at
+            .is_some_and(|last| last.elapsed() < Duration::from_millis(tick))
+        {
+            return;
+        }
+        if self.state.player.is_none() {
+            return;
+        }
+        if let Some(session) = &self.session {
+            if let Err(error) = session.walk(dx, dy, 0, self.preferences.hrtf, &self.state) {
+                self.say(&error, true);
+            }
+            self.last_move_at = Some(Instant::now());
+        }
+    }
+
+    pub(super) fn open_screen(&mut self, screen: Screen) {
+        let rows = browser::rows(&screen, &self.state);
+        if rows.is_empty() {
+            self.say("No available entries.", true);
+            return;
+        }
+        self.screen = screen;
+        self.menu_rows = rows;
+        self.menu_label.set_label(match self.screen {
+            Screen::Users => "Users",
+            Screen::Items => "Items",
+            Screen::AddItems => "Add item",
+            Screen::Properties { .. } => "Item properties",
+            Screen::PropertyOptions { .. } => "Choose value",
+            Screen::ItemActions { .. } => "Item actions",
+            Screen::UserActions { .. } => "User actions",
+            Screen::Targets { .. } => "Choose user",
+            Screen::Whiteboard { .. } => "Whiteboard",
+            Screen::WhiteboardEntry { .. } => "Message actions",
+            _ => "Choose item",
+        });
+        self.menu.update_labelled(
+            self.menu_rows
+                .iter()
+                .map(|row| (row.id.clone(), row.label.clone()))
+                .collect(),
+            Select::Start,
+        );
+        self.grid.show(false);
+        self.menu_label.show(true);
+        self.menu.show(true);
+        self.panel.layout();
+        self.menu.set_focus();
+    }
+
+    fn refresh_screen(&mut self) {
+        if self.screen == Screen::Grid {
+            return;
+        }
+        let rows = browser::rows(&self.screen, &self.state);
+        if rows.is_empty() {
+            self.close_screen();
+            return;
+        }
+        self.menu_rows = rows;
+        self.menu.update_labelled(
+            self.menu_rows
+                .iter()
+                .map(|row| (row.id.clone(), row.label.clone()))
+                .collect(),
+            Select::Keep,
+        );
+    }
+
+    pub(super) fn close_screen(&mut self) {
+        self.screen = Screen::Grid;
+        self.menu_rows.clear();
+        self.menu.show(false);
+        self.menu_label.show(false);
+        self.grid.show(true);
+        self.panel.layout();
+        self.grid.set_focus();
+    }
+
+    pub(super) fn select_here(&mut self, purpose: ItemPurpose) {
+        let screen = Screen::SelectItem { purpose };
+        let rows = browser::rows(&screen, &self.state);
+        if rows.len() == 1 {
+            self.perform_item(&rows[0].id, purpose);
+        } else {
+            self.open_screen(screen);
+        }
+    }
+
+    pub(super) fn menu_key(&mut self, event: &WindowEventData) -> bool {
+        let WindowEventData::Keyboard(key) = event else {
+            return false;
+        };
+        if key.control_down() || key.alt_down() || key.meta_down() {
+            return false;
+        }
+        match key.get_key_code().unwrap_or_default() {
+            WXK_RETURN => {
+                self.activate_menu();
+                true
+            }
+            WXK_ESCAPE => {
+                match self.screen.clone() {
+                    Screen::PropertyOptions { item_id, .. } => {
+                        self.open_screen(Screen::Properties {
+                            item_id,
+                            inspect: false,
+                        })
+                    }
+                    Screen::Properties { item_id, .. } => {
+                        self.open_screen(Screen::ItemActions { item_id })
+                    }
+                    Screen::WhiteboardEntry { item_id, .. } => {
+                        self.open_screen(Screen::Whiteboard { item_id })
+                    }
+                    _ => self.close_screen(),
+                };
+                true
+            }
+            WXK_LEFT | WXK_RIGHT | WXK_PAGEUP | WXK_PAGEDOWN
+                if matches!(self.screen, Screen::Properties { inspect: false, .. }) =>
+            {
+                let code = key.get_key_code().unwrap_or_default();
+                self.adjust_property(
+                    if matches!(code, WXK_LEFT | WXK_PAGEUP) {
+                        -1
+                    } else {
+                        1
+                    },
+                    matches!(code, WXK_PAGEUP | WXK_PAGEDOWN),
+                );
+                true
+            }
+            _ => false,
+        }
+    }
+
+    pub(super) fn menu_help(&self) {
+        let Some(id) = self.menu.selected() else {
+            return;
+        };
+        if let Some(row) = self.menu_rows.iter().find(|row| row.id == id) {
+            self.say(
+                if row.tooltip.is_empty() {
+                    "No additional help."
+                } else {
+                    &row.tooltip
+                },
+                true,
+            );
+        }
+    }
+
+    pub(super) fn menu_context(&mut self) {
+        let Some(id) = self.menu.selected() else {
+            return;
+        };
+        match self.screen {
+            Screen::Users => self.open_screen(Screen::UserActions { user_id: id }),
+            Screen::Items | Screen::SelectItem { .. } => {
+                self.open_screen(Screen::ItemActions { item_id: id })
+            }
+            _ => {}
+        }
+    }
+
+    pub(super) fn activate_menu(&mut self) {
+        let Some(id) = self.menu.selected() else {
+            return;
+        };
+        match self.screen.clone() {
+            Screen::Users => {
+                self.teleport_to("user", &id);
+            }
+            Screen::Items => {
+                self.teleport_to("item", &id);
+            }
+            Screen::SelectItem { purpose } => self.perform_item(&id, purpose),
+            Screen::PropertyOptions {
+                item_id,
+                key,
+                options,
+            } => {
+                if let Some(value) = id
+                    .parse::<usize>()
+                    .ok()
+                    .and_then(|index| options.get(index))
+                {
+                    self.queue_property(&item_id, &key, value.clone());
+                    self.open_screen(Screen::Properties {
+                        item_id,
+                        inspect: false,
+                    });
+                }
+            }
+            Screen::AddItems => {
+                if self.send(json!({"type":"item_add","itemType":id})) {
+                    self.close_screen();
+                }
+            }
+            Screen::Properties { item_id, inspect } => {
+                if inspect {
+                    if let Some(row) = self.menu_rows.iter().find(|row| row.id == id) {
+                        self.say(&row.label, true);
+                    }
+                } else {
+                    self.edit_property(&item_id, &id);
+                }
+            }
+            Screen::ItemActions { item_id } => match id.as_str() {
+                "use" => self.perform_item(&item_id, ItemPurpose::Use),
+                "secondary_use" => self.perform_item(&item_id, ItemPurpose::SecondaryUse),
+                "edit" => self.open_screen(Screen::Properties {
+                    item_id,
+                    inspect: false,
+                }),
+                "inspect" => self.open_screen(Screen::Properties {
+                    item_id,
+                    inspect: true,
+                }),
+                "pickup" | "drop" => self.perform_item(&item_id, ItemPurpose::Pickup),
+                "duplicate" => {
+                    if self.send(json!({"type":"item_duplicate","itemId":item_id})) {
+                        self.close_screen();
+                    }
+                }
+                "delete" => {
+                    if forms::confirm(&self.frame, "Delete item?", "Delete the selected item?") {
+                        self.send(json!({"type":"item_delete","itemId":item_id}));
+                    }
+                }
+                "transfer" | "hand" => {
+                    self.send(json!({"type":if id=="transfer"{"item_transfer_targets"}else{"item_hand_targets"},"itemId":item_id}));
+                }
+                _ => {}
+            },
+            Screen::Targets {
+                item_id, action, ..
+            } => {
+                if action == "transfer"
+                    && !forms::confirm(
+                        &self.frame,
+                        "Transfer ownership?",
+                        "Transfer this item's ownership to the selected user?",
+                    )
+                {
+                    return;
+                }
+                if self.send(json!({"type":if action=="transfer"{"item_transfer"}else{"item_hand"},"itemId":item_id,"targetUserId":id})){self.close_screen();}
+            }
+            Screen::UserActions { user_id } => match id.as_str() {
+                "teleport" => self.teleport_to("user", &user_id),
+                "message" => {
+                    if let Some(user) = self.state.users.get(&user_id) {
+                        let name = browser::text(user, "nickname").to_owned();
+                        self.chat_composer.reset();
+                        self.chat_target = Some(user_id.clone());
+                        self.chat.set_name(&format!("Private message to {name}"));
+                        self.chat.change_value("");
+                        self.close_screen();
+                        self.chat.set_focus();
+                        self.chat.set_insertion_point_end();
+                    }
+                }
+                _ => {}
+            },
+            Screen::Whiteboard { item_id } => {
+                if id == "add" {
+                    self.write_whiteboard(&item_id, None);
+                } else {
+                    if let Some(entry) = self.board_entry(&item_id, &id) {
+                        self.board_expected.insert(
+                            (item_id.clone(), id.clone()),
+                            browser::text(entry, "text").into(),
+                        );
+                    }
+                    self.open_screen(Screen::WhiteboardEntry {
+                        item_id,
+                        entry_id: id,
+                    });
+                }
+            }
+            Screen::WhiteboardEntry { item_id, entry_id } => {
+                if id == "replace" {
+                    self.write_whiteboard(&item_id, Some(&entry_id));
+                } else if id == "remove"
+                    && forms::confirm(&self.frame, "Erase message?", "Erase the selected message?")
+                    && let Some(entry) = self.board_entry(&item_id, &entry_id)
+                {
+                    let expected = self
+                        .board_expected
+                        .get(&(item_id.clone(), entry_id.clone()))
+                        .cloned()
+                        .unwrap_or_else(|| browser::text(entry, "text").into());
+                    let request_id = self.next_request_id("board");
+                    self.send(json!({"type":"whiteboard_action","itemId":item_id,"requestId":request_id,"action":"remove","entryId":entry_id,"expectedText":expected}));
+                }
+            }
+            Screen::Grid => {}
+        }
+    }
+
+    fn teleport_to(&mut self, kind: &str, id: &str) {
+        let supported = self
+            .state
+            .welcome
+            .as_ref()
+            .and_then(|welcome| welcome["serverInfo"]["capabilities"].as_array())
+            .is_some_and(|capabilities| {
+                capabilities
+                    .iter()
+                    .any(|capability| capability == "teleport_to")
+            });
+        if !supported {
+            self.say(
+                "This grid needs an update to support list travel from Windows.",
+                true,
+            );
+            return;
+        }
+        let request_id = self.next_request_id("teleport");
+        if self.send(
+            json!({"type":"teleport_to","targetKind":kind,"targetId":id,"requestId":request_id}),
+        ) {
+            self.close_screen();
+        }
+    }
+
+    fn perform_item(&mut self, item_id: &str, purpose: ItemPurpose) {
+        let Some(item) = self.state.items.get(item_id) else {
+            return;
+        };
+        match purpose {
+            ItemPurpose::Edit=>self.open_screen(Screen::Properties{item_id:item_id.into(),inspect:false}),
+            ItemPurpose::Inspect=>self.open_screen(Screen::Properties{item_id:item_id.into(),inspect:true}),
+            ItemPurpose::Manage=>self.open_screen(Screen::ItemActions{item_id:item_id.into()}),
+            ItemPurpose::Pickup=>{
+                let packet=if browser::held(&self.state,item){
+                    let Some(player)=&self.state.player else{return};
+                    json!({"type":"item_drop","itemId":item_id,"x":player.x,"y":player.y,"z":player.z})
+                }else{json!({"type":"item_pickup","itemId":item_id})};
+                if self.send(packet){self.close_screen();}
+            }
+            ItemPurpose::Use|ItemPurpose::SecondaryUse=>{
+                if self.send(json!({"type":if purpose==ItemPurpose::Use{"item_use"}else{"item_secondary_use"},"itemId":item_id})){self.close_screen();}
+            }
+        }
+    }
+
+    fn next_request_id(&mut self, kind: &str) -> String {
+        self.request_sequence = self.request_sequence.wrapping_add(1);
+        format!("native-{kind}-{}", self.request_sequence)
+    }
+
+    fn queue_property(&mut self, item_id: &str, key: &str, value: Value) {
+        let request_id = self.next_request_id("property");
+        let packet = if key == "title" {
+            json!({"type":"item_update","itemId":item_id,"requestId":request_id,"title":value})
+        } else {
+            json!({"type":"item_update","itemId":item_id,"requestId":request_id,"params":{key:value}})
+        };
+        if self.send(packet) {
+            self.property_requests.insert(
+                self.request_sequence,
+                PropertyRequest {
+                    item_id: item_id.into(),
+                    key: key.into(),
+                    value,
+                    request_id,
+                    draft_text: self
+                        .property_drafts
+                        .get(&(item_id.into(), key.into()))
+                        .cloned(),
+                },
+            );
+        }
+    }
+
+    fn adjust_property(&mut self, delta: i32, page: bool) {
+        let Screen::Properties {
+            item_id,
+            inspect: false,
+        } = &self.screen
+        else {
+            return;
+        };
+        let Some(key) = self.menu.selected() else {
+            return;
+        };
+        let Some(item) = self.state.items.get(item_id) else {
+            return;
+        };
+        let Some(definition) = browser::item_type(&self.state, item) else {
+            return;
+        };
+        let metadata = &definition["propertyMetadata"][&key];
+        let current = self
+            .property_requests
+            .values()
+            .rev()
+            .find(|request| request.item_id == *item_id && request.key == key)
+            .map(|request| request.value.clone())
+            .unwrap_or_else(|| browser::property_value(item, &key));
+        let delta = delta * if page { 10 } else { 1 };
+        if let Some(value) = browser::adjust(&current, metadata, delta) {
+            let item_id = item_id.clone();
+            self.property_drafts.remove(&(item_id.clone(), key.clone()));
+            self.queue_property(&item_id, &key, value);
+        }
+    }
+
+    fn edit_property(&mut self, item_id: &str, key: &str) {
+        let Some(item) = self.state.items.get(item_id) else {
+            return;
+        };
+        let Some(definition) = browser::item_type(&self.state, item) else {
+            return;
+        };
+        let metadata = &definition["propertyMetadata"][key];
+        let current = browser::property_value(item, key);
+        if let Some(options) = metadata["options"]
+            .as_array()
+            .filter(|options| !options.is_empty())
+        {
+            self.open_screen(Screen::PropertyOptions {
+                item_id: item_id.into(),
+                key: key.into(),
+                options: options.clone(),
+            });
+            return;
+        }
+        if metadata["valueType"] == "boolean"
+            && let Some(value) = browser::adjust(&current, metadata, 1)
+        {
+            self.queue_property(item_id, key, value);
+            return;
+        }
+        let label = browser::property_label(key, metadata);
+        let maximum = metadata["maxLength"]
+            .as_u64()
+            .and_then(|maximum| usize::try_from(maximum).ok())
+            .unwrap_or_default();
+        if let Some(value) = forms::text(
+            &self.frame,
+            &label,
+            &label,
+            &self
+                .property_drafts
+                .get(&(item_id.into(), key.into()))
+                .cloned()
+                .unwrap_or_else(|| {
+                    if current.is_null() {
+                        String::new()
+                    } else {
+                        browser::value_label(&current)
+                    }
+                }),
+            maximum,
+        ) {
+            self.property_drafts
+                .insert((item_id.into(), key.into()), value.clone());
+            let value = if metadata["valueType"] == "number" {
+                let Ok(number) = value.trim().parse::<f64>() else {
+                    self.say("Enter a number.", true);
+                    return;
+                };
+                if !number.is_finite() {
+                    self.say("Enter a finite number.", true);
+                    return;
+                }
+                browser::number_value(number)
+            } else {
+                json!(value)
+            };
+            self.queue_property(item_id, key, value);
+        }
+    }
+
+    fn board_entry(&self, item_id: &str, entry_id: &str) -> Option<&Value> {
+        self.state.items.get(item_id)?["params"]["entries"]
+            .as_array()?
+            .iter()
+            .find(|entry| entry["id"] == entry_id)
+    }
+
+    fn write_whiteboard(&mut self, item_id: &str, entry_id: Option<&str>) {
+        let expected = entry_id
+            .and_then(|id| self.board_entry(item_id, id))
+            .map(|entry| browser::text(entry, "text").to_owned())
+            .unwrap_or_default();
+        let key = (item_id.to_owned(), entry_id.unwrap_or_default().to_owned());
+        let expected = self
+            .board_expected
+            .entry(key.clone())
+            .or_insert(expected)
+            .clone();
+        let initial = self
+            .board_drafts
+            .get(&key)
+            .cloned()
+            .unwrap_or_else(|| expected.clone());
+        let maximum = self
+            .state
+            .items
+            .get(item_id)
+            .and_then(|item| browser::item_type(&self.state, item))
+            .and_then(|definition| definition["interactionMetadata"]["maxMessageLength"].as_u64())
+            .unwrap_or(0) as usize;
+        if maximum == 0 {
+            self.say(
+                "The server did not provide whiteboard writing limits.",
+                true,
+            );
+            return;
+        }
+        if let Some(value) = forms::text(
+            &self.frame,
+            "Whiteboard message",
+            "Message",
+            &initial,
+            maximum,
+        ) {
+            self.board_drafts.insert(key.clone(), value.clone());
+            let request_id = self.next_request_id("board");
+            let mut packet = json!({"type":"whiteboard_action","itemId":item_id,"requestId":request_id,"action":if entry_id.is_some(){"replace"}else{"add"},"text":value});
+            if let Some(entry_id) = entry_id {
+                packet["entryId"] = json!(entry_id);
+                packet["expectedText"] = json!(expected);
+            }
+            if self.send(packet) {
+                self.board_requests
+                    .insert(request_id, BoardRequest { key, text: value });
+            }
+        }
+    }
+
+    pub(super) fn present_navigation(
+        &mut self,
+        packet: &Value,
+        previous_items: &std::collections::BTreeMap<String, String>,
+    ) {
+        let kind = browser::text(packet, "type");
+        if kind == "item_action_result" {
+            let request_id = browser::text(packet, "requestId");
+            let sequence = self
+                .property_requests
+                .iter()
+                .find(|(_, request)| request.request_id == request_id)
+                .map(|(sequence, _)| *sequence);
+            if let Some(sequence) = sequence {
+                let request = self.property_requests.remove(&sequence).unwrap();
+                if packet["ok"] == true {
+                    let key = (request.item_id.clone(), request.key.clone());
+                    if request
+                        .draft_text
+                        .as_ref()
+                        .is_some_and(|draft| self.property_drafts.get(&key) == Some(draft))
+                    {
+                        self.property_drafts.remove(&key);
+                    }
+                    self.say(&browser::value_label(&request.value), true);
+                } else if let Some(message) = packet["message"].as_str() {
+                    self.say(message, true);
+                }
+            } else if packet["ok"] == true
+                && matches!(browser::text(packet, "action"), "use" | "secondary_use")
+            {
+                let item_id = browser::text(packet, "itemId");
+                if self
+                    .state
+                    .items
+                    .get(item_id)
+                    .is_some_and(|item| item["type"] == "whiteboard")
+                {
+                    if packet["action"] == "secondary_use" {
+                        self.write_whiteboard(item_id, None);
+                    } else {
+                        self.open_screen(Screen::Whiteboard {
+                            item_id: item_id.into(),
+                        });
+                    }
+                }
+            }
+        }
+        if matches!(kind, "item_transfer_targets" | "item_hand_targets") {
+            let item_id = browser::text(packet, "itemId");
+            if matches!(&self.screen,Screen::ItemActions{item_id:selected} if selected==item_id) {
+                self.open_screen(Screen::Targets {
+                    item_id: item_id.into(),
+                    action: if kind == "item_transfer_targets" {
+                        "transfer"
+                    } else {
+                        "hand"
+                    }
+                    .into(),
+                    users: packet["targets"].as_array().cloned().unwrap_or_default(),
+                });
+            }
+        }
+        if kind == "whiteboard_result"
+            && let Some(request) = self
+                .board_requests
+                .remove(browser::text(packet, "requestId"))
+        {
+            if packet["ok"] == true && self.board_drafts.get(&request.key) == Some(&request.text) {
+                self.board_drafts.remove(&request.key);
+                self.board_expected.remove(&request.key);
+            } else if packet["ok"] != true {
+                self.say("Your draft was kept.", false);
+            }
+        }
+        if kind == "whiteboard_result" && packet["ok"] == true {
+            let item_id = browser::text(packet, "itemId");
+            if matches!(&self.screen,Screen::Whiteboard{item_id:selected}|Screen::WhiteboardEntry{item_id:selected,..} if selected==item_id)
+            {
+                self.open_screen(Screen::Whiteboard {
+                    item_id: item_id.into(),
+                });
+            }
+        }
+        if matches!(kind, "update_position" | "teleport_complete")
+            && self
+                .state
+                .player
+                .as_ref()
+                .is_some_and(|player| packet["id"] == player.id)
+        {
+            let messages: Vec<String> = browser::tile_indicators(&self.state)
+                .into_iter()
+                .filter(|(id, _)| !previous_items.contains_key(id))
+                .map(|(_, label)| label)
+                .collect();
+            if !messages.is_empty() {
+                self.say(&messages.join(", "), false);
+            }
+        }
+        self.refresh_screen();
+    }
+}
+
+pub(super) fn is_walking_key(code: i32) -> bool {
+    matches!(
+        code,
+        WXK_UP | WXK_DOWN | WXK_LEFT | WXK_RIGHT | 87 | 65 | 83 | 68
+    )
+}
+
+fn walking_delta(keys: &BTreeSet<i32>) -> (i32, i32) {
+    let north = keys.contains(&WXK_UP) || keys.contains(&87);
+    let south = keys.contains(&WXK_DOWN) || keys.contains(&83);
+    let east = keys.contains(&WXK_RIGHT) || keys.contains(&68);
+    let west = keys.contains(&WXK_LEFT) || keys.contains(&65);
+    (
+        i32::from(east) - i32::from(west),
+        i32::from(north) - i32::from(south),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn walking_keys_combine_across_aliases_and_opposing_keys_cancel() {
+        assert_eq!(walking_delta(&BTreeSet::from([87, WXK_RIGHT])), (1, 1));
+        assert_eq!(walking_delta(&BTreeSet::from([WXK_UP, 87])), (0, 1));
+        assert_eq!(walking_delta(&BTreeSet::from([87, 83, 65, 68])), (0, 0));
+        assert_eq!(walking_delta(&BTreeSet::from([83, WXK_LEFT])), (-1, -1));
+    }
+}

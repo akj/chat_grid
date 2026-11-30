@@ -253,3 +253,18 @@ async def test_whiteboard_mutation_waits_for_exclusive_world_operation(world):
         await asyncio.sleep(0)
         assert not task.done() and item.params["entries"] == []
     assert (await task).ok
+
+
+def test_whiteboard_interaction_limits_are_published_from_the_definition(world):
+    from app.items.types.whiteboard.definition import MAX_ENTRIES, MAX_MESSAGE_LENGTH
+
+    definition = next(
+        entry
+        for entry in world.server._build_ui_definitions()["itemTypes"]
+        if entry["type"] == "whiteboard"
+    )
+    assert definition["interactionMetadata"] == {
+        "maxEntries": MAX_ENTRIES,
+        "maxMessageLength": MAX_MESSAGE_LENGTH,
+        "secondaryUse": True,
+    }

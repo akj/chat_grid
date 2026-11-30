@@ -286,3 +286,16 @@ pub(super) fn text(
     dialog.destroy();
     result
 }
+
+pub(super) fn confirm(parent: &Frame, title: &str, message: &str) -> bool {
+    let dialog = MessageDialog::builder(parent, message, title)
+        .with_style(
+            MessageDialogStyle::YesNo
+                | MessageDialogStyle::NoDefault
+                | MessageDialogStyle::IconQuestion,
+        )
+        .build();
+    let accepted = dialog.show_modal() == ID_YES;
+    dialog.destroy();
+    accepted
+}

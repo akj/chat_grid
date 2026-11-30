@@ -257,4 +257,10 @@ Right-click an item on the map to open its actions. In the item list (Shift+I), 
 
 Once editable properties are open, you can continue changing that item if the player moves off it. Closing the editor ends that access. Permissions and ownership are checked for every edit.
 
+## Windows client
+
+In the native client, `Alt+1` focuses the current grid or menu, and `Alt+S` focuses the Settings button. Hold multiple arrow/WASD movement keys for diagonals. Movement repeats at the server's configured tick interval.
+
+`Shift+L`, `Shift+I` and `Shift+A` open the shared native list for users, items and item types. The Applications key, Shift+F10 or right-click opens actions from a selected user or item. Item editors use the server's property labels, visibility rules, value ranges, options and Space help. Left/Right adjusts a value, Enter opens text/number entry or an option list, and Escape backs out. Successful adjustments announce the value alone.
+
 Moving sidewalks use the server's belt clock in web and Windows clients. The entrance waits for one walking step onto the path; other belt squares board automatically, including teleport arrivals. Arrows/WASD remain normal walking controls, so walking against the belt is possible and a sideways step leaves it. A wall or closed door keeps the belt running underneath the rider until passage opens.
