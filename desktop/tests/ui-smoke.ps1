@@ -43,6 +43,15 @@ public sealed class ChatGridTestDesktop : IDisposable {
     [DllImport("user32.dll", SetLastError=true)] public static extern bool PostMessage(IntPtr window, uint message, IntPtr wparam, IntPtr lparam);
     [DllImport("user32.dll", SetLastError=true)]
     static extern IntPtr SendMessageTimeout(IntPtr window, uint message, IntPtr wparam, IntPtr lparam, uint flags, uint timeout, out IntPtr result);
+    [DllImport("user32.dll", EntryPoint="SendMessageTimeoutW", SetLastError=true)]
+    static extern IntPtr ReadEditSelection(IntPtr window, uint message, out uint start, out uint end, uint flags, uint timeout, out IntPtr result);
+    public static uint[] EditSelection(IntPtr window) {
+        IntPtr result;
+        uint start, end;
+        if (ReadEditSelection(window, 0x00B0, out start, out end, 2, 1000, out result) == IntPtr.Zero)
+            throw new Win32Exception();
+        return new uint[] { start, end };
+    }
     public static bool IsResponsive(IntPtr window) {
         IntPtr result;
         return SendMessageTimeout(window, 0, IntPtr.Zero, IntPtr.Zero, 2, 10000, out result) != IntPtr.Zero;
@@ -179,6 +188,27 @@ function Editable-Value($Element) {
     if ($null -eq $edit) { throw 'The control does not expose an accessible text entry.' }
     return $edit.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)
 }
+function Numeric-Key($Field,[int]$Code) {
+    [void][ChatGridTestDesktop]::PostMessage([IntPtr]$Field.Current.NativeWindowHandle,0x0100,[IntPtr]$Code,[IntPtr]0x01000001)
+    [void][ChatGridTestDesktop]::PostMessage([IntPtr]$Field.Current.NativeWindowHandle,0x0101,[IntPtr]$Code,[IntPtr]0xC1000001)
+}
+function Wait-NumericValue($Field,[string]$Expected) {
+    $value=Editable-Value $Field
+    $deadline=[DateTime]::UtcNow.AddSeconds(5)
+    while ($value.Current.Value -ne $Expected) {
+        if ([DateTime]::UtcNow -ge $deadline) {throw "Expected numeric draft $Expected, got $($value.Current.Value)."}
+        Start-Sleep -Milliseconds 50
+    }
+}
+function Assert-NumericCaretEnd($Field) {
+    $selection=[ChatGridTestDesktop]::EditSelection([IntPtr]$Field.Current.NativeWindowHandle)
+    $start=$selection[0]
+    $end=$selection[1]
+    $length=(Editable-Value $Field).Current.Value.Length
+    if ($start -ne $length -or $end -ne $length) {throw "Numeric stepping left selection $start..$end instead of caret at $length."}
+}
+
+
 
 function Find-AdminAccount($Parent, [string]$Prefix) {
     $deadline = [DateTime]::UtcNow.AddSeconds(10)
@@ -490,11 +520,17 @@ try {
             if ([DateTime]::UtcNow -ge $deadline) { throw 'Up did not preview the next microphone gain value.' }
             Start-Sleep -Milliseconds 50
         }
+        foreach ($step in @(@(33,'1.8'),@(34,'1.3'),@(40,'1.25'),@(38,'1.3'))) {
+            Numeric-Key $gainField $step[0]
+            Wait-NumericValue $gainField $step[1]
+        }
+        Assert-NumericCaretEnd $gainField
+        $gainValue.SetValue('1.32')
         Invoke-Element $saveGain
         Wait-DialogClosed 'Microphone gain'
         $preferences = Get-Content -LiteralPath $preferencesFile -Raw | ConvertFrom-Json
         if ([Math]::Abs($preferences.microphone_gain - 1.3) -gt 0.0001) { throw 'Microphone gain did not persist.' }
-        Write-Output 'PASS: V opens microphone gain, rejects invalid input, previews one step, and saves the adjusted value.'
+        Write-Output 'PASS: microphone gain keeps validation and live tuning with shared Up/Down/Page keys, caret at the end, and normalized save.'
         $chat = Find-NamedElement $window 'Chat' -ControlType ([Windows.Automation.ControlType]::Edit)
         $chatHandle = [IntPtr]$chat.Current.NativeWindowHandle
         $history = Find-NamedElement $window 'History' -ControlType ([Windows.Automation.ControlType]::Document)
@@ -640,6 +676,22 @@ try {
             }
             $propertyList=Find-NamedElement $window 'Menu' -ControlType ([Windows.Automation.ControlType]::List)
             $widthRow=Find-NamedElement $propertyList 'Width: 1'
+            Invoke-Element $widthRow
+            $numericDialog=Find-NamedElement $root 'Width' -ControlType ([Windows.Automation.ControlType]::Window)
+            $numericField=Find-NamedElement $numericDialog 'Width' -ControlType ([Windows.Automation.ControlType]::Edit)
+            foreach ($step in @(@(38,'2'),@(33,'12'),@(40,'11'),@(34,'1'))) {
+                Numeric-Key $numericField $step[0]
+                Wait-NumericValue $numericField $step[1]
+            }
+            Assert-NumericCaretEnd $numericField
+            (Editable-Value $numericField).SetValue('invalid')
+            Numeric-Key $numericField 38
+            Wait-NumericValue $numericField '2'
+            Invoke-Element (Find-NamedElement $numericDialog 'Cancel' -ControlType ([Windows.Automation.ControlType]::Button))
+            Wait-DialogClosed 'Width'
+            Wait-MainReady $window
+            $widthRow=Find-NamedElement $propertyList 'Width: 1'
+            Write-Output 'PASS: item numeric entry steps vertically, clears replacement selection, falls back from invalid draft and cancels without a world edit.'
             $widthRow.SetFocus()
             $deadline=[DateTime]::UtcNow.AddSeconds(5)
             while (-not $widthRow.Current.HasKeyboardFocus) {
@@ -721,6 +773,18 @@ try {
             Control-Key $list 34
             Wait-ControlValue '112' $before
             Write-Output 'PASS: real platform Page Up increases ten steps and Page Down decreases ten.'
+            $endRow=@($list.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition) | Where-Object { $_.Current.ControlType -eq [Windows.Automation.ControlType]::ListItem -and $_.Current.Name.StartsWith('End X: ') })[0]
+            Invoke-Element $endRow
+            $numericDialog=Find-NamedElement $root 'End X' -ControlType ([Windows.Automation.ControlType]::Window)
+            $numericField=Find-NamedElement $numericDialog 'End X' -ControlType ([Windows.Automation.ControlType]::Edit)
+            foreach ($step in @(@(38,'113'),@(33,'123'),@(40,'122'),@(34,'112'))) {
+                Numeric-Key $numericField $step[0]
+                Wait-NumericValue $numericField $step[1]
+            }
+            Invoke-Element (Find-NamedElement $numericDialog 'Cancel' -ControlType ([Windows.Automation.ControlType]::Button))
+            Wait-DialogClosed 'End X'
+            Wait-MainReady $window
+            Write-Output 'PASS: platform numeric forms use the same vertical and Page controls without committing a cancelled draft.'
             Edit-BuilderField 'Start Y' '100' '0'
             Edit-BuilderField 'Start X' '100' '0'
             $deadline=[DateTime]::UtcNow.AddSeconds(10)
