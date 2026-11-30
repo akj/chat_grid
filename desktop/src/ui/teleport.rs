@@ -59,6 +59,7 @@ impl App {
                         gain: FOOTSTEP_GAIN,
                         range: HEARING_RADIUS,
                         layer: AudioLayer::Feedback,
+                        preserve_stereo_at_source: true,
                     });
                 }
                 if let Some(message) = message {
