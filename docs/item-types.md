@@ -1,5 +1,13 @@
 # Item Types
 
+## Signs and whiteboards
+
+Add a **Sign** for text that visitors can read with Enter. A new sign is blank. Its owner, or someone with permission to edit any item, can set up to 1,000 characters in the ordinary item property editor. Reading a sign announces its text only to the reader.
+
+Add a **Whiteboard** for up to 20 shared messages of 255 characters each. Messages appear in insertion order. Enter opens the list and reads one row. Anyone permitted to use the board can add, replace, or erase a message, including one written by another user. Replacing a message keeps its position. The **Add message** row appears whenever a slot is available, including on an empty board. The board must still be accessible when a change is submitted. The item title uses normal ownership permissions.
+
+Sign text and board messages are saved with the item. Duplicates have independent contents. Adding or replacing a message plays a short writing sound at the whiteboard. Reading or erasing a message is silent to other players.
+
 ## Widget dimensions
 
 Walking onto a widget announces it and plays the item ping once. Walking between its occupied squares stays quiet for that widget. Leaving and stepping back onto it announces it again.
@@ -37,7 +45,7 @@ This is behavior-focused documentation for item types and their defaults.
 
 ## Shared emitted sound controls
 
-Every item type except `radio_station` supports an editable emitted sound through the shared property editor. The clock retains its ticking sound by default, and teleporters emit `/sounds/whirr.ogg`; other types start with no emitted sound. Empty text, `none`, or `off` disables the emitter.
+Items with shared emitter controls support an editable emitted sound through the property editor. Radio stations use their own playback controls. Signs and whiteboards have no emitter. The clock retains its ticking sound by default, and teleporters emit `/sounds/whirr.ogg`; other eligible types start with no emitted sound. Empty text, `none`, or `off` disables the emitter.
 
 Emitted sound appears first in the audio settings, followed by its volume, range, speed/pitch, tempo, delays, effect, and direction settings.
 

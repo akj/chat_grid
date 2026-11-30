@@ -1,6 +1,12 @@
 {
   "sections": [
     {
+      "date": "November 29, 2026",
+      "items": [
+        "Added signs and whiteboards. Signs have a single message set by the owner. Whiteboards have up to 20 messages, which anyone can write or erase."
+      ]
+    },
+    {
       "date": "November 23, 2026",
       "items": [
         "Elevators can serve more than two stops and have an adjustable travel speed. Two-stop cars still select the other floor automatically. In larger elevators, choose your floor after boarding. If a stop opens over empty space, stepping out lands you on the highest platform below.",

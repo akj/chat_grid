@@ -11,7 +11,7 @@ The optional integer fields `endX`, `endY` and `endZ` give compact inclusive per
 ```json
 {
   "id": "string",
-  "type": "radio_station | dice | wheel | clock | widget | piano | elevator | teleporter",
+  "type": "radio_station | dice | wheel | clock | widget | piano | elevator | teleporter | sign | whiteboard",
   "title": "string",
   "x": 0,
   "y": 0,
@@ -32,8 +32,8 @@ The optional integer fields `endX`, `endY` and `endZ` give compact inclusive per
 }
 ```
 
-- `useSound`: optional client-played one-shot sound when item `use` succeeds; global item field and not user-editable in V1.
-- Top-level `emitSound` is the type default. Every non-radio type supports an editable, persisted `params.emitSound` override; empty text, `none`, and `off` normalize to an empty string and disable playback.
+- `useSound`: optional one-shot sound defined by the item type. Ordinary items play it on successful use. Whiteboards play it when someone adds or replaces a message.
+- Top-level `emitSound` is the type default. Types with shared emitter controls support an editable, persisted `params.emitSound` override. Empty text, `none`, and `off` disable playback.
 - `capabilities`, `useSound`, and `emitSound` are derived from global item-type definitions at runtime (not stored per-instance in persisted state).
 - `carrierId`: carrying connection ID or `null` when on the grid. Several items may reference one carrier, up to the server’s `items.max_carried_items` limit (default `2`). Carrying is separate from ownership and is cleared on disconnect/restart.
 - Handing an item updates `carrierId`, position, update audit fields, and version without changing ownership. The server checks range, floor, online status, carrying capacity, and pickup permissions both when listing recipients and when handing it over. Ownership transfer applies to items on the sender’s square or held by the sender; it leaves position and carrier unchanged and does not depend on recipient carrying capacity or proximity.
@@ -42,7 +42,7 @@ The optional integer fields `endX`, `endY` and `endZ` give compact inclusive per
 - `useCooldownMs`: global per item type (`radio_station=1000`, `dice=1000`, `wheel=4000`, `clock=1000`, `widget=1000`, `piano=1000`), not per-instance editable.
 - `emitRange`: global spatial range default per item type (`radio_station=10`, `dice=15`, `wheel=15`, `clock=10`, `widget=15`, `piano=15`).
   - `radio_station` can override this per instance via `params.emitRange` (`5..20`).
-- `directional`: global directional attenuation flag per item type (`radio_station=true`, others `false`); every non-radio type can override per instance via `params.directional`.
+- `directional`: global directional attenuation flag per item type (`radio_station=true`, others `false`). Types with shared emitter controls can override it per instance via `params.directional`.
 - `z`: authoritative floor height. Ordinary items use `0` or `40`.
 - `occupiedOffsets`: server-owned horizontal footprint relative to the item anchor. Elevators and existing items use one cell; the footprint model remains available for future larger objects.
 
@@ -51,7 +51,7 @@ The optional integer fields `endX`, `endY` and `endZ` give compact inclusive per
 ```json
 {
   "id": "string",
-  "type": "radio_station | dice | wheel | clock | widget | piano | elevator | teleporter",
+  "type": "radio_station | dice | wheel | clock | widget | piano | elevator | teleporter | sign | whiteboard",
   "title": "string",
   "x": 0,
   "y": 0,
@@ -77,7 +77,13 @@ The optional integer fields `endX`, `endY` and `endZ` give compact inclusive per
 
 ## Type Params
 
-### Shared emitter params (all types except `radio_station`)
+### Signs and whiteboards
+
+The whiteboard's `useSound` is `sounds/whiteboard.ogg`. The server plays it once after accepting an addition or replacement. Opening the reader or editor, erasing a message, and rejected writes do not play it.
+
+Signs store their text in `params.text`, initially an empty string, with a 1,000-character maximum. Whiteboards store an ordered `params.entries` list, initially empty. Each entry has a stable `id` and nonblank `text` of at most 255 characters. The server assigns the ID on append and erases by ID so concurrent changes cannot shift an erasure to another message. A board holds at most 20 entries.
+
+### Shared emitter params (all types except `radio_station`, `sign`, and `whiteboard`)
 
 The server composes these defaults and controls into eligible plugins: `emitSound` (type default: clock ticking, teleporter whirr, or empty), `emitVolume=100`, `emitRange` (type default), `emitSoundSpeed=50`, `emitSoundTempo=50`, `emitInitialDelay=0`, `emitLoopDelay=0`, `emitEffect="off"`, `emitEffectValue=50`, `directional` (type default), and `facing=0`. Authored type defaults take precedence. Loading saved items fills missing parameters from the current type defaults; explicit saved values, including empty sounds and zero volume, take precedence. Changing volume does not clear the sound.
 

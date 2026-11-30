@@ -569,6 +569,10 @@ const itemBehaviorRegistry = new ItemBehaviorRegistry({
   openHelpViewer: (lines, returnMode) => openHelpViewer(lines, returnMode),
   withBase,
   getWallAcousticMix: (sourceX, sourceY, sourceZ) => wallAcousticMixTo(sourceX, sourceY, sourceZ),
+  confirm: (request) => confirmationController.open(request),
+  closeConfirmation: (request) => confirmationController.close(request),
+  applyTextInputEdit,
+  setReplaceTextOnNextType: (value) => { replaceTextOnNextType = value; },
 });
 
 audio.setOutputMode(outputMode);
@@ -1299,10 +1303,16 @@ function secondaryUseItem(item: WorldItem): void {
 
 /** Returns the active text-input max length for the current UI mode, if applicable. */
 function textInputMaxLengthForMode(mode: typeof state.mode): number | null {
+  const itemTextEntry = itemBehaviorRegistry.getTextEntry();
+  if (itemTextEntry && mode === state.mode) return itemTextEntry.maxLength;
   if (mode === 'doorSettingsEdit' && !doorControls.isSecretSettingsEdit()) return doorControls.getSettingsTextEntry()?.maxLength ?? null;
   if (mode === 'nickname') return NICKNAME_MAX_LENGTH;
   if (mode === 'chat') return privateChatTarget ? PRIVATE_MESSAGE_MAX_LENGTH : CHAT_COMPOSE_MAX_LENGTH;
-  if (mode === 'itemPropertyEdit') return 500;
+  if (mode === 'itemPropertyEdit') {
+    const item = state.selectedItemId ? state.items.get(state.selectedItemId) : undefined;
+    const key = state.editingPropertyKey;
+    return item && key ? getItemPropertyMetadata(item.type, key)?.maxLength ?? 500 : 500;
+  }
   if (mode === 'micGainEdit') return 8;
   if (mode === 'adminRoleNameEdit') return 32;
   if (mode === 'checkpointLabel') return 100;
@@ -1333,6 +1343,7 @@ function isTextEditingMode(mode: typeof state.mode): boolean {
     (mode === 'doorSettingsEdit' && !doorControls.isSecretSettingsEdit()) ||
     mode === 'nickname' ||
     mode === 'chat' ||
+    (mode === state.mode && itemBehaviorRegistry.getTextEntry() !== null) ||
     mode === 'itemPropertyEdit' ||
     mode === 'micGainEdit' ||
     mode === 'adminRoleNameEdit' ||
@@ -2669,9 +2680,9 @@ function getAvailableCommandPaletteEntriesForMode(mode: GameMode): Array<Command
   if (itemBehaviorRegistry.canOpenModeCommandPalette(mode)) {
     return itemBehaviorRegistry.getModeCommands(mode).map((descriptor) => ({
       ...descriptor,
-      run: () => {
+      run: descriptor.run ?? (() => {
         itemBehaviorRegistry.runModeCommand(mode, descriptor.id);
-      },
+      }),
     }));
   }
   return [];
@@ -3297,6 +3308,8 @@ function closeSettings(): void {
 }
 
 function getMobileTextEntry(): MobileTextEntry | null {
+  const itemTextEntry = itemBehaviorRegistry.getTextEntry();
+  if (itemTextEntry) return itemTextEntry;
   if (state.mode === 'doorKeypad') return doorControls.getKeypadTextEntry();
   if (state.mode === 'doorSettingsEdit') return doorControls.getSettingsTextEntry();
   const maxLength = textInputMaxLengthForMode(state.mode);

@@ -14,7 +14,9 @@ from app.items.types.plugin_helpers import build_item_module
 
 
 EMIT_TYPES = tuple(
-    item_type for item_type in ITEM_MODULES if item_type != "radio_station"
+    item_type
+    for item_type in ITEM_MODULES
+    if item_type not in {"radio_station", "sign", "whiteboard"}
 )
 EMIT_KEYS = {
     "emitSound",
@@ -32,7 +34,7 @@ EMIT_KEYS = {
 
 
 def test_shared_emit_controls_are_composed_for_each_eligible_plugin(world) -> None:
-    """Every non-radio plugin gets the same editable controls and defaults."""
+    """Sound-enabled plugins get the same editable controls and defaults."""
 
     client = world.connect("tester", client_id="u1")
     service = ItemService()

@@ -41,6 +41,7 @@ This is a behavior guide for packet semantics beyond raw schemas.
 - `private_message` carries the recipient's live connection ID in `targetId` and the text in `message`. The server checks the sender's `chat.send` permission, uses the same rate limit as public chat, and accepts a nonblank body of up to 500 characters.
 - `ping`: latency measurement.
 - `item_add`, `item_pickup`, `item_drop`, `item_delete`, `item_use`, `item_update`: item actions.
+- `whiteboard_action` includes the board's `itemId` and a `requestId`. Add supplies `text`. Replace supplies `entryId`, `expectedText` and the new `text`. Erase (`remove`) supplies `entryId` and the text shown in the confirmation as `expectedText`. The server checks item-use permission, current access and the expected text before applying the change. Successful changes use the normal item upsert and persistence paths.
 - `item_transfer_targets`: request active ownership-transfer accounts, including offline accounts and excluding the current owner. The item must be on the ground at the sender’s square or held by the sender.
 - `item_transfer`: transfer item ownership to another account (`targetUserId` required), without moving it or changing its carrier.
 - `item_hand_targets`: request eligible recipients for an item held by the sender: online, another user on the same floor within five grid squares (Chebyshev distance), with pickup permission for the item and a free carrying slot. The sender also needs pickup/drop permission.
@@ -102,6 +103,7 @@ This is a behavior guide for packet semantics beyond raw schemas.
 - `item_upsert.item.display` is server-owned display text for readonly/system properties (for example: `createdBy`, `updatedBy`, `createdAt`, `updatedAt`, `capabilities`, `useSound`, `emitSound`).
 - `item_action_result` messages are intended for direct screen-reader/user status feedback.
   - `action` includes: `add`, `pickup`, `drop`, `delete`, `transfer`, `hand`, `use`, `secondary_use`, `update`
+- Successful use and secondary-use results open the whiteboard reader and writer respectively. A `whiteboard_result` goes to the writer with the matching request ID, success flag and feedback.
 - Successful `item_pickup` and `item_drop` also emit system chat lines to other users in the room.
 - Ownership transfer is account-based and permits ground items on the sender’s square or items held by the sender; recipients may be offline, distant, or at carrying capacity. Handing an item changes only possession, requires the sender to hold it, and validates recipient eligibility again on execution. Failed handoffs leave ownership, carrier, position, and audit fields unchanged.
 - Piano runtime control no longer depends on parsing `item_action_result.message` text.

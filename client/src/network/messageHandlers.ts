@@ -458,6 +458,11 @@ export function createOnMessageHandler(deps: MessageHandlerDeps): (message: Inco
         break;
       }
 
+      case 'whiteboard_result': {
+        deps.handleItemBehaviorIncomingMessage(message);
+        break;
+      }
+
       case 'item_action_result': {
         const handledByItemBehavior = deps.handleItemActionResultStatus(message);
         if (handledByItemBehavior) {

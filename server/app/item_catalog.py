@@ -239,7 +239,7 @@ def get_item_use_cooldown_ms(item_type: ItemType) -> int:
 
     definition = get_item_definition(item_type)
     cooldown_ms = definition.use_cooldown_ms
-    if isinstance(cooldown_ms, int) and cooldown_ms > 0:
+    if isinstance(cooldown_ms, int) and cooldown_ms >= 0:
         return cooldown_ms
     return 1000
 

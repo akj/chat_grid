@@ -18,6 +18,7 @@ class ItemUseResult:
     delayed_self_message: str | None = None
     delayed_others_message: str | None = None
     teleport_destination: tuple[int, int, int] | None = None
+    play_use_sound: bool = True
 
 
 @dataclass(frozen=True)

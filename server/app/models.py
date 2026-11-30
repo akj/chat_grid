@@ -218,6 +218,28 @@ class ItemUsePacket(BasePacket):
     itemId: str
 
 
+class WhiteboardActionPacket(BasePacket):
+    """Request one shared whiteboard message mutation."""
+
+    type: Literal["whiteboard_action"]
+    itemId: str
+    requestId: str = Field(min_length=1, max_length=128)
+    action: Literal["add", "replace", "remove"]
+    text: str | None = None
+    entryId: str | None = None
+    expectedText: str | None = None
+
+
+class WhiteboardResultPacket(BasePacket):
+    """Acknowledge one message mutation only to its requester."""
+
+    type: Literal["whiteboard_result"]
+    itemId: str
+    requestId: str
+    ok: bool
+    message: str
+
+
 class ElevatorSelectFloorPacket(BasePacket):
     """Request a configured stop from inside an elevator."""
 
@@ -509,6 +531,7 @@ ClientPacket = (
     | ItemHandPacket
     | ItemHandTargetsPacket
     | ItemUsePacket
+    | WhiteboardActionPacket
     | ItemSecondaryUsePacket
     | ElevatorSelectFloorPacket
     | ItemPianoNotePacket
