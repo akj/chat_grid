@@ -61,6 +61,7 @@ struct App {
     pressed_audio_keys: HashSet<i32>,
     speech: Option<prismer::Backend<'static>>,
     sounds: Option<crate::sound::SoundPlayer>,
+    voice: Option<crate::voice::Voice>,
     servers: SavedServers,
     servers_path: PathBuf,
     preferences: Preferences,
@@ -105,6 +106,7 @@ impl App {
         };
         match Session::connect(&url) {
             Ok(session) => {
+                self.voice = None;
                 if let Some(previous) = self.session.take() {
                     previous.disconnect();
                 }
@@ -157,6 +159,7 @@ impl App {
     }
 
     fn disconnect(&mut self) {
+        self.voice = None;
         if let Some(session) = self.session.take() {
             session.disconnect();
         }
@@ -178,6 +181,15 @@ impl App {
     }
 
     fn poll(&mut self) {
+        if let Some(voice) = &self.voice {
+            for message in voice.messages() {
+                self.say(&message, false);
+            }
+            if voice.disconnected() {
+                self.voice = None;
+                self.say("Voice disconnected. Press M to reconnect.", false);
+            }
+        }
         while let Some(event) = self.session.as_ref().and_then(Session::try_recv) {
             match event {
                 SessionEvent::Connected => {
@@ -185,6 +197,7 @@ impl App {
                     self.say("Connected. Choose Log in or Register.", true);
                 }
                 SessionEvent::Disconnected(reason) => {
+                    self.voice = None;
                     self.status.set_label("Disconnected");
                     self.state = SessionState::default();
                     self.chat_composer.reset();
@@ -272,6 +285,9 @@ impl App {
         match kind {
             "teleport_transition" => self.handle_teleport(packet),
             "auth_required" | "world_restored" => {
+                if kind == "auth_required" {
+                    self.voice = None;
+                }
                 self.reset_teleport();
                 if let Some(message) = packet["message"].as_str() {
                     self.say(message, false);
@@ -290,6 +306,22 @@ impl App {
                 ChatAcknowledgement::Failed(message) => self.say(&message, true),
                 ChatAcknowledgement::Ignored => {}
             },
+            "livekit_token" => {
+                if self.state.player.is_some()
+                    && self.voice.is_none()
+                    && let (Some(sounds), Some(url), Some(token)) = (
+                        &self.sounds,
+                        packet["url"].as_str(),
+                        packet["token"].as_str(),
+                    )
+                {
+                    match crate::voice::Voice::connect(url, token, sounds.mixer(), sounds.scene()) {
+                        Ok(voice) => self.voice = Some(voice),
+                        Err(e) => self.say(&e, true),
+                    }
+                }
+            }
+
             "chat_message" => {
                 let nickname = packet["senderNickname"].as_str().unwrap_or("Unknown");
                 let message = packet["message"].as_str().unwrap_or_default();
@@ -447,6 +479,14 @@ impl App {
             return;
         }
         match (code, letter, key.shift_down()) {
+            (_, 'm', false) => {
+                if let Some(voice) = &self.voice {
+                    voice.toggle_microphone();
+                } else {
+                    self.send(json!({"type":"livekit_token_request"}));
+                    self.say("Connecting to voice.", true);
+                }
+            }
             (_, 'c', false) => self.coordinates(),
             (_, 'l', true) => self.open_screen(Screen::Users),
             (_, 'i', true) => self.open_screen(Screen::Items),
@@ -651,6 +691,7 @@ pub fn run() {
             pressed_audio_keys: HashSet::new(),
             speech,
             sounds: crate::sound::SoundPlayer::new().ok(),
+            voice: None,
             servers,
             servers_path,
             preferences: Preferences::load(),
@@ -762,7 +803,7 @@ pub fn run() {
         frame.on_menu(move |event| {
             match event.get_id() {
                 ABOUT => {
-                    forms::document(&frame, "About ChatGrid", &format!("ChatGrid\nAn Audio-first, Multiplayer Interactive Playground\nWindows version {}\nBy jage9", env!("CARGO_PKG_VERSION")));
+                    forms::document(&frame, "About ChatGrid", &format!("ChatGrid\nAn Audio-first, Multiplayer Interactive Playground\nWindows version {}\nBy jage9\nBridge footsteps by Zapsplat (www.zapsplat.com). See Third-party notices.txt in the installation folder for credits.", env!("CARGO_PKG_VERSION")));
                 }
                 COMMANDS => forms::document(&frame, "Commands", &crate::resources::commands()),
                 CHANGELOG => forms::document(&frame, "Changelog", &crate::resources::changelog()),
