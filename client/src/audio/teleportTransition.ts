@@ -9,6 +9,9 @@ export type TeleportTransitionEvent = {
   y: number;
   z: number;
   durationMs: number;
+  style?: 'fade' | 'travel';
+  message?: string;
+  origin?: { x: number; y: number; z: number };
 };
 
 export type TeleportTransitionCallbacks = {
@@ -27,7 +30,7 @@ export type TeleportTransitionControllerOptions = TeleportTransitionCallbacks & 
   setWorldTransitionGain: (targetGain: number, durationMs: number) => void;
 };
 
-type ActivePhase = 'fadingOut' | 'fadingIn';
+type ActivePhase = 'fadingOut' | 'fadingIn' | 'travel';
 
 const FULL_TRANSITION_DURATION_MS = 2000;
 const FULL_GAIN = 1;
@@ -63,12 +66,16 @@ export class TeleportTransitionController {
 
     switch (event.phase) {
       case 'start':
-        this.activePhase = 'fadingOut';
-        this.options.setWorldTransitionGain(SILENT_GAIN, halfDurationMs);
+        this.activePhase = event.style === 'travel' ? 'travel' : 'fadingOut';
+        if (this.activePhase === 'fadingOut') this.options.setWorldTransitionGain(SILENT_GAIN, halfDurationMs);
         this.options.onStart?.(event);
         return;
 
       case 'arrive':
+        if (this.activePhase === 'travel') {
+          this.options.onArrive?.(event);
+          return;
+        }
         if (this.activePhase !== 'fadingOut') return;
         this.activePhase = 'fadingIn';
         // A silent/disconnected audio bus can report a stale AudioParam value.
@@ -80,15 +87,15 @@ export class TeleportTransitionController {
 
       case 'complete':
         if (this.activePhase === null) return;
+        if (this.activePhase !== 'travel') this.options.setWorldTransitionGain(FULL_GAIN, 0);
         this.activePhase = null;
-        this.options.setWorldTransitionGain(FULL_GAIN, 0);
         this.options.onComplete?.(event);
         return;
 
       case 'cancel':
         if (this.activePhase === null) return;
+        if (this.activePhase !== 'travel') this.options.setWorldTransitionGain(FULL_GAIN, 0);
         this.activePhase = null;
-        this.options.setWorldTransitionGain(FULL_GAIN, 0);
         this.options.onCancel?.(event);
         return;
     }

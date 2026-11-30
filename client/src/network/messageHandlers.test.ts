@@ -25,6 +25,7 @@ function setupRemoteMovement() {
   const pushChatMessage = vi.fn();
   const audioUiConfirm = vi.fn();
   const audioUiCancel = vi.fn();
+  const handleLocalPosition = vi.fn();
   const shouldAnnounceItemPropertyEcho = vi.fn(() => true);
   const peerManager = {
     ensurePeer: vi.fn(),
@@ -32,6 +33,7 @@ function setupRemoteMovement() {
     setListenerPosition: vi.fn(),
   };
   const provided = {
+    handleLocalPosition,
     state,
     peerManager,
     refreshAcousticModel: vi.fn(),
@@ -53,6 +55,7 @@ function setupRemoteMovement() {
   }) as unknown as Parameters<typeof createOnMessageHandler>[0];
 
   return {
+    handleLocalPosition,
     deps,
     handler: createOnMessageHandler(deps),
     playWorldSound,
@@ -323,6 +326,16 @@ describe('item duplication results', () => {
 });
 
 describe('local facing announcements', () => {
+  it('notifies presentation of local authoritative movement while leaving peer movement separate', async () => {
+    const { handler, handleLocalPosition } = setupRemoteMovement();
+    const position = { type: 'update_position' as const, id: 'peer-1', x: 4, y: 4, z: 0, facingDeg: 0 as const, acousticZoneId: 'floor:0' };
+    await handler(position);
+    expect(handleLocalPosition).not.toHaveBeenCalled();
+    await handler({ ...position, id: 'self' });
+    expect(handleLocalPosition).toHaveBeenCalledOnce();
+    expect(handleLocalPosition).toHaveBeenCalledWith({ ...position, id: 'self' });
+  });
+
   it('updates listener position for every confirmed local xyz movement', async () => {
     const { handler, peerManager } = setupRemoteMovement();
     await handler({
