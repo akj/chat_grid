@@ -1,6 +1,7 @@
 //! Native accessible windows and input presentation for ChatGrid.
 
 mod browser;
+mod doors;
 mod forms;
 mod navigation;
 
@@ -53,6 +54,8 @@ struct App {
     disconnect_armed: bool,
     state: SessionState,
     world_audio: WorldAudioRuntime,
+    door_input: chatgrid::door_input::DoorInput,
+    keypad_audio: Option<rodio::Player>,
     pressed_audio_keys: HashSet<i32>,
     speech: Option<prismer::Backend<'static>>,
     sounds: Option<crate::sound::SoundPlayer>,
@@ -106,6 +109,7 @@ impl App {
                     previous.disconnect();
                 }
                 self.state = SessionState::default();
+                self.reset_door_context();
                 self.property_requests.clear();
                 self.property_drafts.clear();
                 self.board_requests.clear();
@@ -158,6 +162,7 @@ impl App {
             session.disconnect();
         }
         self.state = SessionState::default();
+        self.reset_door_context();
         self.property_requests.clear();
         self.property_drafts.clear();
         self.board_requests.clear();
@@ -196,10 +201,14 @@ impl App {
                     self.chat_composer.reset();
                     self.chat_target = None;
                     self.session = None;
+                    self.reset_door_context();
                     self.update_audio_scene();
                     self.say(&format!("Disconnected. {reason}"), true);
                 }
                 SessionEvent::Packet(packet) => {
+                    if packet["type"] == "world_restored" {
+                        self.reset_door_context();
+                    }
                     let cues = self.world_audio.handle_packet(&self.state, &packet);
                     let previous_items = browser::tile_indicators(&self.state);
                     if let Err(error) = self.state.apply(&packet) {
@@ -212,7 +221,11 @@ impl App {
                             let _ = sounds.play_world(cue);
                         }
                     }
-                    self.present(&packet);
+                    if let Some(effects) = self.door_input.result(&packet) {
+                        self.apply_door_effects(effects);
+                    } else {
+                        self.present(&packet);
+                    }
                     self.present_navigation(&packet, &previous_items);
                 }
             }
@@ -361,6 +374,7 @@ impl App {
     }
 
     fn settings(&mut self) {
+        self.cancel_door_context();
         if let Some(preferences) = forms::settings(&self.frame, &self.preferences) {
             self.preferences = preferences;
             self.update_audio_scene();
@@ -371,6 +385,7 @@ impl App {
     }
 
     fn update_audio_scene(&self) {
+        self.update_keypad_volume();
         if let Some(sounds) = &self.sounds {
             sounds.update_world(
                 &self.state,
@@ -447,6 +462,17 @@ impl App {
         let letter = char::from_u32(key.get_unicode_key().unwrap_or_default() as u32)
             .unwrap_or_default()
             .to_ascii_lowercase();
+        let door_key = if code == WXK_ESCAPE {
+            "Escape".to_owned()
+        } else {
+            char::from_u32(key.get_unicode_key().unwrap_or_default() as u32)
+                .unwrap_or_default()
+                .to_string()
+        };
+        if let Some(effects) = self.door_input.key(&door_key) {
+            self.apply_door_effects(effects);
+            return;
+        }
         if code != WXK_ESCAPE {
             self.disconnect_armed = false;
         }
@@ -640,7 +666,7 @@ pub fn run() {
         let grid_label = StaticText::builder(&panel).with_label("ChatGrid").build();
         layout.add(&grid_label, 0, SizerFlag::All, 8);
         let grid = TextCtrl::builder(&panel)
-            .with_style(TextCtrlStyle::ReadOnly | TextCtrlStyle::ProcessTab)
+            .with_style(TextCtrlStyle::ReadOnly | TextCtrlStyle::ProcessTab | TextCtrlStyle::ProcessEnter)
             .build();
         grid.set_name("ChatGrid");
         grid.change_value("Connect to a grid to begin.");
@@ -695,6 +721,8 @@ pub fn run() {
             disconnect_armed: false,
             state: SessionState::default(),
             world_audio: WorldAudioRuntime::default(),
+            door_input: chatgrid::door_input::DoorInput::default(),
+            keypad_audio: None,
             pressed_audio_keys: HashSet::new(),
             speech,
             sounds: crate::sound::SoundPlayer::new().ok(),

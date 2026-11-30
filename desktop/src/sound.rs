@@ -18,6 +18,11 @@ fn asset(name: &str) -> Option<&'static [u8]> {
     Some(SOUNDS[index].1)
 }
 
+fn decode_sample(name: &str) -> Result<Decoder<Cursor<&'static [u8]>>, String> {
+    let bytes = asset(name).ok_or_else(|| format!("Unknown bundled sound: {name}"))?;
+    Decoder::new(Cursor::new(bytes)).map_err(|error| error.to_string())
+}
+
 pub struct SoundPlayer {
     output: MixerDeviceSink,
     scene: SharedAudioScene,
@@ -36,12 +41,30 @@ impl SoundPlayer {
     }
 
     pub fn play(&self, name: &str, gain: f32) -> Result<(), String> {
-        let bytes = asset(name).ok_or_else(|| format!("Unknown bundled sound: {name}"))?;
-        let decoder = Decoder::new(Cursor::new(bytes)).map_err(|e| e.to_string())?;
+        let decoder = decode_sample(name)?;
         self.output
             .mixer()
             .add(decoder.amplify(gain.clamp(0.0, 1.0)));
         Ok(())
+    }
+
+    /// One UI queue keeps sequential beeps and pauses independent of world sources.
+    pub fn ui_queue(&self) -> rodio::Player {
+        rodio::Player::connect_new(self.output.mixer())
+    }
+
+    pub fn append_ui_sample(&self, queue: &rodio::Player, name: &str) -> Result<(), String> {
+        let source = decode_sample(name)?;
+        queue.append(source);
+        Ok(())
+    }
+
+    pub fn append_ui_pause(&self, queue: &rodio::Player, duration: std::time::Duration) {
+        let configuration = self.output.config();
+        queue.append(
+            rodio::source::Zero::new(configuration.channel_count(), configuration.sample_rate())
+                .take_duration(duration),
+        );
     }
 
     pub fn mixer(&self) -> rodio::mixer::Mixer {
@@ -61,9 +84,7 @@ impl SoundPlayer {
     pub fn play_world(&self, cue: &WorldSoundCue) -> Result<(), String> {
         let mut clips = self.clips.borrow_mut();
         if !clips.contains_key(&cue.sound) {
-            let bytes =
-                asset(&cue.sound).ok_or_else(|| format!("Unknown bundled sound: {}", cue.sound))?;
-            let decoder = Decoder::new(Cursor::new(bytes)).map_err(|error| error.to_string())?;
+            let decoder = decode_sample(&cue.sound)?;
             let sample_rate = decoder.sample_rate();
             let channels = decoder.channels().get();
             if channels > 2 {

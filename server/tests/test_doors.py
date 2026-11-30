@@ -434,3 +434,125 @@ async def test_title_edit_keeps_deadline_and_free_side_can_use_busy_door(
     assert (await action(world, guest, wall_id, "open", doorId=door_id)).ok
     assert door(world, wall_id, door_id).isOpen
     assert not (await pin(world, owner, wall_id, door_id)).ok
+
+
+@pytest.mark.asyncio
+async def test_interact_chooses_open_close_and_manual_lock_on_the_server(door_world):
+    world, owner, _, wall_id = door_world
+    door_id = await add(door_world)
+    opened = await action(
+        world, owner, wall_id, "interact", doorId=door_id, requestId="open-1"
+    )
+    assert opened.ok and opened.action == "open" and opened.requestId == "open-1"
+    assert door(world, wall_id, door_id).isOpen
+    closed = await action(
+        world, owner, wall_id, "interact", doorId=door_id, requestId="close-1"
+    )
+    assert closed.ok and closed.action == "close"
+    configured = await action(
+        world, owner, wall_id, "update", doorId=door_id, pin="0042"
+    )
+    assert configured.ok and door(world, wall_id, door_id).isLocked
+    manual_unlock = await action(
+        world,
+        owner,
+        wall_id,
+        "interact",
+        doorId=door_id,
+        manualLock=True,
+        requestId="manual-unlock",
+    )
+    assert manual_unlock.action == "unlock" and manual_unlock.keypadActive
+    assert (await pin(world, owner, wall_id, door_id)).ok
+    locked = await action(
+        world,
+        owner,
+        wall_id,
+        "interact",
+        doorId=door_id,
+        manualLock=True,
+        requestId="lock-1",
+    )
+    assert (
+        locked.ok and locked.action == "lock" and door(world, wall_id, door_id).isLocked
+    )
+    begun = await action(
+        world, owner, wall_id, "interact", doorId=door_id, requestId="unlock-1"
+    )
+    assert (
+        begun.keypadActive and begun.keypadSessionId and begun.requestId == "unlock-1"
+    )
+    completed = await pin(world, owner, wall_id, door_id)
+    assert completed.ok and completed.keypadSessionId == begun.keypadSessionId
+    assert not door(world, wall_id, door_id).isLocked
+    assert not door(world, wall_id, door_id).isOpen
+
+
+@pytest.mark.asyncio
+async def test_late_keypad_packets_cannot_modify_a_new_session(door_world):
+    world, owner, _, wall_id = door_world
+    door_id = await add(door_world, pin="0042")
+    await action(world, owner, wall_id, "lock", doorId=door_id)
+    old = await action(
+        world, owner, wall_id, "interact", doorId=door_id, requestId="old"
+    )
+    await action(
+        world,
+        owner,
+        wall_id,
+        "keypad_cancel",
+        doorId=door_id,
+        keypadSessionId=old.keypadSessionId,
+    )
+    current = await action(
+        world, owner, wall_id, "interact", doorId=door_id, requestId="new"
+    )
+    assert current.keypadSessionId != old.keypadSessionId
+    stale = await action(
+        world,
+        owner,
+        wall_id,
+        "keypad_digit",
+        doorId=door_id,
+        keypadSessionId=old.keypadSessionId,
+        requestId="late",
+        digit="1",
+    )
+    assert (
+        not stale.ok
+        and stale.requestId == "late"
+        and stale.keypadSessionId == old.keypadSessionId
+    )
+    session = world.server.door_runtime.sessions[door_id]
+    assert session.session_id == current.keypadSessionId and not session.digits
+    stale_cancel = await action(
+        world,
+        owner,
+        wall_id,
+        "keypad_cancel",
+        doorId=door_id,
+        keypadSessionId=old.keypadSessionId,
+    )
+    assert (
+        not stale_cancel.ok and world.server.door_runtime.sessions[door_id] is session
+    )
+    assert (await pin(world, owner, wall_id, door_id)).ok
+
+
+@pytest.mark.asyncio
+async def test_keypad_expiry_identifies_the_private_session(door_world):
+    world, owner, _, wall_id = door_world
+    door_id = await add(door_world, pin="0042")
+    await action(world, owner, wall_id, "lock", doorId=door_id)
+    begun = await action(
+        world, owner, wall_id, "interact", doorId=door_id, requestId="begin"
+    )
+    session = world.server.door_runtime.sessions[door_id]
+    session.last_input_ms -= 10000
+    await world.server.door_runtime.expire()
+    expired = world.transport.last_packet_of_type(owner, DoorActionResultPacket)
+    assert (
+        expired.action == "keypad_cancel"
+        and expired.keypadSessionId == begun.keypadSessionId
+    )
+    assert not expired.keypadActive

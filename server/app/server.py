@@ -1313,7 +1313,7 @@ class SignalingServer:
             uiDefinitions=self._build_ui_definitions(client),
             serverInfo={
                 "instanceId": self.instance_id,
-                "capabilities": ["chat_submit", "move"],
+                "capabilities": ["chat_submit", "move", "door_interact"],
                 "releaseVersion": self.release_version,
                 "serverVersion": self.server_version,
                 "expectedClientRevision": self.expected_client_revision,
@@ -3089,6 +3089,8 @@ class SignalingServer:
                     message=str(exc),
                     structureId=packet.structureId,
                     doorId=packet.doorId,
+                    requestId=packet.requestId,
+                    keypadSessionId=packet.keypadSessionId,
                 )
             await self.delivery.send(client, result)
             return

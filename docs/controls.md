@@ -262,3 +262,5 @@ Once editable properties are open, you can continue changing that item if the pl
 In the native client, `Alt+1` focuses the current grid or menu, and `Alt+S` focuses the Settings button. Hold multiple arrow/WASD movement keys for diagonals. Movement repeats at the server's configured tick interval.
 
 `Shift+L`, `Shift+I` and `Shift+A` open the shared native list for users, items and item types. The Applications key, Shift+F10 or right-click opens actions from a selected user or item. Item editors use the server's property labels, visibility rules, value ranges, options and Space help. Left/Right adjusts a value, Enter opens text/number entry or an option list, and Escape backs out. Successful adjustments announce the value alone.
+
+In the Windows grid, Enter includes adjacent doors alongside usable items. Shift+Enter requests the door's lock/unlock action. PIN entry stays on the grid and plays one beep per digit, then waits 0.3 seconds after the fourth beep before the result tone. Escape cancels entry. The server owns keypad exclusivity, inactivity expiry and unlock deadlines.
