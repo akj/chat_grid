@@ -11,7 +11,12 @@ thread_local! {
 }
 
 pub(super) enum TextAction {
+    NewAdminRole,
     Nickname,
+    BuilderProperty {
+        key: String,
+        numeric: bool,
+    },
     Property {
         item_id: String,
         key: String,
@@ -109,11 +114,7 @@ fn dispatch(state: &Rc<RefCell<App>>) {
             let mut app = state.borrow_mut();
             app.dialog_active = false;
             if let Some(preferences) = value {
-                app.preferences = preferences;
-                app.update_audio_scene();
-                if let Err(error) = app.preferences.save() {
-                    app.say(&format!("Could not save settings. {error}"), true);
-                }
+                app.apply_settings(preferences);
             }
         }
         Request::Credentials(register) => {
@@ -191,6 +192,18 @@ fn valid(app: &App, generation: u64) -> bool {
 
 fn apply_text(app: &mut App, action: TextAction, value: String) {
     match action {
+        TextAction::BuilderProperty { key, numeric } => {
+            app.remember_builder_draft(&key, &value);
+            let value = match parse_property_text(&value, numeric) {
+                Ok(value) => value,
+                Err(error) => {
+                    app.say(error, true);
+                    return;
+                }
+            };
+            app.set_builder_property(&key, value);
+        }
+        TextAction::NewAdminRole => app.create_admin_role(value),
         TextAction::Nickname => {
             app.send(json!({"type":"update_nickname", "nickname":value}));
         }
@@ -201,18 +214,12 @@ fn apply_text(app: &mut App, action: TextAction, value: String) {
         } => {
             app.property_drafts
                 .insert((item_id.clone(), key.clone()), value.clone());
-            let value = if numeric {
-                let Ok(number) = value.trim().parse::<f64>() else {
-                    app.say("Enter a number.", true);
-                    return;
-                };
-                if !number.is_finite() {
-                    app.say("Enter a finite number.", true);
+            let value = match parse_property_text(&value, numeric) {
+                Ok(value) => value,
+                Err(error) => {
+                    app.say(error, true);
                     return;
                 }
-                super::browser::number_value(number)
-            } else {
-                json!(value)
             };
             app.queue_property(&item_id, &key, value);
         }
@@ -237,4 +244,15 @@ fn apply_text(app: &mut App, action: TextAction, value: String) {
             }
         }
     }
+}
+
+fn parse_property_text(value: &str, numeric: bool) -> Result<Value, &'static str> {
+    if !numeric {
+        return Ok(json!(value));
+    }
+    let number = value.trim().parse::<f64>().map_err(|_| "Enter a number.")?;
+    if !number.is_finite() {
+        return Err("Enter a finite number.");
+    }
+    Ok(super::browser::number_value(number))
 }
