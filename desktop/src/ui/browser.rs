@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Screen {
+    Admin(super::admin::Page),
     Grid,
     ElevatorFloors {
         item_id: String,
@@ -61,7 +62,7 @@ pub(super) struct Row {
     pub tooltip: String,
 }
 
-fn row(id: &str, label: impl Into<String>, tooltip: &str) -> Row {
+pub(super) fn row(id: &str, label: impl Into<String>, tooltip: &str) -> Row {
     Row {
         id: id.into(),
         label: label.into(),
@@ -293,6 +294,7 @@ pub(super) fn adjust(current: &Value, metadata: &Value, delta: i32) -> Option<Va
 pub(super) fn rows(screen: &Screen, state: &SessionState) -> Vec<Row> {
     match screen {
         Screen::Grid => vec![],
+        Screen::Admin(page) => page.rows(state),
         Screen::ElevatorFloors { item_id } => elevator_floors(state, item_id)
             .map(|(_, rows)| rows)
             .unwrap_or_default(),

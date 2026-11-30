@@ -32,6 +32,7 @@ pub struct SessionState {
     pub welcome: Option<Value>,
     pub authenticated: bool,
     pub permissions: Vec<String>,
+    pub admin_actions: Vec<Value>,
 }
 
 impl SessionState {
@@ -83,9 +84,25 @@ impl SessionState {
             "auth_result" => {
                 self.authenticated = packet["ok"].as_bool().unwrap_or(false);
                 self.permissions = permissions(packet);
+                self.admin_actions = if self.authenticated {
+                    packet["adminMenuActions"]
+                        .as_array()
+                        .cloned()
+                        .unwrap_or_default()
+                } else {
+                    Vec::new()
+                };
             }
             "auth_permissions" => {
                 self.permissions = permissions(packet);
+                self.admin_actions = if self.authenticated {
+                    packet["adminMenuActions"]
+                        .as_array()
+                        .cloned()
+                        .unwrap_or_default()
+                } else {
+                    Vec::new()
+                };
             }
             "update_position" | "teleport_complete" => {
                 let id = packet["id"].as_str().ok_or("Position has no player ID.")?;
