@@ -252,3 +252,5 @@ A client sends `checkpoint_action` with `capture`, `list`, `preview`, or `restor
 After durable publication, `world_restored` replaces each connected client's items, structures (including doors), ambiances, and regions using the public welcome representation. Position updates reconcile affected players. Door PIN verification data and recorded song data stay server-side.
 
 - `item_update` applies to ground items regardless of the caller's position and to items held by the caller. Each request validates the item's current carrier and the caller's edit permissions, including ownership for `item.edit.own`.
+
+The welcome item catalog includes `interactionMetadata` alongside `propertyMetadata`. `secondaryUse` is derived from the registered item handler. A whiteboard also publishes `maxEntries` and `maxMessageLength` from its authoritative definition. Clients use these descriptors for available actions and entry controls. Every mutation is revalidated by the server.

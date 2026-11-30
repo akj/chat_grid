@@ -1,3 +1,4 @@
+import { applyServerItemUiDefinitions } from '../items/itemRegistry';
 import { incomingMessageSchema } from './protocol';
 import { describe, expect, it, vi } from 'vitest';
 import { createInitialState, type WallStructure, type WorldItem } from '../state/gameState';
@@ -190,6 +191,7 @@ describe('remote account identity', () => {
 
 describe('whiteboard interaction routing', () => {
   it.each(['use', 'secondary_use'] as const)('opens authorized %s without a generic announcement or locate cue', async (action) => {
+    applyServerItemUiDefinitions({ itemTypes: [{ type: 'whiteboard', interactionMetadata: { maxEntries: 20, maxMessageLength: 255, secondaryUse: true } }] });
     const { state, updateStatus, pushChatMessage, deps } = setupRemoteMovement();
     const board: WorldItem = {
       id: 'board', type: 'whiteboard', title: 'Notes', x: 0, y: 0, z: 0,

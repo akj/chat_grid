@@ -1,3 +1,4 @@
+import { getItemInteractionMetadata } from './itemRegistry';
 import type { ConfirmationRequest } from '../input/confirmationController';
 import type { CommandDescriptor, ModeInput } from '../input/commandTypes';
 import { getEditSessionAction } from '../input/editSession';
@@ -24,6 +25,8 @@ type Deps = {
 
 /** Read and contribute to a server-owned board through the shared controls. */
 export function createWhiteboardController(deps: Deps) {
+  const maxEntries = () => getItemInteractionMetadata('whiteboard').maxEntries ?? 0;
+  const maxMessageLength = () => getItemInteractionMetadata('whiteboard').maxMessageLength ?? 0;
   let itemId: string | null = null;
   let index = 0;
   let selectedId: string | null = null;
@@ -43,7 +46,7 @@ export function createWhiteboardController(deps: Deps) {
 
   function rows(): Entry[] {
     const list = entries();
-    return list.length < 20 ? [...list, { id: '', text: 'Add message' }] : list;
+    return list.length < maxEntries() ? [...list, { id: '', text: 'Add message' }] : list;
   }
 
   function reset(): void {
@@ -71,9 +74,14 @@ export function createWhiteboardController(deps: Deps) {
   }
 
   function edit(entry: Entry | null): void {
+    if (maxEntries() <= 0 || maxMessageLength() <= 0) {
+      deps.state.mode = 'whiteboardRead';
+      deps.status('The server did not provide whiteboard writing limits.');
+      return;
+    }
     if (!itemId) { deps.state.mode = 'normal'; return; }
     if (pending) return;
-    if (!entry && entries().length >= 20) {
+    if (!entry && entries().length >= maxEntries()) {
       deps.state.mode = 'whiteboardRead';
       readCurrent('The whiteboard is full. Erase a message to make room. ');
       return;
@@ -83,7 +91,7 @@ export function createWhiteboardController(deps: Deps) {
     deps.state.nicknameInput = entry?.text ?? '';
     deps.state.cursorPos = deps.state.nicknameInput.length;
     deps.setReplaceTextOnNextType(false);
-    deps.status(`${entry ? 'Replace' : 'Add'} message. Up to 255 characters. Enter to save, Escape to cancel.`);
+    deps.status(`${entry ? 'Replace' : 'Add'} message. Up to ${maxMessageLength()} characters. Enter to save, Escape to cancel.`);
   }
 
   function add(): void { edit(null); }
@@ -127,7 +135,7 @@ export function createWhiteboardController(deps: Deps) {
   function messageCommands(boardId: string, entryId: string): BoardCommand[] {
     return [{
       id: 'whiteboardReplace', label: 'Replace message', shortcut: '', section: 'Whiteboard',
-      tooltip: 'Replace this message with up to 255 characters.', run: () => {
+      tooltip: `Replace this message with up to ${maxMessageLength()} characters.`, run: () => {
         const entry = findEntry(boardId, entryId);
         if (entry) edit(entry);
       },
@@ -165,7 +173,7 @@ export function createWhiteboardController(deps: Deps) {
     }
     deps.state.mode = 'whiteboardRead';
     if (submitted.action === 'add') {
-      selectedId = entries().length < 20 ? '' : selectedId;
+      selectedId = entries().length < maxEntries() ? '' : selectedId;
       readCurrent(`${message.message} `);
     } else if (submitted.action === 'remove') readCurrent(`${message.message} `);
     else deps.status(message.message);
@@ -202,7 +210,7 @@ export function createWhiteboardController(deps: Deps) {
         if (!text) deps.status('Enter a message.');
         else if (editingEntry) submit('replace', { text, entryId: editingEntry.id, expectedText: editingEntry.text });
         else submit('add', { text });
-      } else if (!pending) deps.applyTextInputEdit(input.code, input.key, 255, input.ctrlKey);
+      } else if (!pending) deps.applyTextInputEdit(input.code, input.key, maxMessageLength(), input.ctrlKey);
       return true;
     }
     if (mode === 'whiteboardActions') {
@@ -230,7 +238,7 @@ export function createWhiteboardController(deps: Deps) {
     const selectedIndex = list.findIndex((entry) => entry.id === selectedId);
     const control = handleMenuRowKey(input.code, input.key, list, selectedIndex >= 0 ? selectedIndex : index - 1, {
       label: (entry) => entry.text,
-      tooltip: (entry) => entry.id ? 'Enter offers Replace message and Erase message. Up and Down browse. Shift+Enter adds a message when there is room.' : 'Enter adds a message of up to 255 characters.',
+      tooltip: (entry) => entry.id ? 'Enter offers Replace message and Erase message. Up and Down browse. Shift+Enter adds a message when there is room.' : `Enter adds a message of up to ${maxMessageLength()} characters.`,
       updateStatus: deps.status,
       blip: deps.blip,
     });
@@ -253,9 +261,9 @@ export function createWhiteboardController(deps: Deps) {
     if (!itemId) return [];
     if (deps.state.mode === 'whiteboardActions') return actionCommands;
     const commands: BoardCommand[] = [];
-    if (entries().length < 20) commands.push({
+    if (entries().length < maxEntries()) commands.push({
       id: 'whiteboardAdd', label: 'Add message', shortcut: 'Shift+Enter', section: 'Whiteboard',
-      tooltip: 'Add a message of up to 255 characters to this whiteboard.', run: add,
+      tooltip: `Add a message of up to ${maxMessageLength()} characters to this whiteboard.`, run: add,
     });
     if (selectedId) commands.push(...messageCommands(itemId, selectedId));
     return commands;
@@ -263,7 +271,7 @@ export function createWhiteboardController(deps: Deps) {
 
   function textEntry(): MobileTextEntry | null {
     if (deps.state.mode !== 'whiteboardEdit') return null;
-    return { label: 'Whiteboard message', value: deps.state.nicknameInput, maxLength: 255, inputMode: 'text', submitLabel: editingEntry ? 'Replace message' : 'Add message' };
+    return { label: 'Whiteboard message', value: deps.state.nicknameInput, maxLength: maxMessageLength(), inputMode: 'text', submitLabel: editingEntry ? 'Replace message' : 'Add message' };
   }
 
   return { open, result, reset, reconcile, handleInput, commands, textEntry };
