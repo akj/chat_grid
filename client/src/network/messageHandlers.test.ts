@@ -25,6 +25,7 @@ function setupRemoteMovement() {
   const audioUiConfirm = vi.fn();
   const audioUiCancel = vi.fn();
   const handleLocalPosition = vi.fn();
+  const handleTravelatorLanding = vi.fn();
   const shouldAnnounceItemPropertyEcho = vi.fn(() => true);
   const peerManager = {
     ensurePeer: vi.fn(),
@@ -33,6 +34,7 @@ function setupRemoteMovement() {
   };
   const provided = {
     handleLocalPosition,
+    handleTravelatorLanding,
     state,
     peerManager,
     refreshAcousticModel: vi.fn(),
@@ -55,6 +57,7 @@ function setupRemoteMovement() {
 
   return {
     handleLocalPosition,
+    handleTravelatorLanding,
     deps,
     handler: createOnMessageHandler(deps),
     playWorldSound,
@@ -93,6 +96,32 @@ describe('other elevator passengers', () => {
 });
 
 describe('travelator position audio', () => {
+  it('presents an automatic local landing only after canonical state changes', async () => {
+    const { handler, handleTravelatorLanding, state } = setupRemoteMovement();
+    state.player.x = 3;
+    state.player.y = 4;
+    state.player.acousticZoneId = 'floor:0';
+    const packet = incomingMessageSchema.parse({ type: 'update_position', id: 'self', x: 4, y: 4, z: 0,
+      facingDeg: 0, acousticZoneId: 'floor:0', travelatorId: 'belt', ridingTravelatorId: 'belt' });
+    handleTravelatorLanding.mockImplementation(() => {
+      expect(state.player.x).toBe(4);
+      expect(state.player.ridingTravelatorId).toBe('belt');
+    });
+    await handler(packet);
+    await handler(packet);
+    expect(handleTravelatorLanding).toHaveBeenCalledExactlyOnceWith({ x: 3, y: 4, z: 0 });
+  });
+
+  it('retains canonical peer boarding changes even without movement', async () => {
+    const { handler, state, playWorldSound } = setupRemoteMovement();
+    const packet = { type: 'update_position', id: 'peer-1', x: 4, y: 4, z: 0, facingDeg: 0, acousticZoneId: 'floor:0' };
+    await handler(incomingMessageSchema.parse({ ...packet, ridingTravelatorId: 'belt' }));
+    expect(state.peers.get('peer-1')?.ridingTravelatorId).toBe('belt');
+    await handler(incomingMessageSchema.parse({ ...packet, ridingTravelatorId: null }));
+    expect(state.peers.get('peer-1')?.ridingTravelatorId).toBeNull();
+    expect(playWorldSound).not.toHaveBeenCalled();
+  });
+
   it('plays the platform footstep for a manual step between two belt-driven moves', async () => {
     const { handler, playWorldSound, state } = setupRemoteMovement();
     state.travelators.set('belt', { id: 'belt', name: 'Bridge belt', startX: 3, startY: 4, endX: 9, endY: 4, floorZ: 0 });
