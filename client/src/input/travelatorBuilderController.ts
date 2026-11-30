@@ -5,18 +5,32 @@ import { handleMenuRowKey } from './listController';
 import { getEditSessionAction } from './editSession';
 import { coordinateMetadata, parseCoordinate } from './coordinateControls';
 import type { MobileTextEntry } from './mobileController';
-import { adjustPropertyValue, announcePropertyValue, applyNumericPropertyKey, describePropertyHelp, formatPropertyRow, formatPropertyValue } from './propertyControls';
+import { adjustPropertyValue, announcePropertyValue, applyNumericPropertyKey, describePropertyHelp, formatPropertyRow, formatPropertyValue, getPropertyOptions, type PropertyControlMetadata } from './propertyControls';
 
 const PROPERTIES = [
   { id: 'name', label: 'Name', tooltip: 'Name this travelator.' },
-  { id: 'startX', label: 'Start X', tooltip: 'Set the entrance X coordinate.' },
-  { id: 'startY', label: 'Start Y', tooltip: 'Set the entrance Y coordinate.' },
-  { id: 'endX', label: 'End X', tooltip: 'Set the exit X coordinate.' },
-  { id: 'endY', label: 'End Y', tooltip: 'Set the exit Y coordinate.' },
-  { id: 'floorZ', label: 'Elevation', tooltip: 'Set the height of this flat travelator.' },
+  { id: 'setStart', label: 'Set start edge', tooltip: 'Move the entrance along the current travel direction. The other coordinate stays fixed.' },
+  { id: 'setEnd', label: 'Set end edge', tooltip: 'Move the exit along the current travel direction. The other coordinate stays fixed.' },
+  { id: 'slide', label: 'Slide', tooltip: 'Move the complete travelator perpendicular to its run.' },
+  { id: 'direction', label: 'Direction', tooltip: 'Choose the travel direction. Reversing swaps the entrance and exit. Turning keeps the entrance and length.' },
+  { id: 'floorZ', label: 'Elevation', tooltip: 'Set the height of this flat travelator. Every occupied square needs a platform at this elevation.' },
 ] as const;
 type Property = typeof PROPERTIES[number]['id'];
 type TravelatorDraft = Omit<Travelator, 'id'>;
+const COORDINATE_RANGE = coordinateMetadata('').range!;
+const DIRECTIONS = [
+  { id: 'north', label: 'North' }, { id: 'east', label: 'East' },
+  { id: 'south', label: 'South' }, { id: 'west', label: 'West' },
+];
+
+function horizontal(travelator: TravelatorDraft): boolean {
+  return travelator.startY === travelator.endY;
+}
+
+function direction(travelator: TravelatorDraft): string {
+  if (horizontal(travelator)) return travelator.endX > travelator.startX ? 'east' : 'west';
+  return travelator.endY > travelator.startY ? 'north' : 'south';
+}
 
 /** Edit moving sidewalks through the shared property, text, menu and confirmation controls. */
 export function createTravelatorBuilderController(deps: WorldBuilderDeps, back: () => void) {
@@ -52,30 +66,76 @@ export function createTravelatorBuilderController(deps: WorldBuilderDeps, back: 
     return draft ?? (selectedId ? deps.state.travelators.get(selectedId) : undefined);
   }
 
-  function metadata(property: Property) {
+  function metadata(property: Property, travelator = current()): PropertyControlMetadata {
     const entry = PROPERTIES.find((row) => row.id === property)!;
-    return property === 'name' ? { valueType: 'text', tooltip: entry.tooltip, maxLength: 100 }
-      : coordinateMetadata(`${entry.tooltip} Enter a signed integer. Endpoints set the travel direction and must form a straight run of at least two squares.`);
+    if (property === 'name') return { valueType: 'text', tooltip: entry.tooltip, maxLength: 100 };
+    if (property === 'direction') return { valueType: 'list', tooltip: entry.tooltip, options: DIRECTIONS };
+    const result = coordinateMetadata(entry.tooltip);
+    if (travelator && (property === 'setStart' || property === 'setEnd')) {
+      const start = horizontal(travelator) ? travelator.startX : travelator.startY;
+      const end = horizontal(travelator) ? travelator.endX : travelator.endY;
+      const increasing = end > start;
+      const range = result.range!;
+      if (property === 'setStart') {
+        if (increasing) range.max = end - 1;
+        else range.min = end + 1;
+      } else if (increasing) range.min = start + 1;
+      else range.max = start - 1;
+      result.tooltip += ' Keep at least two squares and the selected direction.';
+    }
+    return result;
   }
 
-  function directionLabel(travelator: TravelatorDraft): string {
-    if (travelator.endX !== travelator.startX) return travelator.endX > travelator.startX ? 'East' : 'West';
-    return travelator.endY > travelator.startY ? 'North' : 'South';
+  function propertyLabel(property: Property, travelator = current()): string {
+    if (property === 'slide' && travelator) return horizontal(travelator) ? 'Slide vertically' : 'Slide horizontally';
+    return PROPERTIES.find((entry) => entry.id === property)!.label;
+  }
+
+  function displayValue(travelator: TravelatorDraft, property: Property): string {
+    if (property === 'setStart') return `${travelator.startX}, ${travelator.startY}, ${travelator.floorZ}`;
+    if (property === 'setEnd') return `${travelator.endX}, ${travelator.endY}, ${travelator.floorZ}`;
+    return formatPropertyValue(propertyValue(travelator, property), metadata(property, travelator));
+  }
+
+  function announceValue(travelator: TravelatorDraft, property: Property): void {
+    if (property === 'setStart' || property === 'setEnd') deps.updateStatus(displayValue(travelator, property));
+    else announcePropertyValue(deps.updateStatus, propertyValue(travelator, property), metadata(property, travelator));
   }
 
   function entries() {
     const travelator = current();
     return [
-      ...PROPERTIES.map((entry) => ({ ...entry, label: travelator ? formatPropertyRow(entry.label, formatPropertyValue(propertyValue(travelator, entry.id), metadata(entry.id))) : entry.label })),
-      { id: 'rotate', label: `Rotate direction${travelator ? `: ${travelator.startY === travelator.endY ? 'Horizontal' : 'Vertical'}` : ''}`, tooltip: 'Turn the run between horizontal and vertical, keeping the entrance and length fixed.' },
-      { id: 'reverse', label: `Reverse direction${travelator ? `: ${directionLabel(travelator)}` : ''}`, tooltip: 'Swap the entrance and exit coordinates.' },
+      ...PROPERTIES.map((entry) => ({ ...entry, label: travelator ? formatPropertyRow(propertyLabel(entry.id, travelator), displayValue(travelator, entry.id)) : entry.label })),
       draft ? { id: 'create', label: 'Create travelator', tooltip: 'Validate these coordinates and add the travelator.' }
         : { id: 'delete', label: 'Delete travelator', tooltip: 'Delete this travelator after confirmation. People keep their current positions.' },
     ];
   }
 
   function propertyValue(travelator: TravelatorDraft, property: Property): string | number {
+    if (property === 'setStart') return horizontal(travelator) ? travelator.startX : travelator.startY;
+    if (property === 'setEnd') return horizontal(travelator) ? travelator.endX : travelator.endY;
+    if (property === 'slide') return horizontal(travelator) ? travelator.startY : travelator.startX;
+    if (property === 'direction') return direction(travelator);
     return travelator[property];
+  }
+
+  function propertyPatch(travelator: TravelatorDraft, property: Property, value: string | number): Partial<TravelatorDraft> {
+    if (property === 'setStart') return horizontal(travelator) ? { startX: Number(value) } : { startY: Number(value) };
+    if (property === 'setEnd') return horizontal(travelator) ? { endX: Number(value) } : { endY: Number(value) };
+    if (property === 'slide') return horizontal(travelator)
+      ? { startY: Number(value), endY: Number(value) } : { startX: Number(value), endX: Number(value) };
+    if (property === 'direction') {
+      const dx = value === 'east' ? 1 : value === 'west' ? -1 : 0;
+      const dy = value === 'north' ? 1 : value === 'south' ? -1 : 0;
+      const oldDx = Math.sign(travelator.endX - travelator.startX);
+      const oldDy = Math.sign(travelator.endY - travelator.startY);
+      if (dx === -oldDx && dy === -oldDy) return {
+        startX: travelator.endX, startY: travelator.endY, endX: travelator.startX, endY: travelator.startY,
+      };
+      const length = Math.abs(travelator.endX - travelator.startX) + Math.abs(travelator.endY - travelator.startY);
+      return { endX: travelator.startX + dx * length, endY: travelator.startY + dy * length };
+    }
+    return { [property]: value };
   }
 
   function openActions(): void {
@@ -127,7 +187,7 @@ export function createTravelatorBuilderController(deps: WorldBuilderDeps, back: 
         const player = deps.state.player;
         const x = Math.round(player.x);
         const y = Math.round(player.y);
-        draft = { name: 'Travelator', startX: x, startY: y, endX: x + 1, endY: y, floorZ: player.z };
+        draft = { name: 'Travelator', startX: x, startY: y, endX: x < COORDINATE_RANGE.max ? x + 1 : x - 1, endY: y, floorZ: player.z };
         selectedId = null;
       } else selectedId = rows[index].id;
       index = 0;
@@ -135,16 +195,29 @@ export function createTravelatorBuilderController(deps: WorldBuilderDeps, back: 
     }
   }
 
-  function setProperty(property: Property, value: string | number): void {
-    if (draft) {
-      draft = { ...draft, [property]: value };
-      announcePropertyValue(deps.updateStatus, value, metadata(property));
-      deps.blip();
-      return;
+  function setProperty(property: Property, value: string | number): boolean {
+    const travelator = current();
+    if (!travelator) return false;
+    const patch = propertyPatch(travelator, property, value);
+    const candidate = { ...travelator, ...patch };
+    const range = metadata(property, travelator).range;
+    if ((typeof value === 'number' && range && (value < range.min || value > range.max))
+      || [candidate.startX, candidate.startY, candidate.endX, candidate.endY, candidate.floorZ]
+        .some((coordinate) => coordinate < COORDINATE_RANGE.min || coordinate > COORDINATE_RANGE.max)) {
+      deps.updateStatus('Keep the travelator within the coordinate range and at least two squares long.');
+      deps.cancel();
+      return false;
     }
-    if (!selectedId || requests.pending) return;
+    if (draft) {
+      draft = candidate;
+      announceValue(draft, property);
+      deps.blip();
+      return true;
+    }
+    if (!selectedId || requests.pending) return false;
     const requestId = beginRequest('update', property, value);
-    deps.send({ type: 'travelator_update', travelatorId: selectedId, requestId, [property]: value });
+    deps.send({ type: 'travelator_update', travelatorId: selectedId, requestId, ...patch });
+    return true;
   }
 
   function sendQueuedStep(): void {
@@ -157,8 +230,7 @@ export function createTravelatorBuilderController(deps: WorldBuilderDeps, back: 
         if (PROPERTIES[index]?.id === property) deps.cancel();
         continue;
       }
-      setProperty(property, adjustment.value as string | number);
-      return;
+      if (setProperty(property, adjustment.value as string | number)) return;
     }
   }
 
@@ -179,7 +251,7 @@ export function createTravelatorBuilderController(deps: WorldBuilderDeps, back: 
       }
     }
     const control = handleMenuRowKey(code, key, rows, index, {
-      label: (row) => row.label, tooltip: (row) => property && row.id === property ? describePropertyHelp(PROPERTIES[index].label, metadata(property), true) : row.tooltip,
+      label: (row) => row.label, tooltip: (row) => property && row.id === property ? describePropertyHelp(propertyLabel(property), metadata(property), true) : row.tooltip,
       updateStatus: deps.updateStatus, blip: deps.blip,
     });
     if (control.type === 'move') {
@@ -189,18 +261,33 @@ export function createTravelatorBuilderController(deps: WorldBuilderDeps, back: 
     else if (control.type === 'select') {
       if (requests.pending) return;
       if (property) {
+        if (property === 'direction') {
+          const session = requests.session;
+          const objectId = selectedId;
+          deps.openOptionSelector({
+            title: 'Direction',
+            options: getPropertyOptions(metadata(property)),
+            selectedId: direction(travelator),
+            propertyHelp: () => describePropertyHelp('Direction', metadata('direction'), true),
+            onSelect: (value) => {
+              if (session !== requests.session || objectId !== selectedId || !allowed()) return;
+              deps.state.mode = 'worldBuilderTravelatorActions';
+              setProperty('direction', value);
+            },
+            onCancel: () => {
+              if (session !== requests.session || objectId !== selectedId) return;
+              deps.state.mode = 'worldBuilderTravelatorActions';
+              deps.updateStatus(entries()[index].label);
+            },
+          });
+          return;
+        }
         editing = property;
-        deps.state.nicknameInput = String(travelator[property]);
+        deps.state.nicknameInput = String(propertyValue(travelator, property));
         deps.state.cursorPos = deps.state.nicknameInput.length;
         deps.setReplaceTextOnNextType(true);
         deps.state.mode = 'worldBuilderTravelatorEdit';
-        deps.updateStatus(`Edit ${PROPERTIES[index].label}: ${deps.state.nicknameInput}`);
-      } else if (rows[index].id === 'reverse' || rows[index].id === 'rotate') {
-        const reversed = rows[index].id === 'reverse'
-          ? { startX: travelator.endX, startY: travelator.endY, endX: travelator.startX, endY: travelator.startY }
-          : { endX: travelator.startX + travelator.endY - travelator.startY, endY: travelator.startY + travelator.endX - travelator.startX };
-        if (draft) { draft = { ...draft, ...reversed }; deps.updateStatus(directionLabel(draft)); deps.blip(); }
-        else if (selectedId) deps.send({ type: 'travelator_update', travelatorId: selectedId, requestId: beginRequest('update'), ...reversed });
+        deps.updateStatus(`Edit ${propertyLabel(property)}: ${deps.state.nicknameInput}`);
       } else if (draft) {
         const requestId = beginRequest('add');
         deps.send({ type: 'travelator_add', ...draft, requestId });
@@ -230,7 +317,7 @@ export function createTravelatorBuilderController(deps: WorldBuilderDeps, back: 
     if (editing !== 'name' && applyNumericPropertyKey(code, deps.state, metadata(editing), {
       setReplaceTextOnNextType: deps.setReplaceTextOnNextType, updateStatus: deps.updateStatus,
       cue: (success) => success ? deps.blip() : deps.cancel(),
-    }, travelator[editing])) return;
+    }, propertyValue(travelator, editing))) return;
     const action = getEditSessionAction(code);
     if (action === 'cancel') {
       deps.setReplaceTextOnNextType(false);
@@ -240,9 +327,9 @@ export function createTravelatorBuilderController(deps: WorldBuilderDeps, back: 
     } else if (action === 'submit') {
       const raw = deps.state.nicknameInput.trim();
       const parsed = editing === 'name' ? (raw.length > 0 && raw.length <= 100 ? { ok: true as const, value: raw } : { ok: false as const, message: 'Name must contain 1 to 100 characters.' })
-        : parseCoordinate(PROPERTIES[index].label, raw);
+        : parseCoordinate(propertyLabel(editing), raw);
       if (!parsed.ok) { deps.updateStatus(parsed.message); deps.cancel(); return; }
-      setProperty(editing, parsed.value);
+      if (!setProperty(editing, parsed.value)) return;
       deps.setReplaceTextOnNextType(false);
       deps.state.mode = 'worldBuilderTravelatorActions';
     } else deps.applyTextInputEdit(code, key, editing === 'name' ? 100 : 8, ctrlKey, true);
@@ -252,7 +339,7 @@ export function createTravelatorBuilderController(deps: WorldBuilderDeps, back: 
     openList, handleList, handleActions, handleEdit, reset, reconcileWorld,
     getEditingMaxLength: () => editing === 'name' ? 100 : 8,
     getTextEntry: (): MobileTextEntry => ({
-      label: PROPERTIES.find((entry) => entry.id === editing)!.label,
+      label: propertyLabel(editing),
       value: deps.state.nicknameInput,
       maxLength: editing === 'name' ? 100 : 8,
       inputMode: 'text',
@@ -274,16 +361,11 @@ export function createTravelatorBuilderController(deps: WorldBuilderDeps, back: 
       if (operation?.kind === 'update' && operation.property) {
         if (operation.objectId !== selectedId) { requests.clearSteps(); return; }
         const travelator = operation.objectId ? deps.state.travelators.get(operation.objectId) : undefined;
-        const value = travelator?.[operation.property];
-        if (value !== undefined && travelator && PROPERTIES[index]?.id === operation.property) {
-          announcePropertyValue(deps.updateStatus, value, metadata(operation.property));
+        if (travelator && PROPERTIES[index]?.id === operation.property) {
+          announceValue(travelator, operation.property);
         }
         deps.blip();
         sendQueuedStep();
-      } else if (operation.kind === 'update') {
-        const travelator = current();
-        if (travelator) deps.updateStatus(directionLabel(travelator));
-        deps.blip();
       } else if (operation?.kind === 'add' && message.travelatorId) {
         selectedId = message.travelatorId;
         draft = null;
