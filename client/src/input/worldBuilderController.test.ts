@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import { createInitialState, type StructurePreset, type WallStructure } from '../state/gameState';
 import { createWorldBuilderController } from './worldBuilderController';
@@ -21,6 +22,8 @@ const curtain: StructurePreset = {
 
 function setup() {
   const state = createInitialState();
+  state.builderCatalog.wall = JSON.parse(readFileSync(new URL('../../../server/app/builder_fields/wall.json', import.meta.url), 'utf8'));
+  state.builderCatalog.wall.find((field) => field.id === 'type')!.options = [brick, curtain].map((entry) => ({ id: entry.id, label: entry.title }));
   state.player.x = 4;
   state.player.y = 4;
   const wall: WallStructure = {
@@ -57,7 +60,15 @@ function setup() {
   controller.handleRoot('Enter', 'Enter');
   controller.handleWallList('ArrowDown', 'ArrowDown');
   controller.handleWallList('Enter', 'Enter');
-  return { announceMenuEntry, controller, openOptionSelector, send, state, updateStatus };
+  const acknowledged = new Set<string>();
+  function acknowledge(result: Parameters<typeof controller.handleActionResult>[0]) {
+    const packet = send.mock.calls.map((call) => call[0]).find((entry) => !acknowledged.has(entry.requestId)
+      && entry.type === (result.action === 'delete' ? 'structure_delete' : `structure_${result.action}_wall`));
+    expect(packet?.requestId).toEqual(expect.any(String));
+    acknowledged.add(packet.requestId);
+    controller.handleActionResult({ ...result, requestId: packet.requestId });
+  }
+  return { acknowledge, announceMenuEntry, controller, openOptionSelector, send, state, updateStatus };
 }
 
 describe('World Builder wall controls', () => {
@@ -109,55 +120,55 @@ describe('World Builder wall controls', () => {
   });
 
   it('announces only the confirmed setting value and preserves server errors', () => {
-    const { controller, state, updateStatus } = setup();
+    const { acknowledge, controller, state, updateStatus } = setup();
     updateStatus.mockClear();
     controller.handleWallActions('ArrowRight', 'ArrowRight');
     expect(updateStatus).not.toHaveBeenCalled();
     state.structures.set('wall-1', { ...state.structures.get('wall-1')!, ...curtain, id: 'wall-1', preset: 'curtain' });
-    controller.handleActionResult({ ok: true, action: 'update', structureId: 'wall-1', message: 'Curtain' });
+    acknowledge({ ok: true, action: 'update', structureId: 'wall-1', message: 'Curtain' });
     expect(updateStatus.mock.calls).toEqual([['Curtain']]);
 
     controller.handleWallActions('ArrowDown', 'ArrowDown');
     updateStatus.mockClear();
     controller.handleWallActions('ArrowRight', 'ArrowRight');
     state.structures.set('wall-1', { ...state.structures.get('wall-1')!, orientation: 'vertical' });
-    controller.handleActionResult({ ok: true, action: 'rotate', structureId: 'wall-1', message: 'Vertical' });
+    acknowledge({ ok: true, action: 'rotate', structureId: 'wall-1', message: 'Vertical' });
     expect(updateStatus.mock.calls).toEqual([['Vertical']]);
     controller.handleWallActions('ArrowRight', 'ArrowRight');
-    controller.handleActionResult({ ok: false, action: 'rotate', message: 'Wall does not fit.' });
+    acknowledge({ ok: false, action: 'rotate', message: 'Wall does not fit.' });
     expect(updateStatus).toHaveBeenLastCalledWith('Wall does not fit.');
   });
 
   it('announces only the acoustic value after an adjustment is accepted', () => {
-    const { controller, state, updateStatus } = setup();
+    const { acknowledge, controller, state, updateStatus } = setup();
     for (let step = 0; step < 5; step++) controller.handleWallActions('ArrowDown', 'ArrowDown');
     controller.handleWallActions('Enter', 'Enter');
     updateStatus.mockClear();
     controller.handlePropertyList('ArrowRight', 'ArrowRight');
     expect(updateStatus).not.toHaveBeenCalled();
     state.structures.set('wall-1', { ...state.structures.get('wall-1')!, soundTransmission: 0.05 });
-    controller.handleActionResult({ ok: true, action: 'update', structureId: 'wall-1', message: '0.05' });
+    acknowledge({ ok: true, action: 'update', structureId: 'wall-1', message: '0.05' });
     expect(updateStatus.mock.calls).toEqual([['0.05']]);
   });
 
   it('keeps acoustic adjustments cumulative across canonical replies and discards rejected input', () => {
-    const { controller, send, state } = setup();
+    const { acknowledge, controller, send, state } = setup();
     for (let step = 0; step < 5; step++) controller.handleWallActions('ArrowDown', 'ArrowDown');
     controller.handleWallActions('Enter', 'Enter');
     controller.handlePropertyList('ArrowRight', 'ArrowRight');
     controller.handlePropertyList('ArrowRight', 'ArrowRight');
     expect(state.structures.get('wall-1')?.soundTransmission).toBe(0);
     state.structures.set('wall-1', { ...state.structures.get('wall-1')!, soundTransmission: 0.05 });
-    controller.handleActionResult({ ok: true, action: 'update', structureId: 'wall-1', message: '0.05' });
+    acknowledge({ ok: true, action: 'update', structureId: 'wall-1', message: '0.05' });
     controller.handlePropertyList('ArrowRight', 'ArrowRight');
-    expect(send).toHaveBeenLastCalledWith({ type: 'structure_update_wall', structureId: 'wall-1', soundTransmission: 0.15 });
-    controller.handleActionResult({ ok: false, action: 'update', message: 'Rejected.' });
-    controller.handleActionResult({ ok: false, action: 'update', message: 'Rejected.' });
+    expect(send).toHaveBeenLastCalledWith({ requestId: expect.any(String), type: 'structure_update_wall', structureId: 'wall-1', soundTransmission: 0.15 });
+    acknowledge({ ok: false, action: 'update', message: 'Rejected.' });
+    acknowledge({ ok: false, action: 'update', message: 'Rejected.' });
     controller.handlePropertyList('ArrowRight', 'ArrowRight');
-    expect(send).toHaveBeenLastCalledWith({ type: 'structure_update_wall', structureId: 'wall-1', soundTransmission: 0.1 });
+    expect(send).toHaveBeenLastCalledWith({ requestId: expect.any(String), type: 'structure_update_wall', structureId: 'wall-1', soundTransmission: 0.1 });
     controller.setPresets([brick, curtain]);
     controller.handlePropertyList('ArrowRight', 'ArrowRight');
-    expect(send).toHaveBeenLastCalledWith({ type: 'structure_update_wall', structureId: 'wall-1', soundTransmission: 0.1 });
+    expect(send).toHaveBeenLastCalledWith({ requestId: expect.any(String), type: 'structure_update_wall', structureId: 'wall-1', soundTransmission: 0.1 });
   });
 
   it('cycles wall types directly and opens the shared option selector', () => {
@@ -170,6 +181,7 @@ describe('World Builder wall controls', () => {
 
     controller.handleWallActions('ArrowRight', 'ArrowRight');
     expect(send).toHaveBeenLastCalledWith({
+      requestId: expect.any(String),
       type: 'structure_update_wall',
       structureId: 'wall-1',
       preset: 'curtain',
@@ -192,6 +204,7 @@ describe('World Builder wall controls', () => {
     controller.handleWallActions('ArrowDown', 'ArrowDown');
     controller.handleWallActions('ArrowRight', 'ArrowRight');
     expect(send).toHaveBeenLastCalledWith({
+      requestId: expect.any(String),
       type: 'structure_slide_wall',
       structureId: 'wall-1',
       delta: 1,
@@ -202,6 +215,7 @@ describe('World Builder wall controls', () => {
     controller.handleWallActions('ArrowUp', 'ArrowUp');
     controller.handleWallActions('ArrowRight', 'ArrowRight');
     expect(send).toHaveBeenLastCalledWith({
+      requestId: expect.any(String),
       type: 'structure_rotate_wall',
       structureId: 'wall-1',
       orientation: 'vertical',
@@ -210,6 +224,7 @@ describe('World Builder wall controls', () => {
     const request = openOptionSelector.mock.calls.at(-1)?.[0];
     request.onSelect('vertical');
     expect(send).toHaveBeenLastCalledWith({
+      requestId: expect.any(String),
       type: 'structure_rotate_wall',
       structureId: 'wall-1',
       orientation: 'vertical',
@@ -236,6 +251,7 @@ describe('World Builder wall controls', () => {
     controller.handlePropertyList('ArrowRight', 'ArrowRight');
 
     expect(send).toHaveBeenLastCalledWith({
+      requestId: expect.any(String),
       type: 'structure_update_wall',
       structureId: 'wall-1',
       soundTransmission: 0.05,
@@ -243,10 +259,14 @@ describe('World Builder wall controls', () => {
   });
 
   it('opens the shared wall editor after a wall is created', () => {
-    const { announceMenuEntry, controller, state } = setup();
-    state.mode = 'normal';
+    const { acknowledge, announceMenuEntry, controller, state } = setup();
+    controller.open();
+    controller.handleRoot('Enter', 'Enter');
+    controller.handleWallList('Enter', '');
+    controller.handlePreset('Enter', '');
+    controller.handleDirection('Enter', '');
 
-    controller.handleActionResult({
+    acknowledge({
       ok: true,
       action: 'add',
       message: 'Added Brick.',
@@ -257,4 +277,39 @@ describe('World Builder wall controls', () => {
     expect(announceMenuEntry).toHaveBeenLastCalledWith('Brick', 'Type: Brick');
   });
 
+});
+
+describe('wall authoring sessions', () => {
+  it('keeps the newest canonical value when older replies arrive late', () => {
+    const { controller, send, state, updateStatus } = setup();
+    for (let i = 0; i < 5; i++) controller.handleWallActions('ArrowDown', '');
+    controller.handleWallActions('Enter', '');
+    controller.handlePropertyList('ArrowRight', '');
+    controller.handlePropertyList('ArrowRight', '');
+    const [first, second] = send.mock.calls.map(([packet]) => packet);
+    state.structures.set('wall-1', { ...state.structures.get('wall-1')!, soundTransmission: 0.1 });
+    controller.handleActionResult({ ok: true, action: 'update', structureId: 'wall-1', requestId: second.requestId, message: '0.1' });
+    updateStatus.mockClear();
+    controller.handleActionResult({ ok: false, action: 'update', requestId: first.requestId, message: 'Old failure' });
+    expect(updateStatus).not.toHaveBeenCalled();
+    controller.handlePropertyList('ArrowRight', '');
+    expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ soundTransmission: 0.15 }));
+    expect(state.structures.get('wall-1')!.soundTransmission).toBe(0.1);
+  });
+
+  it('ignores replies after leaving the editor and reads server field metadata', () => {
+    const { controller, send, state, updateStatus } = setup();
+    const field = state.builderCatalog.wall.find((entry) => entry.id === 'type')!;
+    field.label = 'Material';
+    field.tooltip = 'The grid provides this choice.';
+    controller.handleWallActions('Space', ' ');
+    expect(updateStatus).toHaveBeenLastCalledWith(expect.stringContaining('The grid provides this choice. Type: list.'));
+    controller.handleWallActions('ArrowRight', '');
+    const packet = send.mock.lastCall![0];
+    controller.open();
+    updateStatus.mockClear();
+    controller.handleActionResult({ ok: true, action: 'update', structureId: 'wall-1', requestId: packet.requestId, message: 'Old value' });
+    expect(updateStatus).not.toHaveBeenCalled();
+    expect(state.mode).toBe('worldBuilder');
+  });
 });

@@ -1,6 +1,8 @@
+import { createAuthoringRequests } from './authoringRequests';
 import { handleMenuRowKey, restoreMenuRowIndex } from './listController';
 import { getEditSessionAction } from './editSession';
-import { coordinateMetadata } from './coordinateControls';
+import { builderField, builderRows } from './builderDefinitions';
+import type { BuilderField } from '../state/builderCatalog';
 import { formatSteppedNumber } from './numeric';
 import {
   adjustPropertyValue,
@@ -28,70 +30,12 @@ type AmbianceAction =
   | 'delete';
 
 const AMBIANCE_PERMISSION = 'world.structure.edit';
-const AMBIANCE_NAME_MAX_LENGTH = 100;
-
-const AMBIANCE_ACTIONS: readonly MenuEntry<AmbianceAction>[] = [
-  { id: 'type', label: 'Type', tooltip: 'Choose the looping sound used by this ambiance.' },
-  { id: 'name', label: 'Name', tooltip: 'Edit the name announced for this ambiance.' },
-  { id: 'startX', label: 'Start X', tooltip: 'Use Left or Right to move the west edge by one square.' },
-  { id: 'startY', label: 'Start Y', tooltip: 'Use Left or Right to move the south edge by one square.' },
-  { id: 'endX', label: 'End X', tooltip: 'Use Left or Right to move the east edge by one square.' },
-  { id: 'endY', label: 'End Y', tooltip: 'Use Left or Right to move the north edge by one square.' },
-  { id: 'slideX', label: 'Slide X', tooltip: 'Use Left or Right to move the whole rectangle along X by one square.' },
-  { id: 'slideY', label: 'Slide Y', tooltip: 'Use Left or Right to move the whole rectangle along Y by one square.' },
-  { id: 'volume', label: 'Volume', tooltip: 'Set the volume from 0 to 100 percent in steps of 5.' },
-  { id: 'fadeDistance', label: 'Fade distance', tooltip: 'Set the fade distance from 0 to 100 squares in steps of 1.' },
-  { id: 'delete', label: 'Delete ambiance', tooltip: 'Delete this entire ambiance region.' },
-];
-
 const EDGE_FOR_ACTION: Record<AmbianceEdgeAction, 'west' | 'east' | 'south' | 'north'> = {
   startX: 'west',
   endX: 'east',
   startY: 'south',
   endY: 'north',
 };
-
-const VOLUME_METADATA: PropertyControlMetadata = {
-  valueType: 'number',
-  tooltip: 'Set the ambiance volume from silent to full volume.',
-  range: { min: 0, max: 100, step: 5, anchor: 0 },
-};
-
-const FADE_DISTANCE_METADATA: PropertyControlMetadata = {
-  valueType: 'number',
-  tooltip: 'Set how far the ambiance fades outside its rectangle.',
-  range: { min: 0, max: 100, step: 1, anchor: 0 },
-};
-
-const EDGE_METADATA: Record<AmbianceEdgeAction, PropertyControlMetadata> = {
-  startX: coordinateMetadata('Move the west edge by one square with Left or Right.'),
-  startY: coordinateMetadata('Move the south edge by one square with Left or Right.'),
-  endX: coordinateMetadata('Move the east edge by one square with Left or Right.'),
-  endY: coordinateMetadata('Move the north edge by one square with Left or Right.'),
-};
-
-const SLIDE_METADATA: Record<AmbianceSlideAction, PropertyControlMetadata> = {
-  slideX: { valueType: 'number', tooltip: 'Move the whole rectangle along X by one square with Left or Right.' },
-  slideY: { valueType: 'number', tooltip: 'Move the whole rectangle along Y by one square with Left or Right.' },
-};
-
-function typeMetadata(types: AmbianceType[]): PropertyControlMetadata {
-  return {
-    valueType: 'list',
-    tooltip: 'Choose the looping sound used by this ambiance.',
-    options: types.map((type) => ({ id: type.id, label: type.title })),
-  };
-}
-
-function propertyMetadata(property: AmbianceProperty): PropertyControlMetadata {
-  if (property === 'volume') return VOLUME_METADATA;
-  if (property === 'fadeDistance') return FADE_DISTANCE_METADATA;
-  return {
-    valueType: 'text',
-    tooltip: 'Set the name announced for this ambiance.',
-    maxLength: AMBIANCE_NAME_MAX_LENGTH,
-  };
-}
 
 function isAmbianceEdgeAction(action: AmbianceAction | undefined): action is AmbianceEdgeAction {
   return action === 'startX' || action === 'startY' || action === 'endX' || action === 'endY';
@@ -103,6 +47,14 @@ function isAmbianceSlideAction(action: AmbianceAction | undefined): action is Am
 
 /** Create the accessible World Builder controller for server-owned ambiance regions. */
 export function createAmbianceBuilderController(deps: WorldBuilderDeps & { onBackToRoot?: () => void }) {
+  function definition(id: string): BuilderField { return builderField(deps.state.builderCatalog, 'ambiance', id)!; }
+  function actionRows(): (BuilderField & { id: AmbianceAction })[] {
+    return builderRows(deps.state.builderCatalog, 'ambiance', 'existing') as (BuilderField & { id: AmbianceAction })[];
+  }
+  function propertyMetadata(property: AmbianceProperty): PropertyControlMetadata { return definition(property); }
+  function typeMetadata(): PropertyControlMetadata { return definition('type'); }
+  function nameLimit(): number { return definition('name').maxLength!; }
+
   let types: AmbianceType[] = [];
   let ambiances: AmbianceRegion[] = [];
   let listIndex = 0;
@@ -111,21 +63,31 @@ export function createAmbianceBuilderController(deps: WorldBuilderDeps & { onBac
   let editingProperty: AmbianceProperty | null = null;
   let adding = false;
   let deleting = false;
-  const pendingUpdates: { ambianceId: string; property: AmbianceUpdateProperty; value: string | number }[] = [];
+  const ambianceRequests = createAuthoringRequests<AmbianceAction | 'soundId'>('ambiance', { concurrent: true });
+  type AmbianceWrite = Extract<Parameters<WorldBuilderDeps['send']>[0], { type: `ambiance_${string}` }>;
+
+  function sendAmbiance(packet: AmbianceWrite, property?: AmbianceUpdateProperty, value?: string | number): void {
+    const kind = packet.type === 'ambiance_add' ? 'add' : packet.type === 'ambiance_delete' ? 'delete' : 'update';
+    const edge = packet.type === 'ambiance_resize' ? packet.edge : undefined;
+    const field = property ?? (edge ? (Object.keys(EDGE_FOR_ACTION) as AmbianceEdgeAction[]).find((key) => EDGE_FOR_ACTION[key] === edge)
+      : packet.type === 'ambiance_slide' ? (packet.axis === 'x' ? 'slideX' : 'slideY') : undefined);
+    const requestId = ambianceRequests.begin(kind, 'ambianceId' in packet ? packet.ambianceId : null, field, value);
+    deps.send({ ...packet, requestId });
+  }
 
   function selectedAmbiance(): AmbianceRegion | null {
     const canonical = selectedAmbianceId ? deps.state.ambiances.get(selectedAmbianceId) : undefined;
     if (!canonical) return null;
     // Pending input belongs to the editor, never the server-owned world snapshot.
     const preview = { ...canonical };
-    for (const update of pendingUpdates) {
-      if (update.ambianceId === canonical.id) Object.assign(preview, { [update.property]: update.value });
+    for (const update of ambianceRequests.operations) {
+      if (update.objectId === canonical.id && update.property && update.value !== undefined) Object.assign(preview, { [update.property]: update.value });
     }
     return preview;
   }
 
   function ambianceTypeTitle(soundId: string): string {
-    return types.find((type) => type.id === soundId)?.title ?? soundId;
+    return getPropertyOptions(typeMetadata()).find((type) => type.id === soundId)?.label ?? soundId;
   }
 
   function ambianceLabel(ambiance: AmbianceRegion): string {
@@ -142,7 +104,7 @@ export function createAmbianceBuilderController(deps: WorldBuilderDeps & { onBac
 
   function listEntries() {
     return [
-      { label: 'Add ambiance', tooltip: 'Create a one-square ambiance at your current position.' },
+      definition('add'),
       ...ambiances.map((ambiance) => ({
         label: ambianceLabel(ambiance),
         tooltip: `${ambianceLabel(ambiance)}. ${ambianceTypeTitle(ambiance.soundId)}, ${ambiance.volume} percent volume, fade distance ${ambiance.fadeDistance}. Press Enter to edit this ambiance.`,
@@ -151,7 +113,7 @@ export function createAmbianceBuilderController(deps: WorldBuilderDeps & { onBac
   }
 
   function actionEntries(ambiance: AmbianceRegion | null): MenuEntry<AmbianceAction>[] {
-    return AMBIANCE_ACTIONS.map((entry) => {
+    return actionRows().map((entry) => {
       if (!ambiance) return { ...entry };
       if (entry.id === 'type') return { ...entry, label: formatPropertyRow(entry.label, ambianceTypeTitle(ambiance.soundId)) };
       if (entry.id === 'name') return { ...entry, label: formatPropertyRow(entry.label, ambiance.name) };
@@ -161,8 +123,8 @@ export function createAmbianceBuilderController(deps: WorldBuilderDeps & { onBac
       if (entry.id === 'endY') return { ...entry, label: formatPropertyRow(entry.label, ambiance.endY) };
       if (entry.id === 'slideX') return { ...entry, label: formatPropertyRow(entry.label, `${ambiance.startX} to ${ambiance.endX}`) };
       if (entry.id === 'slideY') return { ...entry, label: formatPropertyRow(entry.label, `${ambiance.startY} to ${ambiance.endY}`) };
-      if (entry.id === 'volume') return { ...entry, label: formatPropertyRow(entry.label, `${formatSteppedNumber(ambiance.volume, 5)} percent`) };
-      if (entry.id === 'fadeDistance') return { ...entry, label: formatPropertyRow(entry.label, `${formatSteppedNumber(ambiance.fadeDistance, 1)} squares`) };
+      if (entry.id === 'volume') return { ...entry, label: formatPropertyRow(entry.label, `${formatSteppedNumber(ambiance.volume, definition('volume').range!.step!)} percent`) };
+      if (entry.id === 'fadeDistance') return { ...entry, label: formatPropertyRow(entry.label, `${formatSteppedNumber(ambiance.fadeDistance, definition('fadeDistance').range!.step!)} squares`) };
       return entry;
     });
   }
@@ -175,6 +137,7 @@ export function createAmbianceBuilderController(deps: WorldBuilderDeps & { onBac
   }
 
   function returnToRoot(): void {
+    ambianceRequests.reset();
     adding = false;
     selectedAmbianceId = null;
     editingProperty = null;
@@ -190,6 +153,7 @@ export function createAmbianceBuilderController(deps: WorldBuilderDeps & { onBac
   }
 
   function openActions(ambiance: AmbianceRegion): void {
+    ambianceRequests.reset();
     selectedAmbianceId = ambiance.id;
     refreshList(ambiance.id);
     editingProperty = null;
@@ -199,7 +163,13 @@ export function createAmbianceBuilderController(deps: WorldBuilderDeps & { onBac
   }
 
   function hasPermission(): boolean {
-    if (deps.hasPermission(AMBIANCE_PERMISSION)) return true;
+    if (deps.hasPermission(AMBIANCE_PERMISSION)) {
+      if (builderField(deps.state.builderCatalog, 'ambiance', 'add') && actionRows().length) return true;
+      deps.updateStatus('Ambiance builder definitions are unavailable. Reconnect to update them.');
+      deps.state.mode = 'normal';
+      deps.cancel();
+      return false;
+    }
     deps.updateStatus('World Builder permission required.');
     deps.state.mode = 'normal';
     deps.cancel();
@@ -207,6 +177,7 @@ export function createAmbianceBuilderController(deps: WorldBuilderDeps & { onBac
   }
 
   function openList(focusId: string | null = null): void {
+    ambianceRequests.reset();
     if (!hasPermission()) return;
     if (focusId === null) listIndex = 0;
     refreshList(focusId ?? undefined);
@@ -263,15 +234,14 @@ export function createAmbianceBuilderController(deps: WorldBuilderDeps & { onBac
       handleStaleSelection();
       return false;
     }
-    pendingUpdates.push({ ambianceId, property, value });
     if (property === 'name') {
-      deps.send({ type: 'ambiance_update', ambianceId, name: String(value) });
+      sendAmbiance({ type: 'ambiance_update', ambianceId, name: String(value) }, property, value);
     } else if (property === 'soundId') {
-      deps.send({ type: 'ambiance_update', ambianceId, soundId: String(value) });
+      sendAmbiance({ type: 'ambiance_update', ambianceId, soundId: String(value) }, property, value);
     } else if (property === 'volume') {
-      deps.send({ type: 'ambiance_update', ambianceId, volume: Number(value) });
+      sendAmbiance({ type: 'ambiance_update', ambianceId, volume: Number(value) }, property, value);
     } else {
-      deps.send({ type: 'ambiance_update', ambianceId, fadeDistance: Number(value) });
+      sendAmbiance({ type: 'ambiance_update', ambianceId, fadeDistance: Number(value) }, property, value);
     }
     return true;
   }
@@ -291,12 +261,13 @@ export function createAmbianceBuilderController(deps: WorldBuilderDeps & { onBac
       if (ambiance) openActions(ambiance);
       else {
         adding = true;
-        deps.send({ type: 'ambiance_add' });
+        sendAmbiance({ type: 'ambiance_add' });
       }
     }
   }
 
   function handleActions(code: string, key: string): void {
+    const editorSession = ambianceRequests.session;
     if (deleting) {
       if (code === 'Escape') { openList(selectedAmbianceId); deps.cancel(); }
       return;
@@ -311,7 +282,7 @@ export function createAmbianceBuilderController(deps: WorldBuilderDeps & { onBac
 
     if (isAmbianceEdgeAction(currentAction) && (code === 'ArrowLeft' || code === 'ArrowRight')) {
       if (!hasPermission()) return;
-      deps.send({
+      sendAmbiance({
         type: 'ambiance_resize',
         ambianceId: ambiance.id,
         edge: EDGE_FOR_ACTION[currentAction],
@@ -321,7 +292,7 @@ export function createAmbianceBuilderController(deps: WorldBuilderDeps & { onBac
     }
     if (isAmbianceSlideAction(currentAction) && (code === 'ArrowLeft' || code === 'ArrowRight')) {
       if (!hasPermission()) return;
-      deps.send({
+      sendAmbiance({
         type: 'ambiance_slide',
         ambianceId: ambiance.id,
         axis: currentAction === 'slideX' ? 'x' : 'y',
@@ -335,7 +306,7 @@ export function createAmbianceBuilderController(deps: WorldBuilderDeps & { onBac
         deps.cancel();
         return;
       }
-      const adjustment = adjustPropertyValue(code, ambiance.soundId, typeMetadata(types));
+      const adjustment = adjustPropertyValue(code, ambiance.soundId, typeMetadata());
       if (adjustment) {
         if (!hasPermission()) return;
         const nextSoundId = String(adjustment.value);
@@ -375,15 +346,17 @@ export function createAmbianceBuilderController(deps: WorldBuilderDeps & { onBac
         }
         deps.openOptionSelector({
           title: 'Ambiance type',
-          options: getPropertyOptions(typeMetadata(types)),
+          options: getPropertyOptions(typeMetadata()),
           selectedId: current.soundId,
-          propertyHelp: () => describePropertyHelp('Type', typeMetadata(types), true),
+          propertyHelp: () => describePropertyHelp(definition('type').label, typeMetadata(), true),
           onSelect: (soundId) => {
+            if (editorSession !== ambianceRequests.session) return;
             if (!hasPermission()) return;
             if (!sendUpdate(current.id, 'soundId', soundId)) return;
             deps.state.mode = 'worldBuilderAmbianceActions';
           },
           onCancel: () => {
+            if (editorSession !== ambianceRequests.session) return;
             if (!selectedAmbiance()) {
               handleStaleSelection();
               return;
@@ -400,13 +373,14 @@ export function createAmbianceBuilderController(deps: WorldBuilderDeps & { onBac
         deps.state.cursorPos = deps.state.nicknameInput.length;
         deps.setReplaceTextOnNextType(true);
         deps.state.mode = 'worldBuilderAmbianceEdit';
-        deps.updateStatus(`Edit ${action === 'fadeDistance' ? 'Fade distance' : action[0].toUpperCase() + action.slice(1)}: ${deps.state.nicknameInput}`);
+        deps.updateStatus(`Edit ${definition(action).label}: ${deps.state.nicknameInput}`);
         return;
       }
       if (action === 'delete') {
         deps.openConfirmation({
           prompt: `Delete ${current.name}?`,
           onConfirm: () => {
+            if (editorSession !== ambianceRequests.session) return;
             if (!hasPermission()) return;
             if (!selectedAmbiance()) {
               handleStaleSelection();
@@ -414,9 +388,10 @@ export function createAmbianceBuilderController(deps: WorldBuilderDeps & { onBac
             }
             deleting = true;
             deps.state.mode = 'worldBuilderAmbianceActions';
-            deps.send({ type: 'ambiance_delete', ambianceId: current.id });
+            sendAmbiance({ type: 'ambiance_delete', ambianceId: current.id });
           },
           onCancel: () => {
+            if (editorSession !== ambianceRequests.session) return;
             if (!selectedAmbiance()) {
               handleStaleSelection();
               return;
@@ -429,9 +404,9 @@ export function createAmbianceBuilderController(deps: WorldBuilderDeps & { onBac
       }
       deps.updateStatus(entries[index].tooltip ?? 'No tooltip available.');
     }, () => openList(selectedAmbianceId), (entry) => {
-      if (entry.id === 'type') return describePropertyHelp('Type', typeMetadata(types), true);
-      if (isAmbianceEdgeAction(entry.id)) return describePropertyHelp(entry.label, EDGE_METADATA[entry.id], true);
-      if (isAmbianceSlideAction(entry.id)) return describePropertyHelp(entry.label, SLIDE_METADATA[entry.id], true);
+      if (entry.id === 'type') return describePropertyHelp(definition('type').label, typeMetadata(), true);
+      if (isAmbianceEdgeAction(entry.id)) return describePropertyHelp(entry.label, definition(entry.id), true);
+      if (isAmbianceSlideAction(entry.id)) return describePropertyHelp(entry.label, definition(entry.id), true);
       if (entry.id === 'name' || entry.id === 'volume' || entry.id === 'fadeDistance')
         return describePropertyHelp(editingPropertyLabel(entry.id), propertyMetadata(entry.id), true);
       return entry.tooltip;
@@ -439,9 +414,7 @@ export function createAmbianceBuilderController(deps: WorldBuilderDeps & { onBac
   }
 
   function editingPropertyLabel(property: AmbianceProperty | null): string {
-    if (property === 'fadeDistance') return 'Fade distance';
-    if (property === 'volume') return 'Volume';
-    return 'Name';
+    return definition(property ?? 'name').label;
   }
 
   function handleEdit(code: string, key: string, ctrlKey = false): void {
@@ -481,8 +454,8 @@ export function createAmbianceBuilderController(deps: WorldBuilderDeps & { onBac
           deps.cancel();
           return;
         }
-        if (raw.length > AMBIANCE_NAME_MAX_LENGTH) {
-          deps.updateStatus(`Name must be ${AMBIANCE_NAME_MAX_LENGTH} characters or less.`);
+        if (raw.length > nameLimit()) {
+          deps.updateStatus(`Name must be ${nameLimit()} characters or less.`);
           deps.cancel();
           return;
         }
@@ -509,7 +482,7 @@ export function createAmbianceBuilderController(deps: WorldBuilderDeps & { onBac
     deps.applyTextInputEdit(
       code,
       key,
-      editingProperty === 'name' ? AMBIANCE_NAME_MAX_LENGTH : 10,
+      (definition(editingProperty).maxLength ?? 10),
       ctrlKey,
       true,
     );
@@ -520,10 +493,16 @@ export function createAmbianceBuilderController(deps: WorldBuilderDeps & { onBac
     action: 'add' | 'resize' | 'slide' | 'update' | 'delete';
     message: string;
     ambianceId?: string | null;
+    requestId?: string;
   }): void {
-    // The server processes this client's requests in order and sends each result
-    // after its canonical upsert. Failures also consume a request, without an upsert.
-    if (message.action === 'update') pendingUpdates.shift();
+    const operation = ambianceRequests.takeResult(message.requestId);
+    if (!operation) return;
+    if (operation.objectId && operation.objectId !== selectedAmbianceId) return;
+    const inEditor = deps.state.mode === 'worldBuilderAmbianceActions' || deps.state.mode === 'worldBuilderAmbianceEdit';
+    if (operation.kind === 'add' ? deps.state.mode !== 'worldBuilderAmbianceList' : !inEditor) return;
+    const newer = ambianceRequests.operations.some((entry) => entry.objectId === operation.objectId
+      && entry.property === operation.property && entry.sequence > operation.sequence);
+    if (newer) return;
     const openAdded = message.action === 'add' && adding && deps.state.mode === 'worldBuilderAmbianceList';
     if (message.action === 'add') adding = false;
     const returnAfterDelete = message.action === 'delete' && deleting
@@ -532,6 +511,12 @@ export function createAmbianceBuilderController(deps: WorldBuilderDeps & { onBac
     if (!message.ok) {
       deps.updateStatus(message.message);
       deps.cancel();
+      return;
+    }
+    const selectedProperty = deps.state.mode === 'worldBuilderAmbianceEdit' ? editingProperty
+      : actionEntries(selectedAmbiance())[index]?.id === 'type' ? 'soundId' : actionEntries(selectedAmbiance())[index]?.id;
+    if (operation.kind === 'update' && operation.property && selectedProperty !== operation.property) {
+      deps.confirm();
       return;
     }
     announcePropertyValue(deps.updateStatus, message.message);
@@ -546,7 +531,7 @@ export function createAmbianceBuilderController(deps: WorldBuilderDeps & { onBac
   return {
     setTypes(next: AmbianceType[]) {
       types = [...next];
-      pendingUpdates.length = 0;
+      ambianceRequests.reset();
     },
     openList,
     reconcileWorld,
