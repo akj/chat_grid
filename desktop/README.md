@@ -45,6 +45,8 @@ Walking uses confirmed server movement. Local footsteps use the landing platform
 
 Generic item emitters use the server's sound, volume, range, and horizontal direction settings. Their source follows the nearest point of a multi-square footprint or the current carrier. Ambiance rectangles use their configured volume and edge fade, and matching recordings share a playback clock. Compressed recordings are decoded as they play. Item audio uses layer 2, and ambiances use layer 4.
 
+Using a clock plays its recorded time from the clock's position on world audio layer 4. Hourly announcements and alarms use the same recordings and playback order as the web client.
+
 The shared renderer also exposes canonical per-user gain, pan, and filtering for native voice tracks. Sound settings apply to active sources as well as new recordings.
 
 Press Shift+4 to toggle headphone HRTF. In this mode Q and E turn, movement follows your facing direction, and positional sounds use measured ear responses for direction and height. When you stand on an item's sound source, you hear its original stereo recording. Shift+M toggles mono. Both preferences are also available in Settings and persist between sessions.

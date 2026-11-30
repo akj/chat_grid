@@ -1,3 +1,4 @@
+mod clock;
 mod effect_stream;
 mod loops;
 mod output;
