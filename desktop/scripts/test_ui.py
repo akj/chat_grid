@@ -34,7 +34,16 @@ def main() -> None:
 
     parser.add_argument("--dialog-packets", action="store_true")
     parser.add_argument("--builder", action="store_true")
+    parser.add_argument(
+        "--restart",
+        action="store_true",
+        help="Verify a running window across a real server stop/restart.",
+    )
     args = parser.parse_args()
+    if args.restart and any(
+        value is True for name, value in vars(args).items() if name != "restart"
+    ):
+        parser.error("Run --restart as an isolated scenario.")
     desktop = Path(__file__).resolve().parents[1]
     server = desktop.parent / "server"
     sys.path.insert(0, str(server))
@@ -42,6 +51,7 @@ def main() -> None:
     from app.client import ClientConnection
     from app.item_service import ItemService
     from websockets.asyncio.server import ServerConnection
+    from websockets.exceptions import ConnectionClosed
     from websockets.sync.client import connect
 
     with socket.socket() as reservation:
@@ -143,8 +153,10 @@ def main() -> None:
             ).hash("0042")
             structures.save_state()
 
-        if args.dialog_packets:
-            auth.register("Observer", "Native-Test-Password")
+        if args.dialog_packets or args.restart:
+            observer_account = auth.register("Observer", "Native-Test-Password")
+            if args.restart:
+                auth.set_last_position(observer_account.user.id, 0, 0, 40)
         auth.close()
         config = runtime / "config.toml"
         config.write_text(
@@ -171,6 +183,7 @@ def main() -> None:
         if args.dialog_packets:
             environment["CHGRID_UI_DIALOG_MARKER"] = str(marker)
         stop = threading.Event()
+        expected_disconnect = threading.Event()
         failures: queue.Queue[BaseException] = queue.Queue()
 
         def receive_until_stopped(peer) -> None:
@@ -182,7 +195,10 @@ def main() -> None:
                     except TimeoutError:
                         continue
             except Exception as error:
-                if not stop.is_set():
+                expected = expected_disconnect.is_set() and isinstance(
+                    error, ConnectionClosed
+                )
+                if not stop.is_set() and not expected:
                     failures.put(error)
 
         def send_during_dialog() -> None:
@@ -234,8 +250,35 @@ def main() -> None:
                 stdin=subprocess.DEVNULL,
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
+            restart = None
             peer = None
             try:
+                if args.restart:
+                    from ui_restart import RestartFixture
+
+                    def spawn_again():
+                        return subprocess.Popen(
+                            [sys.executable, "main.py", "--config", str(config)],
+                            cwd=server,
+                            env=environment,
+                            stdout=log,
+                            stderr=subprocess.STDOUT,
+                            stdin=subprocess.DEVNULL,
+                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                        )
+
+                    restart_dir = runtime / "restart"
+                    environment["CHGRID_UI_RESTART_DIR"] = str(restart_dir)
+                    restart = RestartFixture(
+                        restart_dir,
+                        port,
+                        data / "items.json",
+                        widget.id,
+                        spawn_again,
+                        process,
+                        expected_disconnect,
+                    )
+                    restart.start()
                 deadline = time.monotonic() + 15
                 while True:
                     if process.poll() is not None:
@@ -374,7 +417,7 @@ def main() -> None:
                     cwd=desktop,
                     env=environment,
                     check=True,
-                    timeout=180,
+                    timeout=240,
                     capture_output=True,
                     text=True,
                     encoding="utf-8",
@@ -383,6 +426,8 @@ def main() -> None:
                 )
                 if not failures.empty():
                     raise failures.get()
+                if restart is not None:
+                    restart.check()
                 print(result.stdout)
                 if observer is not None:
                     deadline = time.monotonic() + 2
@@ -451,12 +496,15 @@ def main() -> None:
                 stop.set()
                 if peer is not None:
                     peer.close()
-                process.terminate()
-                try:
-                    process.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    process.kill()
-                    process.wait(timeout=5)
+                if restart is not None:
+                    restart.close()
+                if process.poll() is None:
+                    process.terminate()
+                    try:
+                        process.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        process.kill()
+                        process.wait(timeout=5)
 
 
 if __name__ == "__main__":

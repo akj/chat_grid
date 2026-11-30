@@ -180,3 +180,9 @@ For new numeric `Request::Text` forms, pass
 `controls: NumericEntry::from_field(&server_field, canonical_value)`; text requests
 use `None`. Custom live editors reuse `forms::numeric_keys` with their own tuning
 and validation callbacks instead of adding another key handler.
+
+Run `python scripts/test_ui.py --restart --executable <path-to-chatgrid.exe>`
+separately to verify a live window across an actual server stop/restart. The
+fixture preserves its temporary world/accounts, waits for a failed automatic
+retry, then verifies session resume, incoming chat and server-confirmed movement.
+It never stops a server outside that isolated fixture.
