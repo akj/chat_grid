@@ -12,4 +12,8 @@ pub mod sound;
 
 pub mod door_input;
 
+pub mod audio_devices;
+pub mod media;
+
+pub mod pcm;
 pub mod teleport;

@@ -525,6 +525,19 @@ class RegionDeletePacket(BasePacket):
     regionId: str
 
 
+class TravelatorAuthoringPacket(BasePacket):
+    """Project or apply one semantic authoring field using canonical geometry."""
+
+    type: Literal["travelator_authoring"]
+    action: Literal["new", "inspect", "set", "create"]
+    requestId: str = Field(min_length=1, max_length=128)
+    travelatorId: str | None = None
+    draft: dict[str, object] | None = None
+    field: str | None = None
+    value: str | int | float | bool | None = None
+    expectedRevision: str | None = None
+
+
 class TravelatorAddPacket(BasePacket):
     """Create a straight travelator whose ordered endpoints set its direction."""
 
@@ -717,6 +730,7 @@ ClientPacket = (
     | RegionResizePacket
     | RegionSlidePacket
     | RegionDeletePacket
+    | TravelatorAuthoringPacket
     | TravelatorAddPacket
     | TravelatorUpdatePacket
     | TravelatorDeletePacket
@@ -1372,6 +1386,20 @@ class TravelatorRemovePacket(BasePacket):
 
     type: Literal["travelator_remove"]
     travelatorId: str
+
+
+class TravelatorAuthoringResultPacket(BasePacket):
+    """Return the canonical draft and ordered server-projected editor rows."""
+
+    type: Literal["travelator_authoring_result"]
+    action: Literal["new", "inspect", "set", "create"]
+    requestId: str
+    ok: bool
+    message: str = ""
+    travelatorId: str | None = None
+    draft: dict[str, object] | None = None
+    fields: list[dict] | None = None
+    revision: str | None = None
 
 
 class TravelatorActionResultPacket(BasePacket):

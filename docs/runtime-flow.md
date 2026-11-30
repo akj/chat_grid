@@ -224,6 +224,15 @@ The world-audio transition bus tracks its scheduled gain using the audio clock, 
 
 Door controls send an interaction intent instead of choosing a lock or door operation from a client snapshot. DoorRuntime resolves the operation after side/revision checks. Its private keypad sessions carry opaque IDs used by web and native input. Native keypad audio uses the shared UI sample queue, while door open/close recordings continue through positional world audio. World replacement and disconnect clear temporary PIN input.
 
+Native Windows forms are dispatched after the initiating UI callback returns. The network/audio polling timer remains active while a form is open; no application state borrow spans a nested dialog event loop. Connection changes and world restores invalidate pending world edits and confirmations, so submitting an old form cannot mutate a newly connected or restored world.
+
 Travelator transport uses a server task rather than the render loop. The task and packet-driven walking share platform validation, wall/door collision, canonical position delivery, saved position updates and carried-item synchronization. Automatic transport is separate from held-arrow timing, but both mutate the same confirmed player position. The world mutation gate prevents a belt tick from racing an exclusive checkpoint restore; shutdown and restore drain the task before replacing transient boarding state.
 
 Revision-bound World Builder projections adapt the existing wall, door and ambiance catalogs to live entities. Absolute geometry changes go through shared atomic service methods; legacy unit resize/slide intents delegate to those methods. Permission checks precede inspection, mutations consume their normal world-edit budget, and post-broadcast replies refresh from current canonical state. Door PIN writes continue through DoorRuntime, with hashing and final permission/parent checks before publication.
+
+Travelator authoring uses server-projected fields for both browsers and native
+clients. Draft edits are validated stateless previews; persisted edits include the
+last opaque revision so concurrent turns cannot reinterpret an endpoint on a new
+axis. Only canonical upserts update the world's travelator collection. Editor
+responses update the active projection and value announcements, using the shared
+property controls and preserving rejected typed input.

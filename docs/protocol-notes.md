@@ -278,6 +278,32 @@ Welcome users/player and every canonical `update_position` include nullable `rid
 
 Deploy client and server together and reload cached browsers. Legacy inbound positions tagged with `travelatorId` receive a canonical correction and cannot add a second automatic step. Elevator passengers, active teleports, clients waiting for the world, and revoked sessions do not ride. Teleport reservations reset boarding even when a very short trip completes between periodic observations. Deleting/editing a belt and restoring the world reconcile boarding without requiring user input. No data migration is needed.
 
+
+### Travelator authoring projections
+
+Servers advertise `travelator_authoring` explicitly. Clients send correlated
+`travelator_authoring` requests with `action` `new`, `inspect`, `set`, or `create`.
+`new` seeds a draft at the actor; `inspect` accepts `travelatorId`. `set` accepts
+`field` and a scalar `value`, plus either an actor-owned `draft` or an existing
+`travelatorId` and `expectedRevision`. `create` accepts a complete draft.
+
+`travelator_authoring_result` echoes `action` and `requestId` and returns `ok`,
+`message`, and when available canonical `draft` values (the live schema without
+`id`), ordered `fields`, persisted `travelatorId`, and an opaque `revision`.
+Fields extend the welcome BuilderField contract with scalar `value` and optional
+`displayValue`. The server computes axis-specific limits, endpoint presentation,
+slide labels, direction changes and initial placement. Clients render and adjust
+these fields through shared property controls, serializing edits behind replies.
+
+Existing edits require the revision from the last projection. Concurrent changes
+reject stale edits and return refreshed projection/revision; clients retain typed
+text for review, discard queued arrow steps and ignore replies from closed editors.
+Preview drafts are stateless, private to the requesting client, and may temporarily
+lack platform support; create/persist validate full platform coverage and overlap.
+Preview and inspect do not consume mutation budgets. Existing correlated
+`travelator_delete` remains the deletion operation. Older clients' absolute add and
+update packets remain validated by the same canonical service.
+
 The `builder_action_ids` capability explicitly advertises correlated results for the geometry editors. A catalog row alone does not imply request-ID support. Clients that depend on correlated results should require this capability before opening wall, ambiance or region editors.
 
 ### Shared wall, door and ambiance authoring projections

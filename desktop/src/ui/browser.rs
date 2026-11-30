@@ -5,7 +5,11 @@ use serde_json::{Value, json};
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Screen {
+    Admin(super::admin::Page),
     Grid,
+    ElevatorFloors {
+        item_id: String,
+    },
     Users,
     UserActions {
         user_id: String,
@@ -34,6 +38,15 @@ pub(super) enum Screen {
     },
     Whiteboard {
         item_id: String,
+    },
+    Builder,
+    BuilderPlatforms,
+    BuilderPlatform {
+        id: Option<String>,
+    },
+    BuilderOptions {
+        key: String,
+        options: Vec<Value>,
     },
     WhiteboardEntry {
         item_id: String,
@@ -71,7 +84,7 @@ pub(super) struct NearbyDoor {
     pub label: String,
 }
 
-fn row(id: &str, label: impl Into<String>, tooltip: &str) -> Row {
+pub(super) fn row(id: &str, label: impl Into<String>, tooltip: &str) -> Row {
     Row {
         id: id.into(),
         label: label.into(),
@@ -112,17 +125,36 @@ pub(super) fn on_item(player: &Player, item: &Value) -> bool {
     if !item["carrierId"].is_null() {
         return false;
     }
-    [
-        ("x", "endX", player.x),
-        ("y", "endY", player.y),
-        ("z", "endZ", player.z),
-    ]
-    .iter()
-    .all(|(start, end, position)| {
-        let start = item[start].as_i64().unwrap_or(i64::MAX);
-        let end = item[end].as_i64().unwrap_or(start);
-        (*position as i64) >= start && (*position as i64) <= end
-    })
+    let within = |start: &str, end: &str, pos: i32| {
+        item[start]
+            .as_i64()
+            .is_some_and(|min| (min..=item[end].as_i64().unwrap_or(min)).contains(&i64::from(pos)))
+    };
+    let on_floor = match item["params"]["floorZs"].as_array() {
+        Some(stops) => stops
+            .iter()
+            .any(|stop| stop.as_i64() == Some(i64::from(player.z))),
+        None => within("z", "endZ", player.z),
+    };
+    if !on_floor {
+        return false;
+    }
+    if ["endX", "endY", "endZ"]
+        .iter()
+        .all(|key| item[*key].is_null())
+        && let Some(offsets) = item["occupiedOffsets"].as_array()
+    {
+        let dx = item["x"]
+            .as_i64()
+            .and_then(|x| i64::from(player.x).checked_sub(x));
+        let dy = item["y"]
+            .as_i64()
+            .and_then(|y| i64::from(player.y).checked_sub(y));
+        return offsets.iter().any(|offset| {
+            dx.is_some() && dy.is_some() && dx == offset["x"].as_i64() && dy == offset["y"].as_i64()
+        });
+    }
+    within("x", "endX", player.x) && within("y", "endY", player.y)
 }
 
 pub(super) fn available_here(state: &SessionState, item: &Value) -> bool {
@@ -251,6 +283,50 @@ pub(super) fn property_label(key: &str, metadata: &Value) -> String {
     label
 }
 
+pub(super) fn property_help(metadata: &Value, editable: bool) -> String {
+    let mut parts = vec![text(metadata, "tooltip").to_owned()];
+    if let Some(value_type) = metadata["valueType"].as_str() {
+        parts.push(format!("Type: {value_type}."));
+    }
+    if let Some(minimum) = metadata["range"]["min"].as_f64()
+        && let Some(maximum) = metadata["range"]["max"].as_f64()
+    {
+        parts.push(format!(
+            "Range {minimum} to {maximum}, step {}.",
+            metadata["range"]["step"].as_f64().unwrap_or(1.0)
+        ));
+    }
+    if let Some(maximum) = metadata["maxLength"].as_u64() {
+        parts.push(format!("Up to {maximum} characters."));
+    }
+    if let Some(options) = metadata["options"].as_array() {
+        parts.push(format!(
+            "Options: {}.",
+            options
+                .iter()
+                .map(|option| option["label"]
+                    .as_str()
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| value_label(option)))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
+    }
+    parts.push(
+        if editable {
+            "Left and Right adjust; Enter edits."
+        } else {
+            "Read only."
+        }
+        .into(),
+    );
+    parts
+        .into_iter()
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 pub(super) fn adjust(current: &Value, metadata: &Value, delta: i32) -> Option<Value> {
     if let Some(options) = metadata["options"]
         .as_array()
@@ -274,7 +350,8 @@ pub(super) fn adjust(current: &Value, metadata: &Value, delta: i32) -> Option<Va
                 return None;
             }
             let value = (current.as_f64()? + step * f64::from(delta)).clamp(minimum, maximum);
-            let value = ((value - minimum) / step).round() * step + minimum;
+            let anchor = range["anchor"].as_f64().unwrap_or(minimum);
+            let value = (((value - anchor) / step).round() * step + anchor).clamp(minimum, maximum);
             let value = (value * 1e9).round() / 1e9;
             Some(number_value(value))
         }
@@ -284,7 +361,15 @@ pub(super) fn adjust(current: &Value, metadata: &Value, delta: i32) -> Option<Va
 
 pub(super) fn rows(screen: &Screen, state: &SessionState) -> Vec<Row> {
     match screen {
-        Screen::Grid => vec![],
+        Screen::Grid
+        | Screen::Builder
+        | Screen::BuilderPlatforms
+        | Screen::BuilderPlatform { .. }
+        | Screen::BuilderOptions { .. } => vec![],
+        Screen::Admin(page) => page.rows(state),
+        Screen::ElevatorFloors { item_id } => elevator_floors(state, item_id)
+            .map(|(_, rows)| rows)
+            .unwrap_or_default(),
         Screen::Users => {
             let mut rows: Vec<Row> = state
                 .users
@@ -299,7 +384,7 @@ pub(super) fn rows(screen: &Screen, state: &SessionState) -> Vec<Row> {
                             user["y"],
                             user["z"]
                         ),
-                        "Enter teleports to this user. Applications opens their actions.",
+                        "Enter teleports to this user. Left and Right adjust their voice volume. Applications opens their actions.",
                     )
                 })
                 .collect();
@@ -487,7 +572,7 @@ pub(super) fn rows(screen: &Screen, state: &SessionState) -> Vec<Row> {
                             property_label(&key, metadata),
                             value_label(&property_value(item, &key))
                         ),
-                        text(metadata, "tooltip"),
+                        &property_help(metadata, !inspect),
                     )
                 })
                 .collect()
@@ -578,23 +663,123 @@ pub(super) fn location_description(state: &SessionState) -> Option<String> {
 }
 
 fn within(rectangle: &Value, player: &Player) -> bool {
+    contains_position(rectangle, player.x.into(), player.y.into(), player.z.into())
+}
+
+fn contains_position(rectangle: &Value, x: i64, y: i64, z: i64) -> bool {
     rectangle
         .get("floorZ")
         .or_else(|| rectangle.get("z"))
         .and_then(Value::as_i64)
-        == Some(player.z.into())
-        && rectangle["startX"]
-            .as_i64()
-            .is_some_and(|start| i64::from(player.x) >= start)
-        && rectangle["endX"]
-            .as_i64()
-            .is_some_and(|end| i64::from(player.x) <= end)
-        && rectangle["startY"]
-            .as_i64()
-            .is_some_and(|start| i64::from(player.y) >= start)
-        && rectangle["endY"]
-            .as_i64()
-            .is_some_and(|end| i64::from(player.y) <= end)
+        == Some(z)
+        && rectangle["startX"].as_i64().is_some_and(|start| x >= start)
+        && rectangle["endX"].as_i64().is_some_and(|end| x <= end)
+        && rectangle["startY"].as_i64().is_some_and(|start| y >= start)
+        && rectangle["endY"].as_i64().is_some_and(|end| y <= end)
+}
+
+pub(super) fn occupied_elevator(state: &SessionState) -> Option<&str> {
+    let id = state
+        .player
+        .as_ref()?
+        .acoustic_zone_id
+        .strip_prefix("elevator:")?;
+    state
+        .items
+        .get(id)
+        .filter(|item| item["type"] == "elevator")
+        .map(|_| id)
+}
+
+/// Announce crossings to riders and to people within hearing range of that doorway.
+pub(super) fn elevator_notice(state: &SessionState, packet: &Value) -> Option<String> {
+    if packet["type"] != "update_position" {
+        return None;
+    }
+    let listener = state.player.as_ref()?;
+    let previous = state.users.get(packet["id"].as_str()?)?;
+    let name = previous["nickname"].as_str()?;
+    let old = previous["acousticZoneId"].as_str()?;
+    let new = packet["acousticZoneId"].as_str()?;
+    if old == new || name == "user..." {
+        return None;
+    }
+    let (id, doorway, verb) = if let Some(id) = new.strip_prefix("elevator:") {
+        (id, packet, "entered")
+    } else {
+        (old.strip_prefix("elevator:")?, previous, "left")
+    };
+    let zone = doorway["acousticZoneId"].as_str()?;
+    if listener.acoustic_zone_id != zone {
+        let z = doorway["z"].as_i64()?;
+        let dx = f64::from(listener.x) - doorway["x"].as_f64()?;
+        let dy = f64::from(listener.y) - doorway["y"].as_f64()?;
+        if listener.acoustic_zone_id != format!("floor:{z}")
+            || dx.hypot(dy) > chatgrid::world_audio::HEARING_RADIUS
+        {
+            return None;
+        }
+    }
+    let title = state
+        .items
+        .get(id)
+        .and_then(|item| item["title"].as_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or("the elevator");
+    Some(format!("{name} {verb} {title}."))
+}
+
+pub(super) fn elevator_floors(state: &SessionState, id: &str) -> Option<(String, Vec<Row>)> {
+    if occupied_elevator(state)? != id {
+        return None;
+    }
+    let car = state.items.get(id)?;
+    let params = &car["params"];
+    let x = car["x"].as_i64()?;
+    let y = car["y"].as_i64()?;
+    let moving = params["state"] == "moving";
+    let reference = if moving {
+        params["targetZ"].as_i64()?
+    } else {
+        params["currentZ"].as_i64().or(car["z"].as_i64())?
+    };
+    let name = |z| {
+        state
+            .platforms
+            .values()
+            .find(|p| contains_position(p, x, y, z))
+            .and_then(|p| p["name"].as_str())
+            .unwrap_or("open air")
+    };
+    let label = if moving {
+        "traveling to"
+    } else {
+        "current stop"
+    };
+    let title = format!("Choose floor, {label} {}, {reference}", name(reference));
+    let stops: std::collections::BTreeSet<_> = params["floorZs"]
+        .as_array()?
+        .iter()
+        .filter_map(Value::as_i64)
+        .collect();
+    let rows = stops
+        .into_iter()
+        .filter(|z| *z != reference)
+        .map(|z| {
+            let direction = match (moving, z > reference) {
+                (true, true) => "above destination",
+                (true, false) => "below destination",
+                (false, true) => "up",
+                (false, false) => "down",
+            };
+            row(
+                &z.to_string(),
+                format!("{}, {z}, {direction}", name(z)),
+                &format!("Request this elevator stop at height {z}."),
+            )
+        })
+        .collect();
+    Some((title, rows))
 }
 
 /// Names on arrival are derived from one canonical snapshot, including adjacent doors.
@@ -688,6 +873,41 @@ pub(super) fn adjacent_doors(state: &SessionState) -> Vec<NearbyDoor> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn passenger_falling_after_exit_is_heard_at_departure_and_inside_the_car() {
+        use serde_json::json;
+        let mut state = super::SessionState::default();
+        state.apply(&json!({"type":"welcome","player":{"id":"self","x":0,"y":0,"z":20,"facingDeg":0,"acousticZoneId":"floor:20"},"users":[{"id":"peer","nickname":"Alex","x":3,"y":4,"z":20,"acousticZoneId":"elevator:c"}],"items":[{"id":"c","type":"elevator","title":"Studio lift"}]})).unwrap();
+        let exit = json!({"type":"update_position","id":"peer","x":3,"y":4,"z":0,"acousticZoneId":"floor:0"});
+        assert_eq!(
+            super::elevator_notice(&state, &exit).as_deref(),
+            Some("Alex left Studio lift.")
+        );
+        state.player.as_mut().unwrap().acoustic_zone_id = "elevator:c".into();
+        assert!(super::elevator_notice(&state, &exit).is_some());
+        state.player.as_mut().unwrap().acoustic_zone_id = "floor:0".into();
+        assert!(super::elevator_notice(&state, &exit).is_none());
+    }
+    #[test]
+    fn rider_floor_choices_follow_the_car_and_distinguish_open_air() {
+        use serde_json::json;
+        let mut state = super::SessionState::default();
+        state.apply(&json!({"type":"welcome","player":{"id":"self","x":3,"y":4,"z":0,"facingDeg":0,"acousticZoneId":"elevator:c"},"items":[{"id":"c","type":"elevator","x":3,"y":4,"z":0,"params":{"floorZs":[40,0,20],"currentZ":0,"state":"door_open"}}],"platforms":[{"id":"lower","name":"Lobby","startX":2,"endX":5,"startY":4,"endY":4,"z":0},{"id":"upper","name":"Studio","startX":3,"endX":3,"startY":3,"endY":5,"z":40}]})).unwrap();
+        let (title, rows) = super::elevator_floors(&state, "c").unwrap();
+        assert_eq!(title, "Choose floor, current stop Lobby, 0");
+        assert_eq!(
+            rows.iter().map(|r| r.label.as_str()).collect::<Vec<_>>(),
+            ["open air, 20, up", "Studio, 40, up"]
+        );
+        state.items.get_mut("c").unwrap()["params"]["state"] = json!("moving");
+        state.items.get_mut("c").unwrap()["params"]["targetZ"] = json!(20);
+        let (title, rows) = super::elevator_floors(&state, "c").unwrap();
+        assert_eq!(title, "Choose floor, traveling to open air, 20");
+        assert_eq!(rows[0].label, "Lobby, 0, below destination");
+        assert_eq!(rows[1].label, "Studio, 40, above destination");
+        state.player.as_mut().unwrap().acoustic_zone_id = "floor:0".into();
+        assert!(super::elevator_floors(&state, "c").is_none());
+    }
     use super::*;
     fn state() -> SessionState {
         let player = Some(Player {
@@ -708,6 +928,20 @@ mod tests {
             welcome,
             ..SessionState::default()
         }
+    }
+
+    #[test]
+    fn property_controls_honor_server_anchor_and_describe_limits() {
+        let metadata = json!({"valueType":"number","tooltip":"Choose the cutoff.","range":{"min":20,"max":20000,"step":100,"anchor":0}});
+        assert_eq!(adjust(&json!(20), &metadata, 1), Some(json!(100)));
+        assert_eq!(adjust(&json!(100), &metadata, -1), Some(json!(20)));
+        let help = property_help(&metadata, false);
+        assert!(help.contains("Choose the cutoff."));
+        assert!(help.contains("20 to 20000, step 100"));
+        assert!(help.contains("Read only."));
+        let options =
+            json!({"valueType":"list","options":[{"id":"default","label":"Default steps"}]});
+        assert!(property_help(&options, true).contains("Default steps"));
     }
 
     #[test]
@@ -781,6 +1015,22 @@ mod tests {
         assert!(!on_item(player, &item));
         player.x = 2;
         item["carrierId"] = json!("other");
+        assert!(!on_item(player, &item));
+    }
+
+    #[test]
+    fn discovery_uses_authoritative_stops_and_occupied_offsets() {
+        let mut state = state();
+        let player = state.player.as_mut().unwrap();
+        let item = json!({"x":1,"y":1,"z":0,"params":{"floorZs":[-5,40]},"occupiedOffsets":[{"x":1,"y":0}]});
+        player.x = 2;
+        player.y = 1;
+        player.z = 40;
+        assert!(on_item(player, &item));
+        player.z = 0;
+        assert!(!on_item(player, &item));
+        player.z = -5;
+        player.x = 1;
         assert!(!on_item(player, &item));
     }
 

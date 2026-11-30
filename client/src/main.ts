@@ -2030,6 +2030,7 @@ const onAppMessage = createOnMessageHandler({
     state.elevatorItemId = null;
   },
   handleStructureActionResult: (message) => worldBuilderController.handleActionResult(message),
+  handleTravelatorAuthoringResult: (message) => worldBuilderController.handleTravelatorAuthoringResult(message),
   handleTravelatorActionResult: (message) => worldBuilderController.handleTravelatorActionResult(message),
   handleRegionActionResult: (message) => worldBuilderController.handleRegionActionResult(message),
   handlePlatformActionResult: (message) => worldBuilderController.handlePlatformActionResult(message),
