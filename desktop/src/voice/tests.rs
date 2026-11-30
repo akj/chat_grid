@@ -85,6 +85,22 @@ async fn real_room_positions_and_filters_remote_pcm() {
         sender.messages().collect::<Vec<_>>(),
         voice.messages().collect::<Vec<_>>()
     );
+    // Measure at the listener after transport and decoding, with distance fixed.
+    let clear = settled_energy(&mut pcm).await;
+    input.set_effect(chatgrid::effects::Effect {
+        id: chatgrid::effects::EffectId::HighPass,
+        level: 100.0,
+    });
+    let filtered = settled_energy(&mut pcm).await;
+    assert!(
+        clear > 0.2 && filtered < clear * 0.15,
+        "480 Hz outbound tone: clear {clear}, high-pass {filtered}"
+    );
+    input.set_effect(Default::default());
+    assert!(
+        settled_energy(&mut pcm).await > clear * 0.4,
+        "clearing the microphone effect should restore the received tone"
+    );
     state.users.get_mut("speaker").unwrap()["z"] = json!(50);
     scene
         .write()
@@ -175,6 +191,19 @@ async fn hear_side(pcm: &mut impl Iterator<Item = f32>, right: bool) -> bool {
         }
     }
     false
+}
+
+async fn settled_energy(pcm: &mut impl Iterator<Item = f32>) -> f32 {
+    let mut total = 0.0;
+    let mut tick = tokio::time::interval(Duration::from_millis(10));
+    for frame in 0..100 {
+        tick.tick().await;
+        let (left, right) = energy(pcm);
+        if frame >= 70 {
+            total += left + right;
+        }
+    }
+    total / 30.0
 }
 
 fn energy(pcm: &mut impl Iterator<Item = f32>) -> (f32, f32) {

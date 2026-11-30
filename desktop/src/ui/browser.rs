@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Screen {
     Grid,
+    VoiceEffects,
     Users,
     UserActions {
         user_id: String,
@@ -271,6 +272,16 @@ pub(super) fn adjust(current: &Value, metadata: &Value, delta: i32) -> Option<Va
 pub(super) fn rows(screen: &Screen, state: &SessionState) -> Vec<Row> {
     match screen {
         Screen::Grid => vec![],
+        Screen::VoiceEffects => chatgrid::effects::PRESETS
+            .iter()
+            .map(|preset| {
+                row(
+                    &preset.label,
+                    &preset.label,
+                    "Enter selects this microphone effect.",
+                )
+            })
+            .collect(),
         Screen::Users => {
             let mut rows: Vec<Row> = state
                 .users

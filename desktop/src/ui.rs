@@ -693,6 +693,31 @@ impl App {
             return;
         }
         match (code, letter, key.shift_down()) {
+            (_, 'e', true) => self.open_screen(Screen::VoiceEffects),
+            (_, '+' | '=' | '_' | '-', true) => {
+                let mut effect = self.input.effect();
+                if effect.id != chatgrid::effects::EffectId::Off {
+                    let adjustment = if matches!(letter, '+' | '=') {
+                        5.0
+                    } else {
+                        -5.0
+                    };
+                    effect.level = (effect.level + adjustment).clamp(0.0, 100.0);
+                    self.preferences
+                        .effect_levels
+                        .insert(effect.id, effect.level);
+                    self.input.set_effect(effect);
+                    if let Some(preset) = chatgrid::effects::PRESETS
+                        .iter()
+                        .find(|p| p.id == effect.id)
+                    {
+                        self.say(&format!("{} {}", preset.label, effect.level), true);
+                    }
+                    if let Err(error) = self.preferences.save() {
+                        self.say(&error, true);
+                    }
+                }
+            }
             (_, 'v', true) => self.start_calibration(),
             (_, 'm', false) => {
                 if !self.can_send_voice() {
@@ -1085,6 +1110,7 @@ fn profile_path() -> PathBuf {
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 struct Preferences {
+    effect_levels: std::collections::BTreeMap<chatgrid::effects::EffectId, f32>,
     microphone_gain: f32,
     hrtf: bool,
     mono: bool,
@@ -1099,6 +1125,7 @@ struct Preferences {
 impl Default for Preferences {
     fn default() -> Self {
         Self {
+            effect_levels: Default::default(),
             microphone_gain: 1.0,
             hrtf: false,
             mono: false,

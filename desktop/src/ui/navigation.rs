@@ -60,6 +60,7 @@ impl App {
         self.menu_rows = rows;
         self.menu_label.set_label(match self.screen {
             Screen::Users => "Users",
+            Screen::VoiceEffects => "Effects",
             Screen::Items => "Items",
             Screen::AddItems => "Add item",
             Screen::Properties { .. } => "Item properties",
@@ -76,7 +77,14 @@ impl App {
                 .iter()
                 .map(|row| (row.id.clone(), row.label.clone()))
                 .collect(),
-            Select::Start,
+            if self.screen == Screen::VoiceEffects {
+                chatgrid::effects::PRESETS
+                    .iter()
+                    .find(|p| p.id == self.input.effect().id)
+                    .map_or(Select::Start, |p| Select::Key(p.label.clone()))
+            } else {
+                Select::Start
+            },
         );
         self.grid.show(false);
         self.menu_label.show(true);
@@ -206,6 +214,26 @@ impl App {
             return;
         };
         match self.screen.clone() {
+            Screen::VoiceEffects => {
+                if let Some(preset) = chatgrid::effects::PRESETS
+                    .iter()
+                    .find(|preset| preset.label == id)
+                {
+                    let level = self
+                        .preferences
+                        .effect_levels
+                        .get(&preset.id)
+                        .copied()
+                        .unwrap_or(preset.default_value)
+                        .clamp(0.0, 100.0);
+                    self.input.set_effect(chatgrid::effects::Effect {
+                        id: preset.id,
+                        level,
+                    });
+                    self.close_screen();
+                    self.say(&preset.label, true);
+                }
+            }
             Screen::Users => {
                 self.teleport_to("user", &id);
             }
