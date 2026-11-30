@@ -459,16 +459,16 @@ export class AudioEngine {
     this.playSound({ freq: 440, duration: 0.1, type: 'sawtooth', gain: 0.3 });
   }
 
-  sfxUiBlip(): void {
-    this.playSound({ freq: 660, duration: 0.05, type: 'triangle', gain: 0.35 });
+  sfxUiBlip(frequency = 660): void {
+    this.playSound({ freq: frequency, duration: 0.05, type: 'triangle', gain: 0.35 });
   }
 
   sfxEffectLevel(isDefault: boolean): void {
     this.playSound({ freq: isDefault ? 659.25 : 440, duration: 0.1, type: 'sine', gain: 0.35 });
   }
 
-  sfxTileItemPing(): void {
-    this.playSound({ freq: 1320, duration: 0.12, type: 'sine', gain: 0.45 });
+  sfxTileDiscoveryPing(hasDoor: boolean): void {
+    this.playSound({ freq: hasDoor ? 1760 : 1320, duration: 0.12, type: 'sine', gain: 0.45 });
   }
 
   sfxTileUserPing(): void {

@@ -1685,8 +1685,9 @@ function attemptMovement(dx: number, dy: number, now: number, travelatorId?: str
 /** Speak one arrival message and play one discovery cue for items and doors together. */
 function announceLanding(prefix = '', itemLabels: string[] = []): void {
   const { x, y, z } = state.player;
-  const features = [...itemLabels, ...landingDoorLabels(state.structures.values(), x, y, z)];
-  if (features.length) audio.sfxTileItemPing();
+  const doors = landingDoorLabels(state.structures.values(), x, y, z);
+  const features = [...itemLabels, ...doors];
+  if (features.length) audio.sfxTileDiscoveryPing(doors.length > 0);
   const message = formatLandingAnnouncement(prefix, features);
   if (message) updateStatus(message);
 }
@@ -2320,7 +2321,7 @@ function speakCoordinatesCommand(): void {
   );
   const structurePhrase = adjacentWalls.length > 0 ? ` Structures: ${adjacentWalls.join(', ')}.` : '';
   updateStatus(`${locationPhrase(state.player.x, state.player.y, state.player.z)}.${structurePhrase}`);
-  audio.sfxUiBlip();
+  audio.sfxUiBlip(adjacentWalls.length ? 880 : undefined);
 }
 
 function openMicGainEditCommand(): void {
