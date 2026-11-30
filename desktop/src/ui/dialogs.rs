@@ -14,6 +14,13 @@ pub(super) enum TextAction {
     CheckpointLabel,
     NewAdminRole,
     Nickname,
+    TravelatorProperty {
+        key: String,
+        numeric: bool,
+    },
+    RegionName {
+        id: String,
+    },
     BuilderProperty {
         key: String,
         numeric: bool,
@@ -33,6 +40,10 @@ pub(super) enum TextAction {
 pub(super) enum Request {
     MicrophoneGain,
     Server,
+    ConfirmTravelatorDelete,
+    ConfirmRegionDelete {
+        id: String,
+    },
     Credentials(bool),
     Settings,
     Text {
@@ -104,6 +115,22 @@ fn dispatch(state: &Rc<RefCell<App>>) {
     // All forms run without borrowing App. Timer callbacks continue to consume
     // world packets and update audio while the user types or reads a document.
     match pending.request {
+        Request::ConfirmTravelatorDelete => {
+            let accepted = forms::confirm(&frame, "Delete travelator?", "Delete this travelator?");
+            let mut app = state.borrow_mut();
+            app.dialog_active = false;
+            if accepted && app.world_generation == pending.generation {
+                app.delete_travelator();
+            }
+        }
+        Request::ConfirmRegionDelete { id } => {
+            let accepted = forms::confirm(&frame, "Delete region?", "Delete this named region?");
+            let mut app = state.borrow_mut();
+            app.dialog_active = false;
+            if accepted && valid(&app, pending.generation) {
+                app.delete_region(&id);
+            }
+        }
         Request::MicrophoneGain => {
             super::mic_gain::edit(state, pending.generation);
             state.borrow_mut().dialog_active = false;
@@ -244,6 +271,10 @@ fn apply_text(app: &mut App, action: TextAction, value: String) {
             };
             app.set_builder_property(&key, value);
         }
+        TextAction::TravelatorProperty { key, numeric } => {
+            app.travelator_text(&key, value, numeric);
+        }
+        TextAction::RegionName { id } => app.rename_region(&id, value),
         TextAction::NewAdminRole => app.create_admin_role(value),
         TextAction::Nickname => {
             app.send(json!({"type":"update_nickname", "nickname":value}));
@@ -287,7 +318,7 @@ fn apply_text(app: &mut App, action: TextAction, value: String) {
     }
 }
 
-fn parse_property_text(value: &str, numeric: bool) -> Result<Value, &'static str> {
+pub(super) fn parse_property_text(value: &str, numeric: bool) -> Result<Value, &'static str> {
     if !numeric {
         return Ok(json!(value));
     }
