@@ -228,7 +228,7 @@ try {
     $settingsId = [ChatGridTestDesktop]::GetMenuItemID($gridMenu, 5)
     [void][ChatGridTestDesktop]::PostMessage($mainHandle, 0x0111, [IntPtr]$settingsId, [IntPtr]::Zero)
     $settings = Find-NamedElement $root 'Settings'
-    foreach ($name in @('World sounds', 'Item sounds', 'Voice')) {
+    foreach ($name in @('World sounds', 'Item sounds', 'Voice', 'HRTF directional audio', 'Mono output')) {
         Find-NamedElement $settings $name -ControlType ([Windows.Automation.ControlType]::CheckBox) | Out-Null
     }
     $volume = Find-NamedElement $settings 'Master volume' -ControlType ([Windows.Automation.ControlType]::Slider)
