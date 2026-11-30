@@ -198,6 +198,28 @@ class AdminUserDeletePacket(BasePacket):
     username: str = Field(min_length=1, max_length=128)
 
 
+class LocatePacket(BasePacket):
+    """Find the closest visible user or unheld item on the actor's elevation."""
+
+    type: Literal["locate"]
+    kind: Literal["user", "item"]
+
+
+class LocatedTarget(BaseModel):
+    """One target and its nearest occupied cell on this level."""
+
+    id: str
+    x: int
+    y: int
+    z: int
+
+
+class LocateResultPacket(BasePacket):
+    type: Literal["locate_result"] = "locate_result"
+    kind: Literal["user", "item"]
+    target: LocatedTarget | None
+
+
 class PingPacket(BasePacket):
     type: Literal["ping"]
     clientSentAt: int
@@ -607,6 +629,7 @@ ClientPacket = (
     | AdminUserBanPacket
     | AdminUserUnbanPacket
     | AdminUserDeletePacket
+    | LocatePacket
     | PingPacket
     | ItemAddPacket
     | ItemDuplicatePacket

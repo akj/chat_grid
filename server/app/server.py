@@ -40,6 +40,7 @@ from .acoustic_zones import (
 from .region_service import RegionError, RegionService
 from .travelator_service import TravelatorError, TravelatorService
 from .movement import resolve_walk_step
+from .locate import locate
 from .models import (
     TravelatorAddPacket,
     TravelatorUpdatePacket,
@@ -137,6 +138,7 @@ from .models import (
     LiveKitTokenPacket,
     LiveKitTokenRequestPacket,
     NicknameResultPacket,
+    LocatePacket,
     PingPacket,
     PongPacket,
     RemoteUser,
@@ -2986,6 +2988,13 @@ class SignalingServer:
             PACKET_LOGGER.info(
                 "ignoring pre-ready packet id=%s type=%s", client.id, packet.type
             )
+            return
+
+        if isinstance(packet, LocatePacket):
+            result = locate(
+                client, packet.kind, self.clients.values(), self.items.values()
+            )
+            await self.delivery.send(client, result)
             return
 
         checkpoint = isinstance(
