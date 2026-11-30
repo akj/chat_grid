@@ -161,11 +161,10 @@ impl App {
             "stopUseMode" => self.stop_piano(true, true),
             "openHelp" => {
                 self.release_piano_keys();
-                forms::document(
-                    &self.frame,
-                    "Piano commands",
-                    &crate::resources::piano_commands(),
-                );
+                self.request_dialog(dialogs::Request::Document {
+                    title: "Piano commands".into(),
+                    body: crate::resources::piano_commands(),
+                });
             }
             "playDemo" | "toggleRecord" | "playbackRecording" | "stopPlaybackAndRecording" => {
                 let actions: &[&str] = match command {

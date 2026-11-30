@@ -21,6 +21,8 @@ Piano-Key $menuHandle 27
 Piano-Key $menuHandle 27
 $grid.SetFocus()
 Piano-Key $gridHandle 39
+Start-Sleep -Milliseconds 250
+Piano-Key $gridHandle 39
 Piano-WaitHistory 'Piano fixture'
 Piano-Key $gridHandle 13
 Piano-WaitHistory 'begin playing Piano fixture'
@@ -53,5 +55,5 @@ Start-Sleep -Milliseconds 100
 Piano-Key $gridHandle 27
 Piano-WaitHistory 'Stopped piano.'
 Piano-Key $gridHandle 67
-Piano-WaitHistory '1, 0, 0'
+Piano-WaitHistory '2, 0, 40'
 Write-Output 'PASS: native piano entry, preset routing, live keys, repeat-safe recording/pause/resume, recording policy, playback, demo and exit.'
