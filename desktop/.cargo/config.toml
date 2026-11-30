@@ -1,0 +1,7 @@
+# WebRTC ships with the static release MSVC runtime. Build wxWidgets, Prism,
+# and target Rust code against the same runtime; proc macros remain host tools.
+[build]
+target = "x86_64-pc-windows-msvc"
+
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
