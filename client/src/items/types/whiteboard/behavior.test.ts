@@ -1,9 +1,11 @@
+import { applyServerItemUiDefinitions } from '../../itemRegistry';
 import { describe, expect, it, vi } from 'vitest';
 import { createInitialState, type WorldItem } from '../../../state/gameState';
 import { ItemBehaviorRegistry } from '../behaviorRegistry';
 import type { ItemBehaviorDeps } from '../runtimeShared';
 
 function setup() {
+  applyServerItemUiDefinitions({ itemTypes: [{ type: 'whiteboard', editableProperties: ['title'], interactionMetadata: { maxEntries: 20, maxMessageLength: 255 } }] });
   const state = createInitialState();
   state.player.id = 'self';
   const board: WorldItem = {

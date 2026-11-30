@@ -1,5 +1,7 @@
 import { type ItemType, type WorldItem } from '../state/gameState';
 
+export type ItemInteractionMetadata = { maxEntries?: number; maxMessageLength?: number; secondaryUse?: boolean };
+
 export type ItemPropertyValueType = 'boolean' | 'text' | 'number' | 'list' | 'sound';
 
 export type ItemPropertyMetadata = {
@@ -41,6 +43,7 @@ type UiDefinitionsPayload = {
     capabilities?: string[];
     editableProperties?: string[];
     propertyMetadata?: Record<string, unknown>;
+    interactionMetadata?: ItemInteractionMetadata;
     globalProperties?: Record<string, unknown>;
   }>;
 };
@@ -62,6 +65,7 @@ let itemTypeEditableProperties: Partial<Record<ItemType, string[]>> = {};
 let itemTypeCapabilities: Partial<Record<ItemType, string[]>> = {};
 let itemTypeGlobalProperties: Partial<Record<ItemType, Record<string, string | number | boolean>>> = {};
 let itemTypePropertyMetadata: Partial<Record<ItemType, Record<string, ItemPropertyMetadata>>> = {};
+let itemTypeInteractions: Partial<Record<ItemType, ItemInteractionMetadata>> = {};
 let propertyLabelByKey: Record<string, string> = {};
 let mainModeCommandMetadataById: Record<string, ServerCommandMetadata> = {};
 let itemManagementActionMetadataById: Record<string, ItemManagementActionMetadata> = {};
@@ -276,6 +280,7 @@ export function applyServerItemUiDefinitions(uiDefinitions: UiDefinitionsPayload
     itemTypeCapabilities = {};
     itemTypeGlobalProperties = {};
     itemTypePropertyMetadata = {};
+    itemTypeInteractions = {};
     propertyLabelByKey = {};
     mainModeCommandMetadataById = {};
     itemManagementActionMetadataById = {};
@@ -293,6 +298,7 @@ export function applyServerItemUiDefinitions(uiDefinitions: UiDefinitionsPayload
   const nextEditable: Partial<Record<ItemType, string[]>> = {};
   const nextCapabilities: Partial<Record<ItemType, string[]>> = {};
   const nextGlobals: Partial<Record<ItemType, Record<string, string | number | boolean>>> = {};
+  const nextInteractions: Partial<Record<ItemType, ItemInteractionMetadata>> = {};
   const nextPropertyMetadata: Partial<Record<ItemType, Record<string, ItemPropertyMetadata>>> = {};
   const nextPropertyLabels: Record<string, string> = {};
   const nextMainModeCommandMetadata: Record<string, ServerCommandMetadata> = {};
@@ -321,6 +327,15 @@ export function applyServerItemUiDefinitions(uiDefinitions: UiDefinitionsPayload
           nextPropertyLabels[propertyKey] = propertyMetadata.label.trim();
         }
       }
+    }
+    if (definition.interactionMetadata) {
+      const metadata: ItemInteractionMetadata = {};
+      for (const key of ['maxEntries', 'maxMessageLength'] as const) {
+        const value = definition.interactionMetadata[key];
+        if (typeof value === 'number' && Number.isSafeInteger(value) && value > 0) metadata[key] = value;
+      }
+      if (typeof definition.interactionMetadata.secondaryUse === 'boolean') metadata.secondaryUse = definition.interactionMetadata.secondaryUse;
+      nextInteractions[itemType] = metadata;
     }
     if (definition.globalProperties && typeof definition.globalProperties === 'object') {
       const normalized: Record<string, string | number | boolean> = {};
@@ -367,6 +382,7 @@ export function applyServerItemUiDefinitions(uiDefinitions: UiDefinitionsPayload
   itemTypeCapabilities = nextCapabilities;
   itemTypeGlobalProperties = nextGlobals;
   itemTypePropertyMetadata = nextPropertyMetadata;
+  itemTypeInteractions = nextInteractions;
   propertyLabelByKey = nextPropertyLabels;
   mainModeCommandMetadataById = nextMainModeCommandMetadata;
   itemManagementActionMetadataById = nextItemManagementActionMetadata;
@@ -403,4 +419,9 @@ export function isItemPropertyVisible(item: WorldItem, key: string): boolean {
     }
   }
   return true;
+}
+
+/** Interaction limits come from the same server catalog as property controls. */
+export function getItemInteractionMetadata(itemType: ItemType): ItemInteractionMetadata {
+  return itemTypeInteractions[itemType] ?? {};
 }

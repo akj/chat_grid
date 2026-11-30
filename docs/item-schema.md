@@ -383,3 +383,5 @@ Metadata hides dependent controls with `visibleWhen: {"emitSound": "!"}`. Facing
 - `item_elevator_status` is sent only to a rider and reports `entered`, `moving`, `arrived`, or `exited`, with the current or intermediate `z`. It may include a user-facing `message`; arrival uses it to name the destination floor and open door.
 
 An `item_update` can target a ground item anywhere in the world or an item held by the caller. The server checks the current carrier, ownership and edit permissions on each request.
+
+Item catalog entries may include `interactionMetadata` for controls outside the property editor. `secondaryUse` reports whether an item plugin has a secondary-use handler. Whiteboards expose `maxEntries` and `maxMessageLength` from their authoritative item definition. Web and native clients use these values for add availability and text entry limits. The server validates every operation against the same definition.
