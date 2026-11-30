@@ -36,6 +36,35 @@ pub struct Effect {
     pub level: f32,
 }
 
+impl Effect {
+    pub(crate) fn from_item(params: &serde_json::Value, radio: bool) -> Self {
+        let (name, amount) = if radio {
+            ("mediaEffect", "mediaEffectValue")
+        } else {
+            ("emitEffect", "emitEffectValue")
+        };
+        let id = params[name]
+            .as_str()
+            .and_then(|name| {
+                EffectId::deserialize(
+                    serde::de::value::StrDeserializer::<serde::de::value::Error>::new(
+                        &name.trim().to_ascii_lowercase(),
+                    ),
+                )
+                .ok()
+            })
+            .unwrap_or_default();
+        if id == EffectId::Off {
+            return Self::default();
+        }
+        let level = params[amount].as_f64().unwrap_or(50.0).clamp(0.0, 100.0);
+        Self {
+            id,
+            level: (level * 10.0).round() as f32 / 10.0,
+        }
+    }
+}
+
 /// One channel of effect history. Create on a worker before handing to a renderer.
 pub struct Processor {
     shape: Shape,

@@ -16,6 +16,36 @@ fn scene(state: &SessionState) -> AudioScene {
 }
 
 #[test]
+fn radio_and_widget_select_their_own_effect_properties() {
+    use crate::effects::{Effect, EffectId};
+    let mut state = world();
+    let widget = state.items.get_mut("box").unwrap();
+    widget["params"]["emitEffect"] = json!("echo");
+    widget["params"]["emitEffectValue"] = json!(32.5);
+    let mut station = widget.clone();
+    station["id"] = json!("station");
+    station["type"] = json!("radio_station");
+    station["params"]["streamUrl"] = json!("https://example.org/radio");
+    station["params"]["mediaEffect"] = json!(" flanger ");
+    state.items.insert("station".into(), station);
+    let plan = scene(&state).playback_specs(&BTreeSet::new());
+    assert_eq!(
+        plan.iter().find(|s| s.id == "item:box").unwrap().effect,
+        Effect {
+            id: EffectId::Echo,
+            level: 32.5
+        }
+    );
+    assert_eq!(
+        plan.iter().find(|s| s.id == "item:station").unwrap().effect,
+        Effect {
+            id: EffectId::Flanger,
+            level: 50.0
+        }
+    );
+}
+
+#[test]
 fn every_point_in_a_three_dimensional_footprint_has_full_volume_and_centered_stereo() {
     let mut state = world();
     let mut scene = scene(&state);

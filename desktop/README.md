@@ -93,6 +93,8 @@ centered for occupants, and positional through the timed open/close door fade ou
 Cabin loops start at a random nonzero recording offset, matching the browser.
 
 Playback budgets prioritize currently audible sources ahead of silent preload.
+Widgets use their emitted-sound effect and radio stations use their media effect.
+Changing the effect or its strength keeps the recording or station playing at its current position.
 Compressed loops use at most 64 outputs and 128 MiB of active encoded data; radios use
 at most 8 shared URL decoders and 64 positional outputs. Out-of-range and departed
 sources release their playback slots. Failed radio starts in cooldown do not reserve

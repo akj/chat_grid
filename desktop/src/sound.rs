@@ -1,3 +1,4 @@
+mod effect_stream;
 mod loops;
 mod piano;
 mod radios;
