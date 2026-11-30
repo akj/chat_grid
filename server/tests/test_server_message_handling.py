@@ -2371,3 +2371,139 @@ async def test_chat_reboot_already_in_progress_sends_sender_only_notice(
     packet = transport.last_packet_of_type(client, BroadcastChatMessagePacket)
     assert packet.system is True
     assert packet.message == "Server reboot already in progress."
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("facing", range(0, 360, 45))
+@pytest.mark.parametrize("relative", [False, True])
+async def test_move_intent_uses_canonical_heading(make_world, facing, relative) -> None:
+    """Forward intent follows the canonical heading only in relative mode."""
+    world = make_world()
+    client = world.join("walker", x=10, y=10, facing_deg=facing)
+    observer = world.join("observer")
+    await world.server._handle_message(
+        client,
+        json.dumps({"type": "move", "dx": 0, "dy": 1, "relativeToFacing": relative}),
+    )
+    directions = [(0, 1), (1, 1), (1, 0), (1, -1), (0, -1), (-1, -1), (-1, 0), (-1, 1)]
+    dx, dy = directions[facing // 45] if relative else (0, 1)
+    assert (client.x, client.y, client.z, client.facing_deg) == (
+        10 + dx,
+        10 + dy,
+        0,
+        facing,
+    )
+    for recipient in (client, observer):
+        position = world.transport.last_packet_of_type(
+            recipient, BroadcastPositionPacket
+        )
+        assert (position.x, position.y, position.facingDeg) == (
+            client.x,
+            client.y,
+            facing,
+        )
+
+
+@pytest.mark.asyncio
+async def test_rapid_move_intents_accumulate_and_correct_at_budget(
+    make_world, monkeypatch
+) -> None:
+    """Queued intents use the last accepted position and share the legacy budget."""
+    world = make_world()
+    server = world.server
+    client = world.join("walker", x=5, y=5)
+    observer = world.join("observer")
+    server.movement_max_steps_per_tick = 2
+    monkeypatch.setattr(server.item_service, "now_ms", lambda: 1000)
+    for _ in range(3):
+        await server._handle_message(
+            client, json.dumps({"type": "move", "dx": 1, "dy": 0})
+        )
+    positions = world.transport.packets_of_type(client, BroadcastPositionPacket)
+    assert [(p.x, p.y) for p in positions] == [(6, 5), (7, 5), (7, 5)]
+    assert len(world.transport.packets_of_type(observer, BroadcastPositionPacket)) == 2
+    await server._handle_message(
+        client, json.dumps({"type": "update_position", "x": 8, "y": 5, "z": 0})
+    )
+    assert client.x == 7
+
+
+@pytest.mark.asyncio
+async def test_move_intent_resolves_after_queued_turn(make_world) -> None:
+    """A heading-relative step uses a turn processed immediately beforehand."""
+    world = make_world()
+    client = world.join("walker", x=5, y=5)
+    await world.server._handle_message(
+        client, json.dumps({"type": "turn", "direction": "right"})
+    )
+    await world.server._handle_message(
+        client, json.dumps({"type": "move", "dx": 1, "dy": 1, "relativeToFacing": True})
+    )
+    assert (client.x, client.y, client.facing_deg) == (6, 5, 45)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("blocker", ["wall", "edge", "elevator", "teleport"])
+async def test_move_intent_preserves_existing_collision_guards(
+    make_world, blocker, monkeypatch
+) -> None:
+    """Walls, unsupported destinations and elevator cabins send canonical corrections."""
+    world = make_world(
+        structure_presets={
+            "solid": {
+                "title": "Wall",
+                "movementBlocked": True,
+                "soundTransmission": 0.0,
+                "height": 40,
+                "contactSound": "/sounds/wall.ogg",
+            }
+        }
+    )
+    client = world.join("walker", x=40 if blocker == "edge" else 5, y=5)
+    original = (client.x, client.y, client.z)
+    if blocker == "wall":
+        world.server.structure_service.add_wall(
+            client, preset_id="solid", direction="east"
+        )
+    if blocker == "elevator":
+        client.elevator_id = "car"
+    if blocker == "teleport":
+        monkeypatch.setattr(world.server.item_runtime, "is_teleporting", lambda _: True)
+    await world.server._handle_message(
+        client, json.dumps({"type": "move", "dx": 1, "dy": 0})
+    )
+    position = world.transport.last_packet_of_type(client, BroadcastPositionPacket)
+    assert (client.x, client.y, client.z) == original
+    assert (position.x, position.y, position.z) == original
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("blocking", [False, True])
+@pytest.mark.parametrize("intent", [False, True])
+async def test_move_contact_sound_reaches_only_non_predicting_mover(
+    make_world, blocking, intent
+) -> None:
+    """Intent clients hear canonical wall sounds; legacy clients retain local cues."""
+    world = make_world(
+        structure_presets={
+            "wall": {
+                "title": "Wall",
+                "movementBlocked": blocking,
+                "soundTransmission": 0.5,
+                "height": 40,
+                "contactSound": "/sounds/wall.ogg",
+            }
+        }
+    )
+    client = world.join("walker", x=5, y=5)
+    observer = world.join("observer")
+    world.server.structure_service.add_wall(client, preset_id="wall", direction="east")
+    packet = (
+        {"type": "move", "dx": 1, "dy": 0}
+        if intent
+        else {"type": "update_position", "x": 6, "y": 5, "z": 0}
+    )
+    await world.server._handle_message(client, json.dumps(packet))
+    assert len(world.transport.packets_of_type(client, WorldSoundPacket)) == int(intent)
+    assert len(world.transport.packets_of_type(observer, WorldSoundPacket)) == 1
+    assert len(world.transport.packets_of_type(client, BroadcastPositionPacket)) == 1

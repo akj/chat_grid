@@ -3,7 +3,9 @@
 mod forms;
 
 use chatgrid::session::{SavedServers, Session, SessionEvent, SessionState};
+use chatgrid::world_audio::{AudioSettings, WorldAudioRuntime};
 use serde_json::{Value, json};
+use std::collections::HashSet;
 use std::{cell::RefCell, path::PathBuf, rc::Rc, sync::mpsc};
 use wxdragon::prelude::*;
 
@@ -27,6 +29,8 @@ struct App {
     session: Option<Session>,
     disconnect_armed: bool,
     state: SessionState,
+    world_audio: WorldAudioRuntime,
+    pressed_audio_keys: HashSet<i32>,
     speech: Option<prismer::Backend<'static>>,
     sounds: Option<crate::sound::SoundPlayer>,
     voice: Option<crate::voice::Voice>,
@@ -51,7 +55,7 @@ impl App {
         if self.preferences.sounds_enabled
             && let Some(sounds) = &self.sounds
         {
-            let _ = sounds.play(name, 1.0);
+            let _ = sounds.play(name, self.preferences.master_gain);
         }
     }
 
@@ -119,6 +123,7 @@ impl App {
             session.disconnect();
         }
         self.state = SessionState::default();
+        self.update_audio_scene();
         self.status.set_label("Disconnected");
         self.grid.change_value("Connect to a grid to begin.");
         self.say("Disconnected.", true);
@@ -145,12 +150,20 @@ impl App {
                     self.status.set_label("Disconnected");
                     self.state = SessionState::default();
                     self.session = None;
+                    self.update_audio_scene();
                     self.say(&format!("Disconnected. {reason}"), true);
                 }
                 SessionEvent::Packet(packet) => {
+                    let cues = self.world_audio.handle_packet(&self.state, &packet);
                     if let Err(error) = self.state.apply(&packet) {
                         self.say(&error, false);
                         continue;
+                    }
+                    self.update_audio_scene();
+                    if let Some(sounds) = &self.sounds {
+                        for cue in &cues {
+                            let _ = sounds.play_world(cue);
+                        }
                     }
                     self.present(&packet);
                 }
@@ -272,10 +285,68 @@ impl App {
     fn settings(&mut self) {
         if let Some(preferences) = forms::settings(&self.frame, &self.preferences) {
             self.preferences = preferences;
+            self.update_audio_scene();
             if let Err(error) = self.preferences.save() {
                 self.say(&format!("Could not save settings. {error}"), true);
             }
         }
+    }
+
+    fn update_audio_scene(&self) {
+        if let Some(sounds) = &self.sounds {
+            sounds.update_world(
+                &self.state,
+                AudioSettings {
+                    enabled: true,
+                    world_enabled: self.preferences.world_enabled,
+                    item_enabled: self.preferences.item_enabled,
+                    voice_enabled: self.preferences.voice_enabled,
+                    master_gain: self.preferences.master_gain,
+                },
+            );
+        }
+    }
+
+    fn audio_key(&mut self, letter: char, code: i32) -> bool {
+        if matches!(letter, '1' | '2' | '4') {
+            if !self.pressed_audio_keys.insert(code) {
+                return true;
+            }
+            let (name, enabled) = match letter {
+                '1' => {
+                    self.preferences.voice_enabled = !self.preferences.voice_enabled;
+                    ("Voice", self.preferences.voice_enabled)
+                }
+                '2' => {
+                    self.preferences.item_enabled = !self.preferences.item_enabled;
+                    ("Item sounds", self.preferences.item_enabled)
+                }
+                _ => {
+                    self.preferences.world_enabled = !self.preferences.world_enabled;
+                    ("World sounds", self.preferences.world_enabled)
+                }
+            };
+            self.update_audio_scene();
+            self.say(
+                &format!("{name} {}", if enabled { "on" } else { "off" }),
+                true,
+            );
+        } else if matches!(letter, '-' | '=') {
+            self.preferences.master_gain = (self.preferences.master_gain
+                + if letter == '-' { -0.05 } else { 0.05 })
+            .clamp(0.0, 1.0);
+            self.update_audio_scene();
+            self.say(
+                &format!("{}%", (self.preferences.master_gain * 100.0).round() as u32),
+                true,
+            );
+        } else {
+            return false;
+        }
+        if let Err(error) = self.preferences.save() {
+            self.say(&format!("Could not save audio settings. {error}"), true);
+        }
+        true
     }
 
     fn coordinates(&self) {
@@ -298,6 +369,9 @@ impl App {
             .to_ascii_lowercase();
         if code != WXK_ESCAPE {
             self.disconnect_armed = false;
+        }
+        if !key.shift_down() && self.audio_key(letter, code) {
+            return;
         }
         let direction = if !key.shift_down() {
             match (code, letter) {
@@ -473,6 +547,8 @@ pub fn run() {
             session: None,
             disconnect_armed: false,
             state: SessionState::default(),
+            world_audio: WorldAudioRuntime::default(),
+            pressed_audio_keys: HashSet::new(),
             speech,
             sounds: crate::sound::SoundPlayer::new().ok(),
             voice: None,
@@ -489,6 +565,23 @@ pub fn run() {
             if let Ok(mut app) = state.try_borrow_mut() {
                 app.grid_key(&event);
             }
+        });
+        let state = app.clone();
+        grid.on_key_up(move |event| {
+            if let WindowEventData::Keyboard(key) = &event
+                && let Ok(mut app) = state.try_borrow_mut()
+            {
+                app.pressed_audio_keys
+                    .remove(&key.get_key_code().unwrap_or_default());
+            }
+            event.skip(true);
+        });
+        let state = app.clone();
+        grid.on_kill_focus(move |event| {
+            if let Ok(mut app) = state.try_borrow_mut() {
+                app.pressed_audio_keys.clear();
+            }
+            event.skip(true);
         });
         let state = app.clone();
         chat.on_key_down(move |event| {
@@ -538,19 +631,26 @@ pub fn run() {
         });
         let state = app.clone();
         frame.on_menu(move |event| {
-            let mut app = state.borrow_mut();
             match event.get_id() {
-                CONNECT => app.connect(), LOGIN => app.authenticate(false), REGISTER => app.authenticate(true),
-                DISCONNECT => app.disconnect(), SETTINGS => app.settings(), QUIT => { frame.close(false); }
-                ABOUT => forms::document(&app.frame, "About ChatGrid", &format!("ChatGrid\nAn Audio-first, Multiplayer Interactive Playground\nWindows version {}\nBy jage9", env!("CARGO_PKG_VERSION"))),
-                COMMANDS => forms::document(&app.frame, "Commands", &crate::resources::commands()),
-                CHANGELOG => forms::document(&app.frame, "Changelog", &crate::resources::changelog()),
-                UPDATES if app.update_check.is_none() => {
-                        let (tx, rx) = mpsc::channel(); app.update_check = Some(rx);
-                        app.say("Checking for updates.", false);
-                        std::thread::spawn(move || { let _ = tx.send(crate::updates::check()); });
+                ABOUT => {
+                    forms::document(&frame, "About ChatGrid", &format!("ChatGrid\nAn Audio-first, Multiplayer Interactive Playground\nWindows version {}\nBy jage9", env!("CARGO_PKG_VERSION")));
                 }
-                _ => {}
+                COMMANDS => forms::document(&frame, "Commands", &crate::resources::commands()),
+                CHANGELOG => forms::document(&frame, "Changelog", &crate::resources::changelog()),
+                QUIT => { frame.close(false); }
+                command => {
+                    let mut app = state.borrow_mut();
+                    match command {
+                        CONNECT => app.connect(), LOGIN => app.authenticate(false), REGISTER => app.authenticate(true),
+                        DISCONNECT => app.disconnect(), SETTINGS => app.settings(),
+                        UPDATES if app.update_check.is_none() => {
+                            let (tx, rx) = mpsc::channel(); app.update_check = Some(rx);
+                            app.say("Checking for updates.", false);
+                            std::thread::spawn(move || { let _ = tx.send(crate::updates::check()); });
+                        }
+                        _ => {}
+                    }
+                }
             }
         });
         let state = app.clone();
@@ -586,6 +686,10 @@ fn profile_path() -> PathBuf {
 struct Preferences {
     speech_enabled: bool,
     sounds_enabled: bool,
+    world_enabled: bool,
+    item_enabled: bool,
+    voice_enabled: bool,
+    master_gain: f32,
 }
 
 impl Default for Preferences {
@@ -593,16 +697,26 @@ impl Default for Preferences {
         Self {
             speech_enabled: true,
             sounds_enabled: true,
+            world_enabled: true,
+            item_enabled: true,
+            voice_enabled: true,
+            master_gain: 0.5,
         }
     }
 }
 
 impl Preferences {
     fn load() -> Self {
-        std::fs::read(profile_path().join("preferences.json"))
+        let mut preferences: Self = std::fs::read(profile_path().join("preferences.json"))
             .ok()
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default()
+            .unwrap_or_default();
+        preferences.master_gain = if preferences.master_gain.is_finite() {
+            preferences.master_gain.clamp(0.0, 1.0)
+        } else {
+            0.5
+        };
+        preferences
     }
 
     fn save(&self) -> Result<(), String> {
