@@ -9,6 +9,7 @@ mod commands;
 mod dialogs;
 mod doors;
 mod forms;
+mod grid_map;
 mod history;
 mod listen;
 mod locate;
@@ -67,6 +68,7 @@ struct App {
     walking_keys: BTreeSet<i32>,
     last_move_at: Option<Instant>,
     grid: TextCtrl,
+    map: Panel,
     chat: TextCtrl,
     chat_composer: ChatComposer,
     chat_target: Option<String>,
@@ -442,6 +444,28 @@ impl App {
                     if let Err(error) = self.state.apply(&packet) {
                         self.say(&error, false);
                         continue;
+                    }
+                    let show_map = self.screen == Screen::Grid && self.state.player.is_some();
+                    if self.map.is_shown() != show_map {
+                        self.map.show(show_map);
+                        self.panel.layout();
+                    }
+                    let kind = browser::text(&packet, "type");
+                    if show_map
+                        && (kind.ends_with("_upsert")
+                            || kind.ends_with("_remove")
+                            || matches!(
+                                kind,
+                                "welcome"
+                                    | "world_restored"
+                                    | "update_position"
+                                    | "teleport_complete"
+                                    | "update_nickname"
+                                    | "nickname_result"
+                                    | "user_left"
+                            ))
+                    {
+                        self.map.refresh(false, None);
                     }
                     self.update_audio_scene();
                     if packet["type"] == "update_position"
@@ -987,6 +1011,13 @@ pub fn run() {
         grid.set_name("ChatGrid");
         grid.change_value("Connect to a grid to begin.");
         layout.add(&grid, 0, SizerFlag::Expand | SizerFlag::All, 8);
+        let map = Panel::builder(&panel).build();
+        map.set_name("Floor map");
+        map.set_label("Floor map");
+        map.set_can_focus(false);
+        map.set_background_style(BackgroundStyle::Paint);
+        layout.add(&map, 2, SizerFlag::Expand | SizerFlag::All, 8);
+        map.show(false);
         let menu_label = StaticText::builder(&panel).with_label("Menu").build();
         layout.add(&menu_label, 0, SizerFlag::All, 8);
         let menu = Rc::new(QuietList::<String>::new(&panel, "Menu"));
@@ -1042,6 +1073,7 @@ pub fn run() {
             walking_keys: BTreeSet::new(),
             last_move_at: None,
             grid,
+            map,
             chat,
             chat_composer: ChatComposer::default(),
             chat_target: None,
@@ -1245,6 +1277,49 @@ pub fn run() {
                         }
                         _ => {}
                     }
+                }
+            }
+        });
+        let state = app.clone();
+        let painted_map = Rc::new(std::cell::Cell::new(None));
+        let painted = Rc::clone(&painted_map);
+        map.on_paint(move |event| {
+            if let Ok(app) = state.try_borrow() {
+                event.skip(false);
+                let view = grid_map::draw(map, &app.state);
+                painted.set(
+                    view.zip(app.state.player.as_ref())
+                        .map(|(v, p)| (app.world_generation, p.z, v)),
+                );
+            } else {
+                event.skip(true);
+            }
+        });
+        let state = app.clone();
+        map.on_mouse_right_up(move |event| {
+            event.skip(false);
+            if let WindowEventData::MouseButton(mouse) = event
+                && let Some(point) = mouse.get_position()
+                && let Ok(mut app) = state.try_borrow_mut()
+                && app.screen == Screen::Grid
+                && !app.dialog_active
+                && app.piano.is_none()
+                && !app.door_input.is_active()
+                && !app.door_input.is_pending()
+                && let Some(player) = &app.state.player
+                && let Some((generation, floor, viewport)) = painted_map.get()
+                && generation == app.world_generation
+                && floor == player.z
+                && let Some((x, y)) = viewport.cell_at(point.x, point.y)
+            {
+                let screen = Screen::MapItems { x, y, z: player.z };
+                let rows = app.navigation_rows(&screen);
+                match rows.as_slice() {
+                    [] => app.grid.set_focus(),
+                    [row] => app.open_screen(Screen::ItemActions {
+                        item_id: row.id.clone(),
+                    }),
+                    _ => app.open_screen(screen),
                 }
             }
         });
