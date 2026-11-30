@@ -56,15 +56,24 @@ jobs:
           $compiler = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
           if (!(Test-Path -LiteralPath $compiler)) { choco install nsis --yes --no-progress }
           ./installer/package.ps1 -MakeNsis $compiler
-      - name: Verify per-user install and uninstall on the runner
+      - name: Verify per-user install, upgrade, and uninstall on the runner
         run: |
           $setup = (Get-Item dist/ChatGrid-*-windows-x64.exe).FullName
           $app = Join-Path $env:LOCALAPPDATA Programs/ChatGrid
           if (Test-Path $app) { throw 'Expected a fresh runner' }
+          ./tests/seed-upgrade.ps1
           $install = Start-Process $setup -ArgumentList /S -WindowStyle Hidden -Wait -PassThru
           if ($install.ExitCode -or !(Test-Path "$app/chatgrid.exe")) { throw 'Install failed' }
+          $version = (cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json).packages[0].version
+          $registration = Get-ItemProperty 'HKCU:/Software/Microsoft/Windows/CurrentVersion/Uninstall/ChatGrid'
+          if ($registration.DisplayVersion -ne $version) { throw 'Upgrade did not update the registered version' }
+          if ((Get-FileHash "$app/chatgrid.exe").Hash -ne (Get-FileHash dist/payload/chatgrid.exe).Hash) { throw 'Upgrade did not replace the executable' }
           $uninstall = Start-Process "$app/Uninstall.exe" -ArgumentList '/S',("_?=" + $app) -WindowStyle Hidden -Wait -PassThru
           if ($uninstall.ExitCode -or (Test-Path "$app/chatgrid.exe")) { throw 'Uninstall failed' }
+          foreach ($file in @('servers.json', 'preferences.json')) {
+            $expected = (Get-FileHash "$env:RUNNER_TEMP/chgrid-upgrade/$file").Hash
+            if ((Get-FileHash "$env:APPDATA/ChatGrid/$file").Hash -ne $expected) { throw "Setup changed $file" }
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: ChatGrid-Windows-x64
