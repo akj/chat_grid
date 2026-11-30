@@ -18,6 +18,7 @@ use std::{
 };
 
 const CACHE_BYTES: usize = 64 * 1024 * 1024;
+const CACHE_ENTRIES: usize = 256;
 const MAX_EVENT_SAMPLES: usize = 2_097_152;
 const MAX_WARM: usize = 128;
 const MAX_PENDING_USES: usize = 32;
@@ -125,6 +126,7 @@ impl Events {
             .sum::<usize>()
             + size
             > CACHE_BYTES
+            || self.clips.len() >= CACHE_ENTRIES
         {
             let oldest = self
                 .clips

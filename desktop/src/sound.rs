@@ -48,11 +48,6 @@ impl AsRef<[u8]> for SoundData {
         }
     }
 }
-fn load_asset(name: &str, cache: &mut AssetCache) -> Option<SoundData> {
-    asset(name)
-        .map(SoundData::Bundled)
-        .or_else(|| cache.get_or_request(name).map(SoundData::Cached))
-}
 
 #[derive(Clone, Copy)]
 pub enum UiCue {

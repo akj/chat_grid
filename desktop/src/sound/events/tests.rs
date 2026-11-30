@@ -1,92 +1,13 @@
 use super::*;
-use crate::session::{HttpContext, Player};
+use crate::media::test_grid::Grid;
+use crate::session::Player;
 use crate::world_audio::{AudioLayer, AudioSettings};
 use serde_json::json;
-use std::{
-    io::{Read, Write},
-    net::TcpListener,
-    sync::Mutex,
-};
+use std::sync::Mutex;
 
 // Concurrency is real, but worker-budget tests must not consume each other's slots.
 static TEST: Mutex<()> = Mutex::new(());
-struct Grid {
-    base: String,
-    paths: Arc<Mutex<Vec<String>>>,
-    stop: Arc<AtomicBool>,
-    worker: Option<std::thread::JoinHandle<()>>,
-}
-impl Grid {
-    fn new(bytes: &'static [u8], delay: Duration) -> Self {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        listener.set_nonblocking(true).unwrap();
-        let base = format!("http://{}/grid/", listener.local_addr().unwrap());
-        let paths = Arc::new(Mutex::new(Vec::new()));
-        let received = paths.clone();
-        let stop = Arc::new(AtomicBool::new(false));
-        let stopped = stop.clone();
-        let worker = std::thread::spawn(move || {
-            while !stopped.load(Ordering::Acquire) {
-                let Ok((mut stream, _)) = listener.accept() else {
-                    std::thread::sleep(Duration::from_millis(2));
-                    continue;
-                };
-                stream
-                    .set_read_timeout(Some(Duration::from_secs(2)))
-                    .unwrap();
-                let mut header = Vec::new();
-                while !header.ends_with(b"\r\n\r\n") {
-                    let mut byte = [0];
-                    if stream.read(&mut byte).unwrap_or(0) != 1 {
-                        break;
-                    }
-                    header.push(byte[0]);
-                }
-                let header = String::from_utf8(header).unwrap();
-                let path = header.split_whitespace().nth(1).unwrap_or("").to_owned();
-                received.lock().unwrap().push(path.clone());
-                let response = if path.ends_with("auth/session/set") {
-                    b"HTTP/1.1 200 OK\r\nSet-Cookie: grid_session=secret-session; Path=/grid/; HttpOnly\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec()
-                } else {
-                    std::thread::sleep(delay);
-                    let mut response = format!(
-                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                        bytes.len()
-                    )
-                    .into_bytes();
-                    response.extend_from_slice(bytes);
-                    response
-                };
-                let _ = stream.write_all(&response);
-            }
-        });
-        Self {
-            base,
-            paths,
-            stop,
-            worker: Some(worker),
-        }
-    }
-    fn context(&self) -> HttpContext {
-        let context = HttpContext::new(&self.base).unwrap();
-        context.capture(&json!({"type":"auth_result","ok":true,"sessionToken":"secret-session"}));
-        context
-    }
-    fn files(&self) -> usize {
-        self.paths
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|path| !path.ends_with("auth/session/set"))
-            .count()
-    }
-}
-impl Drop for Grid {
-    fn drop(&mut self) {
-        self.stop.store(true, Ordering::Release);
-        self.worker.take().unwrap().join().unwrap();
-    }
-}
+
 fn state() -> SessionState {
     let mut state = SessionState {
         player: Some(Player {
@@ -275,4 +196,15 @@ fn pending_use_drops_on_expiry_world_restore_removal_and_layer_mute() {
 fn unbounded_recordings_cannot_expand_past_the_finite_event_budget() {
     let source = rodio::source::Zero::new(1.try_into().unwrap(), 48000.try_into().unwrap());
     assert!(decode_source(source, &AtomicBool::new(false)).is_err());
+}
+
+#[test]
+fn empty_event_cues_still_consume_a_bounded_cache_entry() {
+    let mut events = Events::default();
+    for index in 0..512 {
+        let clip = SamplesBuffer::new(2.try_into().unwrap(), 48000.try_into().unwrap(), Vec::new());
+        events.insert(format!("/sounds/empty-{index}.ogg"), (clip, false));
+    }
+    assert_eq!(events.clips.len(), CACHE_ENTRIES);
+    assert!(events.clips.contains_key("/sounds/empty-511.ogg"));
 }

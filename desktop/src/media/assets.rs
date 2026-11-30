@@ -9,6 +9,7 @@ use std::{
 };
 
 const MAX_CACHE_BYTES: usize = 64 * 1024 * 1024;
+const MAX_CACHE_ENTRIES: usize = 512;
 const MAX_PENDING: usize = 4;
 const MAX_FAILED: usize = 256;
 struct Download {
@@ -95,6 +96,7 @@ impl AssetCache {
             .map(|(bytes, _)| bytes.len())
             .sum::<usize>()
             > MAX_CACHE_BYTES
+            || self.ready.len() > MAX_CACHE_ENTRIES
         {
             let oldest = self
                 .ready
@@ -200,5 +202,50 @@ mod tests {
         cache.set_context(None);
         assert!(cache.ready.is_empty());
         assert!(cache.get_or_request("sounds/custom.ogg").is_none());
+    }
+    #[test]
+    fn empty_successful_downloads_cannot_grow_unbounded_metadata() {
+        let mut cache = AssetCache::default();
+        for index in 0..1024 {
+            cache
+                .ready
+                .insert(format!("/sounds/empty-{index}.ogg"), (Arc::from([]), index));
+        }
+        cache.poll();
+        assert_eq!(cache.ready.len(), MAX_CACHE_ENTRIES);
+        assert!(cache.ready.contains_key("/sounds/empty-1023.ogg"));
+    }
+
+    #[test]
+    fn urgent_event_has_reserved_capacity_when_normal_downloads_are_pending() {
+        let grid = crate::media::test_grid::Grid::new(b"priority", Duration::ZERO);
+        let mut cache = AssetCache::default();
+        cache.set_context(Some(grid.context()));
+        let mut held = Vec::new();
+        for index in 0..MAX_PENDING {
+            let (sender, receiver) = mpsc::channel();
+            held.push(sender);
+            cache.pending.insert(
+                format!("normal-{index}"),
+                Download {
+                    receiver,
+                    urgent: false,
+                },
+            );
+        }
+        assert!(cache.get_or_request("/sounds/normal-extra.ogg").is_none());
+        let name = "/sounds/urgent.ogg";
+        assert!(cache.get_with_priority(name, true).is_none());
+        assert_eq!(cache.pending.len(), MAX_PENDING + 1);
+        let deadline = Instant::now() + Duration::from_secs(3);
+        loop {
+            if let Some(bytes) = cache.get_with_priority(name, true) {
+                assert_eq!(&*bytes, b"priority");
+                break;
+            }
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(grid.files(), 1);
     }
 }

@@ -4,7 +4,7 @@ use crate::world_audio::{AudioScene, AudioSettings};
 use serde_json::json;
 use std::sync::{Arc, RwLock};
 
-fn state() -> SessionState {
+pub(super) fn state() -> SessionState {
     let mut state = SessionState::default();
     state.apply(&json!({"type":"welcome","player":{"id":"self","x":0,"y":0,"z":0,"facingDeg":0,"acousticZoneId":"floor:0"},"items":[{"id":"box","type":"widget","x":0,"y":0,"z":0,"emitSound":"sounds/chat.ogg","params":{}}]})).unwrap();
     state

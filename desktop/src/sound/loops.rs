@@ -1,26 +1,42 @@
-//! Streaming compressed recordings and lifecycle reconciliation for shared emitters.
-
-#[cfg(test)]
-use super::asset;
-use super::{SoundData, load_asset};
-use crate::audio_render::StandardSource;
-use crate::media::AssetCache;
-use crate::world_audio::{PlaybackSpec, SharedAudioScene};
+//! Compressed bundled loops and bounded custom PCM feeds for shared emitters.
+mod budget;
+mod worker;
+use super::{SoundData, asset};
+use crate::{
+    audio_render::StandardSource,
+    media::AssetCache,
+    pcm::PcmBroadcast,
+    world_audio::{PlaybackSpec, SharedAudioScene},
+};
 use rodio::{Decoder, Player, Source, mixer::Mixer};
-use std::collections::{BTreeMap, BTreeSet};
-use std::io::Cursor;
-use std::num::{NonZeroU16, NonZeroU32};
-use std::time::{Duration, Instant};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    io::Cursor,
+    num::{NonZeroU16, NonZeroU32},
+    time::{Duration, Instant},
+};
 
 struct ActiveLoop {
     spec: PlaybackSpec,
     player: Player,
-    encoded_bytes: usize,
 }
 struct Clock {
     started: Instant,
     item: Option<String>,
     sound: String,
+}
+struct Feed {
+    worker: worker::Worker,
+    pcm: Option<PcmBroadcast>,
+    encoded_bytes: usize,
+    sound: String,
+}
+fn clock_key(spec: &PlaybackSpec) -> String {
+    if spec.id.starts_with("ambiance:") {
+        format!("ambiance\0{}", spec.sound)
+    } else {
+        format!("{}\0{}", spec.id, spec.sound)
+    }
 }
 
 pub(super) struct EmitterPlayback {
@@ -29,8 +45,9 @@ pub(super) struct EmitterPlayback {
     active: BTreeMap<String, ActiveLoop>,
     clocks: BTreeMap<String, Clock>,
     failed_assets: BTreeSet<String>,
+    feeds: BTreeMap<String, Feed>,
+    budget: budget::Budget,
 }
-
 impl EmitterPlayback {
     pub fn new(mixer: Mixer, scene: SharedAudioScene) -> Self {
         Self {
@@ -39,28 +56,61 @@ impl EmitterPlayback {
             active: BTreeMap::new(),
             clocks: BTreeMap::new(),
             failed_assets: BTreeSet::new(),
+            feeds: BTreeMap::new(),
+            budget: budget::Budget::default(),
         }
     }
-
     pub fn sync(&mut self, cache: &mut AssetCache) {
         let active_ids = self.active.keys().cloned().collect();
-        let ordered: Vec<_> = self
+        let specs = self
             .scene
             .read()
             .map(|scene| scene.playback_specs(&active_ids))
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|spec| !spec.stream)
-            .take(64)
-            .collect();
-        let ranks: BTreeMap<_, _> = ordered
-            .iter()
-            .enumerate()
-            .map(|(rank, spec)| (spec.id.clone(), rank))
-            .collect();
+            .unwrap_or_default();
+        let mut ordered = Vec::new();
+        let mut custom_keys = BTreeSet::new();
+        let mut budget_keys = BTreeSet::new();
+        let mut encoded_bytes = 0;
+        // Select available sources in frozen audibility order before reserving decoders.
+        for spec in specs.into_iter().filter(|spec| !spec.stream) {
+            if self.failed_assets.contains(&spec.sound) {
+                continue;
+            }
+            let key = clock_key(&spec);
+            let bundled = asset(&spec.sound);
+            let custom = bundled.is_none();
+            if custom && !custom_keys.contains(&key) && custom_keys.len() >= 8 {
+                continue;
+            }
+            let (data, size) = if let Some(bytes) = bundled {
+                (Some(SoundData::Bundled(bytes)), bytes.len())
+            } else if let Some(feed) = self.feeds.get(&key) {
+                (None, feed.encoded_bytes)
+            } else if let Some(bytes) = cache.get_or_request(&spec.sound) {
+                let size = bytes.len();
+                (Some(SoundData::Cached(bytes)), size)
+            } else {
+                continue;
+            };
+            let budget_key = if custom { key.clone() } else { spec.id.clone() };
+            if !budget_keys.contains(&budget_key) {
+                if size > 128 * 1024 * 1024 - encoded_bytes {
+                    continue;
+                }
+                encoded_bytes += size;
+                budget_keys.insert(budget_key);
+            }
+            if custom {
+                custom_keys.insert(key);
+            }
+            ordered.push((spec, data));
+            if ordered.len() == 64 {
+                break;
+            }
+        }
         let desired: BTreeMap<_, _> = ordered
             .iter()
-            .map(|spec| (spec.id.clone(), spec.clone()))
+            .map(|(spec, _)| (spec.id.clone(), spec.clone()))
             .collect();
         self.active.retain(|id, active| {
             if let Some(next) = desired.get(id)
@@ -69,91 +119,108 @@ impl EmitterPlayback {
                 && !active.player.empty()
             {
                 active.spec = next.clone();
-                return true;
+                true
+            } else {
+                active.player.stop();
+                false
             }
-            active.player.stop();
-            false
         });
-        let now = Instant::now();
+        self.feeds.retain(|key, _| custom_keys.contains(key));
         let mut ambiance_clocks = BTreeSet::new();
-        let mut protected = BTreeSet::new();
-        for spec in ordered {
+        let now = Instant::now();
+        for (spec, data) in ordered {
             let id = spec.id.clone();
             let ambiance = id.starts_with("ambiance:");
-            let clock_key = if ambiance {
-                format!("ambiance\0{}", spec.sound)
-            } else {
-                format!("{id}\0{}", spec.sound)
-            };
+            let key = clock_key(&spec);
             if ambiance {
-                ambiance_clocks.insert(clock_key.clone());
+                ambiance_clocks.insert(key.clone());
             }
             if self.active.contains_key(&id) {
-                protected.insert(id);
                 continue;
             }
-            if self.failed_assets.contains(&spec.sound) {
-                continue;
-            }
-            let Some(data) = load_asset(&spec.sound, cache) else {
-                continue;
-            };
-            let encoded_bytes = data.as_ref().len();
-            if encoded_bytes > 128 * 1024 * 1024 {
-                continue;
-            }
-            while self
-                .active
-                .values()
-                .map(|active| active.encoded_bytes)
-                .sum::<usize>()
-                + encoded_bytes
-                > 128 * 1024 * 1024
-            {
-                let lower = self
-                    .active
-                    .keys()
-                    .filter(|id| !protected.contains(*id))
-                    .max_by_key(|id| ranks.get(*id))
-                    .cloned();
-                let Some(lower) = lower else {
-                    break;
+            let origin = self
+                .clocks
+                .entry(key.clone())
+                .or_insert_with(|| Clock {
+                    started: now,
+                    item: (!ambiance).then_some(id.clone()),
+                    sound: spec.sound.clone(),
+                })
+                .started;
+            let source: Box<dyn Source + Send> = if asset(&spec.sound).is_some() {
+                let Some(data) = data else {
+                    continue;
                 };
-                if let Some(active) = self.active.remove(&lower) {
-                    active.player.stop();
+                let Some(reservation) = self.budget.reserve(data.as_ref().len()) else {
+                    continue;
+                };
+                let mut source = match StreamingLoop::new(
+                    data,
+                    spec.initial_delay,
+                    spec.loop_delay,
+                    now.saturating_duration_since(origin),
+                ) {
+                    Ok(source) => source,
+                    Err(_) => {
+                        self.mark_failed(spec.sound);
+                        continue;
+                    }
+                };
+                source._reservation = Some(reservation);
+                if id.starts_with("cabin:") {
+                    source.start_at_random_offset();
                 }
-            }
-            if self
-                .active
-                .values()
-                .map(|active| active.encoded_bytes)
-                .sum::<usize>()
-                + encoded_bytes
-                > 128 * 1024 * 1024
-            {
-                continue;
-            }
-            let origin = self.clocks.entry(clock_key).or_insert_with(|| Clock {
-                started: now,
-                item: (!ambiance).then_some(id.clone()),
-                sound: spec.sound.clone(),
-            });
-            let mut source = match StreamingLoop::new(
-                data,
-                spec.initial_delay,
-                spec.loop_delay,
-                now.saturating_duration_since(origin.started),
-            ) {
-                Ok(source) => source,
-                Err(_) => {
-                    self.failed_assets.insert(spec.sound);
+                source.timing = Some((self.scene.clone(), id.clone()));
+                Box::new(source)
+            } else {
+                if !self.feeds.contains_key(&key) {
+                    let Some(data) = data else {
+                        continue;
+                    };
+                    let bytes = data.as_ref().len();
+                    let Some(reservation) = self.budget.reserve(bytes) else {
+                        continue;
+                    };
+                    let Some(worker) =
+                        worker::Worker::start(data, &spec, origin, self.scene.clone(), reservation)
+                    else {
+                        continue;
+                    };
+                    self.feeds.insert(
+                        key.clone(),
+                        Feed {
+                            worker,
+                            pcm: None,
+                            encoded_bytes: bytes,
+                            sound: spec.sound.clone(),
+                        },
+                    );
+                }
+                let feed = self.feeds.get_mut(&key).unwrap();
+                if feed.pcm.is_none()
+                    && let Some(result) = feed.worker.poll()
+                {
+                    match result {
+                        Ok(source) => feed.pcm = Some(PcmBroadcast::new(source)),
+                        Err(_) => {
+                            let failed = feed.sound.clone();
+                            self.feeds.remove(&key);
+                            self.mark_failed(failed);
+                            continue;
+                        }
+                    }
+                }
+                let Some(pcm) = &feed.pcm else {
+                    continue;
+                };
+                if pcm.ended() {
+                    let failed = feed.sound.clone();
+                    self.feeds.remove(&key);
+                    self.mark_failed(failed);
                     continue;
                 }
+                Box::new(pcm.subscribe())
             };
-            if id.starts_with("cabin:") {
-                source.start_at_random_offset();
-            }
-            source.timing = Some((self.scene.clone(), id.clone()));
             let player = Player::connect_new(&self.mixer);
             player.append(StandardSource::for_emitter(
                 source,
@@ -161,15 +228,7 @@ impl EmitterPlayback {
                 id.clone(),
                 spec.layer,
             ));
-            protected.insert(id.clone());
-            self.active.insert(
-                id,
-                ActiveLoop {
-                    spec,
-                    player,
-                    encoded_bytes,
-                },
-            );
+            self.active.insert(id, ActiveLoop { spec, player });
         }
         if let Ok(scene) = self.scene.read() {
             self.clocks.retain(|key, clock| match &clock.item {
@@ -178,17 +237,23 @@ impl EmitterPlayback {
             });
         }
     }
+    fn mark_failed(&mut self, sound: String) {
+        if self.failed_assets.len() >= 256 {
+            self.failed_assets.pop_first();
+        }
+        self.failed_assets.insert(sound);
+    }
 
     pub fn reset(&mut self) {
         for active in self.active.values() {
             active.player.stop();
         }
         self.active.clear();
+        self.feeds.clear();
         self.clocks.clear();
         self.failed_assets.clear();
     }
 }
-
 fn decoder(
     data: impl Into<SoundData>,
 ) -> Result<Decoder<Cursor<SoundData>>, rodio::decoder::DecoderError> {
@@ -203,6 +268,7 @@ fn decoder(
 
 /// Rewinds compressed data at the end instead of retaining decoded ambiance PCM.
 struct StreamingLoop {
+    _reservation: Option<budget::Reservation>,
     data: SoundData,
     decoder: Decoder<Cursor<SoundData>>,
     channels: NonZeroU16,
@@ -245,6 +311,7 @@ impl StreamingLoop {
             }
         }
         Ok(Self {
+            _reservation: None,
             data,
             decoder,
             channels,
@@ -337,3 +404,6 @@ impl Source for StreamingLoop {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod custom_tests;
