@@ -299,6 +299,7 @@ describe('mobile controls', () => {
       hasBlockedArrowTeleport: () => false,
       canOpenCommandPaletteInMode: () => false,
       openCommandPalette: vi.fn(),
+      onPointerContextMenu: vi.fn(),
       getModeKeyUpTarget: () => null,
       onModeKeyUp: vi.fn(),
       onReleaseAllKeys: vi.fn(),
@@ -331,17 +332,34 @@ describe('mobile controls', () => {
     }
   });
 
-  it('opens selected-user actions from the focused row Applications key', () => {
+  it.each([
+    ['Applications', 'ContextMenu', false],
+    ['Shift+F10', 'F10', true],
+  ])('opens selected-user actions from the focused row with %s', (_shortcut, code, shiftKey) => {
     const harness = setupHarness();
     harness.setMode('listUsers');
     harness.setSelectedUser('Alex');
     harness.controller.sync();
     const row = element<HTMLButtonElement>('selectedUserRow');
     row.focus();
-    const event = new KeyboardEvent('keydown', { code: 'ContextMenu', bubbles: true, cancelable: true });
+    const event = new KeyboardEvent('keydown', { code, shiftKey, bubbles: true, cancelable: true });
     row.dispatchEvent(event);
     expect(event.defaultPrevented).toBe(true);
     expect(element<HTMLDialogElement>('commandDialog').open).toBe(true);
+
+    const firstAction = element('commandList').querySelector('button')!;
+    expect(document.activeElement).toBe(firstAction);
+    const followUp = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 });
+    firstAction.dispatchEvent(followUp);
+    expect(followUp.defaultPrevented).toBe(true);
+    expect(element('commandList').querySelector('button')).toBe(firstAction);
+
+    // A new pointer gesture clears any outstanding keyboard request.
+    row.dispatchEvent(new KeyboardEvent('keydown', { code, shiftKey, bubbles: true, cancelable: true }));
+    firstAction.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 2 }));
+    const rightClick = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 });
+    firstAction.dispatchEvent(rightClick);
+    expect(rightClick.defaultPrevented).toBe(false);
   });
 
   it('persists dock visibility and expansion choices', () => {

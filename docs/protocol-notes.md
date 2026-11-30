@@ -250,3 +250,5 @@ Clients request explicit add, edit, remove, open, close, lock and unlock operati
 A client sends `checkpoint_action` with `capture`, `list`, `preview`, or `restore`. The server checks the caller's permissions and returns a private `checkpoint_result`. Listings and previews expose summary counts and warnings. Restore requires both view and restore permissions, the checkpoint ID, and the world revision from preview. The server rejects a stale comparison and returns a refreshed preview.
 
 After durable publication, `world_restored` replaces each connected client's items, structures (including doors), ambiances, and regions using the public welcome representation. Position updates reconcile affected players. Door PIN verification data and recorded song data stay server-side.
+
+- `item_edit` with `itemId` opens one connection-scoped editor after the server validates item access and editing permission. Sending `item_edit` without an item closes it. An active editor permits updates after moving away, with permissions rechecked on every update. Pickup by someone else, ownership transfer, deletion and world restore clear the session.

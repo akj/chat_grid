@@ -1,9 +1,11 @@
-import { GRID_SIZE, hasItemBounds, itemBounds, isItemOnFloor, type GameState, type PeerState, type WorldItem } from '../state/gameState';
+import { GRID_SIZE, hasItemBounds, itemBounds, isItemOnFloor, itemOccupiesPosition, type GameState, type PeerState, type WorldItem } from '../state/gameState';
 
 export class CanvasRenderer {
   private readonly ctx: CanvasRenderingContext2D;
   private squarePixelSize: number;
   private gridSize: number;
+  private left = 0;
+  private bottom = 0;
 
   constructor(private readonly canvas: HTMLCanvasElement) {
     const ctx = canvas.getContext('2d');
@@ -37,6 +39,8 @@ export class CanvasRenderer {
       ? Math.max(min, Math.min(Math.floor(position - this.gridSize / 2), max - this.gridSize + 1)) : 0;
     const left = origin(state.player.x, minX, maxX);
     const bottom = origin(state.player.y, minY, maxY);
+    this.left = left;
+    this.bottom = bottom;
     ctx.save();
     ctx.translate(-left * this.squarePixelSize, bottom * this.squarePixelSize);
     ctx.fillStyle = '#1e293b';
@@ -120,6 +124,15 @@ export class CanvasRenderer {
         state.mode === 'nickname' ? 'New Nickname' : state.mode === 'chat' ? 'Message' : 'Property Value';
       this.drawTextOverlay(state, label);
     }
+  }
+
+  /** Resolve all items under a pointer using the viewport last drawn on the canvas. */
+  itemsAtPointer(state: GameState, clientX: number, clientY: number): WorldItem[] {
+    const rectangle = this.canvas.getBoundingClientRect();
+    if (!rectangle.width || !rectangle.height) return [];
+    const x = Math.floor((clientX - rectangle.left) * this.canvas.width / rectangle.width / this.squarePixelSize) + this.left;
+    const y = Math.ceil((this.canvas.height - (clientY - rectangle.top) * this.canvas.height / rectangle.height) / this.squarePixelSize) - 1 + this.bottom;
+    return [...state.items.values()].filter((item) => !item.carrierId && itemOccupiesPosition(item, x, y, state.player.z));
   }
 
   private drawObject(obj: Pick<PeerState, 'x' | 'y' | 'nickname'>, color: string, name: string): void {

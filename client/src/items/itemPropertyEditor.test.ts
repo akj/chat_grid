@@ -67,6 +67,18 @@ function setup() {
 }
 
 describe('accepted item property feedback', () => {
+  it('opens and closes only its active server editor session', () => {
+    const { editor, signalingSend } = setup();
+    editor.reset();
+    expect(signalingSend).not.toHaveBeenCalled();
+    editor.beginEditing('one');
+    expect(signalingSend).toHaveBeenLastCalledWith({ type: 'item_edit', itemId: 'one' });
+    editor.reset();
+    expect(signalingSend).toHaveBeenLastCalledWith({ type: 'item_edit' });
+    editor.reset();
+    expect(signalingSend).toHaveBeenCalledTimes(2);
+  });
+
   it('reads property help through the shared Space control', () => {
     const { editor, updateStatus, signalingSend, sfxUiBlip } = setup();
     editor.handleItemPropertiesModeInput('Space', ' ');

@@ -109,6 +109,7 @@ import { createItemPropertyPresentation } from './items/itemPropertyPresentation
 import { ItemBehaviorRegistry } from './items/types/behaviorRegistry';
 import { SettingsStore } from './settings/settingsStore';
 import { VoiceMutePreferences } from './settings/voiceMutePreferences';
+import { getItemActions } from './input/itemActions';
 import { getUserActions } from './input/userActions';
 import { CHAT_COMPOSE_MAX_LENGTH, PRIVATE_MESSAGE_MAX_LENGTH, parseChatSubmission } from './input/privateMessages';
 import { PrivateRecipientLookup } from './input/privateRecipientLookup';
@@ -759,7 +760,7 @@ const worldBuilderController = createWorldBuilderController({
   openConfirmation: (request) => confirmationController.open(request),
 });
 const itemInteractionController = createItemInteractionController({
-  onBeginProperties: () => itemPropertyEditor.reset(),
+  onBeginProperties: (itemId, inspect) => { if (inspect) itemPropertyEditor.reset(); else itemPropertyEditor.beginEditing(itemId); },
   state,
   signalingSend: (message) => signaling.send(message),
   announceMenuEntry,
@@ -2690,7 +2691,33 @@ const mainModeCommandHandlers: Record<MainModeCommand, () => void> = {
   escape: escapeCommand,
 };
 
+function itemContextActions(itemId: string) {
+  const accessible = (item: WorldItem) => item.carrierId === state.player.id || (!item.carrierId && itemOccupiesPosition(item, state.player.x, state.player.y, state.player.z));
+  const allowed = (item: WorldItem, action: 'edit' | 'delete' | 'pickup_drop') => authController.hasPermission(`item.${action}.any`)
+    || (authController.hasPermission(`item.${action}.own`) && item.createdBy === authController.getAuthUserId());
+  return getItemActions(itemId, {
+    getItem: (id) => state.items.get(id), isAccessible: accessible,
+    canEdit: (item) => allowed(item, 'edit'), canPickup: (item) => allowed(item, 'pickup_drop'), canDelete: (item) => allowed(item, 'delete'),
+    edit: (item) => beginItemProperties(item), pickupDrop: pickupDropItem, announce: updateStatus,
+    delete: (item) => confirmationController.open({ prompt: `Delete ${itemLabel(item)}?`,
+      onConfirm: () => { state.mode = 'normal'; if (accessible(item)) signaling.send({ type: 'item_delete', itemId: item.id }); else updateStatus('Item is no longer on your square.'); },
+      onCancel: () => { state.mode = 'normal'; updateStatus('Cancelled.'); },
+    }),
+  });
+}
+
+function openItemContext(itemId: string): void {
+  const commands = itemContextActions(itemId);
+  if (!commands.length) { updateStatus('No item actions available.'); audio.sfxUiCancel(); return; }
+  commandPaletteCommands.splice(0, commandPaletteCommands.length, ...commands);
+  commandPaletteIndex = 0;
+  commandPaletteReturnMode = state.mode === 'optionSelect' ? 'normal' : state.mode;
+  state.mode = 'commandPalette';
+  announceMenuEntry('Item actions', formatCommandMenuLabel(commands[0]));
+}
+
 function getAvailableCommandPaletteEntriesForMode(mode: GameMode): Array<CommandDescriptor & { run: () => void | Promise<void> }> {
+  if (mode === 'listItems') return itemContextActions(state.sortedItemIds[state.itemListIndex]);
   if (mode === 'listUsers') {
     return getUserActions(state.sortedPeerIds[state.listIndex], {
       getPeer: (id) => state.peers.get(id),
@@ -2741,7 +2768,7 @@ function getAvailableCommandPaletteEntriesForMode(mode: GameMode): Array<Command
 }
 
 function canOpenCommandPaletteInMode(mode: GameMode): boolean {
-  return mode === 'normal' || mode === 'listUsers' || mode === 'commandPalette' || itemBehaviorRegistry.canOpenModeCommandPalette(mode);
+  return mode === 'normal' || mode === 'listUsers' || mode === 'listItems' || mode === 'commandPalette' || itemBehaviorRegistry.canOpenModeCommandPalette(mode);
 }
 
 function openCommandPalette(): void {
@@ -2759,7 +2786,7 @@ function openCommandPalette(): void {
   commandPaletteIndex = 0;
   commandPaletteReturnMode = sourceMode;
   state.mode = 'commandPalette';
-  announceMenuEntry(sourceMode === 'listUsers' ? 'User actions' : 'Commands', formatCommandMenuLabel(commandPaletteCommands[0]));
+  announceMenuEntry(sourceMode === 'listUsers' ? 'User actions' : sourceMode === 'listItems' ? 'Item actions' : 'Commands', formatCommandMenuLabel(commandPaletteCommands[0]));
 }
 
 function executeCommandPaletteSelection(): void {
@@ -3448,6 +3475,7 @@ setupKeyboardInputHandlers({
   handleModeInput,
   canOpenCommandPaletteInMode,
   openCommandPalette,
+  onPointerContextMenu: openPointerItemMenu,
   getModeKeyUpTarget: (activeMode) => itemBehaviorRegistry.getModeKeyUpTarget(activeMode, commandPaletteReturnMode),
   onModeKeyUp: (mode, { code, shiftKey }) => {
     itemBehaviorRegistry.handleModeKeyUp(mode, {
@@ -3552,3 +3580,16 @@ setConnectionStatus(
     ? 'Client updated, please reconnect.'
     : activeWelcomeMessage,
 );
+
+// Pointer item actions use the same command palette and confirmation controls as keyboard actions.
+function openPointerItemMenu(event: MouseEvent): void {
+  if (!state.running || !['normal', 'listItems'].includes(state.mode)) return;
+  const items = renderer.itemsAtPointer(state, event.clientX, event.clientY);
+  if (!items.length) return;
+  event.preventDefault();
+  dom.canvas.focus();
+  if (items.length === 1) { openItemContext(items[0].id); return; }
+  optionSelector.open({ title: 'Item actions', options: items.map((item) => ({ id: item.id, label: itemLabel(item) })),
+    onSelect: openItemContext, onCancel: () => { state.mode = 'normal'; },
+  });
+}

@@ -47,6 +47,7 @@ function createFixture() {
   };
   const deps = {
     state,
+    onBeginProperties: vi.fn(),
     signalingSend: vi.fn(),
     announceMenuEntry: vi.fn(),
     updateStatus: vi.fn(),
@@ -73,6 +74,14 @@ function createFixture() {
 }
 
 describe('item interaction controller', () => {
+  it('opens an edit session for editing but not inspection', () => {
+    const { controller, deps, ground } = createFixture();
+    controller.beginItemProperties(ground);
+    expect(deps.onBeginProperties).toHaveBeenLastCalledWith(ground.id, false);
+    controller.beginItemProperties(ground, true);
+    expect(deps.onBeginProperties).toHaveBeenLastCalledWith(ground.id, true);
+  });
+
   it('duplicates another owner\'s item and returns to normal mode', () => {
     const { controller, deps, ground } = createFixture();
     ground.createdBy = 'someone-else';

@@ -30,7 +30,7 @@ type ItemTargetResponse =
   | Extract<IncomingMessage, { type: 'item_hand_targets' }>;
 
 type ItemControllerDeps = {
-  onBeginProperties?: () => void;
+  onBeginProperties?: (itemId: string, inspect: boolean) => void;
   state: {
     mode: GameMode;
     selectionContext: SelectionContext;
@@ -234,7 +234,6 @@ export function createItemInteractionController(deps: ItemControllerDeps): {
   }
 
   function beginItemProperties(item: WorldItem, showAll = false): void {
-    deps.onBeginProperties?.();
     itemPropertiesShowAll = showAll;
     deps.state.selectedItemId = item.id;
     deps.state.mode = 'itemProperties';
@@ -248,6 +247,7 @@ export function createItemInteractionController(deps: ItemControllerDeps): {
       deps.state.selectedItemId = null;
       return;
     }
+    deps.onBeginProperties?.(item.id, showAll);
     const key = deps.state.itemPropertyKeys[0];
     const value = deps.getItemPropertyValue(item, key);
     deps.updateStatus(`${deps.itemPropertyLabel(key)}: ${value}`);

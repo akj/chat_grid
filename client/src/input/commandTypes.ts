@@ -30,8 +30,12 @@ export function formatCommandShortcut(shortcut: string): string {
     .join('+');
 }
 
+export function isContextMenuShortcut(code: string, shiftKey: boolean): boolean {
+  return code === 'ContextMenu' || code === 'Apps' || (shiftKey && code === 'F10');
+}
+
 export function opensActionMenu(code: string, shiftKey: boolean): boolean {
-  return code === 'ContextMenu' || (shiftKey && (code === 'F10' || code === 'KeyK'));
+  return isContextMenuShortcut(code, shiftKey) || (shiftKey && code === 'KeyK');
 }
 
 /** Formats a palette/menu label as `Name: Key`. */
