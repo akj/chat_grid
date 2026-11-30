@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { builderFieldSchema } from '../state/builderCatalog';
 import { TRAVELATOR_SPEED } from '../state/travelators';
 
 export const facingDegSchema = z.union([
@@ -206,6 +207,7 @@ export const welcomeMessageSchema = z.object({
   uiDefinitions: z
     .object({
       itemTypeOrder: z.array(z.string().min(1)),
+      builderCatalog: z.record(z.string(), z.array(builderFieldSchema)).optional(),
       itemTypes: z.array(
         z.object({
           type: z.string().min(1),
@@ -382,6 +384,12 @@ export const privateRecipientResultSchema = z.object({
   targetId: z.string().optional(),
   peerNickname: z.string().optional(),
   error: z.string().optional(),
+});
+
+const locateResultSchema = z.object({
+  type: z.literal('locate_result'),
+  kind: z.enum(['user', 'item']),
+  target: z.object({ id: z.string(), x: z.number().int(), y: z.number().int(), z: z.number().int() }).nullable(),
 });
 
 export const pongSchema = z.object({
@@ -668,6 +676,7 @@ export const incomingMessageSchema = z.discriminatedUnion('type', [
   chatMessageSchema,
   privateMessageSchema,
   privateRecipientResultSchema,
+  locateResultSchema,
   pongSchema,
   nicknameResultSchema,
   itemUpsertSchema,
@@ -743,6 +752,7 @@ export type OutgoingMessage =
   | { type: 'chat_message'; message: string }
   | { type: 'private_message'; targetId: string; message: string }
   | { type: 'private_recipient_lookup'; requestId: string; nickname: string }
+  | { type: 'locate'; kind: 'user' | 'item' }
   | { type: 'ping'; clientSentAt: number }
   | { type: 'item_add'; itemType: string }
   | { type: 'item_pickup'; itemId: string }

@@ -41,6 +41,7 @@ from .region_service import RegionError, RegionService
 from .travelator_service import TravelatorError, TravelatorService
 from .travelator_runtime import TravelatorRuntime
 from .movement import resolve_walk_step
+from .locate import locate
 from .models import (
     TravelatorAddPacket,
     TravelatorUpdatePacket,
@@ -61,6 +62,7 @@ from .models import (
     PlatformActionResultPacket,
 )
 from .ambiance_service import AmbianceError, AmbianceService
+from .builder_catalog import builder_catalog
 from .client import ClientConnection, RateLimitName
 from .config import RateLimitsConfigSection, load_config, resolve_storage_paths
 from .delivery import Delivery, Transport, WebsocketTransport
@@ -138,6 +140,7 @@ from .models import (
     LiveKitTokenPacket,
     LiveKitTokenRequestPacket,
     NicknameResultPacket,
+    LocatePacket,
     PingPacket,
     PongPacket,
     RemoteUser,
@@ -1793,6 +1796,7 @@ class SignalingServer:
                 }
             )
         return {
+            "builderCatalog": builder_catalog(self.platform_service.footstep_sets),
             "itemTypeOrder": list(ITEM_TYPE_SEQUENCE),
             "itemTypes": item_types,
             "commandMetadata": {
@@ -3147,6 +3151,13 @@ class SignalingServer:
             PACKET_LOGGER.info(
                 "ignoring pre-ready packet id=%s type=%s", client.id, packet.type
             )
+            return
+
+        if isinstance(packet, LocatePacket):
+            result = locate(
+                client, packet.kind, self.clients.values(), self.items.values()
+            )
+            await self.delivery.send(client, result)
             return
 
         checkpoint = isinstance(

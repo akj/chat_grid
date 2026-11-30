@@ -1,4 +1,5 @@
 import { type IncomingMessage } from './protocol';
+import type { BuilderCatalog } from '../state/builderCatalog';
 import { legacyPlatforms, type FootstepSet, type Platform } from '../state/platformGeometry';
 import { getFacingDirection, type NamedRegion, type Travelator, type AmbianceRegion, type AmbianceType, type StructurePreset, type WallStructure, type WorldItem } from '../state/gameState';
 import { WORLD_FOOTSTEP_GAIN, type WorldSoundSource } from '../audio/worldAudio';
@@ -12,6 +13,7 @@ import { formatLandingAnnouncement } from '../state/locationReadout';
  * Dependency contract for creating a message handler without hard-coupling to `main.ts`.
  */
 type MessageHandlerDeps = {
+  handleLocate: (message: Extract<IncomingMessage, { type: 'locate_result' }>) => void;
   handleLocalPosition?: (message: Extract<IncomingMessage, { type: 'update_position' }>) => void;
   handleTravelatorLanding?: (previous: { x: number; y: number; z: number }) => void;
   handlePrivateRecipientResult?: (message: Extract<IncomingMessage, { type: 'private_recipient_result' }>) => void;
@@ -28,6 +30,7 @@ type MessageHandlerDeps = {
   rendererSetGridSize: (size: number) => void;
   applyServerItemUiDefinitions: (defs: unknown) => boolean;
   state: {
+    builderCatalog: BuilderCatalog;
     addItemTypeIndex: number;
     player: { id: string | null; nickname: string; x: number; y: number; z: number; facingDeg: number; acousticZoneId: string; ridingTravelatorId?: string | null };
     running: boolean;
@@ -240,6 +243,7 @@ export function createOnMessageHandler(deps: MessageHandlerDeps): (message: Inco
         deps.setFootstepSets?.(message.worldConfig?.footstepSets ?? []);
         deps.rendererSetGridSize(deps.getWorldGridSize());
         const schemaReady = deps.applyServerItemUiDefinitions(message.uiDefinitions);
+        deps.state.builderCatalog = message.uiDefinitions?.builderCatalog ?? {};
         if (!schemaReady) {
           deps.updateStatus('Item schema missing from server. Item menus unavailable.');
         }
@@ -448,6 +452,10 @@ export function createOnMessageHandler(deps: MessageHandlerDeps): (message: Inco
         }
         break;
       }
+
+      case 'locate_result':
+        deps.handleLocate(message);
+        break;
 
       case 'pong': {
         const elapsed = Math.max(0, Date.now() - message.clientSentAt);

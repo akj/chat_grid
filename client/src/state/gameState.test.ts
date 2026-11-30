@@ -1,7 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import {
-  createInitialState,
-  getNearestItem,
   getNearestItemPosition,
   isItemOnFloor,
   itemOccupiesPosition,
@@ -42,14 +40,9 @@ describe('floor-aware item footprints', () => {
   });
 
   it('uses the nearest occupied cell for locating and distance', () => {
-    const state = createInitialState();
     const item = multiSquareItem();
-    state.player.x = 12;
-    state.player.y = 11;
-    state.items.set(item.id, item);
 
-    expect(getNearestItemPosition(item, state.player.x, state.player.y)).toEqual({ x: 11, y: 11 });
-    expect(getNearestItem(state)).toEqual({ itemId: item.id, distance: 1 });
+    expect(getNearestItemPosition(item, 12, 11)).toEqual({ x: 11, y: 11 });
   });
 
   it('recognizes every configured floor for a multi-floor item', () => {
