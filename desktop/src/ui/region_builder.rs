@@ -218,7 +218,7 @@ impl App {
         }
     }
 
-    pub(super) fn adjust_region(&mut self, delta: i32, count: usize) {
+    pub(super) fn adjust_region(&mut self, adjustment: browser::PropertyKey) {
         let Screen::BuilderRegion { id } = &self.screen else {
             return;
         };
@@ -231,10 +231,28 @@ impl App {
         ) {
             return;
         }
-        for _ in 0..count {
+        let Some(region) = self.state.regions.get(id) else {
+            return;
+        };
+        let source = match key.as_str() {
+            "slideX" => "startX",
+            "slideY" => "startY",
+            _ => &key,
+        };
+        let current = &region[source];
+        let Some(change) = browser::adjust(current, &descriptor(self, &key), adjustment) else {
+            return;
+        };
+        if change.hit_boundary {
+            self.ui_cue(crate::sound::UiCue::Cancel);
+            return;
+        }
+        let delta =
+            change.value.as_i64().unwrap_or_default() - current.as_i64().unwrap_or_default();
+        for _ in 0..delta.unsigned_abs() {
             self.region_builder
                 .steps
-                .push_back((id.clone(), key.clone(), delta));
+                .push_back((id.clone(), key.clone(), delta.signum() as i32));
         }
         self.next_region_step();
     }

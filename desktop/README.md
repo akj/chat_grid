@@ -118,6 +118,14 @@ and removing the belt stop its loop. Elevator cabin ambience uses item sound lay
 centered for occupants, and positional through the timed open/close door fade outside.
 Cabin loops start at a random nonzero recording offset, matching the browser.
 
+
+Using a piano enters the same keyboard layout as the browser. Instrument and octave
+shortcuts use canonical property updates; note and session controls use the shared
+server protocol. Piano help reuses the existing command document. Local and remote
+notes share the item audio layer, HRTF, wall/cabin transmission and moving-carrier
+positions. Recording, saved playback and demo playback run on the server. The
+optional `scripts/test_ui.py --piano` scenario exercises normal keyboard entry
+against a real grid and verifies notes from a second connected listener.
 If every playback device is lost, one paced background null output keeps the same
 mixer clock moving. It prevents old event cues or stopped streams from building up
 for later replay, and is stopped/joined before a recovered device consumes the mix.
@@ -130,3 +138,9 @@ at most 8 shared URL decoders and 64 positional outputs. Out-of-range and depart
 sources release their playback slots. Failed radio starts in cooldown do not reserve
 a decoder choice. Relative asset caches are separated by grid connection and live
 login scope, even when two grids expose the same path.
+
+Native property rows share one key helper with item and builder controls. Numeric
+Page Up adds ten steps and Page Down subtracts ten. Option pages move backward or
+forward by at most ten entries (wrapping); either page key toggles a boolean.
+Boundary attempts play the standard cancel cue without sending an unchanged or
+partially clamped setting. Labels and numeric limits still come from the server.
