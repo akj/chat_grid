@@ -85,7 +85,14 @@ impl App {
                 self.send(json!({"type":"locate","kind":if command == "locateNearestUser" {"user"} else {"item"}}));
             }
 
-            "toggleLoopback" => self.toggle_loopback(),
+            "toggleLoopback" => {
+                let ok = self.toggle_loopback();
+                self.ui_cue(if ok {
+                    crate::sound::UiCue::Blip
+                } else {
+                    crate::sound::UiCue::Cancel
+                });
+            }
             "toggleOutputMode" | "toggleHrtf" => {
                 self.toggle_spatial_output(command == "toggleHrtf")
             }
@@ -109,6 +116,7 @@ impl App {
             "openMicGainEdit" => {
                 if !self.can_send_voice() {
                     self.say("Voice send is disabled for this account.", true);
+                    self.ui_cue(crate::sound::UiCue::Cancel);
                 } else if self.calibration.is_some() {
                     self.say("Mic calibration already running.", true);
                 } else {
@@ -118,6 +126,7 @@ impl App {
             "toggleMute" => {
                 if !self.can_send_voice() {
                     self.say("Voice send is disabled for this account.", true);
+                    self.ui_cue(crate::sound::UiCue::Cancel);
                 } else if let Some(voice) = &self.voice {
                     voice.toggle_microphone();
                 } else {
@@ -138,23 +147,7 @@ impl App {
             "openAdminMenu" => self.open_admin(),
             "openItemManagement" => self.select_here(ItemPurpose::Manage),
             "pickupDropItem" => self.select_here(ItemPurpose::Pickup),
-            "speakHeldItems" => {
-                let names: Vec<&str> = self
-                    .state
-                    .items
-                    .values()
-                    .filter(|item| browser::held(&self.state, item))
-                    .filter_map(|item| item["title"].as_str())
-                    .collect();
-                self.say(
-                    &if names.is_empty() {
-                        "You are not holding anything.".into()
-                    } else {
-                        format!("Holding {}", names.join(", "))
-                    },
-                    true,
-                );
-            }
+            "speakHeldItems" => self.say(&held_readout(&self.state), true),
             "useItem" => self.select_here(ItemPurpose::Use),
             "secondaryUseItem" => self.select_here(ItemPurpose::SecondaryUse),
 
@@ -214,15 +207,20 @@ impl App {
             }
             _ => {}
         }
+        if let Some(cue) = command_cue(command, self.preferences.master_gain) {
+            self.ui_cue(cue);
+        }
     }
 }
 
 impl App {
-    fn toggle_loopback(&mut self) {
+    fn toggle_loopback(&mut self) -> bool {
         if self.monitor.take().is_some() {
             self.say("Loopback off.", true);
+            true
         } else if !self.can_send_voice() {
             self.say("Voice send is disabled for this account.", true);
+            false
         } else if let Some(sounds) = &self.sounds {
             match crate::input_audio::Monitor::start(
                 self.input.clone(),
@@ -232,27 +230,36 @@ impl App {
                 Ok(monitor) => {
                     self.monitor = Some(monitor);
                     self.say("Loopback on.", true);
+                    true
                 }
-                Err(error) => self.say(&error, true),
+                Err(error) => {
+                    self.say(&error, true);
+                    false
+                }
             }
         } else {
             self.say("Audio output unavailable.", true);
+            false
         }
     }
     fn toggle_spatial_output(&mut self, hrtf: bool) {
         let status = if !hrtf {
             self.preferences.mono = !self.preferences.mono;
             if self.preferences.mono {
-                "Mono"
+                "Mono output."
             } else {
-                "Stereo"
+                "Stereo output."
             }
         } else {
             self.preferences.hrtf = !self.preferences.hrtf;
             if self.preferences.hrtf {
-                "HRTF on"
+                if self.preferences.mono {
+                    "HRTF on. Mono output is active."
+                } else {
+                    "HRTF on."
+                }
             } else {
-                "HRTF off"
+                "HRTF off."
             }
         };
         self.update_audio_scene();
@@ -322,6 +329,34 @@ impl App {
             }),
             _ => false,
         }
+    }
+}
+
+// Feedback runs after changing the output/layer or master gain, as on the web.
+fn command_cue(command: &str, master: f32) -> Option<crate::sound::UiCue> {
+    use crate::sound::UiCue;
+    match command {
+        "editNickname" | "openChat" | "openPrivateChat" | "speakFacing" | "speakUsers"
+        | "toggleVoiceLayer" | "toggleItemLayer" | "toggleMediaLayer" | "toggleWorldLayer"
+        | "toggleOutputMode" | "toggleHrtf" => Some(UiCue::Blip),
+        "masterVolumeUp" | "masterVolumeDown" => Some(UiCue::EffectLevel {
+            at_default: (master * 100.0).round() == 50.0,
+        }),
+        _ => None,
+    }
+}
+
+fn held_readout(state: &SessionState) -> String {
+    let titles = state
+        .items
+        .values()
+        .filter(|item| browser::held(state, item))
+        .filter_map(|item| item["title"].as_str())
+        .collect::<Vec<_>>();
+    if titles.is_empty() {
+        "You are holding nothing.".into()
+    } else {
+        format!("You are holding {}.", browser::format_titles(&titles))
     }
 }
 
@@ -410,6 +445,55 @@ mod tests {
             catalog()
                 .iter()
                 .all(|entry| !entry.label.is_empty() && !entry.tooltip.is_empty())
+        );
+    }
+
+    #[test]
+    fn command_feedback_follows_web_layer_and_mute_behavior() {
+        use crate::sound::UiCue;
+        for command in [
+            "toggleVoiceLayer",
+            "toggleItemLayer",
+            "toggleMediaLayer",
+            "toggleWorldLayer",
+            "toggleOutputMode",
+            "toggleHrtf",
+            "speakUsers",
+            "speakFacing",
+            "editNickname",
+            "openChat",
+            "openPrivateChat",
+        ] {
+            assert_eq!(command_cue(command, 0.5), Some(UiCue::Blip), "{command}");
+        }
+        assert_eq!(command_cue("toggleMute", 0.5), None);
+        assert_eq!(
+            command_cue("masterVolumeUp", 0.5),
+            Some(UiCue::EffectLevel { at_default: true })
+        );
+        assert_eq!(
+            command_cue("masterVolumeDown", 0.45),
+            Some(UiCue::EffectLevel { at_default: false })
+        );
+    }
+    #[test]
+    fn held_item_readout_uses_the_same_conjunction_as_other_item_readouts() {
+        let mut state = SessionState {
+            player: Some(chatgrid::session::Player {
+                id: "self".into(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        assert_eq!(held_readout(&state), "You are holding nothing.");
+        for (id, title) in [("1", "Lantern"), ("2", "Map"), ("3", "Key")] {
+            state
+                .items
+                .insert(id.into(), json!({"title":title,"carrierId":"self"}));
+        }
+        assert_eq!(
+            held_readout(&state),
+            "You are holding Lantern, Map, and Key."
         );
     }
 

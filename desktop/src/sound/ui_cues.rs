@@ -8,6 +8,7 @@ use rodio::{
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UiCue {
     Blip,
+    Coordinates { near_structure: bool },
     Confirm,
     Cancel,
     TileDiscovery { has_item: bool, has_door: bool },
@@ -18,6 +19,15 @@ pub(super) fn render(cue: UiCue, master: f32) -> SamplesBuffer {
     let mut tones: Vec<(Box<dyn Source + Send>, u32, f32)> = Vec::new();
     match cue {
         UiCue::Blip => tones.push((Box::new(TriangleWave::new(660.0)), 50, 0.35)),
+        UiCue::Coordinates { near_structure } => tones.push((
+            Box::new(TriangleWave::new(if near_structure {
+                880.0
+            } else {
+                660.0
+            })),
+            50,
+            0.35,
+        )),
         UiCue::Confirm => tones.push((Box::new(SineWave::new(880.0)), 100, 0.5)),
         UiCue::Cancel => tones.push((Box::new(SawtoothWave::new(440.0)), 100, 0.3)),
         UiCue::EffectLevel { at_default } => tones.push((
@@ -78,6 +88,26 @@ mod tests {
     }
 
     #[test]
+    fn coordinate_blip_uses_the_browser_triangle_pitch_and_duration() {
+        let (rate, plain) = pcm(
+            UiCue::Coordinates {
+                near_structure: false,
+            },
+            1.0,
+        );
+        assert_eq!(plain, pcm(UiCue::Blip, 1.0).1);
+        let (_, near) = pcm(
+            UiCue::Coordinates {
+                near_structure: true,
+            },
+            1.0,
+        );
+        assert_eq!(near.len(), plain.len());
+        assert!((near.len() as f32 / rate as f32 - 0.05).abs() < 0.001);
+        assert!(energy(&near, rate, 880.0) > energy(&near, rate, 660.0) * 10.0);
+    }
+
+    #[test]
     fn a_shared_item_and_door_square_keeps_both_complete_sequential_notes() {
         let (rate, both) = pcm(
             UiCue::TileDiscovery {
@@ -124,6 +154,12 @@ mod tests {
         assert!(energy(&full, rate, 880.0) > energy(&full, rate, 660.0) * 100.0);
         for cue in [
             UiCue::Blip,
+            UiCue::Coordinates {
+                near_structure: false,
+            },
+            UiCue::Coordinates {
+                near_structure: true,
+            },
             UiCue::Confirm,
             UiCue::Cancel,
             UiCue::EffectLevel { at_default: false },

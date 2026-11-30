@@ -610,6 +610,7 @@ impl App {
                         self.close_screen();
                         self.chat.set_focus();
                         self.chat.set_insertion_point_end();
+                        self.ui_cue(crate::sound::UiCue::Blip);
                     }
                 }
                 _ => {}
