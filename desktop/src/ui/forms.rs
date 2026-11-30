@@ -187,6 +187,28 @@ pub(super) fn settings(parent: &Frame, current: &super::Preferences) -> Option<s
         .build();
     sounds.set_value(current.sounds_enabled);
     layout.add(&sounds, 0, SizerFlag::All, 8);
+    let world = CheckBox::builder(&dialog)
+        .with_label("World sounds")
+        .build();
+    world.set_value(current.world_enabled);
+    layout.add(&world, 0, SizerFlag::All, 8);
+    let item = CheckBox::builder(&dialog).with_label("Item sounds").build();
+    item.set_value(current.item_enabled);
+    layout.add(&item, 0, SizerFlag::All, 8);
+    let voice = CheckBox::builder(&dialog).with_label("Voice").build();
+    voice.set_value(current.voice_enabled);
+    layout.add(&voice, 0, SizerFlag::All, 8);
+    let volume_label = StaticText::builder(&dialog)
+        .with_label("Master volume")
+        .build();
+    layout.add(&volume_label, 0, SizerFlag::All, 8);
+    let volume = Slider::builder(&dialog)
+        .with_min_value(0)
+        .with_max_value(100)
+        .with_value((current.master_gain * 100.0).round() as i32)
+        .build();
+    volume.set_name("Master volume");
+    layout.add(&volume, 0, SizerFlag::Expand | SizerFlag::All, 8);
     let buttons = BoxSizer::builder(Orientation::Horizontal).build();
     let save = Button::builder(&dialog)
         .with_id(ID_OK)
@@ -206,6 +228,10 @@ pub(super) fn settings(parent: &Frame, current: &super::Preferences) -> Option<s
     let result = (dialog.show_modal() == ID_OK).then(|| super::Preferences {
         speech_enabled: speech.get_value(),
         sounds_enabled: sounds.get_value(),
+        world_enabled: world.get_value(),
+        item_enabled: item.get_value(),
+        voice_enabled: voice.get_value(),
+        master_gain: volume.get_value() as f32 / 100.0,
     });
     dialog.destroy();
     result

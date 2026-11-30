@@ -211,7 +211,32 @@ try {
         Wait-DialogClosed $dialogTitles[$index]
         Wait-MainReady $window
     }
-    Write-Output 'PASS: native main window, accessible grid/history/chat, empty Connect form, validation, cancellation, four Help commands and document dismissal.'
+    $grid = Find-NamedElement $window 'ChatGrid' -ControlType ([Windows.Automation.ControlType]::Edit)
+    $gridHandle = [IntPtr]$grid.Current.NativeWindowHandle
+    [void][ChatGridTestDesktop]::PostMessage($gridHandle, 0x0100, [IntPtr]50, [IntPtr]::Zero)
+    [void][ChatGridTestDesktop]::PostMessage($gridHandle, 0x0100, [IntPtr]50, [IntPtr]::Zero)
+    [void][ChatGridTestDesktop]::PostMessage($gridHandle, 0x0101, [IntPtr]50, [IntPtr]::Zero)
+    $preferencesFile = Join-Path $profilePath 'ChatGrid/preferences.json'
+    $deadline = [DateTime]::UtcNow.AddSeconds(5)
+    while (-not (Test-Path -LiteralPath $preferencesFile)) {
+        if ([DateTime]::UtcNow -ge $deadline) { throw 'Audio shortcut did not save its value.' }
+        Start-Sleep -Milliseconds 50
+    }
+    $preferences = Get-Content -LiteralPath $preferencesFile -Raw | ConvertFrom-Json
+    if ($preferences.item_enabled) { throw 'Holding an audio toggle key must toggle only once.' }
+    $gridMenu = [ChatGridTestDesktop]::GetSubMenu([ChatGridTestDesktop]::GetMenu($mainHandle), 0)
+    $settingsId = [ChatGridTestDesktop]::GetMenuItemID($gridMenu, 5)
+    [void][ChatGridTestDesktop]::PostMessage($mainHandle, 0x0111, [IntPtr]$settingsId, [IntPtr]::Zero)
+    $settings = Find-NamedElement $root 'Settings'
+    foreach ($name in @('World sounds', 'Item sounds', 'Voice')) {
+        Find-NamedElement $settings $name -ControlType ([Windows.Automation.ControlType]::CheckBox) | Out-Null
+    }
+    $volume = Find-NamedElement $settings 'Master volume' -ControlType ([Windows.Automation.ControlType]::Slider)
+    if ($volume.GetCurrentPattern([Windows.Automation.RangeValuePattern]::Pattern).Current.Value -ne 50) { throw 'Unexpected initial master volume.' }
+    Invoke-Element (Find-NamedElement $settings 'Cancel' -ControlType ([Windows.Automation.ControlType]::Button))
+    Wait-DialogClosed 'Settings'
+    Wait-MainReady $window
+    Write-Output 'PASS: native accessibility, Connect validation/cancellation, Help documents, audio settings and repeat-safe layer toggle.'
     Write-Output "Isolated test profile: $profilePath"
 }
 finally {
