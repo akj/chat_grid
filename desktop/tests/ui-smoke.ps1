@@ -44,6 +44,14 @@ public sealed class ChatGridTestDesktop : IDisposable {
     [DllImport("user32.dll")] public static extern IntPtr GetSubMenu(IntPtr menu, int position);
     [DllImport("user32.dll")] public static extern int GetMenuItemCount(IntPtr menu);
     [DllImport("user32.dll")] public static extern uint GetMenuItemID(IntPtr menu, int position);
+    [DllImport("user32.dll")] static extern uint GetMenuState(IntPtr menu, uint item, uint flags);
+    public static bool MenuEnabled(IntPtr window, IntPtr menu, uint item) {
+        IntPtr result;
+        if (SendMessageTimeout(window,0x117,menu,IntPtr.Zero,2,3000,out result)==IntPtr.Zero) throw new Win32Exception();
+        uint state=GetMenuState(menu,item,0);
+        if (state==0xffffffff) throw new InvalidOperationException("Menu command not found");
+        return (state & 3)==0;
+    }
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetMenuString(IntPtr menu, uint item, StringBuilder text, int maximum, uint flags);
     [DllImport("user32.dll", SetLastError=true)] public static extern bool PostMessage(IntPtr window, uint message, IntPtr wparam, IntPtr lparam);
     [StructLayout(LayoutKind.Sequential)] struct ClientRect { public int left,top,right,bottom; }
@@ -428,6 +436,11 @@ try {
         Invoke-Element $register
         Wait-DialogClosed 'Register'
         Find-NamedElement $window 'Logged in' -ControlType ([Windows.Automation.ControlType]::Text) | Out-Null
+        $builderCommand=Find-MenuCommand $gridMenu 'World Builder'
+        $adminCommand=Find-MenuCommand $gridMenu 'User administration'
+        if ([ChatGridTestDesktop]::MenuEnabled($mainHandle,$gridMenu,$builderCommand)) {throw 'World Builder must be disabled for the ordinary registered account.'}
+        if (-not [ChatGridTestDesktop]::MenuEnabled($mainHandle,$gridMenu,$adminCommand)) {throw 'The ordinary account should retain its permitted registered-user actions.'}
+        Write-Output 'PASS: Grid menu actions follow the registered account permissions.'
         $disconnectId=[ChatGridTestDesktop]::GetMenuItemID($gridMenu,3)
         [void][ChatGridTestDesktop]::PostMessage($mainHandle,0x0111,[IntPtr]$disconnectId,[IntPtr]::Zero)
         Find-NamedElement $window 'Disconnected' -ControlType ([Windows.Automation.ControlType]::Text) | Out-Null
@@ -567,6 +580,20 @@ try {
             }
         }
         Write-Output 'PASS: E and Q announce server-confirmed headings and F reads the current direction.'
+        foreach ($unused in 1..2) { [ChatGridTestDesktop]::ShiftKey($gridHandle,27) }
+        [void][ChatGridTestDesktop]::PostMessage($gridHandle,0x0100,[IntPtr]85,[IntPtr]::Zero)
+        $expectedUsers=if ($PianoScenario) {'3 users: nativeui, pianoobserver, scout'} else {'2 users: nativeui, scout'}
+        $deadline=[DateTime]::UtcNow.AddSeconds(8)
+        while (($transcript.DocumentRange.GetText(-1).TrimEnd() -split '[\r\n]')[-1] -cne $expectedUsers) {
+            if ([DateTime]::UtcNow -ge $deadline) {throw "U did not include your own nickname and the connected-user count after Shift+Escape: $($transcript.DocumentRange.GetText(-1))"}
+            Start-Sleep -Milliseconds 50
+        }
+        Find-NamedElement $window 'Logged in' -ControlType ([Windows.Automation.ControlType]::Text) | Out-Null
+        if ($TestBuilder -or $TestRegions -or $TestTravelators -or $TestWorldBuilders -or $env:CHATGRID_TEST_ADMIN -eq '1') {
+            if (-not [ChatGridTestDesktop]::MenuEnabled($mainHandle,$gridMenu,$builderCommand)) {throw 'World Builder must be enabled after login with builder permissions.'}
+        }
+        Write-Output 'PASS: U includes yourself and the user count; Shift+Escape leaves the connection active.'
+
         foreach ($line in @('First review line', 'Second review line')) {
             (Editable-Value $chat).SetValue($line)
             [void][ChatGridTestDesktop]::PostMessage($chatHandle, 0x0100, [IntPtr]13, [IntPtr]::Zero)

@@ -1004,6 +1004,8 @@ pub fn run() {
             .append_item(QUIT, "E&xit", "Close ChatGrid")
             .build();
         grid_menu.enable_item(CHOOSE_FLOOR, false);
+        grid_menu.enable_item(BUILDER, false);
+        grid_menu.enable_item(ADMIN, false);
         let help_menu = wxdragon::menus::Menu::builder()
             .append_item(ABOUT, "&About", "About ChatGrid")
             .append_item(COMMANDS, "&Commands", "Read keyboard commands")
@@ -1281,6 +1283,8 @@ pub fn run() {
             if let Ok(app) = state.try_borrow()
                 && let Some(menu) = app.frame.get_menu_bar()
             {
+                menu.enable_item(BUILDER, app.command_context("hasWorldBuilder"));
+                menu.enable_item(ADMIN, app.command_context("hasAdminActions"));
                 menu.enable_item(
                     CHOOSE_FLOOR,
                     browser::occupied_elevator(&app.state).is_some(),
