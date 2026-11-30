@@ -21,6 +21,11 @@ from typing import cast
 def main() -> None:
     """Seed one owned widget and test the normal login and editing entry points."""
     parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "--admin",
+        action="store_true",
+        help="Exercise administration in the temporary account database.",
+    )
     parser.add_argument("--executable", required=True, type=Path)
     parser.add_argument("--dialog-packets", action="store_true")
     args = parser.parse_args()
@@ -45,8 +50,11 @@ def main() -> None:
         secret = secrets.token_urlsafe(32)
         auth = AuthService(data / "chatgrid.db", secret, 8, 32, 2, 32)
         account = auth.register("NativeUi", "Native-Test-Password")
-        observer = auth.register("Scout", "Native-Test-Password")
-        auth.set_last_position(observer.user.id, 2, 0, 40)
+        scout = auth.register("Scout", "Native-Test-Password")
+        auth.set_last_position(scout.user.id, 2, 0, 40)
+        if args.admin:
+            auth.set_user_role("NativeUi", "admin")
+            auth.register("TestTarget", "Native-Test-Password")
         auth.set_last_position(account.user.id, 0, 0, 40)
         owner = ClientConnection(
             websocket=cast(ServerConnection, None),
@@ -64,8 +72,8 @@ def main() -> None:
         widget.params["emitSound"] = "/sounds/chat.ogg"
         items.add_item(widget)
         owner.x = 2
-        owner.user_id = observer.user.id
-        owner.username = observer.user.username
+        owner.user_id = scout.user.id
+        owner.username = scout.user.username
         carried = items.default_item(owner, "widget")
         carried.title = "Satchel"
         items.add_item(carried)
@@ -88,6 +96,7 @@ def main() -> None:
             encoding="utf-8",
         )
         environment = os.environ.copy()
+        environment["CHATGRID_TEST_ADMIN"] = "1" if args.admin else "0"
         environment.update(
             CHGRID_AUTH_SECRET=secret,
             CHGRID_HOST_ORIGIN=f"http://127.0.0.1:{port}",
@@ -100,6 +109,18 @@ def main() -> None:
             environment["CHGRID_UI_DIALOG_MARKER"] = str(marker)
         stop = threading.Event()
         failures: queue.Queue[BaseException] = queue.Queue()
+
+        def receive_until_stopped(peer) -> None:
+            # Keep consuming world packets so each observer can answer keepalives.
+            try:
+                while not stop.is_set():
+                    try:
+                        peer.recv(timeout=0.25)
+                    except TimeoutError:
+                        continue
+            except Exception as error:
+                if not stop.is_set():
+                    failures.put(error)
 
         def send_during_dialog() -> None:
             try:
@@ -136,7 +157,7 @@ def main() -> None:
                             }
                         )
                     )
-                    stop.wait()
+                    receive_until_stopped(peer)
             except BaseException as error:
                 failures.put(error)
 
@@ -203,6 +224,9 @@ def main() -> None:
                         and event["item"]["carrierId"]
                     ):
                         break
+                threading.Thread(
+                    target=receive_until_stopped, args=(peer,), daemon=True
+                ).start()
                 powershell = shutil.which("pwsh")
                 if powershell is None:
                     raise RuntimeError(

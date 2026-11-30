@@ -63,6 +63,7 @@ impl App {
         self.screen = screen;
         self.menu_rows = rows;
         self.menu_label.set_label(match self.screen {
+            Screen::Admin(ref page) => page.title(),
             Screen::ElevatorFloors { .. } => "Choose floor",
             Screen::Users => "Users",
             Screen::Items => "Items",
@@ -91,7 +92,7 @@ impl App {
         self.menu.set_focus();
     }
 
-    fn refresh_screen(&mut self) {
+    pub(super) fn refresh_screen(&mut self) {
         if self.screen == Screen::Grid {
             return;
         }
@@ -112,6 +113,7 @@ impl App {
     }
 
     pub(super) fn close_screen(&mut self) {
+        self.abandon_admin();
         self.screen = Screen::Grid;
         self.menu_rows.clear();
         self.menu.show(false);
@@ -151,6 +153,7 @@ impl App {
             }
             WXK_ESCAPE => {
                 match self.screen.clone() {
+                    Screen::Admin(page) => self.admin_back(page),
                     Screen::PropertyOptions { item_id, .. } => {
                         self.open_screen(Screen::Properties {
                             item_id,
@@ -219,6 +222,7 @@ impl App {
             return;
         };
         match self.screen.clone() {
+            Screen::Admin(page) => self.admin_activate(page, &id),
             Screen::ElevatorFloors { item_id } => {
                 if browser::occupied_elevator(&self.state) == Some(item_id.as_str())
                     && let Ok(z) = id.parse::<i64>()
