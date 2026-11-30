@@ -72,3 +72,11 @@ Radios sharing a stream URL use one live decoder and clock, with separate positi
 station outputs and stereo/mono/left/right routing. `3` toggles media independently
 of item/world sound. This milestone supports Ogg Vorbis and MP3; other codecs and
 per-item DSP effect/tempo controls remain follow-up parity work.
+
+Native travelator presentation follows the server's canonical `ridingTravelatorId`.
+The rider and nearby listeners hear its start and moving slide loop; automatic belt
+steps stay silent, while manual walking retains footsteps. Landing on an entrance
+replaces that landing's ordinary step. Leaving, teleporting, muting the world layer,
+and removing the belt stop its loop. Elevator cabin ambience uses item sound layer2:
+centered for occupants, and positional through the timed open/close door fade outside.
+Cabin loops start at a random nonzero recording offset, matching the browser.

@@ -131,3 +131,44 @@ fn identical_ambiance_assets_share_a_clock_and_world_mute_stops_both() {
     runtime.sync(&mut AssetCache::default());
     assert!(runtime.active.is_empty() && runtime.clocks.is_empty());
 }
+
+#[test]
+fn rider_and_cabin_loops_render_and_end_when_canonical_sources_disappear() {
+    let mut state = state();
+    state.items.clear();
+    state.travelators.insert(
+        "belt".into(),
+        json!({"id":"belt","startX":0,"startY":0,"endX":5,"endY":0,"floorZ":0,"direction":"east"}),
+    );
+    state.player.as_mut().unwrap().riding_travelator_id = Some("belt".into());
+    state.users.insert("peer".into(),json!({"id":"peer","x":2,"y":0,"z":0,"acousticZoneId":"floor:0","ridingTravelatorId":"belt"}));
+    state.items.insert("lift".into(),json!({"id":"lift","type":"elevator","x":0,"y":1,"z":0,"params":{"state":"door_open","currentZ":0}}));
+    let scene = Arc::new(RwLock::new(AudioScene::default()));
+    scene
+        .write()
+        .unwrap()
+        .update(&state, AudioSettings::default());
+    let (mixer, mut output) =
+        rodio::mixer::mixer(NonZeroU16::new(2).unwrap(), NonZeroU32::new(48000).unwrap());
+    let mut runtime = EmitterPlayback::new(mixer, scene.clone());
+    runtime.sync(&mut AssetCache::default());
+    assert_eq!(runtime.active.len(), 3);
+    assert!(runtime.active.contains_key("rider:self"));
+    assert!(runtime.active.contains_key("rider:peer"));
+    assert!(runtime.active.contains_key("cabin:lift"));
+    assert!(
+        output
+            .by_ref()
+            .take(48000)
+            .any(|sample| sample.abs() > 0.001)
+    );
+    state.player.as_mut().unwrap().riding_travelator_id = None;
+    state.users.clear();
+    state.items.clear();
+    scene
+        .write()
+        .unwrap()
+        .update(&state, AudioSettings::default());
+    runtime.sync(&mut AssetCache::default());
+    assert!(runtime.active.is_empty());
+}
