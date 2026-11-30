@@ -214,6 +214,11 @@ export const welcomeMessageSchema = z.object({
           label: z.string().optional(),
           tooltip: z.string().optional(),
           editableProperties: z.array(z.string()),
+          interactionMetadata: z.object({
+            secondaryUse: z.boolean().optional(),
+            maxEntries: z.number().int().positive().optional(),
+            maxMessageLength: z.number().int().positive().optional(),
+          }).optional(),
           capabilities: z.array(z.string()).optional(),
           propertyMetadata: z
             .record(

@@ -10,7 +10,7 @@ This document is the authoritative keymap for the client.
 
 ## Property editors
 
-In property editors, moving to a setting reads its name and current value. Adjusting the selected setting reads only the new value. For example, stepping a door's unlock timeout from 10 to 11 seconds reads “11 seconds.” Validation errors still explain what needs to change.
+In property editors, moving to a setting reads its name and current value. Adjusting the selected setting reads only the new value. For example, stepping a door's unlock timeout from 10 to 11 seconds reads â€œ11 seconds.â€ Validation errors still explain what needs to change.
 
 Press Space on a property row or in its option list to hear help for the current selection. Numeric property help includes the range and step when defined. In a numeric editor, Up and Down move one step, and Page Up and Page Down move ten. Text fields and private PIN entry keep their typing controls.
 
@@ -41,14 +41,14 @@ For saved platforms and items, you can press adjustment keys again or move to an
 ### Users, Nickname, Chat
 - `L`: Locate nearest user
 - `Shift+L` lists users alphabetically. Press `Enter` to teleport to the selected user's location on any elevation if the destination platform has **Teleportable** turned on. Left/Right adjusts that user's volume.
-- In the user list, press `Applications` or `Shift+F10` to open actions for the selected person. You can also right-click their displayed row or use **Actions** on the touch dock. **Mute voice for me** silences only their incoming voice. Choose **Unmute voice for me** to hear them again at their selected volume. Muted rows announce “voice muted for you.” Signed-in listeners' choices are remembered for this grid and account on this device.
+- In the user list, press `Applications` or `Shift+F10` to open actions for the selected person. You can also right-click their displayed row or use **Actions** on the touch dock. **Mute voice for me** silences only their incoming voice. Choose **Unmute voice for me** to hear them again at their selected volume. Muted rows announce â€œvoice muted for you.â€ Signed-in listeners' choices are remembered for this grid and account on this device.
 - `U`: Speak connected users
 - `N`: Edit nickname
 - `/`: Start chat
 - Each regular chat message plays a sound, including your own when it arrives.
 - To message one online user, type `/msg Alex Hello` in chat, or press the apostrophe key during play and type `Alex Hello`. In chat, `'Alex Hello` works too. Match the full displayed nickname, ignoring case. Quote a name with spaces, for example `/msg "Alex Lee" Hello`. Inside a quoted name, use `\"` for a literal quote and `\\` for a literal backslash. Unquoted names are read literally.
 - You can also open the user's **Actions** menu and choose **Send private message**. Enter sends and Escape cancels. On touch, use the same action and the native text field.
-- A delivered private message plays a distinct sound. The sender hears “Private to” and the recipient hears “Private from.” Use the ordinary chat history keys to review either line.
+- A delivered private message plays a distinct sound. The sender hears â€œPrivate toâ€ and the recipient hears â€œPrivate from.â€ Use the ordinary chat history keys to review either line.
 - In chat, commands are supported when `/` is the first character:
   - `/me <action>`: Send action text without `name:`
   - `/up`: Show server uptime (self only)
@@ -68,7 +68,7 @@ For saved platforms and items, you can press adjustment keys again or move to an
 - `Z`: Manage items on your square or in your hands.
 - `Duplicate here` in item management creates a separate copy on your square, owned by you, and returns you to the grid with a status message. Anyone with item creation permission can duplicate another user's ground item, including from the item list or map. The usual creation quota and rate limit apply.
 - `Hand to user`: Select an eligible nearby user to receive a held item without changing ownership.
-- `Transfer ownership`: Change an item’s owner without moving it or changing who holds it.
+- `Transfer ownership`: Change an itemâ€™s owner without moving it or changing who holds it.
 - `Space` in item management menu: Read tooltip/help for the selected action
 - `Enter`: Use item
 - `Shift+Enter`: Secondary item action
@@ -80,7 +80,7 @@ For saved platforms and items, you can press adjustment keys again or move to an
 
 ### Wall doors
 
-Landing on a square beside a door plays an A6 tone and announces its compass direction, for example “Door north” or “Door west (Studio).” If the landing also announces an item, you hear the item's E6 followed by the door's A6. Multiple doors share one tone and each direction is announced. When `C` reports an adjacent door or wall, its coordinate blip sounds at A5.
+Landing on a square beside a door plays an A6 tone and announces its compass direction, for example â€œDoor northâ€ or â€œDoor west (Studio).â€ If the landing also announces an item, you hear the item's E6 followed by the door's A6. Multiple doors share one tone and each direction is announced. When `C` reports an adjacent door or wall, its coordinate blip sounds at A5.
 
 The keypad beeps once per digit. The success or failure sound plays after the fourth beep and a 0.3-second pause.
 
@@ -258,3 +258,9 @@ Right-click an item on the map to open its actions. In the item list (Shift+I), 
 Once editable properties are open, you can continue changing that item if the player moves off it. Closing the editor ends that access. Permissions and ownership are checked for every edit.
 
 Moving sidewalks use the server's belt clock in web and Windows clients. The entrance waits for one walking step onto the path; other belt squares board automatically, including teleport arrivals. Arrows/WASD remain normal walking controls, so walking against the belt is possible and a sideways step leaves it. A wall or closed door keeps the belt running underneath the rider until passage opens.
+
+## Windows client
+
+In the native client, `Alt+1` focuses the current grid or menu, and `Alt+S` focuses the Settings button. Hold multiple arrow/WASD movement keys for diagonals. Movement repeats at the server's configured tick interval.
+
+`Shift+L`, `Shift+I` and `Shift+A` open the shared native list for users, items and item types. The Applications key, Shift+F10 or right-click opens actions from a selected user or item. Item editors use the server's property labels, visibility rules, value ranges, options and Space help. Left/Right adjusts a value, Enter opens text/number entry or an option list, and Escape backs out. Successful adjustments announce the value alone.

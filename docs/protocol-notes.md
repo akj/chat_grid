@@ -111,7 +111,7 @@ This is a behavior guide for packet semantics beyond raw schemas.
   - `action` includes: `add`, `pickup`, `drop`, `delete`, `transfer`, `hand`, `use`, `secondary_use`, `update`
 - Successful use and secondary-use results open the whiteboard reader and writer respectively. A `whiteboard_result` goes to the writer with the matching request ID, success flag and feedback.
 - Successful `item_pickup` and `item_drop` also emit system chat lines to other users in the room.
-- Ownership transfer is account-based and permits ground items on the sender’s square or items held by the sender; recipients may be offline, distant, or at carrying capacity. Handing an item changes only possession, requires the sender to hold it, and validates recipient eligibility again on execution. Failed handoffs leave ownership, carrier, position, and audit fields unchanged.
+- Ownership transfer is account-based and permits ground items on the senderâ€™s square or items held by the sender; recipients may be offline, distant, or at carrying capacity. Handing an item changes only possession, requires the sender to hold it, and validates recipient eligibility again on execution. Failed handoffs leave ownership, carrier, position, and audit fields unchanged.
 - Piano runtime control no longer depends on parsing `item_action_result.message` text.
 - `item_piano_status` carries machine-readable piano events (`use_mode_entered`, record/playback transitions).
 - `item_use_sound` contains absolute item world coordinates (`x`, `y`, `z`), source `acousticZoneId`, and sound path.
@@ -229,7 +229,7 @@ This is a behavior guide for packet semantics beyond raw schemas.
 - Heartbeat pings use negative `clientSentAt` ids and are internal (not user-visible ping status).
 - If websocket close is observed unexpectedly, client starts reconnect flow.
 - Two consecutive heartbeat intervals without a `pong` start reconnect flow; a received pong resets the counter.
-- Reconnect flow makes up to 8 attempts before stopping. The delay before attempt n is min(30 s, 5 s × 2^(n-1)) with ±20% jitter (about 5, 10, 20, then 30 seconds; roughly 3 minutes in total), and each retry message states the next delay. Returning to a visible tab brings a waiting retry forward; disconnect, logout, and manual Connect cancel recovery.
+- Reconnect flow makes up to 8 attempts before stopping. The delay before attempt n is min(30 s, 5 s Ã— 2^(n-1)) with Â±20% jitter (about 5, 10, 20, then 30 seconds; roughly 3 minutes in total), and each retry message states the next delay. Returning to a visible tab brings a waiting retry forward; disconnect, logout, and manual Connect cancel recovery.
 - After reconnect, if `welcome.serverInfo.instanceId` changed, client announces `Server restarted.`
 - Client emits `Connected to server. Version <version>.` on initial `welcome` and
   `Reconnected to server. Version <version>.` after reconnect.
@@ -269,3 +269,5 @@ The server runs belt motion independently of each rider's manual walking budget.
 Welcome users/player and every canonical `update_position` include nullable `ridingTravelatorId`. Clients use that server state to present start/slide audio, including already-riding peers when joining. Outbound `travelatorId` identifies an automatic belt step and suppresses normal footsteps; manual walking still plays footsteps. The browser keeps its existing entrance, tile-discovery and other-rider cues without owning a second motion clock. The optional `travelator_motion` server capability advertises this behavior.
 
 Deploy client and server together and reload cached browsers. Legacy inbound positions tagged with `travelatorId` receive a canonical correction and cannot add a second automatic step. Elevator passengers, active teleports, clients waiting for the world, and revoked sessions do not ride. Teleport reservations reset boarding even when a very short trip completes between periodic observations. Deleting/editing a belt and restoring the world reconcile boarding without requiring user input. No data migration is needed.
+
+The welcome item catalog includes `interactionMetadata` alongside `propertyMetadata`. `secondaryUse` is derived from the registered item handler. A whiteboard also publishes `maxEntries` and `maxMessageLength` from its authoritative definition. Clients use these descriptors for available actions and entry controls. Every mutation is revalidated by the server.

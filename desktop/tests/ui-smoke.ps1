@@ -1,10 +1,12 @@
 param(
     [Parameter(Mandatory = $true)][string]$Executable,
     [switch]$OnTestDesktop,
-    [string]$Report
+    [string]$Report,
+    [string]$ServerUrl
 )
 
 $ErrorActionPreference = 'Stop'
+if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'Native UI checks require PowerShell 7. Run this script with pwsh.' }
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
 
@@ -36,6 +38,12 @@ public sealed class ChatGridTestDesktop : IDisposable {
     [DllImport("user32.dll")] public static extern uint GetMenuItemID(IntPtr menu, int position);
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetMenuString(IntPtr menu, uint item, StringBuilder text, int maximum, uint flags);
     [DllImport("user32.dll", SetLastError=true)] public static extern bool PostMessage(IntPtr window, uint message, IntPtr wparam, IntPtr lparam);
+    [DllImport("user32.dll", SetLastError=true)]
+    static extern IntPtr SendMessageTimeout(IntPtr window, uint message, IntPtr wparam, IntPtr lparam, uint flags, uint timeout, out IntPtr result);
+    public static bool IsResponsive(IntPtr window) {
+        IntPtr result;
+        return SendMessageTimeout(window, 0, IntPtr.Zero, IntPtr.Zero, 2, 10000, out result) != IntPtr.Zero;
+    }
     [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
     [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
     static extern bool CreateProcess(string application, StringBuilder command, IntPtr processAttributes,
@@ -71,6 +79,7 @@ if (-not $OnTestDesktop) {
     $reportPath = Join-Path $profilePath 'ui-smoke.log'
     $hostExecutable = (Get-Process -Id $PID).Path
     $arguments = '-NoLogo -NoProfile -ExecutionPolicy Bypass -File "' + $PSCommandPath + '" -Executable "' + $executablePath + '" -OnTestDesktop -Report "' + $reportPath + '"'
+    if ($ServerUrl) { $arguments += ' -ServerUrl "' + $ServerUrl + '"' }
     $harness = $testDesktop.Start($hostExecutable, $arguments, $profilePath)
     try {
         if (-not $harness.WaitForExit(120000)) { throw 'Isolated UI harness did not finish within two minutes.' }
@@ -104,15 +113,26 @@ function Find-NamedElement($Parent, [string]$Name, [int]$TimeoutSeconds = 10, $C
         if ($process.HasExited) { throw "ChatGrid exited with code $($process.ExitCode)." }
         Start-Sleep -Milliseconds 100
     } while ([DateTime]::UtcNow -lt $deadline)
-    $visibleNames = @($root.FindAll([Windows.Automation.TreeScope]::Descendants, $processCondition) | ForEach-Object { "$($_.Current.Name) [$($_.Current.ControlType.ProgrammaticName)]" }) -join ', '
+    $visibleNames = @($root.FindAll([Windows.Automation.TreeScope]::Descendants, $processCondition) | ForEach-Object { "$($_.Current.Name) [$($_.Current.ControlType.ProgrammaticName); class=$($_.Current.ClassName); framework=$($_.Current.FrameworkId)]" }) -join ', '
     throw "Accessible element '$Name' was not found. Process elements: $visibleNames"
 }
 
+function Editable-Value($Element) {
+    $value = $null
+    if ($Element.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern, [ref]$value)) { return $value }
+    $condition = New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Edit)
+    $edit = $Element.FindFirst([Windows.Automation.TreeScope]::Descendants, $condition)
+    if ($null -eq $edit) { throw 'The control does not expose an accessible text entry.' }
+    return $edit.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)
+}
+
 function Wait-DialogClosed([string]$Name) {
-    $condition = New-Object Windows.Automation.AndCondition(
+    $conditions = [Windows.Automation.Condition[]]@(
         $processCondition,
-        (New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty, $Name))
+        (New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty, $Name)),
+        (New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Window))
     )
+    $condition = New-Object Windows.Automation.AndCondition($conditions)
     $deadline = [DateTime]::UtcNow.AddSeconds(5)
     while ($null -ne $root.FindFirst([Windows.Automation.TreeScope]::Descendants, $condition)) {
         if ([DateTime]::UtcNow -ge $deadline) { throw "Dialog '$Name' did not close." }
@@ -134,7 +154,7 @@ function Invoke-Element($Element) {
         throw "Accessible element '$($Element.Current.Name)' does not expose Invoke."
     }
     $handle = [IntPtr]$Element.Current.NativeWindowHandle
-    if ($handle -ne [IntPtr]::Zero) {
+    if ($handle -ne [IntPtr]::Zero -and $Element.Current.ControlType -eq [Windows.Automation.ControlType]::Button) {
         if (-not [ChatGridTestDesktop]::PostMessage($handle, 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero)) {
             throw "Could not dispatch a native click to '$($Element.Current.Name)'."
         }
@@ -145,6 +165,18 @@ function Invoke-Element($Element) {
 }
 
 try {
+    # Discover the frame through Win32 first. A WM_NULL roundtrip waits for the
+    # startup callback to finish before UIA can cache fallback HWND proxies.
+    $startupDeadline=[DateTime]::UtcNow.AddSeconds(20)
+    do {
+        $process.Refresh()
+        $nativeFrame=$process.MainWindowHandle
+        if ($nativeFrame -ne [IntPtr]::Zero) { break }
+        if ($process.HasExited) { throw "ChatGrid exited with code $($process.ExitCode)." }
+        if ([DateTime]::UtcNow -ge $startupDeadline) { throw 'ChatGrid did not create its native frame.' }
+        Start-Sleep -Milliseconds 50
+    } while ($true)
+    if (-not [ChatGridTestDesktop]::IsResponsive($nativeFrame)) { throw 'ChatGrid did not finish native startup within 10 seconds.' }
     $processCondition = New-Object Windows.Automation.PropertyCondition(
         [Windows.Automation.AutomationElement]::ProcessIdProperty, $process.Id
     )
@@ -153,6 +185,12 @@ try {
     )
     $windowCondition = New-Object Windows.Automation.AndCondition($processCondition, $titleCondition)
     $root = [Windows.Automation.AutomationElement]::RootElement
+    # Standard Win32 controls require the managed client's default proxy table.
+    # Its exported namespace uses "side", even when the assembly's name uses "Side".
+    [Windows.Automation.ClientSettings]::RegisterClientSideProviderAssembly([Reflection.AssemblyName]::new('UIAutomationClientsideProviders'))
+    Write-Output ("UIA host: PowerShell " + $PSVersionTable.PSVersion + "; " + [Windows.Automation.AutomationElement].Assembly.FullName + "; " + [Windows.Automation.AutomationElement].Assembly.Location)
+    $proxyAssembly=[Reflection.Assembly]::Load('UIAutomationClientsideProviders')
+    Write-Output ("UIA proxies: " + $proxyAssembly.FullName + "; " + $proxyAssembly.Location)
     $deadline = [DateTime]::UtcNow.AddSeconds(20)
     do {
         $window = $root.FindFirst([Windows.Automation.TreeScope]::Children, $windowCondition)
@@ -176,13 +214,7 @@ try {
     Invoke-Element (Find-NamedElement $window 'Connect to server...' -ControlType ([Windows.Automation.ControlType]::Button))
     $dialog = Find-NamedElement $root 'Connect to server'
     $address = Find-NamedElement $dialog 'Grid URL' -ControlType ([Windows.Automation.ControlType]::ComboBox)
-    $value = $null
-    if (-not $address.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern, [ref]$value)) {
-        $editCondition = New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Edit)
-        $edit = $address.FindFirst([Windows.Automation.TreeScope]::Descendants, $editCondition)
-        if ($null -eq $edit) { throw 'The server address does not expose an accessible text entry.' }
-        $value = $edit.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)
-    }
+    $value = Editable-Value $address
     if ($value.Current.Value -ne '') { throw 'First launch must have an empty server address.' }
     Invoke-Element (Find-NamedElement $dialog 'Connect')
     Find-NamedElement $dialog 'Enter a grid URL.' | Out-Null
@@ -227,7 +259,7 @@ try {
     $gridMenu = [ChatGridTestDesktop]::GetSubMenu([ChatGridTestDesktop]::GetMenu($mainHandle), 0)
     $settingsId = [ChatGridTestDesktop]::GetMenuItemID($gridMenu, 5)
     [void][ChatGridTestDesktop]::PostMessage($mainHandle, 0x0111, [IntPtr]$settingsId, [IntPtr]::Zero)
-    $settings = Find-NamedElement $root 'Settings'
+    $settings = Find-NamedElement $root 'Settings' -ControlType ([Windows.Automation.ControlType]::Window)
     foreach ($name in @('World sounds', 'Item sounds', 'Voice', 'HRTF directional audio', 'Mono output')) {
         Find-NamedElement $settings $name -ControlType ([Windows.Automation.ControlType]::CheckBox) | Out-Null
     }
@@ -236,10 +268,90 @@ try {
     Invoke-Element (Find-NamedElement $settings 'Cancel' -ControlType ([Windows.Automation.ControlType]::Button))
     Wait-DialogClosed 'Settings'
     Wait-MainReady $window
+    if ($ServerUrl) {
+        Invoke-Element (Find-NamedElement $window 'Connect to server...' -ControlType ([Windows.Automation.ControlType]::Button))
+        $connection = Find-NamedElement $root 'Connect to server'
+        $address = Find-NamedElement $connection 'Grid URL' -ControlType ([Windows.Automation.ControlType]::ComboBox)
+        (Editable-Value $address).SetValue($ServerUrl)
+        Invoke-Element (Find-NamedElement $connection 'Connect' -ControlType ([Windows.Automation.ControlType]::Button))
+        Wait-DialogClosed 'Connect to server'
+        Find-NamedElement $window 'Connected. Log in or register.' | Out-Null
+        $loginId = [ChatGridTestDesktop]::GetMenuItemID($gridMenu, 1)
+        [void][ChatGridTestDesktop]::PostMessage($mainHandle, 0x0111, [IntPtr]$loginId, [IntPtr]::Zero)
+        $login = Find-NamedElement $root 'Log in' -ControlType ([Windows.Automation.ControlType]::Window)
+        (Editable-Value (Find-NamedElement $login 'Username' -ControlType ([Windows.Automation.ControlType]::Edit))).SetValue('NativeUi')
+        $password = Find-NamedElement $login 'Password' -ControlType ([Windows.Automation.ControlType]::Edit)
+        if (-not $password.Current.IsPassword) { throw 'Password entry must be protected.' }
+        (Editable-Value $password).SetValue('Native-Test-Password')
+        Invoke-Element (Find-NamedElement $login 'Log in' -ControlType ([Windows.Automation.ControlType]::Button))
+        Wait-DialogClosed 'Log in'
+        Find-NamedElement $window 'Logged in' -ControlType ([Windows.Automation.ControlType]::Text) | Out-Null
+        [void][ChatGridTestDesktop]::PostMessage($gridHandle,0x0100,[IntPtr]86,[IntPtr]::Zero)
+        $gainDialog = Find-NamedElement $root 'Microphone gain' -ControlType ([Windows.Automation.ControlType]::Window)
+        $gainField = Find-NamedElement $gainDialog 'Gain' -ControlType ([Windows.Automation.ControlType]::Edit)
+        $gainValue = Editable-Value $gainField
+        $gainValue.SetValue('5')
+        $saveGain = Find-NamedElement $gainDialog 'Save' -ControlType ([Windows.Automation.ControlType]::Button)
+        Invoke-Element $saveGain
+        $deadline = [DateTime]::UtcNow.AddSeconds(5)
+        $gainHistory = Find-NamedElement $window 'History' -ControlType ([Windows.Automation.ControlType]::Document)
+        do {
+            $gainFeedback = $gainHistory.GetCurrentPattern([Windows.Automation.TextPattern]::Pattern).DocumentRange.GetText(-1)
+            if ($gainFeedback.Contains('Volume must be between 0.5 and 4.')) { break }
+            if ([DateTime]::UtcNow -ge $deadline) { throw 'Invalid microphone gain was not rejected.' }
+            Start-Sleep -Milliseconds 50
+        } while ($true)
+        $gainValue.SetValue('1.25')
+        [void][ChatGridTestDesktop]::PostMessage([IntPtr]$gainField.Current.NativeWindowHandle,0x0100,[IntPtr]38,[IntPtr]::Zero)
+        $deadline = [DateTime]::UtcNow.AddSeconds(5)
+        while ($gainValue.Current.Value -ne '1.3') {
+            if ([DateTime]::UtcNow -ge $deadline) { throw 'Up did not preview the next microphone gain value.' }
+            Start-Sleep -Milliseconds 50
+        }
+        Invoke-Element $saveGain
+        Wait-DialogClosed 'Microphone gain'
+        $preferences = Get-Content -LiteralPath $preferencesFile -Raw | ConvertFrom-Json
+        if ([Math]::Abs($preferences.microphone_gain - 1.3) -gt 0.0001) { throw 'Microphone gain did not persist.' }
+        Write-Output 'PASS: V opens microphone gain, rejects invalid input, previews one step, and saves the adjusted value.'
+        [void][ChatGridTestDesktop]::PostMessage($gridHandle, 0x0100, [IntPtr]79, [IntPtr]::Zero)
+        $editor = Find-NamedElement $window 'Menu' -ControlType ([Windows.Automation.ControlType]::List)
+        $titleRow = Find-NamedElement $editor 'Title: Beacon'
+        Invoke-Element $titleRow
+        $titleDialog = Find-NamedElement $root 'Title' -ControlType ([Windows.Automation.ControlType]::Window)
+        if ($env:CHGRID_UI_DIALOG_MARKER) {
+            [IO.File]::WriteAllText($env:CHGRID_UI_DIALOG_MARKER, 'opened')
+            $documentCondition = New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Document)
+            $deadline = [DateTime]::UtcNow.AddSeconds(10)
+            do {
+                $history = $window.FindFirst([Windows.Automation.TreeScope]::Descendants, $documentCondition)
+                $text = $history.GetCurrentPattern([Windows.Automation.TextPattern]::Pattern).DocumentRange.GetText(-1)
+                if ($text.Contains('World packets continue while editing')) { break }
+                if ([DateTime]::UtcNow -ge $deadline) { throw 'Inbound world packets stopped while the item editor was open.' }
+                Start-Sleep -Milliseconds 50
+            } while ($true)
+            if (-not $titleDialog.Current.IsEnabled) { throw 'The edit form did not remain usable.' }
+            Write-Output 'PASS: inbound real-grid chat is processed while the native edit form remains open.'
+        }
+        (Editable-Value (Find-NamedElement $titleDialog 'Title' -ControlType ([Windows.Automation.ControlType]::Edit))).SetValue('Renamed Beacon')
+        Invoke-Element (Find-NamedElement $titleDialog 'Save' -ControlType ([Windows.Automation.ControlType]::Button))
+        Wait-DialogClosed 'Title'
+        $documentCondition = New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Document)
+        $deadline = [DateTime]::UtcNow.AddSeconds(10)
+        do {
+            $history = $window.FindFirst([Windows.Automation.TreeScope]::Descendants, $documentCondition)
+            $historyText = $history.GetCurrentPattern([Windows.Automation.TextPattern]::Pattern).DocumentRange.GetText(-1)
+            if ($historyText.TrimEnd().EndsWith('Renamed Beacon')) { break }
+            if ([DateTime]::UtcNow -ge $deadline) { throw 'Item editing did not announce the confirmed value alone.' }
+            Start-Sleep -Milliseconds 50
+        } while ($true)
+        Write-Output 'PASS: real-grid login, protected password, native item property list, title editing and value-only confirmation.'
+    }
     Write-Output 'PASS: native accessibility, Connect validation/cancellation, Help documents, audio settings and repeat-safe layer toggle.'
     Write-Output "Isolated test profile: $profilePath"
-}
-finally {
+} catch {
+    Write-Output $_.ScriptStackTrace
+    throw
+} finally {
     if (-not $process.HasExited) {
         [void]$process.CloseMainWindow()
         if (-not $process.WaitForExit(5000)) { $process.Kill() }
