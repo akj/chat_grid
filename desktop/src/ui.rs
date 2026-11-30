@@ -8,6 +8,7 @@ mod checkpoints;
 mod commands;
 mod dialogs;
 mod doors;
+mod entity_builder;
 mod forms;
 mod grid_map;
 mod history;
@@ -16,6 +17,7 @@ mod locate;
 mod mic_gain;
 mod navigation;
 mod piano;
+mod pin_entry;
 mod region_builder;
 mod teleport;
 mod travelator_builder;
@@ -78,6 +80,7 @@ struct App {
     dialog_active: bool,
     world_generation: u64,
     builder: builder::Builder,
+    entity_builder: entity_builder::Editor,
     region_builder: region_builder::RegionBuilder,
     travelator_builder: travelator_builder::TravelatorBuilder,
     checkpoint_request: Option<checkpoints::Pending>,
@@ -250,6 +253,7 @@ impl App {
                 self.world_generation = self.world_generation.wrapping_add(1);
                 self.checkpoint_request = None;
                 self.builder = builder::Builder::default();
+                self.entity_builder = entity_builder::Editor::default();
                 self.region_builder = region_builder::RegionBuilder::default();
                 self.travelator_builder = travelator_builder::TravelatorBuilder::default();
                 self.builder_option_parent = None;
@@ -327,6 +331,7 @@ impl App {
         self.world_generation = self.world_generation.wrapping_add(1);
         self.checkpoint_request = None;
         self.builder = builder::Builder::default();
+        self.entity_builder = entity_builder::Editor::default();
         self.region_builder = region_builder::RegionBuilder::default();
         self.travelator_builder = travelator_builder::TravelatorBuilder::default();
         self.builder_option_parent = None;
@@ -393,6 +398,7 @@ impl App {
                     self.world_generation = self.world_generation.wrapping_add(1);
                     self.checkpoint_request = None;
                     self.builder = builder::Builder::default();
+                    self.entity_builder = entity_builder::Editor::default();
                     self.region_builder = region_builder::RegionBuilder::default();
                     self.travelator_builder = travelator_builder::TravelatorBuilder::default();
                     self.builder_option_parent = None;
@@ -423,6 +429,7 @@ impl App {
                         self.world_generation = self.world_generation.wrapping_add(1);
                         self.checkpoint_world_restored();
                         self.builder = builder::Builder::default();
+                        self.entity_builder = entity_builder::Editor::default();
                         self.region_builder = region_builder::RegionBuilder::default();
                         self.travelator_builder = travelator_builder::TravelatorBuilder::default();
                         self.builder_option_parent = None;
@@ -512,7 +519,8 @@ impl App {
                     self.present_piano(&packet);
                     if let Some(effects) = self.door_input.result(&packet) {
                         self.apply_door_effects(effects);
-                    } else if !self.travelator_result(&packet)
+                    } else if !self.entity_result(&packet)
+                        && !self.travelator_result(&packet)
                         && !self.region_result(&packet)
                         && !self.checkpoint_result(&packet)
                         && !self.builder_result(&packet)
@@ -527,6 +535,7 @@ impl App {
             }
         }
         self.tick_teleport();
+        self.tick_builder_pin();
 
         if let Some(sounds) = &self.sounds {
             sounds.tick_world();
@@ -767,6 +776,7 @@ impl App {
     }
 
     fn settings(&mut self) {
+        self.cancel_builder_pin();
         self.cancel_door_context();
         self.request_dialog(dialogs::Request::Settings);
     }
@@ -887,6 +897,9 @@ impl App {
                 .unwrap_or_default()
                 .to_string()
         };
+        if self.builder_pin_key(code, letter) {
+            return;
+        }
         if let Some(effects) = self.door_input.key(&door_key) {
             self.apply_door_effects(effects);
             return;
@@ -991,6 +1004,8 @@ pub fn run() {
             .append_item(QUIT, "E&xit", "Close ChatGrid")
             .build();
         grid_menu.enable_item(CHOOSE_FLOOR, false);
+        grid_menu.enable_item(BUILDER, false);
+        grid_menu.enable_item(ADMIN, false);
         let help_menu = wxdragon::menus::Menu::builder()
             .append_item(ABOUT, "&About", "About ChatGrid")
             .append_item(COMMANDS, "&Commands", "Read keyboard commands")
@@ -1097,6 +1112,7 @@ pub fn run() {
             dialog_active: false,
             world_generation: 0,
             builder: builder::Builder::default(),
+            entity_builder: entity_builder::Editor::default(),
             region_builder: region_builder::RegionBuilder::default(),
             travelator_builder: travelator_builder::TravelatorBuilder::default(),
             checkpoint_request: None,
@@ -1267,6 +1283,8 @@ pub fn run() {
             if let Ok(app) = state.try_borrow()
                 && let Some(menu) = app.frame.get_menu_bar()
             {
+                menu.enable_item(BUILDER, app.command_context("hasWorldBuilder"));
+                menu.enable_item(ADMIN, app.command_context("hasAdminActions"));
                 menu.enable_item(
                     CHOOSE_FLOOR,
                     browser::occupied_elevator(&app.state).is_some(),

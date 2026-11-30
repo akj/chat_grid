@@ -28,7 +28,7 @@ pub(super) fn resolve(code: i32, letter: char, shift: bool) -> Option<&'static s
         (_, 'u', false) => "speakUsers",
         (_, 'n', false) => "editNickname",
         (_, '?', _) => "openHelp",
-        (WXK_ESCAPE, _, _) => "escape",
+        (WXK_ESCAPE, _, false) => "escape",
         (_, 'q', false) => "turnLeft",
         (_, 'e', false) => "turnRight",
         (_, '/', _) => "openChat",
@@ -163,20 +163,7 @@ impl App {
                     self.say(&format!("Facing {}.", player.facing_direction()), true);
                 }
             }
-            "speakUsers" => {
-                let mut names: Vec<&str> = self
-                    .state
-                    .users
-                    .values()
-                    .filter_map(|user| user["nickname"].as_str())
-                    .collect();
-                names.sort_by_key(|name| name.to_lowercase());
-                if names.is_empty() {
-                    self.say("No other users.", true);
-                } else {
-                    self.say(&names.join(", "), true);
-                }
-            }
+            "speakUsers" => self.say(&connected_users(&self.state), true),
             "editNickname" => {
                 if let Some(player) = &self.state.player {
                     self.request_dialog(dialogs::Request::Text {
@@ -299,7 +286,7 @@ impl App {
         palette_rows(&self.state, |key| self.command_context(key))
     }
 
-    fn command_context(&self, key: &str) -> bool {
+    pub(super) fn command_context(&self, key: &str) -> bool {
         let has = |screen| !self.navigation_rows(&screen).is_empty();
         match key {
             "voiceSendAllowed" => self.can_send_voice(),
@@ -336,6 +323,28 @@ impl App {
             _ => false,
         }
     }
+}
+
+fn connected_users(state: &SessionState) -> String {
+    let mut peers: Vec<&str> = state
+        .users
+        .values()
+        .filter_map(|user| user["nickname"].as_str())
+        .collect();
+    peers.sort_by_key(|name| name.to_lowercase());
+    let names: Vec<&str> = state
+        .player
+        .as_ref()
+        .map(|player| player.nickname.as_str())
+        .into_iter()
+        .chain(peers)
+        .collect();
+    format!(
+        "{} {}: {}",
+        names.len(),
+        if names.len() == 1 { "user" } else { "users" },
+        names.join(", ")
+    )
 }
 
 fn palette_rows(state: &SessionState, available: impl Fn(&str) -> bool) -> Vec<browser::Row> {
@@ -402,6 +411,24 @@ mod tests {
                 .iter()
                 .all(|entry| !entry.label.is_empty() && !entry.tooltip.is_empty())
         );
+    }
+
+    #[test]
+    fn connected_user_readout_includes_the_local_player_and_canonical_peer_count() {
+        let mut state = SessionState {
+            player: Some(chatgrid::session::Player {
+                nickname: "Native".into(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        assert_eq!(connected_users(&state), "1 user: Native");
+        state
+            .users
+            .insert("peer".into(), json!({"nickname":"Scout"}));
+        assert_eq!(connected_users(&state), "2 users: Native, Scout");
+        assert_eq!(resolve(WXK_ESCAPE, '\0', true), None);
+        assert_eq!(resolve(WXK_ESCAPE, '\0', false), Some("escape"));
     }
 
     #[test]
