@@ -103,11 +103,26 @@ impl Session {
 
     /// Request a step from the server's canonical position, without local prediction.
     pub fn move_by(&self, dx: i32, dy: i32, dz: i32, state: &SessionState) -> Result<(), String> {
+        self.walk(dx, dy, dz, false, state)
+    }
+
+    pub fn walk(
+        &self,
+        dx: i32,
+        dy: i32,
+        dz: i32,
+        relative: bool,
+        state: &SessionState,
+    ) -> Result<(), String> {
         state.player.as_ref().ok_or("Join a grid first.")?;
         if !(-1..=1).contains(&dx) || !(-1..=1).contains(&dy) || dz != 0 {
             return Err("Walking requires a horizontal one-square step.".into());
         }
-        self.send(json!({"type":"move", "dx":dx, "dy":dy}))
+        let mut request = json!({"type":"move", "dx":dx, "dy":dy});
+        if relative {
+            request["relativeToFacing"] = Value::Bool(true);
+        }
+        self.send(request)
     }
 
     pub fn turn(&self, direction: &str) -> Result<(), String> {
