@@ -29,6 +29,10 @@ pub(super) struct Messages {
 }
 
 impl Messages {
+    pub(super) fn is_empty(&self) -> bool {
+        self.lines.is_empty()
+    }
+
     pub fn push(&mut self, line: &str) {
         if self.lines.len() == CAPACITY {
             self.lines.pop_front();

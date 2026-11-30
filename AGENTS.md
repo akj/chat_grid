@@ -14,6 +14,7 @@
   - `app/item_catalog.py`: global item-type properties.
   - `app/models.py`: packet/data schemas.
 - `deploy/`: Apache snippet + systemd unit examples.
+- `desktop/`: native Windows client using Rust, wxDragon, quiet-list and Prism. Build and test it from this directory with the pinned Rust toolchain. See the [Windows client guide](desktop/README.md).
 
 ## Build, Test, and Development Commands
 - Client dev: `cd client && npm install && npm run dev -- --host 0.0.0.0 --port 5173`
@@ -30,6 +31,8 @@
 - Python docstrings: for `server/app` changes, include module docstring, class docstring, and docstrings for public functions/methods where behavior/contracts matter.
 - Shared logic first: when behavior is reused across modes/features, implement it in shared helpers/modules rather than duplicating branch-specific logic.
 - For new settings, follow [the controls reference](docs/controls.md#property-editors) and reuse `listController.ts` and `propertyControls.ts` in `client/src/input/`. Verify what the new screen announces through navigation, adjustment, any server confirmation, and Space help.
+- In Windows editors, use the same server-provided fields, choices, permissions and help as the browser. Present rows through quiet-list and route arrow and Page keys through `property_controls::adjust` and `PropertyKey`. For numeric input, derive `NumericEntry` from the field metadata. Use the existing deferred dialog flow so incoming grid packets continue to be processed.
+- Test native controls from the keyboard. Check focus on entry and return, Space help, and that adjustments announce the value once, including when the server confirms it. The Windows UI Automation harness in `desktop/scripts/test_ui.py` exercises the packaged application against a disposable grid.
 - Keep `main.ts` as orchestration glue. Move reusable feature logic to focused modules; ask before large/structural refactors.
 - Keep protocol changes synced in `client/src/network/protocol.ts` and `server/app/models.py`.
 

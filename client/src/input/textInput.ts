@@ -1,3 +1,5 @@
+import characterNames from './characterNames.json';
+
 export function applyTextInput(
   key: string,
   currentString: string,
@@ -134,42 +136,10 @@ function wordAtCursor(text: string, cursorPos: number): string | null {
   return text.slice(start, end);
 }
 
+const CHARACTER_NAMES = new Map(Object.entries(characterNames));
+
 export function describeCharacter(ch: string): string {
-  if (ch === ' ') return 'space';
-  if (ch === '\t') return 'tab';
-  if (ch === '.') return 'period';
-  if (ch === ',') return 'comma';
-  if (ch === ':') return 'colon';
-  if (ch === ';') return 'semicolon';
-  if (ch === '!') return 'exclamation mark';
-  if (ch === '?') return 'question mark';
-  if (ch === "'") return 'apostrophe';
-  if (ch === '"') return 'quote';
-  if (ch === '/') return 'slash';
-  if (ch === '\\') return 'backslash';
-  if (ch === '-') return 'dash';
-  if (ch === '_') return 'underscore';
-  if (ch === '=') return 'equals';
-  if (ch === '+') return 'plus';
-  if (ch === '*') return 'asterisk';
-  if (ch === '&') return 'ampersand';
-  if (ch === '@') return 'at sign';
-  if (ch === '#') return 'hash';
-  if (ch === '%') return 'percent';
-  if (ch === '$') return 'dollar sign';
-  if (ch === '^') return 'caret';
-  if (ch === '|') return 'pipe';
-  if (ch === '~') return 'tilde';
-  if (ch === '`') return 'backtick';
-  if (ch === '(') return 'left parenthesis';
-  if (ch === ')') return 'right parenthesis';
-  if (ch === '[') return 'left bracket';
-  if (ch === ']') return 'right bracket';
-  if (ch === '{') return 'left brace';
-  if (ch === '}') return 'right brace';
-  if (ch === '<') return 'less than';
-  if (ch === '>') return 'greater than';
-  return ch;
+  return CHARACTER_NAMES.get(ch) ?? ch;
 }
 
 export function describeCursorCharacter(text: string, cursorPos: number): string | null {

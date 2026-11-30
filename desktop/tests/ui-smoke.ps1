@@ -136,7 +136,7 @@ if (-not $OnTestDesktop) {
     if ($WritingScenario) { $arguments += ' -WritingScenario' }
     $harness = $testDesktop.Start($hostExecutable, $arguments, $profilePath)
     try {
-        if (-not $harness.WaitForExit(120000)) { throw 'Isolated UI harness did not finish within two minutes.' }
+        if (-not $harness.WaitForExit(180000)) { throw 'Isolated UI harness did not finish within three minutes.' }
         if ($harness.ExitCode -ne 0 -and (Test-Path -LiteralPath $reportPath)) { Get-Content -LiteralPath $reportPath | Where-Object { $_ -match 'Error|Exception|failed' } | Select-Object -Last 8 }
         if ($harness.ExitCode -ne 0) { throw "The isolated native UI checks failed (exit $($harness.ExitCode))." }
         exit 0
@@ -474,7 +474,33 @@ try {
             Start-Sleep -Milliseconds 50
         }
         Write-Output 'PASS: Shift+E selects the current effect, Escape returns to the grid, and Shift+Plus/Minus change the saved Echo level.'
-        [void][ChatGridTestDesktop]::PostMessage($gridHandle,0x0100,[IntPtr]86,[IntPtr]::Zero)
+        # Native grid context uses the shared palette, not a square-only item menu.
+        [void][ChatGridTestDesktop]::PostMessage($gridHandle,0x007B,$gridHandle,[IntPtr](-1))
+        Find-NamedElement $window 'Grid commands' -ControlType ([Windows.Automation.ControlType]::Text) | Out-Null
+        $commands=Find-NamedElement $window 'Menu' -ControlType ([Windows.Automation.ControlType]::List)
+        Find-NamedElement $commands 'Speak coordinates: C' | Out-Null
+        Find-NamedElement $commands 'Raise master volume: equals' | Out-Null
+        Find-NamedElement $commands 'Set microphone gain: V' | Out-Null
+        [void][ChatGridTestDesktop]::PostMessage([IntPtr]$commands.Current.NativeWindowHandle,0x0102,[IntPtr]32,[IntPtr]::Zero)
+        $helpHistory=Find-NamedElement $window 'History' -ControlType ([Windows.Automation.ControlType]::Document)
+        $deadline=[DateTime]::UtcNow.AddSeconds(5)
+        while (-not $helpHistory.GetCurrentPattern([Windows.Automation.TextPattern]::Pattern).DocumentRange.GetText(-1).Contains('Edit your current nickname.')) {
+            if ([DateTime]::UtcNow -ge $deadline) {throw 'Space did not read the selected shared command tooltip.'}
+            Start-Sleep -Milliseconds 50
+        }
+        [void][ChatGridTestDesktop]::PostMessage([IntPtr]$commands.Current.NativeWindowHandle,0x0100,[IntPtr]27,[IntPtr]::Zero)
+        foreach ($shortcut in @(75,121)) {
+            [ChatGridTestDesktop]::ShiftKey($gridHandle,$shortcut)
+            Find-NamedElement $window 'Grid commands' -ControlType ([Windows.Automation.ControlType]::Text) | Out-Null
+            $commands=Find-NamedElement $window 'Menu' -ControlType ([Windows.Automation.ControlType]::List)
+            [void][ChatGridTestDesktop]::PostMessage([IntPtr]$commands.Current.NativeWindowHandle,0x0100,[IntPtr]27,[IntPtr]::Zero)
+            Wait-MainReady $window
+        }
+        # Applications uses the same palette and the selected action's normal handler.
+        [void][ChatGridTestDesktop]::PostMessage($gridHandle,0x0100,[IntPtr]93,[IntPtr]::Zero)
+        $commands=Find-NamedElement $window 'Menu' -ControlType ([Windows.Automation.ControlType]::List)
+        Invoke-Element (Find-NamedElement $commands 'Set microphone gain: V')
+        Write-Output 'PASS: grid context and Applications open the shared palette; selecting microphone gain uses the normal native form.'
         $gainDialog = Find-NamedElement $root 'Microphone gain' -ControlType ([Windows.Automation.ControlType]::Window)
         $gainField = Find-NamedElement $gainDialog 'Gain' -ControlType ([Windows.Automation.ControlType]::Edit)
         $gainValue = Editable-Value $gainField
@@ -632,6 +658,7 @@ try {
             Write-Output 'PASS: create role, assign role, ban and unban a fixture account, and cancel account deletion.'
         }
         Write-Output 'PASS: real-grid login, protected password, native item property list, title editing and value-only confirmation.'
+        if ($env:CHGRID_UI_RESTART_DIR) { . (Join-Path $PSScriptRoot 'reconnect-scenario.ps1') }
         if ($PianoScenario -or $WritingScenario) {
             . (Join-Path $PSScriptRoot 'item-scenario.ps1')
             if ($WritingScenario) { . (Join-Path $PSScriptRoot 'writing-scenario.ps1') }
