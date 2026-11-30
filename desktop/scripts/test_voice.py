@@ -35,11 +35,16 @@ def token(secret, identity):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("livekit_server", type=Path)
-    exe = parser.parse_args().livekit_server.resolve(strict=True)
+    parser.add_argument("--release", action="store_true")
+    args = parser.parse_args()
+    cargo_test = ["cargo", "test", "--locked"]
+    if args.release:
+        cargo_test.append("--release")
+    exe = args.livekit_server.resolve(strict=True)
     desktop = Path(__file__).resolve().parents[1]
     # Compile first so credentials and server lifetime cover only the test run.
     subprocess.run(
-        ["cargo", "test", "--locked", "--no-run", "--bin", "chatgrid"],
+        [*cargo_test, "--no-run", "--bin", "chatgrid"],
         cwd=desktop,
         check=True,
     )
@@ -85,9 +90,7 @@ def main():
                 )
                 subprocess.run(
                     [
-                        "cargo",
-                        "test",
-                        "--locked",
+                        *cargo_test,
                         "--bin",
                         "chatgrid",
                         "real_room_positions_and_filters_remote_pcm",
