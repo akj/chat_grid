@@ -6,16 +6,11 @@ impl App {
         // Calibration can finish while Settings is open; its live gain is authoritative.
         preferences.microphone_gain = self.preferences.microphone_gain;
         let prepared = (|| {
-            let output =
-                if self.sounds.as_ref().is_some_and(|sounds| {
-                    sounds.output_matches(preferences.output_device.as_deref())
-                }) {
-                    None
-                } else {
-                    Some(crate::sound::OutputCandidate::prepare(
-                        preferences.output_device.as_deref(),
-                    )?)
-                };
+            let output = prepare_output(
+                self.sounds.as_ref(),
+                self.preferences.output_device.as_deref(),
+                preferences.output_device.as_deref(),
+            )?;
             let input = self
                 .input
                 .prepare_device(preferences.input_device.as_deref())?;
@@ -73,5 +68,34 @@ impl App {
         if let Err(error) = self.preferences.save() {
             self.say(&format!("Could not save settings. {error}"), true);
         }
+    }
+}
+
+// An unavailable unchanged output must not prevent saving independent local preferences.
+fn prepare_output(
+    sounds: Option<&crate::sound::SoundPlayer>,
+    previous: Option<&str>,
+    requested: Option<&str>,
+) -> Result<Option<crate::sound::OutputCandidate>, String> {
+    if sounds.map_or_else(
+        || previous == requested,
+        |sounds| sounds.output_matches(requested),
+    ) {
+        Ok(None)
+    } else {
+        crate::sound::OutputCandidate::prepare(requested).map(Some)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unchanged_output_allows_local_settings_without_any_playback_device() {
+        assert!(prepare_output(None, None, None).unwrap().is_none());
+        // A retained disconnected endpoint is also unchanged; never open hardware here.
+        let missing = Some("missing-playback-device-for-test");
+        assert!(prepare_output(None, missing, missing).unwrap().is_none());
     }
 }
