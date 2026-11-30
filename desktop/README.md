@@ -1,6 +1,6 @@
 # ChatGrid for Windows
 
-The native x64 Windows client is in development. Open **Connect to server** and enter the same grid URL you would visit in your browser, including its path. Each new installation starts with an empty list. After connecting, choose **Register** for a new account or **Log in** for an existing account on that grid.
+The native x64 Windows client is in development. Open **Connect to server** and enter the same grid URL you would visit in your browser, including its path. Each new installation starts with an empty list. After connecting, choose **Register** for a new account or **Log in** for an existing account on that grid. Registration shows the grid's username and password limits and asks you to enter your password twice.
 
 The first milestone covers connecting, registration, login, movement, facing, public and private chat, speech announcements, and focus shortcuts. The Help menu uses the web client's command reference and changelog. The command reference describes the full game. Individual Windows features are being brought online in stages.
 
@@ -120,6 +120,14 @@ and removing the belt stop its loop. Elevator cabin ambience uses item sound lay
 centered for occupants, and positional through the timed open/close door fade outside.
 Cabin loops start at a random nonzero recording offset, matching the browser.
 
+
+Using a piano enters the same keyboard layout as the browser. Instrument and octave
+shortcuts use canonical property updates; note and session controls use the shared
+server protocol. Piano help reuses the existing command document. Local and remote
+notes share the item audio layer, HRTF, wall/cabin transmission and moving-carrier
+positions. Recording, saved playback and demo playback run on the server. The
+optional `scripts/test_ui.py --piano` scenario exercises normal keyboard entry
+against a real grid and verifies notes from a second connected listener.
 If every playback device is lost, one paced background null output keeps the same
 mixer clock moving. It prevents old event cues or stopped streams from building up
 for later replay, and is stopped/joined before a recovered device consumes the mix.
