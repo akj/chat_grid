@@ -41,6 +41,25 @@ fn real_server_registration_login_movement_and_chat() {
     wait_for(&session, &mut state, "update_position");
     assert_eq!(state.player.as_ref().unwrap().x, initial.x + 1);
     assert_eq!(state.player.as_ref().unwrap().z, initial.z);
+    // Queue two intents before reading either acknowledgment. A budget rejection
+    // must preserve the canonical origin for the next walking step.
+    let tick_ms = state.welcome.as_ref().unwrap()["worldConfig"]["movementTickMs"]
+        .as_u64()
+        .unwrap();
+    std::thread::sleep(Duration::from_millis(tick_ms + 20));
+    session.move_by(1, 0, 0, &state).unwrap();
+    session.move_by(1, 0, 0, &state).unwrap();
+    assert_eq!(state.player.as_ref().unwrap().x, initial.x + 1);
+    wait_for(&session, &mut state, "update_position");
+    assert_eq!(state.player.as_ref().unwrap().x, initial.x + 2);
+    wait_for(&session, &mut state, "update_position");
+    let after_burst = state.player.as_ref().unwrap().x;
+    // The fixed rate window may roll over between processing the two requests.
+    assert!((initial.x + 2..=initial.x + 3).contains(&after_burst));
+    std::thread::sleep(Duration::from_millis(tick_ms + 20));
+    session.move_by(1, 0, 0, &state).unwrap();
+    wait_for(&session, &mut state, "update_position");
+    assert_eq!(state.player.as_ref().unwrap().x, after_burst + 1);
     session.turn("right").unwrap();
     wait_for(&session, &mut state, "update_position");
     assert_eq!(
