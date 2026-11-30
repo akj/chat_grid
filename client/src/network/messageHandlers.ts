@@ -1,4 +1,5 @@
 import { type IncomingMessage } from './protocol';
+import type { BuilderCatalog } from '../state/builderCatalog';
 import { legacyPlatforms, type FootstepSet, type Platform } from '../state/platformGeometry';
 import { getFacingDirection, type NamedRegion, type Travelator, type AmbianceRegion, type AmbianceType, type StructurePreset, type WallStructure, type WorldItem } from '../state/gameState';
 import { WORLD_FOOTSTEP_GAIN, type WorldSoundSource } from '../audio/worldAudio';
@@ -14,6 +15,7 @@ import { formatLandingAnnouncement } from '../state/locationReadout';
 type MessageHandlerDeps = {
   handleLocate: (message: Extract<IncomingMessage, { type: 'locate_result' }>) => void;
   handleLocalPosition?: (message: Extract<IncomingMessage, { type: 'update_position' }>) => void;
+  handleTravelatorLanding?: (previous: { x: number; y: number; z: number }) => void;
   handlePrivateRecipientResult?: (message: Extract<IncomingMessage, { type: 'private_recipient_result' }>) => void;
   handleChatSubmitResult?: (message: Extract<IncomingMessage, { type: 'chat_submit_result' }>) => void;
   handleElevatorStatus?: (message: Extract<IncomingMessage, { type: 'item_elevator_status' }>) => void;
@@ -28,10 +30,12 @@ type MessageHandlerDeps = {
   rendererSetGridSize: (size: number) => void;
   applyServerItemUiDefinitions: (defs: unknown) => boolean;
   state: {
+    builderCatalog: BuilderCatalog;
+    serverCapabilities?: string[];
     addItemTypeIndex: number;
-    player: { id: string | null; nickname: string; x: number; y: number; z: number; facingDeg: number; acousticZoneId: string };
+    player: { id: string | null; nickname: string; x: number; y: number; z: number; facingDeg: number; acousticZoneId: string; ridingTravelatorId?: string | null };
     running: boolean;
-    peers: Map<string, { id: string; userId?: string | null; nickname: string; x: number; y: number; z: number; facingDeg: number; acousticZoneId: string }>;
+    peers: Map<string, { id: string; userId?: string | null; nickname: string; x: number; y: number; z: number; facingDeg: number; acousticZoneId: string; ridingTravelatorId?: string | null }>;
     items: Map<string, WorldItem>;
     structures: Map<string, WallStructure>;
     platforms: Map<string, Platform>;
@@ -240,6 +244,8 @@ export function createOnMessageHandler(deps: MessageHandlerDeps): (message: Inco
         deps.setFootstepSets?.(message.worldConfig?.footstepSets ?? []);
         deps.rendererSetGridSize(deps.getWorldGridSize());
         const schemaReady = deps.applyServerItemUiDefinitions(message.uiDefinitions);
+        deps.state.builderCatalog = message.uiDefinitions?.builderCatalog ?? {};
+        deps.state.serverCapabilities = [...(message.serverInfo?.capabilities ?? [])];
         if (!schemaReady) {
           deps.updateStatus('Item schema missing from server. Item menus unavailable.');
         }
@@ -252,6 +258,7 @@ export function createOnMessageHandler(deps: MessageHandlerDeps): (message: Inco
         deps.state.player.z = message.player.z;
         deps.state.player.facingDeg = message.player.facingDeg;
         deps.state.player.acousticZoneId = message.player.acousticZoneId;
+        deps.state.player.ridingTravelatorId = message.player.ridingTravelatorId ?? null;
         deps.peerManager.setListenerPosition(message.player.x, message.player.y, message.player.z);
         deps.dom.connectButton.classList.add('hidden');
         deps.dom.disconnectButton.classList.remove('hidden');
@@ -300,6 +307,7 @@ export function createOnMessageHandler(deps: MessageHandlerDeps): (message: Inco
       case 'update_position': {
         if (message.id === deps.state.player.id) {
           deps.handleLocalPosition?.(message);
+          const previousPosition = { x: deps.state.player.x, y: deps.state.player.y, z: deps.state.player.z };
           if (elevatorLanding && (message.x !== elevatorLanding.x || message.y !== elevatorLanding.y || message.z !== elevatorLanding.z)) {
             elevatorLanding = null;
           }
@@ -311,6 +319,7 @@ export function createOnMessageHandler(deps: MessageHandlerDeps): (message: Inco
           deps.state.player.facingDeg = message.facingDeg;
           const zoneChanged = deps.state.player.acousticZoneId !== message.acousticZoneId;
           deps.state.player.acousticZoneId = message.acousticZoneId;
+          deps.state.player.ridingTravelatorId = message.ridingTravelatorId ?? null;
           deps.peerManager.setListenerPosition(message.x, message.y, message.z);
           if (floorChanged || zoneChanged) {
             deps.refreshAcousticModel();
@@ -318,6 +327,9 @@ export function createOnMessageHandler(deps: MessageHandlerDeps): (message: Inco
           }
           if (facingChanged) {
             deps.updateStatus(getFacingDirection(message.facingDeg));
+          }
+          if (message.travelatorId && (previousPosition.x !== message.x || previousPosition.y !== message.y || previousPosition.z !== message.z)) {
+            deps.handleTravelatorLanding?.(previousPosition);
           }
           break;
         }
@@ -333,6 +345,7 @@ export function createOnMessageHandler(deps: MessageHandlerDeps): (message: Inco
           peer.z = message.z;
           peer.facingDeg = message.facingDeg;
           peer.acousticZoneId = message.acousticZoneId;
+          peer.ridingTravelatorId = message.ridingTravelatorId ?? null;
         } else {
           deps.state.peers.set(message.id, {
             id: message.id,
@@ -343,6 +356,7 @@ export function createOnMessageHandler(deps: MessageHandlerDeps): (message: Inco
             z: message.z,
             facingDeg: message.facingDeg,
             acousticZoneId: message.acousticZoneId,
+            ridingTravelatorId: message.ridingTravelatorId ?? null,
           });
         }
         deps.peerManager.ensurePeer(message.id, deps.state.peers.get(message.id)!);

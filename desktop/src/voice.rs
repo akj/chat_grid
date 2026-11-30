@@ -21,12 +21,19 @@ pub struct Voice {
     events: mpsc::Receiver<String>,
 }
 
+struct Devices {
+    mixer: Mixer,
+    scene: SharedAudioScene,
+    input: crate::input_audio::InputAudio,
+}
+
 impl Voice {
     pub fn connect(
         url: &str,
         token: &str,
         mixer: Mixer,
         scene: SharedAudioScene,
+        input: crate::input_audio::InputAudio,
     ) -> Result<Self, String> {
         let endpoint = Url::parse(url).map_err(|_| "Invalid voice server URL.")?;
         let local = matches!(
@@ -50,7 +57,16 @@ impl Voice {
                     .build();
                 match runtime {
                     Ok(rt) => rt.block_on(run(
-                        endpoint, token, mixer, scene, controls, handle, events_tx,
+                        endpoint,
+                        token,
+                        Devices {
+                            mixer,
+                            scene,
+                            input,
+                        },
+                        controls,
+                        handle,
+                        events_tx,
                     )),
                     Err(_) => {
                         let _ = events_tx.send("Voice could not start.".into());
@@ -65,6 +81,10 @@ impl Voice {
         self.microphone.send_modify(|enabled| *enabled = !*enabled);
     }
 
+    pub fn mute(&self) {
+        self.microphone.send_replace(false);
+    }
+
     pub fn disconnected(&self) -> bool {
         self.microphone.is_closed()
     }
@@ -77,12 +97,16 @@ impl Voice {
 async fn run(
     endpoint: Url,
     token: String,
-    mixer: Mixer,
-    scene: SharedAudioScene,
+    devices: Devices,
     mut controls: watch::Receiver<bool>,
     handle: Weak<watch::Sender<bool>>,
     events_tx: mpsc::Sender<String>,
 ) {
+    let Devices {
+        mixer,
+        scene,
+        input,
+    } = devices;
     let mut options = RoomOptions::default();
     options.auto_subscribe = false;
     let connect = Room::connect(endpoint.as_str(), &token, options);
@@ -96,12 +120,15 @@ async fn run(
             change = controls.changed() => if change.is_err() { return; }
         }
     };
+    #[cfg(test)]
+    let _ = events_tx.send("Test room joined.".into());
     let mut mic: Option<Microphone> = None;
     let mut next_check = tokio::time::interval(Duration::from_millis(50));
     let mut leaving = HashMap::new();
     let mut tracks = JoinSet::new();
     let mut handles = HashMap::new();
     let mut mic_enabled = false;
+    let mut last_recovery = None;
     loop {
         tokio::select! {
             change = controls.changed() => if change.is_err() { break; },
@@ -122,11 +149,33 @@ async fn run(
                 _ => {}
             }
         }
+        if let Some(lost) = mic.take_if(|input| input.device_lost()) {
+            let _ = events_tx.send("Microphone device interrupted.".into());
+            let sid = lost.sid.clone();
+            drop(lost);
+            let _ = room.local_participant().unpublish_track(&sid).await;
+            mic_enabled = false;
+            // A replacement which fails immediately must not cause a publish loop.
+            if *controls.borrow() {
+                if last_recovery
+                    .is_some_and(|last: Instant| last.elapsed() < Duration::from_secs(2))
+                {
+                    if let Some(control) = handle.upgrade() {
+                        control.send_replace(false);
+                    }
+                    let _ = events_tx
+                        .send("Replacement microphone interrupted. Microphone muted.".into());
+                }
+                last_recovery = Some(Instant::now());
+            }
+        }
         let wanted = *controls.borrow();
         if wanted != mic_enabled {
             mic_enabled = wanted;
             if wanted {
-                match Microphone::start(&room, events_tx.clone(), controls.clone()).await {
+                match Microphone::start(&room, input.clone(), events_tx.clone(), controls.clone())
+                    .await
+                {
                     Ok(input) => {
                         mic = Some(input);
                         let _ = events_tx.send("Microphone unmuted.".into());

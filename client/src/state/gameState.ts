@@ -149,6 +149,7 @@ export type Player = {
   z: number;
   facingDeg: number;
   acousticZoneId: string;
+  ridingTravelatorId?: string | null;
   lastMoveTime: number;
 };
 
@@ -161,9 +162,12 @@ export type PeerState = {
   z: number;
   facingDeg: number;
   acousticZoneId: string;
+  ridingTravelatorId?: string | null;
 };
 
 export type GameState = {
+  serverCapabilities: string[];
+  builderCatalog: import('./builderCatalog').BuilderCatalog;
   running: boolean;
   mode: GameMode;
   keysPressed: Record<string, boolean>;
@@ -230,6 +234,8 @@ export function createInitialState(): GameState {
     peers: new Map(),
     items: new Map(),
     structures: new Map(),
+    builderCatalog: {},
+    serverCapabilities: [],
     platforms: new Map(),
     ambiances: new Map(),
     regions: new Map(),

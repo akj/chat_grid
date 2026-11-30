@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 from pathlib import Path
 import secrets
@@ -41,6 +42,8 @@ def main() -> None:
         secret = secrets.token_urlsafe(32)
         auth = AuthService(data / "chatgrid.db", secret, 8, 32, 2, 32)
         account = auth.register("NativeUi", "Native-Test-Password")
+        observer = auth.register("Observer", "Native-Test-Password")
+        auth.set_last_position(observer.user.id, 2, 0, 0)
         owner = ClientConnection(
             websocket=cast(ServerConnection, None),
             id="fixture",
@@ -56,6 +59,12 @@ def main() -> None:
         widget.title = "Beacon"
         widget.params["emitSound"] = "/sounds/chat.ogg"
         items.add_item(widget)
+        owner.x = 2
+        owner.user_id = observer.user.id
+        owner.username = observer.user.username
+        carried = items.default_item(owner, "widget")
+        carried.title = "Satchel"
+        items.add_item(carried)
         items.save_state()
         auth.close()
         config = runtime / "config.toml"
@@ -82,6 +91,7 @@ def main() -> None:
                 stdin=subprocess.DEVNULL,
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
+            peer = None
             try:
                 deadline = time.monotonic() + 15
                 while True:
@@ -100,6 +110,40 @@ def main() -> None:
                                 "Signaling server did not start"
                             ) from None
                         time.sleep(0.05)
+                peer = connect(
+                    f"ws://127.0.0.1:{port}/native-ui/ws",
+                    origin=f"http://127.0.0.1:{port}",
+                    open_timeout=5,
+                )
+                peer.send(
+                    json.dumps(
+                        {
+                            "type": "auth_login",
+                            "username": "Observer",
+                            "password": "Native-Test-Password",
+                        }
+                    )
+                )
+                deadline = time.monotonic() + 12
+                while (
+                    json.loads(peer.recv(timeout=max(0, deadline - time.monotonic())))[
+                        "type"
+                    ]
+                    != "welcome"
+                ):
+                    pass
+                peer.send(json.dumps({"type": "welcome_ready"}))
+                peer.send(json.dumps({"type": "item_pickup", "itemId": carried.id}))
+                while True:
+                    event = json.loads(
+                        peer.recv(timeout=max(0, deadline - time.monotonic()))
+                    )
+                    if (
+                        event["type"] == "item_upsert"
+                        and event["item"]["id"] == carried.id
+                        and event["item"]["carrierId"]
+                    ):
+                        break
                 powershell = shutil.which("pwsh")
                 if powershell is None:
                     raise RuntimeError(
@@ -138,6 +182,8 @@ def main() -> None:
                 print(log.read()[-12000:], file=sys.stderr)
                 raise
             finally:
+                if peer is not None:
+                    peer.close()
                 process.terminate()
                 try:
                     process.wait(timeout=5)
