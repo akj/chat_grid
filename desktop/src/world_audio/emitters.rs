@@ -21,6 +21,7 @@ pub(super) struct EmitterSpec {
 
 #[derive(Clone)]
 enum Geometry {
+    Cabin(AudioPosition),
     Item {
         min: [f64; 3],
         max: [f64; 3],
@@ -127,6 +128,59 @@ pub(super) fn collect_emitters(state: &SessionState) -> BTreeMap<String, Emitter
             },
         );
     }
+    for (id, item) in &state.items {
+        if item["type"] != "elevator" {
+            continue;
+        }
+        let zone = format!("elevator:{id}");
+        let inside = state
+            .player
+            .as_ref()
+            .is_some_and(|player| player.acoustic_zone_id == zone);
+        if !inside
+            && !matches!(
+                item["params"]["state"].as_str(),
+                Some("opening" | "arriving" | "door_open" | "closing")
+            )
+        {
+            continue;
+        }
+        let Some([x, y, _]) = item_position(item) else {
+            continue;
+        };
+        let Some(z) = number(&item["params"]["currentZ"]) else {
+            continue;
+        };
+        let defaults = definitions
+            .and_then(|types| types.iter().find(|entry| entry["type"] == "elevator"))
+            .map(|entry| &entry["globalProperties"])
+            .unwrap_or(&Value::Null);
+        let range = parameter(&item["params"], defaults, "emitRange", HEARING_RADIUS);
+        let range = if range > 0.0 {
+            range.max(1.0)
+        } else {
+            HEARING_RADIUS
+        };
+        emitters.insert(
+            format!("cabin:{id}"),
+            EmitterSpec {
+                sound: "/sounds/elevator_inside.ogg".into(),
+                layer: AudioLayer::Item,
+                initial_delay: Duration::ZERO,
+                loop_delay: Duration::ZERO,
+                geometry: Geometry::Cabin(AudioPosition {
+                    x,
+                    y,
+                    z,
+                    acoustic_zone_id: zone,
+                }),
+                volume: 1.0,
+                range,
+                directional: false,
+                facing: 0.0,
+            },
+        );
+    }
     let catalog = state
         .welcome
         .as_ref()
@@ -194,6 +248,13 @@ impl EmitterSpec {
     fn source(&self, scene: &AudioScene) -> Option<AudioPosition> {
         let listener = scene.listener()?;
         match &self.geometry {
+            Geometry::Cabin(position) => {
+                Some(if position.acoustic_zone_id == listener.acoustic_zone_id {
+                    listener.clone()
+                } else {
+                    position.clone()
+                })
+            }
             Geometry::Item {
                 min,
                 max,
@@ -285,7 +346,7 @@ impl AudioScene {
                     0.0
                 }
             }
-            Geometry::Item { .. } => {
+            Geometry::Item { .. } | Geometry::Cabin(_) => {
                 let range = spec.attenuation_range(dx, dy);
                 if distance > range {
                     return SpatialMix::default();
@@ -298,7 +359,9 @@ impl AudioScene {
                 }
             }
         };
-        let pan = if matches!(spec.geometry, Geometry::Item { .. }) && distance < 1.0 {
+        let pan = if matches!(spec.geometry, Geometry::Item { .. } | Geometry::Cabin(_))
+            && distance < 1.0
+        {
             0.0
         } else {
             ((dx / spec.range).clamp(-1.0, 1.0) * std::f64::consts::FRAC_PI_2).sin() as f32
@@ -321,7 +384,7 @@ impl AudioScene {
                 }
                 let (source, _, _, distance) = spec.relative(self)?;
                 let threshold = match spec.geometry {
-                    Geometry::Item { .. } => {
+                    Geometry::Item { .. } | Geometry::Cabin(_) => {
                         spec.range + if active.contains(id) { 8.0 } else { 5.0 }
                     }
                     Geometry::Ambiance { fade, .. } => fade,

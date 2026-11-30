@@ -261,3 +261,47 @@ fn hrtf_tracks_the_nearest_footprint_and_preserves_inside_stereo_pcm() {
             .all(|frame| (frame[0] - frame[1]).abs() < 0.00001)
     );
 }
+
+#[test]
+fn cabin_ambience_is_centered_for_riders_and_fades_through_real_door_phases() {
+    let mut state = world();
+    state.items.clear();
+    state.items.insert("lift".into(),json!({"id":"lift","type":"elevator","x":0,"y":0,"z":0,"params":{"currentZ":1,"state":"idle","emitRange":20}}));
+    let mut scene = scene(&state);
+    assert!(scene.playback_specs(&BTreeSet::new()).is_empty());
+    state.items.get_mut("lift").unwrap()["params"]["state"] = json!("opening");
+    let now = Instant::now();
+    scene.update_at(&state, AudioSettings::default(), now);
+    assert!(scene.mix_emitter("cabin:lift").gain < 0.001);
+    let spec = &scene.emitters["cabin:lift"];
+    let source = spec.source(&scene).unwrap();
+    let halfway = scene.apply_acoustics(
+        &source,
+        1.0,
+        0.0,
+        AudioLayer::Item,
+        now + Duration::from_secs_f32(super::super::OPEN_SECONDS / 2.0),
+    );
+    assert!((halfway.gain - 0.5).abs() < 0.001);
+    state.items.get_mut("lift").unwrap()["params"]["state"] = json!("moving");
+    state.player.as_mut().unwrap().acoustic_zone_id = "elevator:lift".into();
+    scene.update(&state, AudioSettings::default());
+    assert_eq!(scene.mix_emitter("cabin:lift").gain, 1.0);
+    assert_eq!(scene.mix_emitter("cabin:lift").pan, 0.0);
+    assert_eq!(
+        scene.playback_specs(&BTreeSet::new())[0].sound,
+        "/sounds/elevator_inside.ogg"
+    );
+    scene.update(
+        &state,
+        AudioSettings {
+            item_enabled: false,
+            ..Default::default()
+        },
+    );
+    assert_eq!(scene.mix_emitter("cabin:lift").gain, 0.0);
+    assert!(scene.playback_specs(&BTreeSet::new()).is_empty());
+    state.player.as_mut().unwrap().acoustic_zone_id = "floor:1".into();
+    scene.update(&state, AudioSettings::default());
+    assert!(scene.playback_specs(&BTreeSet::new()).is_empty());
+}
