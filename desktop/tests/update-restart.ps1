@@ -1,6 +1,9 @@
 # Run on the disposable Windows CI runner, after the per-user installation test.
 param([Parameter(Mandatory)][string]$Setup, [Parameter(Mandatory)][string]$Executable)
 $ErrorActionPreference = 'Stop'
+if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') {
+    throw 'This test exercises the installed application on a disposable GitHub-hosted runner.'
+}
 $originalProfile = $env:APPDATA
 $env:APPDATA = (New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP ('chgrid-update-' + [guid]::NewGuid()))).FullName
 $previous = $null
