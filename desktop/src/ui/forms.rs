@@ -220,6 +220,46 @@ pub(super) fn settings(parent: &Frame, current: &super::Preferences) -> Option<s
         .with_size(480, 260)
         .build();
     let layout = BoxSizer::builder(Orientation::Vertical).build();
+    let input_choices = chatgrid::audio_devices::choices(
+        chatgrid::audio_devices::Flow::Input,
+        current.input_device.as_deref(),
+    );
+    let output_choices = chatgrid::audio_devices::choices(
+        chatgrid::audio_devices::Flow::Output,
+        current.output_device.as_deref(),
+    );
+    let input_label = StaticText::builder(&dialog)
+        .with_label("Microphone")
+        .build();
+    layout.add(&input_label, 0, SizerFlag::All, 8);
+    let input_device = Choice::builder(&dialog).build();
+    input_device.set_name("Microphone");
+    for choice in &input_choices {
+        input_device.append(&choice.label);
+    }
+    input_device.set_selection(
+        input_choices
+            .iter()
+            .position(|choice| choice.id == current.input_device)
+            .unwrap_or(0) as u32,
+    );
+    layout.add(&input_device, 0, SizerFlag::Expand | SizerFlag::All, 8);
+    let output_label = StaticText::builder(&dialog)
+        .with_label("Playback device")
+        .build();
+    layout.add(&output_label, 0, SizerFlag::All, 8);
+    let output_device = Choice::builder(&dialog).build();
+    output_device.set_name("Playback device");
+    for choice in &output_choices {
+        output_device.append(&choice.label);
+    }
+    output_device.set_selection(
+        output_choices
+            .iter()
+            .position(|choice| choice.id == current.output_device)
+            .unwrap_or(0) as u32,
+    );
+    layout.add(&output_device, 0, SizerFlag::Expand | SizerFlag::All, 8);
     let speech = CheckBox::builder(&dialog)
         .with_label("Speak world events with screen reader")
         .build();
@@ -280,6 +320,14 @@ pub(super) fn settings(parent: &Frame, current: &super::Preferences) -> Option<s
     dialog.set_sizer_and_fit(layout, true);
     speech.set_focus();
     let result = (dialog.show_modal() == ID_OK).then(|| super::Preferences {
+        input_device: input_device
+            .get_selection()
+            .and_then(|index| input_choices.get(index as usize))
+            .and_then(|choice| choice.id.clone()),
+        output_device: output_device
+            .get_selection()
+            .and_then(|index| output_choices.get(index as usize))
+            .and_then(|choice| choice.id.clone()),
         listen: current.listen.clone(),
         microphone_gain: current.microphone_gain,
         hrtf: hrtf.get_value(),
