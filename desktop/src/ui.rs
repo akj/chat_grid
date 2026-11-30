@@ -9,6 +9,7 @@ use browser::{ItemPurpose, Screen};
 use quiet_list::QuietList;
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
+mod reconnect;
 
 use chatgrid::chat::{ChatAcknowledgement, ChatComposer};
 use chatgrid::session::{SavedServers, Session, SessionEvent, SessionState};
@@ -51,6 +52,7 @@ struct App {
     history: TextCtrl,
     status: StaticText,
     session: Option<Session>,
+    reconnect: reconnect::Reconnect,
     disconnect_armed: bool,
     state: SessionState,
     world_audio: WorldAudioRuntime,
@@ -66,6 +68,10 @@ struct App {
 }
 
 impl App {
+    fn can_send_voice(&self) -> bool {
+        self.state.permitted("voice.send")
+    }
+
     fn say(&self, text: &str, interrupt: bool) {
         self.history.append_text(&format!("{text}\n"));
         if self.preferences.speech_enabled
@@ -102,6 +108,7 @@ impl App {
         };
         match Session::connect(&url) {
             Ok(session) => {
+                self.reconnect = Default::default();
                 self.voice = None;
                 if let Some(previous) = self.session.take() {
                     previous.disconnect();
@@ -155,6 +162,7 @@ impl App {
     }
 
     fn disconnect(&mut self) {
+        self.reconnect = Default::default();
         self.voice = None;
         if let Some(session) = self.session.take() {
             session.disconnect();
@@ -177,6 +185,12 @@ impl App {
     }
 
     fn poll(&mut self) {
+        if self.reconnect.due(std::time::Instant::now()) {
+            match Session::connect(&self.reconnect.url) {
+                Ok(session) => self.session = Some(session),
+                Err(error) => self.connection_lost(&error),
+            }
+        }
         if let Some(voice) = &self.voice {
             for message in voice.messages() {
                 self.say(&message, false);
@@ -189,6 +203,12 @@ impl App {
         while let Some(event) = self.session.as_ref().and_then(Session::try_recv) {
             match event {
                 SessionEvent::Connected => {
+                    if self.reconnect.attempts > 0 {
+                        self.send(
+                            json!({"type":"auth_resume", "sessionToken": self.reconnect.token}),
+                        );
+                        continue;
+                    }
                     self.status.set_label("Connected. Log in or register.");
                     self.say("Connected. Choose Log in or Register.", true);
                 }
@@ -200,10 +220,25 @@ impl App {
                     self.chat_composer.reset();
                     self.chat_target = None;
                     self.session = None;
+                    self.walking_keys.clear();
+                    self.property_requests.clear();
+                    self.property_drafts.clear();
+                    self.board_requests.clear();
+                    self.board_drafts.clear();
+                    self.board_expected.clear();
+                    self.close_screen();
                     self.update_audio_scene();
-                    self.say(&format!("Disconnected. {reason}"), true);
+                    self.connection_lost(&reason);
                 }
                 SessionEvent::Packet(packet) => {
+                    if matches!(
+                        packet["type"].as_str(),
+                        Some("welcome" | "world_restored" | "auth_required")
+                    ) && let Some(sounds) = &self.sounds
+                    {
+                        sounds.reset_world();
+                    }
+                    let could_send_voice = self.can_send_voice();
                     let cues = self.world_audio.handle_packet(&self.state, &packet);
                     let previous_items = browser::tile_indicators(&self.state);
                     if let Err(error) = self.state.apply(&packet) {
@@ -211,6 +246,23 @@ impl App {
                         continue;
                     }
                     self.update_audio_scene();
+                    if packet["type"] == "auth_permissions"
+                        && could_send_voice != self.can_send_voice()
+                    {
+                        // Publish permission belongs to the token. Rejoin with the server's current grants.
+                        if let Some(voice) = self.voice.take() {
+                            voice.mute();
+                        }
+                        self.send(json!({"type":"livekit_token_request"}));
+                        self.say(
+                            if self.can_send_voice() {
+                                "Voice send permission granted."
+                            } else {
+                                "Voice send permission revoked."
+                            },
+                            true,
+                        );
+                    }
                     if let Some(sounds) = &self.sounds {
                         for cue in &cues {
                             let _ = sounds.play_world(cue);
@@ -220,6 +272,9 @@ impl App {
                     self.present_navigation(&packet, &previous_items);
                 }
             }
+        }
+        if let Some(sounds) = &self.sounds {
+            sounds.tick_world();
         }
         if let Some(error) = self.chat_composer.expire(&self.chat.get_value()) {
             self.say(&error, true);
@@ -265,6 +320,22 @@ impl App {
                     }
                 }
             }
+        }
+    }
+
+    fn connection_lost(&mut self, reason: &str) {
+        if self.reconnect.schedule(std::time::Instant::now()) {
+            self.status.set_label("Reconnecting");
+            self.say(
+                &format!(
+                    "Connection lost. Reconnect attempt {} of 8.",
+                    self.reconnect.attempts
+                ),
+                true,
+            );
+        } else {
+            self.reconnect = Default::default();
+            self.say(&format!("Disconnected. {reason}"), true);
         }
     }
 
@@ -342,14 +413,34 @@ impl App {
                 }
             }
             "auth_result" => {
+                if let (Some(session), Some(token)) =
+                    (&self.session, packet["sessionToken"].as_str())
+                    && packet["ok"] == true
+                {
+                    self.reconnect.remember(&session.server_url, token);
+                } else {
+                    if self.reconnect.attempts > 0 {
+                        self.status.set_label("Connected. Log in again.");
+                    }
+                    self.reconnect = Default::default();
+                }
                 if let Some(message) = packet["message"].as_str() {
                     self.say(message, true);
                 }
             }
             "welcome" => {
+                let resumed = self.reconnect.attempts > 0;
+                self.reconnect.joined();
                 self.send(json!({ "type": "welcome_ready" }));
                 self.status.set_label("Logged in");
-                self.say("Logged in.", true);
+                self.say(
+                    if resumed {
+                        "Reconnected."
+                    } else {
+                        "Logged in."
+                    },
+                    true,
+                );
                 self.grid.set_focus();
             }
             _ => {
@@ -505,7 +596,9 @@ impl App {
         }
         match (code, letter, key.shift_down()) {
             (_, 'm', false) => {
-                if let Some(voice) = &self.voice {
+                if !self.can_send_voice() {
+                    self.say("Voice send is disabled for this account.", true);
+                } else if let Some(voice) = &self.voice {
                     voice.toggle_microphone();
                 } else {
                     self.send(json!({"type":"livekit_token_request"}));
@@ -659,7 +752,9 @@ pub fn run() {
         let grid_label = StaticText::builder(&panel).with_label("ChatGrid").build();
         layout.add(&grid_label, 0, SizerFlag::All, 8);
         let grid = TextCtrl::builder(&panel)
-            .with_style(TextCtrlStyle::ReadOnly | TextCtrlStyle::ProcessTab)
+            .with_style(
+                TextCtrlStyle::ReadOnly | TextCtrlStyle::ProcessTab | TextCtrlStyle::ProcessEnter,
+            )
             .build();
         grid.set_name("ChatGrid");
         grid.change_value("Connect to a grid to begin.");
@@ -711,6 +806,7 @@ pub fn run() {
             history,
             status,
             session: None,
+            reconnect: Default::default(),
             disconnect_armed: false,
             state: SessionState::default(),
             world_audio: WorldAudioRuntime::default(),

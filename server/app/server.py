@@ -30,6 +30,7 @@ from websockets.typing import Origin
 
 from .auth_service import AuthError, AuthService
 from .chat_submission import parse_chat_submission
+from .teleport_targets import TeleportTargetRuntime, TeleportTargetCallbacks
 from .names import nickname_key, normalize_username
 from .acoustic_zones import (
     client_acoustic_zone_id,
@@ -38,6 +39,7 @@ from .acoustic_zones import (
 )
 from .region_service import RegionError, RegionService
 from .travelator_service import TravelatorError, TravelatorService
+from .travelator_runtime import TravelatorRuntime
 from .movement import resolve_walk_step
 from .models import (
     TravelatorAddPacket,
@@ -59,6 +61,7 @@ from .models import (
     PlatformActionResultPacket,
 )
 from .ambiance_service import AmbianceError, AmbianceService
+from .builder_catalog import builder_catalog
 from .client import ClientConnection, RateLimitName
 from .config import RateLimitsConfigSection, load_config, resolve_storage_paths
 from .delivery import Delivery, Transport, WebsocketTransport
@@ -117,7 +120,6 @@ from .models import (
     AmbianceUpsertPacket,
     BroadcastChatMessagePacket,
     BroadcastNicknamePacket,
-    BroadcastTeleportCompletePacket,
     ChatMessagePacket,
     ChatSubmitPacket,
     ChatSubmitResultPacket,
@@ -150,12 +152,13 @@ from .models import (
     StructureSlideWallPacket,
     StructureUpdateWallPacket,
     StructureUpsertPacket,
-    TeleportCompletePacket,
+    TeleportToPacket,
     TurnPacket,
     UpdateFacingPacket,
     UpdateNicknamePacket,
     UpdatePositionPacket,
     MovePacket,
+    Travelator,
     UserLeftPacket,
     WelcomeReadyPacket,
     WelcomePacket,
@@ -360,6 +363,30 @@ class SignalingServer:
             self.travelator_service,
         )
         self.item_runtime = ItemRuntime(self)
+        self.teleport_targets = TeleportTargetRuntime(
+            TeleportTargetCallbacks(
+                delivery=self.delivery,
+                platforms=self.platform_service,
+                teleport=self.item_runtime.teleport,
+                get_user=self._find_by_id,
+                get_item=lambda item_id: self.items.get(item_id),
+            )
+        )
+        self.travelator_runtime = TravelatorRuntime(
+            self.travelator_service,
+            clients=lambda: self.clients.values(),
+            now_ms=self.item_service.now_ms,
+            eligible=lambda client: (
+                self.clients.get(client.websocket) is client
+                and client.world_ready
+                and not client.revoked
+                and client.elevator_id is None
+                and not self.item_runtime.is_teleporting(client)
+            ),
+            advance=self._advance_travelator,
+            publish=self._publish_travelator_position,
+            gate=self._world_gate,
+        )
         self.movement_tick_ms = MOVEMENT_TICK_MS
         self.movement_max_steps_per_tick = MOVEMENT_MAX_STEPS_PER_TICK
         self.instance_id = str(uuid.uuid4())
@@ -1086,26 +1113,6 @@ class SignalingServer:
         client.movement_window_steps_used += requested_delta
         return True
 
-    def _consume_travelator_step(
-        self, client: ClientConnection, packet: UpdatePositionPacket, now_ms: int
-    ) -> bool:
-        """Validate one belt-directed step against its independent movement cadence."""
-
-        travelator = self.travelator_service.at(client.x, client.y, client.z)
-        if travelator is None or travelator.id != packet.travelatorId:
-            return False
-        dx, dy = travelator.direction
-        if (packet.x - client.x, packet.y - client.y) != (dx, dy):
-            return False
-        interval_ms = round(travelator.secondsPerSquare * 1000)
-        if (
-            client.last_travelator_step_ms is not None
-            and now_ms // interval_ms == client.last_travelator_step_ms // interval_ms
-        ):
-            return False
-        client.last_travelator_step_ms = now_ms
-        return True
-
     def _consume_rate_limit(
         self, client: ClientConnection, name: RateLimitName
     ) -> bool:
@@ -1120,6 +1127,160 @@ class SignalingServer:
             return False
         client.rate_limit_windows[name] = (window_index, used + 1)
         return True
+
+    async def _apply_position(
+        self,
+        client: ClientConnection,
+        packet: UpdatePositionPacket,
+        *,
+        audible_to_actor: bool = False,
+        travelator_step: bool = False,
+    ) -> None:
+        """Validate and publish walking and automatic belt steps through one path."""
+        if packet.travelatorId is not None and not travelator_step:
+            await self.delivery.send(client, client_position_packet(client))
+            return
+        if self.item_runtime.is_teleporting(client):
+            await self.delivery.send(client, client_position_packet(client))
+            return
+        if client.elevator_id is not None:
+            await self.delivery.send(
+                client,
+                client_position_packet(client),
+            )
+            return
+        if packet.z != client.z or not self.platform_service.valid_step(
+            client.x, client.y, client.z, packet.x, packet.y
+        ):
+            if travelator_step:
+                contact = ("platform-edge", packet.x - client.x, packet.y - client.y)
+                if client.blocked_travelator_contact != contact:
+                    client.blocked_travelator_contact = contact
+                    await self.delivery.broadcast(
+                        WorldSoundPacket(
+                            type="world_sound",
+                            sound="/sounds/wall.ogg",
+                            x=client.x,
+                            y=client.y,
+                            z=client.z,
+                            acousticZoneId=client_acoustic_zone_id(client),
+                        )
+                    )
+                return
+            PACKET_LOGGER.warning(
+                "out-of-bounds position ignored id=%s x=%d y=%d grid_size=%d",
+                client.id,
+                packet.x,
+                packet.y,
+                self.grid_size,
+            )
+            await self.delivery.send(
+                client,
+                client_position_packet(client),
+            )
+            return
+        now_ms = self.item_service.now_ms()
+        requested_delta = max(abs(packet.x - client.x), abs(packet.y - client.y))
+        movement_allowed = travelator_step or self._consume_movement_budget(
+            client, now_ms, requested_delta
+        )
+        if not movement_allowed:
+            remaining = max(
+                0,
+                self.movement_max_steps_per_tick - client.movement_window_steps_used,
+            )
+            PACKET_LOGGER.warning(
+                "position rate limit ignored id=%s from=%d,%d to=%d,%d requested_delta=%d remaining_budget=%d window=%d",
+                client.id,
+                client.x,
+                client.y,
+                packet.x,
+                packet.y,
+                requested_delta,
+                remaining,
+                client.movement_window_index,
+            )
+            await self.delivery.send(
+                client,
+                client_position_packet(client),
+            )
+            return
+        crossed_walls = self.structure_service.walls_crossed_for_move(
+            x=client.x,
+            y=client.y,
+            z=client.z,
+            next_x=packet.x,
+            next_y=packet.y,
+        )
+        blocking_wall = self.structure_service.blocking_wall_for_move(
+            x=client.x,
+            y=client.y,
+            z=client.z,
+            next_x=packet.x,
+            next_y=packet.y,
+        )
+        if blocking_wall is not None:
+            contact = (blocking_wall.id, packet.x - client.x, packet.y - client.y)
+            if travelator_step and client.blocked_travelator_contact == contact:
+                return
+            client.blocked_travelator_contact = contact if travelator_step else None
+            await self._broadcast_wall_sound(
+                blocking_wall,
+                x=client.x,
+                y=client.y,
+                z=client.z,
+                exclude=None if audible_to_actor else client,
+            )
+            await self.delivery.send(client, client_position_packet(client))
+            return
+        client.blocked_travelator_contact = None
+        client.x = packet.x
+        client.y = packet.y
+        client.last_position_update_ms = now_ms
+        self._persist_client_position(client)
+        self.travelator_runtime.observe(client, now_ms)
+        position_packet = client_position_packet(client)
+        position_packet.travelatorId = packet.travelatorId
+        await self.delivery.send(
+            client,
+            position_packet,
+        )
+        await self.delivery.broadcast(
+            position_packet,
+            exclude=client,
+        )
+        for crossed_wall in crossed_walls:
+            await self._broadcast_wall_sound(
+                crossed_wall,
+                x=client.x,
+                y=client.y,
+                z=client.z,
+                exclude=None if audible_to_actor else client,
+            )
+        await self.item_runtime.sync_carried_items(client)
+        return
+
+    async def _publish_travelator_position(self, client: ClientConnection) -> None:
+        """Publish boarding changes even when a blocked rider has not moved."""
+        await self.delivery.broadcast(client_position_packet(client))
+
+    async def _advance_travelator(
+        self, client: ClientConnection, belt: Travelator
+    ) -> None:
+        """Push one rider without consuming the independent manual walking budget."""
+        dx, dy = belt.direction
+        await self._apply_position(
+            client,
+            UpdatePositionPacket(
+                type="update_position",
+                x=client.x + dx,
+                y=client.y + dy,
+                z=client.z,
+                travelatorId=belt.id,
+            ),
+            audible_to_actor=True,
+            travelator_step=True,
+        )
 
     @staticmethod
     def _turn_facing(
@@ -1140,6 +1301,7 @@ class SignalingServer:
         )
         self.item_runtime.start()
         self.door_runtime.start()
+        self.travelator_runtime.start()
         try:
             async with serve(
                 self._handle_client,
@@ -1152,6 +1314,7 @@ class SignalingServer:
             ):
                 await asyncio.Future()
         finally:
+            await self.travelator_runtime.stop()
             await self.door_runtime.stop()
             await self.item_runtime.shutdown()
             if self._pending_reboot_task is not None:
@@ -1210,6 +1373,7 @@ class SignalingServer:
                 self.authenticated_clients.pop(websocket, None)
                 if websocket in self.clients:
                     disconnected = self.clients.pop(websocket)
+                    self.travelator_runtime.release_client(disconnected)
                     # Each step is guarded so one failure cannot skip the rest or
                     # stop other users from hearing that this user left.
                     try:
@@ -1277,6 +1441,7 @@ class SignalingServer:
                 z=other.z,
                 facingDeg=other.facing_deg,
                 acousticZoneId=client_acoustic_zone_id(other),
+                ridingTravelatorId=other.riding_travelator_id,
             )
             for ws, other in self.clients.items()
             if ws is not client.websocket
@@ -1293,6 +1458,7 @@ class SignalingServer:
                 z=client.z,
                 facingDeg=client.facing_deg,
                 acousticZoneId=client_acoustic_zone_id(client),
+                ridingTravelatorId=client.riding_travelator_id,
             ),
             users=users,
             **public_world(self),
@@ -1313,7 +1479,12 @@ class SignalingServer:
             uiDefinitions=self._build_ui_definitions(client),
             serverInfo={
                 "instanceId": self.instance_id,
-                "capabilities": ["chat_submit", "move"],
+                "capabilities": [
+                    "chat_submit",
+                    "move",
+                    "teleport_to",
+                    "travelator_motion",
+                ],
                 "releaseVersion": self.release_version,
                 "serverVersion": self.server_version,
                 "expectedClientRevision": self.expected_client_revision,
@@ -1625,6 +1796,7 @@ class SignalingServer:
                 }
             )
         return {
+            "builderCatalog": builder_catalog(self.platform_service.footstep_sets),
             "itemTypeOrder": list(ITEM_TYPE_SEQUENCE),
             "itemTypes": item_types,
             "commandMetadata": {
@@ -3117,160 +3289,11 @@ class SignalingServer:
             )
 
         if isinstance(packet, UpdatePositionPacket):
-            if self.item_runtime.is_teleporting(client):
-                await self.delivery.send(client, client_position_packet(client))
-                return
-            if client.elevator_id is not None:
-                await self.delivery.send(
-                    client,
-                    client_position_packet(client),
-                )
-                return
-            if packet.z != client.z or not self.platform_service.valid_step(
-                client.x, client.y, client.z, packet.x, packet.y
-            ):
-                PACKET_LOGGER.warning(
-                    "out-of-bounds position ignored id=%s x=%d y=%d grid_size=%d",
-                    client.id,
-                    packet.x,
-                    packet.y,
-                    self.grid_size,
-                )
-                await self.delivery.send(
-                    client,
-                    client_position_packet(client),
-                )
-                return
-            now_ms = self.item_service.now_ms()
-            requested_delta = max(abs(packet.x - client.x), abs(packet.y - client.y))
-            movement_allowed = (
-                self._consume_travelator_step(client, packet, now_ms)
-                if packet.travelatorId is not None
-                else self._consume_movement_budget(client, now_ms, requested_delta)
-            )
-            if not movement_allowed:
-                remaining = max(
-                    0,
-                    self.movement_max_steps_per_tick
-                    - client.movement_window_steps_used,
-                )
-                PACKET_LOGGER.warning(
-                    "position rate limit ignored id=%s from=%d,%d to=%d,%d requested_delta=%d remaining_budget=%d window=%d",
-                    client.id,
-                    client.x,
-                    client.y,
-                    packet.x,
-                    packet.y,
-                    requested_delta,
-                    remaining,
-                    client.movement_window_index,
-                )
-                await self.delivery.send(
-                    client,
-                    client_position_packet(client),
-                )
-                return
-            crossed_walls = self.structure_service.walls_crossed_for_move(
-                x=client.x,
-                y=client.y,
-                z=client.z,
-                next_x=packet.x,
-                next_y=packet.y,
-            )
-            blocking_wall = self.structure_service.blocking_wall_for_move(
-                x=client.x,
-                y=client.y,
-                z=client.z,
-                next_x=packet.x,
-                next_y=packet.y,
-            )
-            if blocking_wall is not None:
-                await self._broadcast_wall_sound(
-                    blocking_wall,
-                    x=client.x,
-                    y=client.y,
-                    z=client.z,
-                    exclude=None if movement_intent else client,
-                )
-                await self.delivery.send(client, client_position_packet(client))
-                return
-            client.x = packet.x
-            client.y = packet.y
-            client.last_position_update_ms = now_ms
-            self._persist_client_position(client)
-            position_packet = client_position_packet(client)
-            position_packet.travelatorId = packet.travelatorId
-            await self.delivery.send(
-                client,
-                position_packet,
-            )
-            await self.delivery.broadcast(
-                position_packet,
-                exclude=client,
-            )
-            for crossed_wall in crossed_walls:
-                await self._broadcast_wall_sound(
-                    crossed_wall,
-                    x=client.x,
-                    y=client.y,
-                    z=client.z,
-                    exclude=None if movement_intent else client,
-                )
-            await self.item_runtime.sync_carried_items(client)
+            await self._apply_position(client, packet, audible_to_actor=movement_intent)
             return
 
-        if isinstance(packet, TeleportCompletePacket):
-            if self.item_runtime.is_teleporting(client):
-                await self.delivery.send(client, client_position_packet(client))
-                return
-            if client.elevator_id is not None:
-                await self.delivery.send(
-                    client,
-                    client_position_packet(client),
-                )
-                return
-            if self.platform_service.teleport_landing_error(
-                packet.x, packet.y, packet.z
-            ):
-                PACKET_LOGGER.warning(
-                    "out-of-bounds teleport ignored id=%s x=%d y=%d grid_size=%d",
-                    client.id,
-                    packet.x,
-                    packet.y,
-                    self.grid_size,
-                )
-                await self.delivery.send(
-                    client,
-                    client_position_packet(client),
-                )
-                return
-
-            client.x = packet.x
-            client.y = packet.y
-            client.z = packet.z
-            client.last_position_update_ms = self.item_service.now_ms()
-            self._persist_client_position(client, force=True)
-            await self.delivery.send(
-                client,
-                client_position_packet(client),
-            )
-            await self.delivery.broadcast(
-                client_position_packet(client),
-                exclude=client,
-            )
-            await self.item_runtime.sync_carried_items(client)
-            await self.delivery.broadcast(
-                BroadcastTeleportCompletePacket(
-                    type="teleport_complete",
-                    id=client.id,
-                    x=client.x,
-                    y=client.y,
-                    z=client.z,
-                    facingDeg=client.facing_deg,
-                    acousticZoneId=client_acoustic_zone_id(client),
-                ),
-                exclude=client,
-            )
+        if isinstance(packet, TeleportToPacket):
+            await self.teleport_targets.handle(client, packet)
             return
 
         if isinstance(packet, UpdateNicknamePacket):

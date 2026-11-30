@@ -23,6 +23,25 @@ const completeEvent: TeleportTransitionEvent = {
 };
 
 describe('TeleportTransitionController', () => {
+  it('keeps list travel audible and active until the server completes it', () => {
+    const setGain = vi.fn();
+    const onStart = vi.fn();
+    const onArrive = vi.fn();
+    const onComplete = vi.fn();
+    const controller = new TeleportTransitionController({ setWorldTransitionGain: setGain, onStart, onArrive, onComplete });
+    const travel = { ...startEvent, style: 'travel' as const, durationMs: 800 };
+    controller.handle(travel);
+    expect(controller.isActive()).toBe(true);
+    expect(onStart).toHaveBeenCalledWith(travel);
+    controller.handle({ ...travel, phase: 'arrive' });
+    expect(controller.isActive()).toBe(true);
+    expect(onArrive).toHaveBeenCalledOnce();
+    controller.handle({ ...travel, phase: 'complete' });
+    expect(controller.isActive()).toBe(false);
+    expect(onComplete).toHaveBeenCalledOnce();
+    expect(setGain).not.toHaveBeenCalled();
+  });
+
   it('fades out for half the server duration and starts the cue', () => {
     const setGain = vi.fn();
     const onStart = vi.fn();

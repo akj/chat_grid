@@ -1,9 +1,9 @@
 import { HEARING_RADIUS } from '../state/gameState';
-import { activeTravelatorId, isTravelatorEntrance, travelatorAt, type TravelatorPath } from '../input/travelatorMovement';
+import { isTravelatorEntrance, travelatorAt, type TravelatorPath } from '../input/travelatorMovement';
 import type { SpatialAudioPosition, SpatialSampleLoop } from './audioEngine';
 import { resolveSpatialMix } from './spatial';
 
-type Peer = SpatialAudioPosition & { id: string };
+type Peer = SpatialAudioPosition & { id: string; ridingTravelatorId?: string | null };
 type Dependencies = {
   playStart: (source: SpatialAudioPosition) => void;
   startLoop: (source: SpatialAudioPosition, listener: SpatialAudioPosition) => Promise<SpatialSampleLoop | null>;
@@ -47,7 +47,7 @@ export class PeerTravelatorAudio {
       const stationary = !isNew && !geometryChanged && rider.source.x === peer.x && rider.source.y === peer.y && rider.source.z === peer.z;
       const path = stationary ? rider.path : travelatorAt(belts, peer);
       rider.path = path;
-      const beltId = peer.acousticZoneId.startsWith('elevator:') ? null : activeTravelatorId(path, peer, rider.beltId);
+      const beltId = !peer.acousticZoneId.startsWith('elevator:') && path && path.id === peer.ridingTravelatorId ? path.id : null;
       const boarded = beltId !== null && rider.beltId !== beltId;
       if (rider.beltId !== beltId) this.stop(rider);
       rider.beltId = beltId;
