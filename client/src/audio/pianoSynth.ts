@@ -427,7 +427,7 @@ export class PianoSynth {
     occlusionFilter.frequency.setValueAtTime(initialSpatial.acoustic.lowpassHz, now);
     tailNode.connect(occlusionFilter);
     occlusionFilter.connect(spatialGain);
-    const panner = createSpatialPanner(context.audioCtx);
+    const panner = createSpatialPanner(context.audioCtx, 'item');
     updateSpatialPanner(panner, initialSpatial.mix);
     spatialGain.connect(panner).connect(context.destination);
 
@@ -541,7 +541,7 @@ export class PianoSynth {
     const occlusionFilter = context.audioCtx.createBiquadFilter();
     occlusionFilter.type = 'lowpass';
     occlusionFilter.frequency.setValueAtTime(initialSpatial.acoustic.lowpassHz, now);
-    const panner = createSpatialPanner(context.audioCtx);
+    const panner = createSpatialPanner(context.audioCtx, 'item');
     updateSpatialPanner(panner, initialSpatial.mix);
     gain.connect(occlusionFilter).connect(spatialGain).connect(panner).connect(context.destination);
     const transientVoice: SpatialVoiceRuntime = {
