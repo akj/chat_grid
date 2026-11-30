@@ -1,14 +1,17 @@
-//! Shared recording decoder; Rodio handles existing codecs and bundled libopus handles Opus.
+//! Shared bounded recording decoder; Ogg/WebM retain one probe and codec lifetime.
 use rodio::{Decoder as Rodio, Source, source::SeekError};
 use std::{
     io::{self, Read, Seek, SeekFrom},
     num::{NonZeroU16, NonZeroU32},
-    sync::{Arc, Mutex},
+    sync::{Arc, OnceLock},
     time::Duration,
 };
 use symphonia::core::{
     audio::SampleBuffer,
-    codecs::{CODEC_TYPE_OPUS, CodecParameters, Decoder as Codec, DecoderOptions},
+    codecs::{
+        CODEC_TYPE_NULL, CODEC_TYPE_OPUS, CodecParameters, CodecRegistry, Decoder as Codec,
+        DecoderOptions,
+    },
     errors::Error,
     formats::{FormatOptions, FormatReader, SeekMode, SeekTo},
     io::{MediaSource, MediaSourceStream},
@@ -17,29 +20,33 @@ use symphonia::core::{
 };
 use symphonia_adapter_libopus::OpusDecoder;
 
+fn registry() -> &'static CodecRegistry {
+    static REGISTRY: OnceLock<CodecRegistry> = OnceLock::new();
+    REGISTRY.get_or_init(|| {
+        let mut registry = CodecRegistry::new();
+        symphonia::default::register_enabled_codecs(&mut registry);
+        registry.register_all::<OpusDecoder>();
+        registry
+    })
+}
+
 pub(crate) enum Decoder<R: Read + Seek> {
     Rodio(Rodio<R>),
-    Opus(Box<Opus>),
+    Container(Box<Container>),
 }
 struct Input<R> {
-    data: Arc<Mutex<R>>,
+    data: R,
     seekable: bool,
     length: Option<u64>,
 }
 impl<R: Read> Read for Input<R> {
     fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
-        self.data
-            .lock()
-            .map_err(|_| io::Error::other("Decoder input unavailable"))?
-            .read(out)
+        self.data.read(out)
     }
 }
 impl<R: Seek> Seek for Input<R> {
     fn seek(&mut self, pos: SeekFrom) -> io::Result<u64> {
-        self.data
-            .lock()
-            .map_err(|_| io::Error::other("Decoder input unavailable"))?
-            .seek(pos)
+        self.data.seek(pos)
     }
 }
 impl<R: Read + Seek + Send + Sync> MediaSource for Input<R> {
@@ -57,8 +64,8 @@ impl<R: Read + Seek + Send + Sync + 'static> Decoder<R> {
         seekable: bool,
         mime: Option<&str>,
     ) -> Result<Self, String> {
-        // Probe only containers that can carry Opus. Standard recordings keep Rodio's
-        // mature codec/seeking implementation and are not decoded a second time.
+        // These containers share one retained probe. Probing then starting Rodio
+        // again would force large metadata beyond a live stream's read-ahead window.
         let mut magic = [0; 4];
         let complete = match data.read_exact(&mut magic) {
             Ok(()) => true,
@@ -67,9 +74,8 @@ impl<R: Read + Seek + Send + Sync + 'static> Decoder<R> {
         };
         data.seek(SeekFrom::Start(0)).map_err(|e| e.to_string())?;
         if complete && (magic == *b"OggS" || magic == [0x1a, 0x45, 0xdf, 0xa3]) {
-            let shared = Arc::new(Mutex::new(data));
             let input = Input {
-                data: shared.clone(),
+                data,
                 length,
                 seekable,
             };
@@ -89,22 +95,15 @@ impl<R: Read + Seek + Send + Sync + 'static> Decoder<R> {
                 )
                 .map_err(|e| e.to_string())?
                 .format;
-            if let Some(track) = format
+            let track = format
                 .tracks()
                 .iter()
-                .find(|t| t.codec_params.codec == CODEC_TYPE_OPUS)
-            {
-                let id = track.id;
-                let params = track.codec_params.clone();
-                return Opus::new(format, id, params, seekable)
-                    .map(|source| Self::Opus(Box::new(source)));
-            }
-            drop(format);
-            data = Arc::try_unwrap(shared)
-                .map_err(|_| "Decoder input still in use")?
-                .into_inner()
-                .map_err(|_| "Decoder input unavailable")?;
-            data.seek(SeekFrom::Start(0)).map_err(|e| e.to_string())?;
+                .find(|track| track.codec_params.codec != CODEC_TYPE_NULL)
+                .ok_or("No audio track")?;
+            let id = track.id;
+            let params = track.codec_params.clone();
+            return Container::new(format, id, params, seekable)
+                .map(|source| Self::Container(Box::new(source)));
         }
         let mut builder = Rodio::builder().with_data(data).with_seekable(seekable);
         if let Some(length) = length {
@@ -121,7 +120,7 @@ impl<R: Read + Seek> Iterator for Decoder<R> {
     fn next(&mut self) -> Option<f32> {
         match self {
             Self::Rodio(s) => s.next(),
-            Self::Opus(s) => s.next(),
+            Self::Container(s) => s.next(),
         }
     }
 }
@@ -129,38 +128,38 @@ impl<R: Read + Seek + Send + Sync + 'static> Source for Decoder<R> {
     fn current_span_len(&self) -> Option<usize> {
         match self {
             Self::Rodio(s) => s.current_span_len(),
-            Self::Opus(s) => s.current_span_len(),
+            Self::Container(s) => s.current_span_len(),
         }
     }
     fn channels(&self) -> NonZeroU16 {
         match self {
             Self::Rodio(s) => s.channels(),
-            Self::Opus(s) => s.channels(),
+            Self::Container(s) => s.channels(),
         }
     }
     fn sample_rate(&self) -> NonZeroU32 {
         match self {
             Self::Rodio(s) => s.sample_rate(),
-            Self::Opus(s) => s.sample_rate(),
+            Self::Container(s) => s.sample_rate(),
         }
     }
     fn total_duration(&self) -> Option<Duration> {
         match self {
             Self::Rodio(s) => s.total_duration(),
-            Self::Opus(s) => s.total_duration(),
+            Self::Container(s) => s.total_duration(),
         }
     }
     fn try_seek(&mut self, pos: Duration) -> Result<(), SeekError> {
         match self {
             Self::Rodio(s) => s.try_seek(pos),
-            Self::Opus(s) => s.try_seek(pos),
+            Self::Container(s) => s.try_seek(pos),
         }
     }
 }
 
-pub(crate) struct Opus {
+pub(crate) struct Container {
     format: Box<dyn FormatReader>,
-    codec: OpusDecoder,
+    codec: Box<dyn Codec>,
     params: CodecParameters,
     track: u32,
     channels: NonZeroU16,
@@ -172,8 +171,9 @@ pub(crate) struct Opus {
     ended: bool,
     position: u64,
     sample_limit: Option<u64>,
+    is_opus: bool,
 }
-impl Opus {
+impl Container {
     fn new(
         format: Box<dyn FormatReader>,
         track: u32,
@@ -191,8 +191,9 @@ impl Opus {
         }
         let rate = params
             .sample_rate
-            .filter(|rate| (8000..=48000).contains(rate))
-            .ok_or("Unsupported Opus sample rate")?;
+            .filter(|rate| (8000..=192000).contains(rate))
+            .ok_or("Unsupported recording sample rate")?;
+        let is_opus = params.codec == CODEC_TYPE_OPUS;
         let pre_skip = params
             .extra_data
             .as_deref()
@@ -205,8 +206,9 @@ impl Opus {
                 .saturating_sub(Duration::from_secs_f64(f64::from(pre_skip) / 48_000.0))
         });
         let duration = duration.filter(|value| !value.is_zero());
-        let codec =
-            OpusDecoder::try_new(&params, &DecoderOptions::default()).map_err(|e| e.to_string())?;
+        let codec = registry()
+            .make(&params, &DecoderOptions::default())
+            .map_err(|e| e.to_string())?;
         let mut source = Self {
             format,
             codec,
@@ -220,12 +222,13 @@ impl Opus {
             seekable,
             ended: false,
             position: 0,
-            sample_limit: duration.map(|d| {
+            sample_limit: duration.filter(|_| is_opus).map(|d| {
                 ((d.as_secs_f64() * f64::from(rate)).round() as u64).saturating_mul(channels as u64)
             }),
+            is_opus,
         };
         if !source.fill() {
-            return Err("No decodable Opus packets".into());
+            return Err("No decodable audio packets".into());
         }
         Ok(source)
     }
@@ -246,7 +249,9 @@ impl Opus {
             }
             // libopus applies OpusHead pre-skip; never apply the container's
             // leading delay a second time. Retain actual end-padding trims.
-            packet.trim_start = 0;
+            if self.is_opus {
+                packet.trim_start = 0;
+            }
             match self.codec.decode(&packet) {
                 Ok(decoded) => {
                     if decoded.spec().rate != self.rate.get()
@@ -274,7 +279,7 @@ impl Opus {
         false
     }
 }
-impl Iterator for Opus {
+impl Iterator for Container {
     type Item = f32;
     fn next(&mut self) -> Option<f32> {
         if self.ended
@@ -291,7 +296,7 @@ impl Iterator for Opus {
         Some(sample)
     }
 }
-impl Source for Opus {
+impl Source for Container {
     fn current_span_len(&self) -> Option<usize> {
         Some(self.buffer.len() - self.offset)
     }
@@ -307,10 +312,45 @@ impl Source for Opus {
     fn try_seek(&mut self, pos: Duration) -> Result<(), SeekError> {
         if !self.seekable {
             return Err(SeekError::NotSupported {
-                underlying_source: "Live Opus stream",
+                underlying_source: "Live container stream",
             });
         }
         let error = |e: Error| SeekError::Other(Arc::new(e));
+        if !self.is_opus {
+            let seek = self
+                .format
+                .seek(
+                    SeekMode::Accurate,
+                    SeekTo::Time {
+                        time: pos.into(),
+                        track_id: Some(self.track),
+                    },
+                )
+                .map_err(error)?;
+            self.codec = registry()
+                .make(&self.params, &DecoderOptions::default())
+                .map_err(error)?;
+            self.ended = false;
+            self.buffer.clear();
+            self.offset = 0;
+            self.position = 0;
+            let frames = self
+                .params
+                .time_base
+                .map(|base| {
+                    let time = base.calc_time(seek.required_ts.saturating_sub(seek.actual_ts));
+                    ((time.seconds as f64 + time.frac) * f64::from(self.rate.get())).round()
+                        as usize
+                })
+                .unwrap_or(0);
+            for _ in 0..frames.saturating_mul(usize::from(self.channels.get())) {
+                if self.next().is_none() {
+                    break;
+                }
+            }
+            return Ok(());
+        }
+
         let pre_skip = self
             .params
             .extra_data
@@ -342,7 +382,9 @@ impl Source for Opus {
         {
             header[10..12].fill(0);
         }
-        self.codec = OpusDecoder::try_new(&params, &DecoderOptions::default()).map_err(error)?;
+        self.codec = registry()
+            .make(&params, &DecoderOptions::default())
+            .map_err(error)?;
         self.ended = false;
         self.position = 0;
         self.buffer.clear();
@@ -457,6 +499,50 @@ mod tests {
             assert!(
                 error < 0.01,
                 "Chirp seek at800ms mismatch: offset {lag} RMS {error}"
+            );
+        }
+    }
+    #[test]
+    fn vorbis_pcm_and_seeking_match_the_original_rodio_backend() {
+        for bytes in [
+            include_bytes!("../../tests/fixtures/media/vorbis.ogg").as_slice(),
+            include_bytes!("../../tests/fixtures/media/vorbis.webm").as_slice(),
+            include_bytes!("../../tests/fixtures/media/metadata-vorbis.ogg").as_slice(),
+            include_bytes!("../../tests/fixtures/media/metadata-vorbis.webm").as_slice(),
+            include_bytes!("../../../client/public/sounds/chat.ogg").as_slice(),
+            include_bytes!("../../../client/public/sounds/whiteboard.ogg").as_slice(),
+        ] {
+            let open =
+                || Decoder::new(Cursor::new(bytes), Some(bytes.len() as u64), true, None).unwrap();
+            let original = || {
+                Rodio::builder()
+                    .with_data(Cursor::new(bytes))
+                    .with_byte_len(bytes.len() as u64)
+                    .with_seekable(true)
+                    .build()
+                    .unwrap()
+            };
+            let actual: Vec<_> = open().collect();
+            let expected: Vec<_> = original().collect();
+            assert_eq!(actual.len(), expected.len());
+            assert!(
+                actual
+                    .iter()
+                    .zip(&expected)
+                    .all(|(a, b)| (a - b).abs() < 0.00001)
+            );
+            let mut source = open();
+            let mut reference = original();
+            source.try_seek(Duration::from_millis(100)).unwrap();
+            reference.try_seek(Duration::from_millis(100)).unwrap();
+            let actual: Vec<_> = source.take(4096).collect();
+            let expected: Vec<_> = reference.take(4096).collect();
+            assert_eq!(actual.len(), expected.len());
+            assert!(
+                actual
+                    .iter()
+                    .zip(&expected)
+                    .all(|(a, b)| (a - b).abs() < 0.00001)
             );
         }
     }
