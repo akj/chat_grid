@@ -301,3 +301,6 @@ adjustments read the accepted server value once. Region Page adjustments submit
 one canonical field change. If another builder changes the object while a text
 edit or delete confirmation is open, the server rejects the stale operation and
 refreshes its controls. Review the refreshed value before trying again.
+
+In platform and region property lists, Enter opens a typed coordinate using the
+row's server-provided numeric bounds. Escape returns to the selected row.

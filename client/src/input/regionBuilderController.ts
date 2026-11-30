@@ -1,9 +1,10 @@
 import { createAuthoringRequests } from './authoringRequests';
 import { handleMenuRowKey, restoreMenuRowIndex } from './listController';
+import { parseCoordinate } from './coordinateControls';
 import { getEditSessionAction } from './editSession';
 import { builderField, builderRows } from './builderDefinitions';
 import type { BuilderField } from '../state/builderCatalog';
-import { adjustPropertyValue, describePropertyHelp, formatPropertyRow, formatPropertyValue } from './propertyControls';
+import { adjustPropertyValue, applyNumericPropertyKey, describePropertyHelp, formatPropertyRow, formatPropertyValue } from './propertyControls';
 import type { NamedRegion } from '../state/gameState';
 import type { WorldBuilderDeps } from './worldBuilderController';
 
@@ -19,6 +20,7 @@ export function createRegionBuilderController(deps: WorldBuilderDeps, onBack: ()
   let adding = false;
   let deleting = false;
   let editingRevision: string | undefined;
+  let editing: Exclude<Action, 'delete'> = 'name';
   const regionRequests = createAuthoringRequests<Exclude<Action, 'delete'>>('region');
   type RegionWrite = Extract<Parameters<WorldBuilderDeps['send']>[0], { type: `region_${string}` }>;
 
@@ -51,7 +53,10 @@ export function createRegionBuilderController(deps: WorldBuilderDeps, onBack: ()
     }
   }
 
-  function maxLength(): number { return definition('name').maxLength!; }
+  function maxLength(): number {
+    const row = definition(editing);
+    return row.maxLength ?? Math.max(String(row.range?.min).length, String(row.range?.max).length);
+  }
 
   function allowed(): boolean {
     if (deps.hasPermission('world.structure.edit')) {
@@ -196,13 +201,14 @@ export function createRegionBuilderController(deps: WorldBuilderDeps, onBack: ()
     }
     handleMenu(code, key, entries, (entry) => {
       if (regionRequests.pending) return;
-      if (entry.id === 'name') {
+      if (entry.id !== 'delete' && ['text', 'number'].includes(entry.valueType ?? '')) {
+        editing = entry.id;
         editingRevision = region.editor?.revision;
-        deps.state.nicknameInput = region.name;
-        deps.state.cursorPos = region.name.length;
+        deps.state.nicknameInput = String(entry.value ?? '');
+        deps.state.cursorPos = deps.state.nicknameInput.length;
         deps.setReplaceTextOnNextType(true);
         deps.state.mode = 'worldBuilderRegionEdit';
-        deps.updateStatus(`Edit ${definition('name').label.toLowerCase()}: ${region.name}`);
+        deps.updateStatus(`Edit ${definition(entry.id).label.toLowerCase()}: ${deps.state.nicknameInput}`);
       } else if (entry.id === 'delete') {
         deps.openConfirmation({
           prompt: `Delete ${region.name}?`,
@@ -230,19 +236,23 @@ export function createRegionBuilderController(deps: WorldBuilderDeps, onBack: ()
     if (!allowed()) return;
     const region = current();
     if (!region) return;
+    if (definition(editing).valueType === 'number' && applyNumericPropertyKey(code, deps.state, definition(editing), {
+      setReplaceTextOnNextType: deps.setReplaceTextOnNextType, updateStatus: deps.updateStatus,
+      cue: (success) => success ? deps.blip() : deps.cancel(),
+    }, definition(editing).value)) return;
     const action = getEditSessionAction(code);
     if (action === 'cancel') {
       deps.setReplaceTextOnNextType(false);
       openActions(region);
       deps.cancel();
     } else if (action === 'submit') {
-      const name = deps.state.nicknameInput.trim();
-      if (!name || name.length > maxLength()) {
-        deps.updateStatus(`${definition('name').label} must contain 1 to ${maxLength()} characters.`);
-        deps.cancel();
-        return;
-      }
-      setField('name', name, editingRevision);
+      const raw = deps.state.nicknameInput.trim();
+      const row = definition(editing);
+      const parsed = row.valueType === 'number' ? parseCoordinate(row.label, raw, row)
+        : raw.length > 0 && raw.length <= maxLength() ? { ok: true as const, value: raw }
+          : { ok: false as const, message: `${row.label} must contain 1 to ${maxLength()} characters.` };
+      if (!parsed.ok) { deps.updateStatus(parsed.message); deps.cancel(); return; }
+      setField(editing, parsed.value, editingRevision);
       deps.setReplaceTextOnNextType(false);
       deps.state.mode = 'worldBuilderRegionActions';
     } else deps.applyTextInputEdit(code, key, maxLength(), ctrlKey, true);
@@ -264,7 +274,7 @@ export function createRegionBuilderController(deps: WorldBuilderDeps, onBack: ()
       const returnAfterDelete = message.action === 'delete' && deleting
         && deps.state.mode === 'worldBuilderRegionActions' && message.regionId === selectedId;
       if (message.action === 'delete') deleting = false;
-      const selectedProperty = deps.state.mode === 'worldBuilderRegionEdit' ? 'name' : actionRows()[index]?.id;
+      const selectedProperty = deps.state.mode === 'worldBuilderRegionEdit' ? editing : actionRows()[index]?.id;
       if (message.ok && operation.kind === 'update' && operation.property && selectedProperty !== operation.property) {
         deps.confirm();
         sendQueuedStep();

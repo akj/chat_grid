@@ -12,7 +12,7 @@ use wxdragon::WxWidget;
 pub(super) struct RegionBuilder {
     pending: Option<Pending>,
     steps: VecDeque<(String, String, browser::PropertyKey)>,
-    drafts: BTreeMap<String, String>,
+    drafts: BTreeMap<(String, String), String>,
     entry_revision: Option<Value>,
 }
 
@@ -149,26 +149,7 @@ impl App {
                 if self.region_builder.pending.is_some() {
                     return true;
                 }
-                if selected == "name" {
-                    let Some(region) = self.state.regions.get(&id) else {
-                        return true;
-                    };
-                    let entry = descriptor(self, "name");
-                    self.region_builder.entry_revision = region["editor"].get("revision").cloned();
-                    self.request_dialog(dialogs::Request::Text {
-                        title: browser::text(&entry, "label").into(),
-                        label: browser::text(&entry, "label").into(),
-                        initial: self
-                            .region_builder
-                            .drafts
-                            .get(&id)
-                            .cloned()
-                            .unwrap_or_else(|| browser::text(region, "name").into()),
-                        maximum: entry["maxLength"].as_u64().unwrap_or_default() as usize,
-                        controls: None,
-                        action: dialogs::TextAction::RegionName { id },
-                    });
-                } else if selected == "delete" {
+                if selected == "delete" {
                     self.region_builder.entry_revision = self
                         .state
                         .regions
@@ -176,8 +157,35 @@ impl App {
                         .and_then(|value| value["editor"].get("revision"))
                         .cloned();
                     self.request_dialog(dialogs::Request::ConfirmRegionDelete { id });
-                } else if let Some(region) = self.state.regions.get(&id) {
-                    self.say(&value(region, selected), true);
+                } else {
+                    let entry = descriptor(self, selected);
+                    let Some(region) = self.state.regions.get(&id) else {
+                        return true;
+                    };
+                    if entry["valueType"] == "text" || entry["valueType"] == "number" {
+                        self.region_builder.entry_revision =
+                            region["editor"].get("revision").cloned();
+                        self.request_dialog(dialogs::Request::Text {
+                            title: browser::text(&entry, "label").into(),
+                            label: browser::text(&entry, "label").into(),
+                            initial: self
+                                .region_builder
+                                .drafts
+                                .get(&(id.clone(), selected.into()))
+                                .cloned()
+                                .unwrap_or_else(|| browser::value_label(&entry["value"])),
+                            maximum: entry["maxLength"].as_u64().unwrap_or_default() as usize,
+                            controls: chatgrid::property_controls::NumericEntry::from_field(
+                                &entry,
+                                entry["value"].clone(),
+                            ),
+                            action: dialogs::TextAction::RegionProperty {
+                                id,
+                                key: selected.into(),
+                                numeric: entry["valueType"] == "number",
+                            },
+                        });
+                    }
                 }
             }
             _ => return false,
@@ -213,8 +221,10 @@ impl App {
         }
     }
 
-    pub(super) fn rename_region(&mut self, id: &str, name: String) {
-        self.region_builder.drafts.insert(id.into(), name.clone());
+    pub(super) fn set_region_property(&mut self, id: &str, key: &str, value: Value, raw: String) {
+        self.region_builder
+            .drafts
+            .insert((id.into(), key.into()), raw.clone());
         if !browser::permitted(&self.state, "world.structure.edit") {
             self.say("World Builder permission required.", true);
             return;
@@ -232,11 +242,11 @@ impl App {
                         .unwrap_or_default()
                 });
             self.send_region(
-                json!({"type":"region_update","regionId":id,"field":"name","value":name,"expectedRevision":revision}),
+                json!({"type":"region_update","regionId":id,"field":key,"value":value,"expectedRevision":revision}),
                 "update",
                 Some(id.into()),
-                Some("name".into()),
-                Some(name),
+                Some(key.into()),
+                Some(raw),
             );
         }
     }
@@ -324,12 +334,12 @@ impl App {
                 }
                 self.say("Region deleted.", true);
             } else if let (Some(id), Some(key)) = (pending.region_id, pending.property) {
-                if pending
-                    .draft
-                    .as_ref()
-                    .is_some_and(|draft| self.region_builder.drafts.get(&id) == Some(draft))
-                {
-                    self.region_builder.drafts.remove(&id);
+                if pending.draft.as_ref().is_some_and(|draft| {
+                    self.region_builder.drafts.get(&(id.clone(), key.clone())) == Some(draft)
+                }) {
+                    self.region_builder
+                        .drafts
+                        .remove(&(id.clone(), key.clone()));
                 }
                 if let Some(region) = self.state.regions.get(&id) {
                     self.say(&value(region, &key), true);

@@ -101,6 +101,17 @@ describe('named region builder', () => {
     expect(state.regions.get(region.id)).toEqual(region);
   });
 
+  it('uses the projected numeric controls for typed region coordinates', () => {
+    const { controller, state, send } = setup();
+    state.regions.set('region', { id: 'region', name: 'Den', floorZ: 0, startX: 1, startY: 1, endX: 2, endY: 2 });
+    editFirstRegion(controller);
+    controller.handleRegionActions('ArrowDown', 'ArrowDown');
+    controller.handleRegionActions('Enter', 'Enter');
+    state.nicknameInput = '0';
+    controller.handleRegionEdit('Enter', 'Enter');
+    expect(send.mock.lastCall![0]).toMatchObject({ type: 'region_update', field: 'startX', value: 0, expectedRevision: expect.any(String) });
+  });
+
   it('uses confirmation for removal and detects a stale selected region', () => {
     const { controller, state, send, openConfirmation } = setup();
     const region: NamedRegion = { id: 'new', name: 'Studio', floorZ: 0, startX: 1, startY: 1, endX: 1, endY: 1 };
