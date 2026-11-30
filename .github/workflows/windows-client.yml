@@ -70,6 +70,7 @@ jobs:
           $registration = Get-ItemProperty 'HKCU:/Software/Microsoft/Windows/CurrentVersion/Uninstall/ChatGrid'
           if ($registration.DisplayVersion -ne $version) { throw 'Upgrade did not update the registered version' }
           if ((Get-FileHash "$app/chatgrid.exe").Hash -ne (Get-FileHash dist/payload/chatgrid.exe).Hash) { throw 'Upgrade did not replace the executable' }
+          ./tests/update-restart.ps1 -Setup $setup -Executable "$app/chatgrid.exe"
           $uninstall = Start-Process "$app/Uninstall.exe" -ArgumentList '/S',("_?=" + $app) -WindowStyle Hidden -Wait -PassThru
           if ($uninstall.ExitCode -or (Test-Path "$app/chatgrid.exe")) { throw 'Uninstall failed' }
           foreach ($file in @('servers.json', 'preferences.json')) {
