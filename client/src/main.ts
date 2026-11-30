@@ -1,4 +1,4 @@
-import { formatCoordinate, formatLandingAnnouncement, formatLocationReadout } from './state/locationReadout';
+import { formatLandingAnnouncement, formatLocationReadout } from './state/locationReadout';
 import './styles.css';
 import { MOVEMENT_KEYS, resolveArrowMovement, WALKING_LETTERS } from './input/movement';
 import { TravelatorMovement, isTravelatorEntrance, travelatorAt } from './input/travelatorMovement';
@@ -490,8 +490,10 @@ let activeTeleport:
   | {
       startX: number;
       startY: number;
+      startZ: number;
       targetX: number;
       targetY: number;
+      targetZ: number;
       startedAtMs: number;
       durationMs: number;
       lastSyncAtMs: number;
@@ -1090,8 +1092,8 @@ async function refreshAudioSubscriptions(force = false): Promise<void> {
   if (activeTeleport) {
     await refreshAudioSubscriptionsForListeners(
       [
-        { x: activeTeleport.startX, y: activeTeleport.startY, z: state.player.z },
-        { x: activeTeleport.targetX, y: activeTeleport.targetY, z: state.player.z },
+        { x: activeTeleport.startX, y: activeTeleport.startY, z: activeTeleport.startZ },
+        { x: activeTeleport.targetX, y: activeTeleport.targetY, z: activeTeleport.targetZ },
       ],
       force,
     );
@@ -1275,13 +1277,6 @@ function locationPhrase(x: number, y: number, z: number): string {
   return formatLocationReadout(state, { x, y, z });
 }
 
-/** Formats a user's floor for cross-floor teleport feedback. */
-function floorPositionPhrase(x: number, y: number, z: number): string {
-  const configuredFloor = platformAt(state.platforms, x, y, z)?.name;
-  if (configuredFloor) return `on ${configuredFloor}`;
-  return `at height ${formatCoordinate(z)}`;
-}
-
 /** Returns held items and items occupying the current square for action selection. */
 function getCurrentInteractionItems(): WorldItem[] {
   return getInteractionItems(state.items.values(), state.player);
@@ -1460,23 +1455,31 @@ function stopTeleportLoopAudio(): void {
 }
 
 /** Starts animated teleport movement toward a target tile at fixed squares-per-second pace. */
-function startTeleportTo(targetX: number, targetY: number, completionStatus: string): void {
+function startTeleportTo(targetX: number, targetY: number, targetZ: number, completionStatus: string): void {
   if (teleportTransition.isActive()) return;
+  if (state.elevatorItemId) {
+    updateStatus('Exit the elevator before teleporting.');
+    audio.sfxUiCancel();
+    return;
+  }
   const startX = state.player.x;
   const startY = state.player.y;
-  const travel = listTeleportTravel(state.platforms, state.player, targetX, targetY);
+  const startZ = state.player.z;
+  const travel = listTeleportTravel(state.platforms, state.player, targetX, targetY, targetZ);
   if (travel.error) {
     updateStatus(travel.error);
     audio.sfxUiCancel();
     return;
   }
   const nowMs = performance.now();
-  travelatorMovement.prepareTeleport({ x: targetX, y: targetY, z: state.player.z });
+  travelatorMovement.prepareTeleport({ x: targetX, y: targetY, z: targetZ });
   activeTeleport = {
     startX,
     startY,
+    startZ,
     targetX,
     targetY,
+    targetZ,
     startedAtMs: nowMs,
     ...travel,
     lastSyncAtMs: nowMs,
@@ -1495,13 +1498,7 @@ function startTeleportTo(targetX: number, targetY: number, completionStatus: str
     }
     stopLoop();
   });
-  void refreshAudioSubscriptionsForListeners(
-    [
-      { x: startX, y: startY, z: state.player.z },
-      { x: targetX, y: targetY, z: state.player.z },
-    ],
-    true,
-  );
+  void refreshAudioSubscriptions(true);
   for (const key of MOVEMENT_KEYS) state.keysPressed[key] = false;
   lastWallCollisionDirection = null;
 }
@@ -1539,6 +1536,7 @@ function updateTeleport(): void {
   const completionStatus = activeTeleport.completionStatus;
   state.player.x = activeTeleport.targetX;
   state.player.y = activeTeleport.targetY;
+  state.player.z = activeTeleport.targetZ;
   signaling.send({ type: 'teleport_complete', x: activeTeleport.targetX, y: activeTeleport.targetY, z: state.player.z });
   activeTeleport = null;
   stopTeleportLoopAudio();
@@ -2104,8 +2102,8 @@ const onAppMessage = createOnMessageHandler({
   handlePlatformActionResult: (message) => worldBuilderController.handlePlatformActionResult(message),
   handlePlatformGeometryChanged: () => {
     if (!activeTeleport) return;
-    const originSupported = platformAt(state.platforms, activeTeleport.startX, activeTeleport.startY, state.player.z);
-    const targetSupported = platformAt(state.platforms, activeTeleport.targetX, activeTeleport.targetY, state.player.z);
+    const originSupported = platformAt(state.platforms, activeTeleport.startX, activeTeleport.startY, activeTeleport.startZ);
+    const targetSupported = platformAt(state.platforms, activeTeleport.targetX, activeTeleport.targetY, activeTeleport.targetZ);
     if (originSupported && targetSupported && targetSupported.teleportable !== false) return;
     state.player.x = activeTeleport.lastSentX;
     state.player.y = activeTeleport.lastSentY;
@@ -3075,17 +3073,12 @@ function handleListModeInput(code: string, key: string): void {
   if (control.type === 'select') {
     const entry = state.peers.get(state.sortedPeerIds[state.listIndex]);
     if (!entry) return;
-    if (entry.z !== state.player.z) {
-      updateStatus(`${entry.nickname} is ${floorPositionPhrase(entry.x, entry.y, entry.z)}.`);
-      audio.sfxUiCancel();
-      return;
-    }
-    if (state.player.x === entry.x && state.player.y === entry.y) {
+    if (state.player.x === entry.x && state.player.y === entry.y && state.player.z === entry.z) {
       updateStatus('Already here.');
       return;
     }
     state.mode = 'normal';
-    startTeleportTo(entry.x, entry.y, `Moved to ${entry.nickname}.`);
+    startTeleportTo(entry.x, entry.y, entry.z, `Moved to ${entry.nickname}.`);
     return;
   }
 
@@ -3137,7 +3130,7 @@ function handleListItemsModeInput(code: string, key: string): void {
       return;
     }
     state.mode = 'normal';
-    startTeleportTo(landing.x, landing.y, `Moved to ${itemLabel(item)}.`);
+    startTeleportTo(landing.x, landing.y, state.player.z, `Moved to ${itemLabel(item)}.`);
     return;
   }
   if (control.type === 'cancel') {

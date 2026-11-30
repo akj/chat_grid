@@ -2137,6 +2137,28 @@ async def test_teleport_complete_broadcasts_spatial_event(
 
 
 @pytest.mark.asyncio
+async def test_teleport_complete_allows_teleportable_destination_on_another_floor(
+    make_world,
+) -> None:
+    world = make_world(grid_size=41)
+    server, transport = world.server, world.transport
+    observer = world.join("observer", x=40, y=40)
+    client = world.join("tester", x=12, y=13, z=0, client_id="u1")
+
+    await server._handle_message(
+        client,
+        json.dumps({"type": "teleport_complete", "x": 12, "y": 13, "z": 40}),
+    )
+
+    assert (client.x, client.y, client.z) == (12, 13, 40)
+    position = transport.last_packet_of_type(observer, BroadcastPositionPacket)
+    teleport = transport.last_packet_of_type(observer, BroadcastTeleportCompletePacket)
+    assert (position.x, position.y, position.z) == (12, 13, 40)
+    assert (teleport.x, teleport.y, teleport.z) == (12, 13, 40)
+    assert teleport.acousticZoneId == "floor:40"
+
+
+@pytest.mark.asyncio
 async def test_teleport_preserves_facing(make_world) -> None:
     world = make_world(grid_size=41)
     server, transport = world.server, world.transport

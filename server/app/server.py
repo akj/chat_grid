@@ -3205,7 +3205,7 @@ class SignalingServer:
                     client_position_packet(client),
                 )
                 return
-            if packet.z != client.z or self.platform_service.teleport_landing_error(
+            if self.platform_service.teleport_landing_error(
                 packet.x, packet.y, packet.z
             ):
                 PACKET_LOGGER.warning(
@@ -3223,6 +3223,7 @@ class SignalingServer:
 
             client.x = packet.x
             client.y = packet.y
+            client.z = packet.z
             client.last_position_update_ms = self.item_service.now_ms()
             self._persist_client_position(client, force=True)
             await self.delivery.send(
