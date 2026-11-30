@@ -1,4 +1,5 @@
 //! Snapshot-backed native list rows and property descriptions.
+use super::entity_builder::{Kind, Target};
 
 use chatgrid::session::{Player, SessionState};
 use serde_json::{Value, json};
@@ -38,6 +39,23 @@ pub(super) enum Screen {
     Whiteboard {
         item_id: String,
     },
+    WorldObjects {
+        kind: Kind,
+    },
+    WorldObject {
+        target: Target,
+        properties: bool,
+    },
+    WorldOptions {
+        target: Option<Target>,
+        key: String,
+        options: Vec<Value>,
+        properties: bool,
+    },
+    WallDoors {
+        wall_id: String,
+    },
+    WallPlacement,
     Builder,
     BuilderPlatforms,
     BuilderPlatform {
@@ -94,6 +112,14 @@ pub(super) fn row(id: &str, label: impl Into<String>, tooltip: &str) -> Row {
 
 pub(super) fn text<'a>(value: &'a Value, key: &str) -> &'a str {
     value[key].as_str().unwrap_or_default()
+}
+
+pub(super) fn server_supports(state: &SessionState, capability: &str) -> bool {
+    state
+        .welcome
+        .as_ref()
+        .and_then(|welcome| welcome["serverInfo"]["capabilities"].as_array())
+        .is_some_and(|capabilities| capabilities.iter().any(|value| value == capability))
 }
 
 pub(super) fn permitted(state: &SessionState, permission: &str) -> bool {
@@ -282,6 +308,18 @@ pub(super) fn property_label(key: &str, metadata: &Value) -> String {
     label
 }
 
+pub(super) fn control_metadata(mut metadata: Value) -> Value {
+    if let Some(options) = metadata["options"].as_array() {
+        metadata["options"] = json!(
+            options
+                .iter()
+                .map(|option| option.get("id").unwrap_or(option).clone())
+                .collect::<Vec<_>>()
+        );
+    }
+    metadata
+}
+
 pub(super) fn property_help(metadata: &Value, editable: bool) -> String {
     let mut parts = vec![text(metadata, "tooltip").to_owned()];
     if let Some(value_type) = metadata["valueType"].as_str() {
@@ -361,6 +399,11 @@ pub(super) fn adjust(current: &Value, metadata: &Value, delta: i32) -> Option<Va
 pub(super) fn rows(screen: &Screen, state: &SessionState) -> Vec<Row> {
     match screen {
         Screen::Grid
+        | Screen::WorldObjects { .. }
+        | Screen::WorldObject { .. }
+        | Screen::WorldOptions { .. }
+        | Screen::WallDoors { .. }
+        | Screen::WallPlacement
         | Screen::Builder
         | Screen::BuilderPlatforms
         | Screen::BuilderPlatform { .. }

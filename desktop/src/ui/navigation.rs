@@ -67,6 +67,8 @@ impl App {
     }
 
     fn open_screen_select(&mut self, screen: Screen, selection: Select<String>) {
+        self.cancel_entity_navigation(&screen);
+        self.cancel_builder_pin();
         self.cancel_door_context();
         let rows = self.navigation_rows(&screen);
         if rows.is_empty() {
@@ -77,6 +79,15 @@ impl App {
         self.screen = screen;
         self.menu_rows = rows;
         self.menu_label.set_label(match self.screen {
+            Screen::WorldObjects { kind } => kind.title(),
+            Screen::WorldObject { ref target, .. } => match target.kind {
+                super::entity_builder::Kind::Wall => "Wall properties",
+                super::entity_builder::Kind::Door => "Door properties",
+                super::entity_builder::Kind::Ambiance => "Ambiance properties",
+            },
+            Screen::WallDoors { .. } => "Doors",
+            Screen::WallPlacement => "Add wall",
+            Screen::WorldOptions { .. } => "Choose value",
             Screen::Builder => "World Builder",
             Screen::BuilderPlatforms => "Platforms",
             Screen::BuilderPlatform { .. } => "Platform properties",
@@ -169,6 +180,51 @@ impl App {
             }
             WXK_ESCAPE => {
                 match self.screen.clone() {
+                    Screen::WorldOptions {
+                        target,
+                        key,
+                        properties,
+                        ..
+                    } => self.open_screen_at(
+                        if let Some(target) = target {
+                            Screen::WorldObject { target, properties }
+                        } else {
+                            Screen::WallPlacement
+                        },
+                        &key,
+                    ),
+                    Screen::WorldObject { target, properties } => {
+                        if properties {
+                            self.open_screen_at(
+                                Screen::WorldObject {
+                                    target,
+                                    properties: false,
+                                },
+                                "properties",
+                            );
+                        } else if target.kind == super::entity_builder::Kind::Door {
+                            let id = target.id.clone();
+                            self.open_screen_at(
+                                Screen::WallDoors {
+                                    wall_id: target.parent.unwrap_or_default(),
+                                },
+                                &id,
+                            );
+                        } else {
+                            let id = target.id.clone();
+                            self.open_screen_at(Screen::WorldObjects { kind: target.kind }, &id);
+                        }
+                    }
+                    Screen::WorldObjects { kind } => {
+                        self.open_screen_at(Screen::Builder, kind.key())
+                    }
+                    Screen::WallPlacement => self.open_screen_at(
+                        Screen::WorldObjects {
+                            kind: super::entity_builder::Kind::Wall,
+                        },
+                        "add",
+                    ),
+                    Screen::WallDoors { wall_id } => self.entity_parent_wall(wall_id),
                     Screen::BuilderOptions { .. } => {
                         let id = self.builder_option_parent.take().flatten();
                         self.open_screen(Screen::BuilderPlatform { id });
@@ -191,6 +247,26 @@ impl App {
                     _ => self.close_screen(),
                 };
                 self.ui_cue(crate::sound::UiCue::Cancel);
+                true
+            }
+            WXK_LEFT | WXK_RIGHT | WXK_PAGEUP | WXK_PAGEDOWN
+                if matches!(
+                    self.screen,
+                    Screen::WorldObject { .. } | Screen::WallPlacement
+                ) =>
+            {
+                let code = key.get_key_code().unwrap_or_default();
+                self.adjust_entity(
+                    if matches!(code, WXK_LEFT | WXK_PAGEUP) {
+                        -1
+                    } else {
+                        1
+                    } * if matches!(code, WXK_PAGEUP | WXK_PAGEDOWN) {
+                        10
+                    } else {
+                        1
+                    },
+                );
                 true
             }
             WXK_LEFT | WXK_RIGHT | WXK_PAGEUP | WXK_PAGEDOWN
@@ -269,7 +345,9 @@ impl App {
         let Some(id) = self.menu.selected() else {
             return;
         };
-        if self.builder_select(self.screen.clone(), &id) {
+        if self.entity_select(self.screen.clone(), &id)
+            || self.builder_select(self.screen.clone(), &id)
+        {
             return;
         }
         match self.screen.clone() {
@@ -423,6 +501,11 @@ impl App {
             }
             Screen::Grid
             | Screen::Builder
+            | Screen::WorldObjects { .. }
+            | Screen::WorldObject { .. }
+            | Screen::WorldOptions { .. }
+            | Screen::WallPlacement
+            | Screen::WallDoors { .. }
             | Screen::BuilderPlatforms
             | Screen::BuilderPlatform { .. }
             | Screen::BuilderOptions { .. } => {}

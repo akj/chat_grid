@@ -29,12 +29,15 @@ struct Pending {
     draft_text: Option<String>,
 }
 
-fn catalog(app: &App) -> &[Value] {
+pub(super) fn catalog_for<'a>(app: &'a App, kind: &str) -> &'a [Value] {
     app.state
         .welcome
         .as_ref()
-        .and_then(|welcome| welcome["uiDefinitions"]["builderCatalog"]["platform"].as_array())
+        .and_then(|welcome| welcome["uiDefinitions"]["builderCatalog"][kind].as_array())
         .map_or(&[], Vec::as_slice)
+}
+fn catalog(app: &App) -> &[Value] {
+    catalog_for(app, "platform")
 }
 
 fn descriptor(app: &App, key: &str) -> Value {
@@ -51,18 +54,6 @@ fn current(app: &App) -> Option<&Value> {
         Screen::BuilderPlatform { id: None } => app.builder.draft.as_ref(),
         _ => None,
     }
-}
-
-fn metadata(mut value: Value) -> Value {
-    if let Some(options) = value["options"].as_array() {
-        value["options"] = json!(
-            options
-                .iter()
-                .map(|option| option.get("id").unwrap_or(option).clone())
-                .collect::<Vec<_>>()
-        );
-    }
-    value
 }
 
 fn display(value: &Value, descriptor: &Value) -> String {
@@ -83,17 +74,31 @@ pub(super) fn rows(app: &App, screen: &Screen) -> Option<Vec<Row>> {
         return Some(vec![]);
     }
     match screen {
-        Screen::Builder => Some(
+        Screen::Builder => {
+            let mut entries = Vec::new();
             if browser::permitted(&app.state, "world.platform.edit") && !catalog(app).is_empty() {
-                vec![browser::row(
+                entries.push(browser::row(
                     "platform",
                     "Platforms",
                     "Create or edit flat platforms on every elevation.",
-                )]
-            } else {
-                vec![]
-            },
-        ),
+                ));
+            }
+            if browser::permitted(&app.state, "world.structure.edit")
+                && browser::server_supports(&app.state, "builder_authoring")
+            {
+                entries.push(browser::row(
+                    "wall",
+                    "Walls",
+                    "Create or edit wall runs and their doors on every elevation.",
+                ));
+                entries.push(browser::row(
+                    "ambiance",
+                    "Ambiances",
+                    "Create or edit looping sound areas on every elevation.",
+                ));
+            }
+            Some(entries)
+        }
         Screen::BuilderPlatforms => {
             let mut rows = catalog(app)
                 .iter()
@@ -200,7 +205,9 @@ pub(super) fn rows(app: &App, screen: &Screen) -> Option<Vec<Row>> {
 
 impl App {
     pub(super) fn navigation_rows(&self, screen: &Screen) -> Vec<Row> {
-        rows(self, screen).unwrap_or_else(|| browser::rows(screen, &self.state))
+        super::entity_builder::rows(self, screen)
+            .or_else(|| rows(self, screen))
+            .unwrap_or_else(|| browser::rows(screen, &self.state))
     }
 
     pub(super) fn open_builder(&mut self) {
@@ -216,7 +223,15 @@ impl App {
 
     pub(super) fn builder_select(&mut self, screen: Screen, selected: &str) -> bool {
         match screen {
-            Screen::Builder => self.open_screen(Screen::BuilderPlatforms),
+            Screen::Builder => self.open_screen(match selected {
+                "wall" => Screen::WorldObjects {
+                    kind: super::entity_builder::Kind::Wall,
+                },
+                "ambiance" => Screen::WorldObjects {
+                    kind: super::entity_builder::Kind::Ambiance,
+                },
+                _ => Screen::BuilderPlatforms,
+            }),
             Screen::BuilderPlatforms => {
                 self.builder = Builder::default();
                 if selected == "add" {
@@ -383,8 +398,11 @@ impl App {
 
     fn step_builder(&mut self, key: &str, delta: i32) {
         if let Some(platform) = current(self)
-            && let Some(value) =
-                browser::adjust(&platform[key], &metadata(descriptor(self, key)), delta)
+            && let Some(value) = browser::adjust(
+                &platform[key],
+                &browser::control_metadata(descriptor(self, key)),
+                delta,
+            )
         {
             self.set_builder_property(key, value);
         }

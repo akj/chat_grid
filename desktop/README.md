@@ -85,6 +85,8 @@ Native user/item lists and property editors share the upstream `quiet-list` cont
 
 ## Native World Builder
 
+Walls, embedded doors, and ambiances use the grid-provided property catalog and authoritative editor projections. Lists include every elevation. Property arrows adjust one step, Page Up and Page Down adjust ten, Enter edits a value or chooses an option, and Space reads its help. Rejected typed values remain available for correction. Door placement and stale concurrent edits are resolved by the server. Setting a door PIN uses inline, beep-only four-digit entry followed by confirmation.
+
 Press Shift+W on the grid, or choose Grid > World Builder, to open the available authoring tools. Platform lists include all elevations. Add platform opens a draft at your current position; enter its coordinates and choose Create platform. Existing platforms use the same editor. Up and Down select a property, Left and Right adjust it, Enter edits text or opens choices, and Space reads the server-provided help, limits, and options. Changes remain subject to server permissions, overlap rules, and item support checks. Other native builder tools are being added in stages.
 
 Interface cues use the same tones as the browser. Moving in a native list or selector and accepted arrow adjustments blip; accepted text or option changes confirm, and rejected changes or leaving a menu use the cancel tone. Tile discovery plays one item note and one door note in sequence when both share a square; moving within the same item footprint keeps it quiet until you leave and return. Interface sounds and master volume apply to every cue.

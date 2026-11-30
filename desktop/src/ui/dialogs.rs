@@ -11,6 +11,15 @@ thread_local! {
 }
 
 pub(super) enum TextAction {
+    EntityProperty {
+        target: super::entity_builder::Target,
+        key: String,
+        numeric: bool,
+    },
+    DoorPlacement {
+        wall_id: String,
+        revision: String,
+    },
     Nickname,
     BuilderProperty {
         key: String,
@@ -29,6 +38,12 @@ pub(super) enum TextAction {
 }
 
 pub(super) enum Request {
+    EntityConfirmation {
+        title: String,
+        message: String,
+        packet: Value,
+        operation: super::entity_builder::Confirmation,
+    },
     Server,
     Credentials(bool),
     Settings,
@@ -100,6 +115,19 @@ fn dispatch(state: &Rc<RefCell<App>>) {
     // All forms run without borrowing App. Timer callbacks continue to consume
     // world packets and update audio while the user types or reads a document.
     match pending.request {
+        Request::EntityConfirmation {
+            title,
+            message,
+            packet,
+            operation,
+        } => {
+            let accepted = forms::confirm(&frame, &title, &message);
+            let mut app = state.borrow_mut();
+            app.dialog_active = false;
+            if accepted && valid(&app, pending.generation) {
+                app.entity_confirmation(packet, operation);
+            }
+        }
         Request::Server => {
             let value = forms::server(&frame, &servers);
             let mut app = state.borrow_mut();
@@ -206,6 +234,14 @@ fn apply_text(app: &mut App, action: TextAction, value: String) {
             };
             app.set_builder_property(&key, value);
         }
+        TextAction::EntityProperty {
+            target,
+            key,
+            numeric,
+        } => app.entity_text(target, &key, value, numeric),
+        TextAction::DoorPlacement { wall_id, revision } => {
+            app.create_entity_door(wall_id, revision, value)
+        }
         TextAction::Nickname => {
             app.send(json!({"type":"update_nickname", "nickname":value}));
         }
@@ -248,7 +284,7 @@ fn apply_text(app: &mut App, action: TextAction, value: String) {
     }
 }
 
-fn parse_property_text(value: &str, numeric: bool) -> Result<Value, &'static str> {
+pub(super) fn parse_property_text(value: &str, numeric: bool) -> Result<Value, &'static str> {
     if !numeric {
         return Ok(json!(value));
     }
