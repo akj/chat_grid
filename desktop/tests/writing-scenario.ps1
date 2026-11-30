@@ -48,6 +48,5 @@ while ([regex]::Matches((Get-ItemHistory), 'Message added\.').Count -lt 2) {
     if ([DateTime]::UtcNow -ge $deadline) { throw 'The server did not confirm the second message.' }
     Start-Sleep -Milliseconds 50
 }
-Send-ItemKey $gridHandle 13
 Find-NamedElement (Board-Menu) 'Second visitor' | Out-Null
 Write-Output 'PASS: sign read-on-use, whiteboard list/write/replace/erase, and Shift+Enter to write directly.'

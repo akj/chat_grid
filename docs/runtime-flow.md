@@ -256,3 +256,15 @@ the item editor. Repeated adjustments start from each accepted canonical value.
 The client does not alter item parameters or preview a setting before acceptance;
 permission failures leave the shared item unchanged. Replies from an earlier use
 session cannot announce, preview, or consume a newer session's pending change.
+
+### Ordinary item interactions
+
+An item plugin can return an interaction view from use/secondary use and expose
+an `interact(item, action, value)` callback via `build_item_module`. Views use
+shared list/text/confirm descriptions; clients only present them and return
+opaque actions. `ItemRuntime` rechecks permission and current item access for
+every request and persists validated plugin mutations through the normal item
+path. Read-only navigation does not consume the edit budget. Message conflict
+context stays unchanged while a text or confirmation view is open. The shared
+`tests/fixtures/ordinary-interaction.json` and a test-only review-note plugin
+exercise a second interaction without another production client mode.

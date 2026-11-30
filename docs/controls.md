@@ -293,3 +293,11 @@ In Windows, U includes your own nickname and announces the connected-user count.
 Windows C reads nearby wall titles and door direction/open/lock state after your current location. Its higher blip indicates an adjacent structure. Command feedback uses interface audio independently of voice, item, media and world layers; master-volume feedback uses the newly selected volume.
 
 Windows user-list rows include current listen volume, distance/direction (or different floor), named regions/platform and carried items. Item-list rows include the item type and nearest occupied-square location; both lists retain stable entity selection through updates.
+
+Ordinary item interactions are described by the server and use the same list,
+text-entry and default-No confirmation controls in web and Windows. Up/Down
+browse, Enter chooses, Space reads the selected row's help, and Escape returns
+to the server-provided parent or the grid. The server supplies shortcut commands,
+text labels and character limits. On a whiteboard, Enter lists messages,
+Shift+Enter writes when there is room, and selecting a message offers Replace
+message and Erase message. Rejected edits keep their typed text.

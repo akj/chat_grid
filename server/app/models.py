@@ -286,26 +286,61 @@ class ItemUsePacket(BasePacket):
     itemId: str
 
 
-class WhiteboardActionPacket(BasePacket):
-    """Request one shared whiteboard message mutation."""
+class ItemInteractionAction(BaseModel):
+    """Opaque plugin action, echoed unchanged by presentation clients."""
 
-    type: Literal["whiteboard_action"]
+    id: str = Field(min_length=1, max_length=128)
+    data: dict[str, str] = Field(default_factory=dict, max_length=16)
+
+
+class ItemInteractionRow(BaseModel):
+    """Accessible row or shortcut in a server-authored interaction."""
+
+    id: str
+    label: str
+    tooltip: str
+    action: ItemInteractionAction
+    shortcut: str = ""
+
+
+class ItemInteractionView(BaseModel):
+    """Common list, text entry and default-No confirmation presentation."""
+
+    id: str
+    kind: Literal["list", "text", "confirm"]
+    title: str
+    message: str = ""
+    rows: list[ItemInteractionRow] = Field(default_factory=list)
+    commands: list[ItemInteractionRow] = Field(default_factory=list)
+    back: ItemInteractionAction | None = None
+    refresh: ItemInteractionAction | None = None
+    submit: ItemInteractionAction | None = None
+    value: str = ""
+    maxLength: int = Field(default=1000, ge=1, le=10000)
+    submitLabel: str = "Save"
+    label: str = "Text"
+
+
+class ItemInteractionPacket(BasePacket):
+    """Return an opaque action selected from a plugin-authored view."""
+
+    type: Literal["item_interaction"]
     itemId: str
     requestId: str = Field(min_length=1, max_length=128)
-    action: Literal["add", "replace", "remove"]
-    text: str | None = None
-    entryId: str | None = None
-    expectedText: str | None = None
+    action: ItemInteractionAction
+    value: str | None = Field(default=None, max_length=10000)
 
 
-class WhiteboardResultPacket(BasePacket):
-    """Acknowledge one message mutation only to its requester."""
+class ItemInteractionResultPacket(BasePacket):
+    """Correlated interaction feedback and the next accessible view."""
 
-    type: Literal["whiteboard_result"]
+    type: Literal["item_interaction_result"]
     itemId: str
-    requestId: str
+    requestId: str | None = None
     ok: bool
-    message: str
+    message: str = ""
+    view: ItemInteractionView | None = None
+    close: bool = False
 
 
 class ElevatorSelectFloorPacket(BasePacket):
@@ -709,7 +744,7 @@ ClientPacket = (
     | ItemHandPacket
     | ItemHandTargetsPacket
     | ItemUsePacket
-    | WhiteboardActionPacket
+    | ItemInteractionPacket
     | ItemSecondaryUsePacket
     | ElevatorSelectFloorPacket
     | ItemPianoNotePacket

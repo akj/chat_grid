@@ -12,6 +12,7 @@ mod entity_builder;
 mod forms;
 mod grid_map;
 mod history;
+mod interactions;
 mod listen;
 mod locate;
 mod mic_gain;
@@ -66,9 +67,7 @@ struct App {
     menu_rows: Vec<browser::Row>,
     property_requests: BTreeMap<u64, navigation::PropertyRequest>,
     property_drafts: BTreeMap<(String, String), String>,
-    board_requests: BTreeMap<String, navigation::BoardRequest>,
-    board_drafts: BTreeMap<(String, String), String>,
-    board_expected: BTreeMap<(String, String), String>,
+    interaction: interactions::State,
     request_sequence: u64,
     walking_keys: BTreeSet<i32>,
     last_move_at: Option<Instant>,
@@ -275,9 +274,7 @@ impl App {
                 self.reset_teleport();
                 self.property_requests.clear();
                 self.property_drafts.clear();
-                self.board_requests.clear();
-                self.board_drafts.clear();
-                self.board_expected.clear();
+                self.interaction = interactions::State::default();
                 self.close_screen();
 
                 self.update_audio_scene();
@@ -361,9 +358,7 @@ impl App {
         self.reset_teleport();
         self.property_requests.clear();
         self.property_drafts.clear();
-        self.board_requests.clear();
-        self.board_drafts.clear();
-        self.board_expected.clear();
+        self.interaction = interactions::State::default();
         self.walking_keys.clear();
         self.close_screen();
 
@@ -465,9 +460,7 @@ impl App {
                     self.walking_keys.clear();
                     self.property_requests.clear();
                     self.property_drafts.clear();
-                    self.board_requests.clear();
-                    self.board_drafts.clear();
-                    self.board_expected.clear();
+                    self.interaction = interactions::State::default();
                     self.close_screen();
                     self.update_audio_scene();
                     self.connection_lost(&reason);
@@ -484,6 +477,7 @@ impl App {
                     ) {
                         self.world_generation = self.world_generation.wrapping_add(1);
                         self.checkpoint_world_restored();
+                        self.interaction = interactions::State::default();
                         self.builder = builder::Builder::default();
                         self.entity_builder = entity_builder::Editor::default();
                         self.region_builder = region_builder::RegionBuilder::default();
@@ -1165,9 +1159,7 @@ pub fn run() {
             menu_rows: vec![],
             property_requests: BTreeMap::new(),
             property_drafts: BTreeMap::new(),
-            board_requests: BTreeMap::new(),
-            board_drafts: BTreeMap::new(),
-            board_expected: BTreeMap::new(),
+            interaction: interactions::State::default(),
             request_sequence: 0,
             walking_keys: BTreeSet::new(),
             last_move_at: None,

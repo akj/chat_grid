@@ -1,9 +1,8 @@
-import { applyServerItemUiDefinitions } from '../items/itemRegistry';
 import { incomingMessageSchema } from './protocol';
 import { describe, expect, it, vi } from 'vitest';
 import { createInitialState, type WallStructure, type WorldItem } from '../state/gameState';
 import { createOnMessageHandler } from './messageHandlers';
-import { createWhiteboardBehavior } from '../items/types/whiteboard/behavior';
+import { createInteractionBehavior } from '../items/types/interactionBehavior';
 import type { ItemBehaviorDeps } from '../items/types/runtimeShared';
 
 function setupRemoteMovement() {
@@ -229,32 +228,16 @@ describe('remote account identity', () => {
   });
 });
 
-describe('whiteboard interaction routing', () => {
-  it.each(['use', 'secondary_use'] as const)('opens authorized %s without a generic announcement or locate cue', async (action) => {
-    applyServerItemUiDefinitions({ itemTypes: [{ type: 'whiteboard', interactionMetadata: { maxEntries: 20, maxMessageLength: 255, secondaryUse: true } }] });
+describe('ordinary interaction routing', () => {
+  it('opens a server view without a generic chat or locate cue', async () => {
     const { state, updateStatus, pushChatMessage, deps } = setupRemoteMovement();
-    const board: WorldItem = {
-      id: 'board', type: 'whiteboard', title: 'Notes', x: 0, y: 0, z: 0,
-      params: { entries: [] }, capabilities: ['usable'], occupiedOffsets: [{ x: 0, y: 0 }],
-      createdBy: 'owner', updatedBy: 'owner', createdAt: 0, updatedAt: 0, version: 1,
-    };
-    state.items.set(board.id, board);
-    const behavior = createWhiteboardBehavior({
-      state, updateStatus, signalingSend: vi.fn(),
-      audio: { sfxUiBlip: vi.fn(), sfxUiCancel: vi.fn() },
-      confirm: vi.fn(), closeConfirmation: vi.fn(),
-      applyTextInputEdit: vi.fn(), setReplaceTextOnNextType: vi.fn(),
-    } as unknown as ItemBehaviorDeps);
-    const playLocateToneAt = vi.fn();
-    const handler = createOnMessageHandler({
-      ...deps, getItemById: (id) => state.items.get(id),
-      handleItemActionResultStatus: (message) => behavior.onActionResultStatus?.(message) ?? false,
-      playLocateToneAt,
-    });
-    await handler({ type: 'item_action_result', ok: true, action, itemId: board.id, message: '' });
-    expect(state.mode).toBe(action === 'use' ? 'whiteboardRead' : 'whiteboardEdit');
+    const behavior = createInteractionBehavior({state,updateStatus,signalingSend:vi.fn(),audio:{sfxUiBlip:vi.fn(),sfxUiCancel:vi.fn()},confirm:vi.fn(),closeConfirmation:vi.fn(),applyTextInputEdit:vi.fn(),setReplaceTextOnNextType:vi.fn()} as unknown as ItemBehaviorDeps);
+    const playLocateToneAt=vi.fn();
+    const handler=createOnMessageHandler({...deps,handleItemBehaviorIncomingMessage:message=>behavior.onIncomingMessage?.(message)??false,playLocateToneAt});
+    await handler(incomingMessageSchema.parse({type:'item_interaction_result',ok:true,itemId:'any-kind',view:{id:'choices',kind:'list',title:'Choices',rows:[{id:'one',label:'First',tooltip:'Help',action:{id:'select'}}]}}));
+    expect(state.mode).toBe('itemInteraction');
+    expect(updateStatus).toHaveBeenLastCalledWith('First');
     expect(pushChatMessage).not.toHaveBeenCalled();
-    expect(updateStatus).toHaveBeenCalledOnce();
     expect(playLocateToneAt).not.toHaveBeenCalled();
   });
 });

@@ -537,7 +537,7 @@ export function createOnMessageHandler(deps: MessageHandlerDeps): (message: Inco
         break;
       }
 
-      case 'whiteboard_result': {
+      case 'item_interaction_result': {
         deps.handleItemBehaviorIncomingMessage(message);
         break;
       }

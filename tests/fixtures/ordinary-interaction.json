@@ -1,0 +1,30 @@
+{
+  "id": "review",
+  "kind": "list",
+  "title": "Review note",
+  "rows": [
+    {
+      "id": "write",
+      "label": "Write a note",
+      "tooltip": "Enter writes a short note.",
+      "action": {
+        "id": "write",
+        "data": {
+          "opaque": "fixture-context"
+        }
+      }
+    }
+  ],
+  "commands": [],
+  "back": null,
+  "refresh": {
+    "id": "read",
+    "data": {}
+  },
+  "submit": null,
+  "value": "",
+  "label": "Note",
+  "maxLength": 24,
+  "submitLabel": "Save",
+  "message": ""
+}

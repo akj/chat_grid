@@ -2,7 +2,7 @@ import { type IncomingMessage } from '../../network/protocol';
 import { type GameMode, type WorldItem } from '../../state/gameState';
 import { type CommandDescriptor, type ModeInput } from '../../input/commandTypes';
 import { createPianoBehavior } from './piano/behavior';
-import { createWhiteboardBehavior } from './whiteboard/behavior';
+import { createInteractionBehavior } from './interactionBehavior';
 import type { MobileTextEntry } from '../../input/mobileController';
 import { type ItemBehavior, type ItemBehaviorDeps } from './runtimeShared';
 
@@ -11,7 +11,7 @@ export class ItemBehaviorRegistry {
   private readonly behaviors: ItemBehavior[];
 
   constructor(deps: ItemBehaviorDeps) {
-    this.behaviors = [createPianoBehavior(deps), createWhiteboardBehavior(deps)];
+    this.behaviors = [createPianoBehavior(deps), createInteractionBehavior(deps)];
   }
 
   /** Runs per-item initialization hooks after app bootstrap. */

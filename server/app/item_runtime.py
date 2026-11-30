@@ -39,7 +39,6 @@ from .items.types.elevator.runtime import ElevatorRuntime, ElevatorRuntimeCallba
 from .items.types.piano.runtime import PianoRuntime
 from .items.types.radio_station.runtime import RadioRuntime
 from .items.types.teleporter.validator import parse_destination
-from .items.types.whiteboard.actions import change_entries
 from .teleport_runtime import (
     TeleportDestination,
     TeleportRuntime,
@@ -71,8 +70,9 @@ from .models import (
     ItemUsePacket,
     ItemUseSoundPacket,
     WorldItem,
-    WhiteboardActionPacket,
-    WhiteboardResultPacket,
+    ItemInteractionView,
+    ItemInteractionPacket,
+    ItemInteractionResultPacket,
 )
 
 LOGGER = logging.getLogger("chgrid.server")
@@ -343,8 +343,8 @@ class ItemRuntime:
         if isinstance(packet, ItemUsePacket):
             await self._handle_use(client, packet)
             return True
-        if isinstance(packet, WhiteboardActionPacket):
-            await self._handle_whiteboard_action(client, packet)
+        if isinstance(packet, ItemInteractionPacket):
+            await self._handle_item_interaction(client, packet)
             return True
         if isinstance(packet, ItemSecondaryUsePacket):
             await self._handle_secondary_use(client, packet)
@@ -1249,7 +1249,12 @@ class ItemRuntime:
                 recording_state=self.piano.recording_state_for(use_item.id),
             )
         await self.send_result(
-            client, True, "use", use_result.self_message, use_item.id
+            client,
+            True,
+            "use",
+            use_result.self_message,
+            use_item.id,
+            interaction=use_result.interaction,
         )
         if (
             use_result.delayed_self_message is not None
@@ -1377,63 +1382,77 @@ class ItemRuntime:
             "secondary_use",
             secondary_result.self_message,
             secondary_item.id,
+            interaction=secondary_result.interaction,
         )
         return
 
-    async def _handle_whiteboard_action(
-        self, client: ClientConnection, packet: WhiteboardActionPacket
+    async def _handle_item_interaction(
+        self, client: ClientConnection, packet: ItemInteractionPacket
     ) -> None:
-        """Apply one authorized shared message change against the latest board state."""
+        """Authorize an item plugin's ordinary interaction against current state."""
 
         item = self.items.get(packet.itemId)
         error = None
+        result = None
+        unavailable = False
         if not self.client_has_permission(client, "item.use"):
             error = "Not authorized to use items."
-        elif item is None or item.type != "whiteboard":
-            error = "Whiteboard not found."
+            unavailable = True
+        elif item is None:
+            error = "Item not found."
+            unavailable = True
         elif item.carrierId not in (None, client.id):
             error = "Item is not available."
+            unavailable = True
         elif item.carrierId is None and not self.item_is_on_client_square(item, client):
             error = "Item is not on your square."
+            unavailable = True
         elif self.is_teleporting(client):
             error = "You are already in a teleport transition."
-        elif not self.consume_rate_limit(client, "item_updates"):
-            error = "You are changing items too quickly. Please wait a moment."
+            unavailable = True
         else:
+            handler = get_item_type_handler(item.type)
             try:
-                entries = change_entries(
-                    item,
-                    packet.action,
-                    packet.text,
-                    packet.entryId,
-                    packet.expectedText,
-                )
+                if handler.interact is None:
+                    raise ValueError("This item has no managed interaction.")
+                result = handler.interact(item, packet.action, packet.value)
+                if result.updated_params is not None:
+                    if not self.consume_rate_limit(client, "item_updates"):
+                        raise ValueError(
+                            "You are changing items too quickly. Please wait a moment."
+                        )
+                    candidate = item.model_copy(
+                        update={"params": {**item.params, **result.updated_params}}
+                    )
+                    item.params = handler.validate_update(candidate, candidate.params)
+                    item.updatedAt = self.item_service.now_ms()
+                    actor_id, actor_name = self._item_updated_actor(client)
+                    item.updatedBy = actor_id
+                    item.updatedByName = actor_name
+                    item.version += 1
+                    self.request_state_save()
+                    await self.broadcast_item(item)
+                    if result.play_use_sound:
+                        await self._play_item_use_sound(item)
+                    # Delivery can yield to another writer. Refresh read-only
+                    # projections from the latest canonical item afterward.
+                    if result.view.refresh is not None:
+                        refreshed = handler.interact(item, result.view.refresh, None)
+                        result = type(result)(
+                            view=refreshed.view, message=result.message
+                        )
             except ValueError as exc:
                 error = str(exc)
-            else:
-                item.params = {"entries": entries}
-                item.updatedAt = self.item_service.now_ms()
-                actor_id, actor_name = self._item_updated_actor(client)
-                item.updatedBy = actor_id
-                item.updatedByName = actor_name
-                item.version += 1
-                self.request_state_save()
-                await self.broadcast_item(item)
-                if packet.action in ("add", "replace"):
-                    await self._play_item_use_sound(item)
         await self.delivery.send(
             client,
-            WhiteboardResultPacket(
-                type="whiteboard_result",
+            ItemInteractionResultPacket(
+                type="item_interaction_result",
                 itemId=packet.itemId,
                 requestId=packet.requestId,
                 ok=error is None,
-                message=error
-                or {
-                    "add": "Message added.",
-                    "replace": "Message replaced.",
-                    "remove": "Message erased.",
-                }[packet.action],
+                message=error or (result.message if result else ""),
+                view=result.view if result and error is None else None,
+                close=unavailable,
             ),
         )
 
@@ -1891,9 +1910,21 @@ class ItemRuntime:
         item_id: str | None = None,
         *,
         request_id: str | None = None,
+        interaction: ItemInteractionView | None = None,
     ) -> None:
         """Send a structured item action result to one client."""
 
+        if interaction is not None and item_id is not None:
+            await self.delivery.send(
+                client,
+                ItemInteractionResultPacket(
+                    type="item_interaction_result",
+                    itemId=item_id,
+                    ok=True,
+                    view=interaction,
+                ),
+            )
+            return
         await self.delivery.send(
             client,
             ItemActionResultPacket(
