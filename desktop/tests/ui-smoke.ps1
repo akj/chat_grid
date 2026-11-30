@@ -357,6 +357,33 @@ try {
         Invoke-Element (Find-NamedElement $login 'Log in' -ControlType ([Windows.Automation.ControlType]::Button))
         Wait-DialogClosed 'Log in'
         Find-NamedElement $window 'Logged in' -ControlType ([Windows.Automation.ControlType]::Text) | Out-Null
+        [void][ChatGridTestDesktop]::PostMessage($gridHandle,0x0100,[IntPtr]86,[IntPtr]::Zero)
+        $gainDialog = Find-NamedElement $root 'Microphone gain' -ControlType ([Windows.Automation.ControlType]::Window)
+        $gainField = Find-NamedElement $gainDialog 'Gain' -ControlType ([Windows.Automation.ControlType]::Edit)
+        $gainValue = Editable-Value $gainField
+        $gainValue.SetValue('5')
+        $saveGain = Find-NamedElement $gainDialog 'Save' -ControlType ([Windows.Automation.ControlType]::Button)
+        Invoke-Element $saveGain
+        $deadline = [DateTime]::UtcNow.AddSeconds(5)
+        $gainHistory = Find-NamedElement $window 'History' -ControlType ([Windows.Automation.ControlType]::Document)
+        do {
+            $gainFeedback = $gainHistory.GetCurrentPattern([Windows.Automation.TextPattern]::Pattern).DocumentRange.GetText(-1)
+            if ($gainFeedback.Contains('Volume must be between 0.5 and 4.')) { break }
+            if ([DateTime]::UtcNow -ge $deadline) { throw 'Invalid microphone gain was not rejected.' }
+            Start-Sleep -Milliseconds 50
+        } while ($true)
+        $gainValue.SetValue('1.25')
+        [void][ChatGridTestDesktop]::PostMessage([IntPtr]$gainField.Current.NativeWindowHandle,0x0100,[IntPtr]38,[IntPtr]::Zero)
+        $deadline = [DateTime]::UtcNow.AddSeconds(5)
+        while ($gainValue.Current.Value -ne '1.3') {
+            if ([DateTime]::UtcNow -ge $deadline) { throw 'Up did not preview the next microphone gain value.' }
+            Start-Sleep -Milliseconds 50
+        }
+        Invoke-Element $saveGain
+        Wait-DialogClosed 'Microphone gain'
+        $preferences = Get-Content -LiteralPath $preferencesFile -Raw | ConvertFrom-Json
+        if ([Math]::Abs($preferences.microphone_gain - 1.3) -gt 0.0001) { throw 'Microphone gain did not persist.' }
+        Write-Output 'PASS: V opens microphone gain, rejects invalid input, previews one step, and saves the adjusted value.'
         $chat = Find-NamedElement $window 'Chat' -ControlType ([Windows.Automation.ControlType]::Edit)
         $chatHandle = [IntPtr]$chat.Current.NativeWindowHandle
         $history = Find-NamedElement $window 'History' -ControlType ([Windows.Automation.ControlType]::Document)

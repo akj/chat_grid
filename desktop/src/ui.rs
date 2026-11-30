@@ -10,6 +10,7 @@ mod doors;
 mod forms;
 mod history;
 mod listen;
+mod mic_gain;
 mod navigation;
 mod piano;
 mod teleport;
@@ -871,6 +872,15 @@ impl App {
         }
         match (code, letter, key.shift_down()) {
             (_, 'v', true) => self.start_calibration(),
+            (_, 'v', false) => {
+                if !self.can_send_voice() {
+                    self.say("Voice send is disabled for this account.", true);
+                } else if self.calibration.is_some() {
+                    self.say("Mic calibration already running.", true);
+                } else {
+                    self.request_dialog(dialogs::Request::MicrophoneGain);
+                }
+            }
             (_, 'm', false) => {
                 if !self.can_send_voice() {
                     self.say("Voice send is disabled for this account.", true);

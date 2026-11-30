@@ -31,6 +31,7 @@ pub(super) enum TextAction {
 }
 
 pub(super) enum Request {
+    MicrophoneGain,
     Server,
     Credentials(bool),
     Settings,
@@ -102,6 +103,10 @@ fn dispatch(state: &Rc<RefCell<App>>) {
     // All forms run without borrowing App. Timer callbacks continue to consume
     // world packets and update audio while the user types or reads a document.
     match pending.request {
+        Request::MicrophoneGain => {
+            super::mic_gain::edit(state, pending.generation);
+            state.borrow_mut().dialog_active = false;
+        }
         Request::Server => {
             let value = forms::server(&frame, &servers);
             let mut app = state.borrow_mut();
