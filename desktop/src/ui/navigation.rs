@@ -202,6 +202,7 @@ impl App {
             selection,
         );
         self.grid.show(false);
+        self.map.show(false);
         self.update_floor_title();
         self.menu_label.show(true);
         self.menu.show(true);
@@ -236,6 +237,7 @@ impl App {
         self.menu.show(false);
         self.menu_label.show(false);
         self.grid.show(true);
+        self.map.show(self.state.player.is_some());
         self.panel.layout();
         self.grid.set_focus();
     }
@@ -366,7 +368,9 @@ impl App {
         };
         match self.screen {
             Screen::Users => self.open_screen(Screen::UserActions { user_id: id }),
-            Screen::Items => self.open_screen(Screen::ItemActions { item_id: id }),
+            Screen::Items | Screen::MapItems { .. } => {
+                self.open_screen(Screen::ItemActions { item_id: id })
+            }
             Screen::SelectItem { .. } => {
                 if let Some(browser::SelectionTarget::Item(item_id)) = self
                     .menu_rows
@@ -439,6 +443,7 @@ impl App {
             Screen::Items => {
                 self.teleport_to("item", &id);
             }
+            Screen::MapItems { .. } => self.open_screen(Screen::ItemActions { item_id: id }),
             Screen::SelectItem { purpose } => {
                 if let Some(row) = self.menu_rows.iter().find(|row| row.id == id).cloned() {
                     self.perform_selection_row(&row, purpose);
