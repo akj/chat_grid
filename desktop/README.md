@@ -10,6 +10,8 @@ Use `/msg Alex Hello` or `'Alex Hello` in chat. Quote full names containing spac
 
 On a voice-enabled grid, Windows joins the same LiveKit room as the browser. Press **M** to start transmitting on the default Windows microphone and press **M** again to mute. Microphone transmission starts muted on each connection. Remote voices use each speaker's confirmed grid position.
 
+Press **Shift+1** to hear your own microphone locally. Press **Shift+V** and speak for five seconds to calibrate its gain. Calibration saves the gain for future sessions. Both controls work while transmission is muted. Use headphones for local monitoring.
+
 Install the x64 MSVC Build Tools with the Windows SDK and redistributables, Rust via rustup, CMake and Ninja. Run these commands in `desktop`. Rustup reads the pinned version from `rust-toolchain.toml`.
 
 ```powershell

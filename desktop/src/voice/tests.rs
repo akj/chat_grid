@@ -3,10 +3,6 @@ use chatgrid::{
     session::SessionState,
     world_audio::{AudioScene, AudioSettings},
 };
-use livekit::webrtc::{
-    audio_frame::AudioFrame,
-    audio_source::{AudioSourceOptions, RtcAudioSource, native::NativeAudioSource},
-};
 use serde_json::json;
 use std::sync::{Arc, RwLock};
 
@@ -16,33 +12,31 @@ async fn real_room_positions_and_filters_remote_pcm() {
     let url = std::env::var("CHATGRID_TEST_VOICE_URL").unwrap();
     let sender_token = std::env::var("CHATGRID_TEST_VOICE_SENDER").unwrap();
     let receiver_token = std::env::var("CHATGRID_TEST_VOICE_RECEIVER").unwrap();
-    let (sender, _events) = Room::connect(&url, &sender_token, RoomOptions::default())
-        .await
-        .unwrap();
-    let source = NativeAudioSource::new(AudioSourceOptions::default(), 48000, 1, 50);
-    let track = LocalAudioTrack::create_audio_track("tone", RtcAudioSource::Native(source.clone()));
-    sender
-        .local_participant()
-        .publish_track(
-            LocalTrack::Audio(track),
-            TrackPublishOptions {
-                source: TrackSource::Microphone,
-                ..Default::default()
-            },
-        )
-        .await
-        .unwrap();
+    let (input, _device, frames) = crate::input_audio::InputAudio::simulated(48000);
+    let (sender_mixer, _sender_output) =
+        rodio::mixer::mixer(2.try_into().unwrap(), 48000.try_into().unwrap());
+    let sender = Voice::connect(
+        &url,
+        &sender_token,
+        sender_mixer,
+        Arc::new(RwLock::new(AudioScene::default())),
+        input.clone(),
+    )
+    .unwrap();
     let tone = tokio::spawn(async move {
         let mut phase = 0usize;
         let mut tick = tokio::time::interval(Duration::from_millis(10));
         loop {
             tick.tick().await;
-            let mut frame = AudioFrame::new(48000, 1, 480);
-            for sample in frame.data.to_mut() {
-                *sample = (9000.0 * (phase as f64 * std::f64::consts::TAU / 100.0).sin()) as i16;
-                phase = (phase + 1) % 100;
-            }
-            source.capture_frame(&frame).await.unwrap();
+            let samples = (0..480)
+                .map(|_| {
+                    let sample =
+                        (9000.0 * (phase as f64 * std::f64::consts::TAU / 100.0).sin()) as i16;
+                    phase = (phase + 1) % 100;
+                    sample
+                })
+                .collect();
+            let _ = frames.send(crate::input_audio::InputEvent::Samples(samples));
         }
     });
     let (mixer, mut pcm) = rodio::mixer::mixer(2.try_into().unwrap(), 48000.try_into().unwrap());
@@ -54,7 +48,33 @@ async fn real_room_positions_and_filters_remote_pcm() {
         .write()
         .unwrap()
         .update(&state, AudioSettings::default());
-    let voice = Voice::connect(&url, &receiver_token, mixer, scene.clone()).unwrap();
+    let voice = Voice::connect(
+        &url,
+        &receiver_token,
+        mixer,
+        scene.clone(),
+        crate::input_audio::InputAudio::new(1.0),
+    )
+    .unwrap();
+    let calibration = crate::input_audio::Calibration::start(input.clone()).unwrap();
+    let gain = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let (left, right) = energy(&mut pcm);
+            assert!(
+                left + right < 0.01,
+                "Local calibration must not transmit while muted"
+            );
+            if let Some(result) = calibration.result() {
+                break result.unwrap();
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(gain, 1.25);
+    input.set_gain(gain);
+    sender.toggle_microphone();
     assert!(
         hear_side(&mut pcm, true).await,
         "Expected right-positioned voice; {:?}",
@@ -81,9 +101,16 @@ async fn real_room_positions_and_filters_remote_pcm() {
         hear_side(&mut pcm, false).await,
         "Returning voice should resubscribe on the left"
     );
+    sender.mute();
+    for _ in 0..80 {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        energy(&mut pcm);
+    }
+    let (left, right) = energy(&mut pcm);
+    assert!(left + right < 0.01, "Muted microphone still audible");
     drop(voice);
     tone.abort();
-    sender.close().await.unwrap();
+    drop(sender);
 }
 
 async fn hear_side(pcm: &mut impl Iterator<Item = f32>, right: bool) -> bool {

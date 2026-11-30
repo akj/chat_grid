@@ -21,12 +21,19 @@ pub struct Voice {
     events: mpsc::Receiver<String>,
 }
 
+struct Devices {
+    mixer: Mixer,
+    scene: SharedAudioScene,
+    input: crate::input_audio::InputAudio,
+}
+
 impl Voice {
     pub fn connect(
         url: &str,
         token: &str,
         mixer: Mixer,
         scene: SharedAudioScene,
+        input: crate::input_audio::InputAudio,
     ) -> Result<Self, String> {
         let endpoint = Url::parse(url).map_err(|_| "Invalid voice server URL.")?;
         let local = matches!(
@@ -50,7 +57,16 @@ impl Voice {
                     .build();
                 match runtime {
                     Ok(rt) => rt.block_on(run(
-                        endpoint, token, mixer, scene, controls, handle, events_tx,
+                        endpoint,
+                        token,
+                        Devices {
+                            mixer,
+                            scene,
+                            input,
+                        },
+                        controls,
+                        handle,
+                        events_tx,
                     )),
                     Err(_) => {
                         let _ = events_tx.send("Voice could not start.".into());
@@ -81,12 +97,16 @@ impl Voice {
 async fn run(
     endpoint: Url,
     token: String,
-    mixer: Mixer,
-    scene: SharedAudioScene,
+    devices: Devices,
     mut controls: watch::Receiver<bool>,
     handle: Weak<watch::Sender<bool>>,
     events_tx: mpsc::Sender<String>,
 ) {
+    let Devices {
+        mixer,
+        scene,
+        input,
+    } = devices;
     let mut options = RoomOptions::default();
     options.auto_subscribe = false;
     let connect = Room::connect(endpoint.as_str(), &token, options);
@@ -130,7 +150,9 @@ async fn run(
         if wanted != mic_enabled {
             mic_enabled = wanted;
             if wanted {
-                match Microphone::start(&room, events_tx.clone(), controls.clone()).await {
+                match Microphone::start(&room, input.clone(), events_tx.clone(), controls.clone())
+                    .await
+                {
                     Ok(input) => {
                         mic = Some(input);
                         let _ = events_tx.send("Microphone unmuted.".into());
