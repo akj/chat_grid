@@ -11,7 +11,12 @@ from collections.abc import Callable
 from pathlib import Path
 from .client import ClientConnection
 from .item_catalog import get_item_definition
-from .item_geometry import item_bounds, move_item, validate_item_bounds
+from .item_geometry import (
+    item_bounds,
+    move_item,
+    nearest_item_cell,
+    validate_item_bounds,
+)
 from .elevator_geometry import parse_stops, validate_shaft_support
 from .items.types.elevator.validator import validate_update as validate_elevator_update
 from .models import PersistedWorldItem, WorldItem
@@ -112,20 +117,7 @@ class ItemService:
     def item_occupies_position(item: WorldItem, *, x: int, y: int, z: int) -> bool:
         """Return whether an item's floor-aware footprint occupies one cell."""
 
-        floor_zs = item.params.get("floorZs")
-        bounds = item_bounds(item)
-        occupies_floor = (
-            z in floor_zs if isinstance(floor_zs, list) else item.z <= z <= bounds[5]
-        )
-        if not occupies_floor:
-            return False
-        if any(getattr(item, field) is not None for field in ("endX", "endY", "endZ")):
-            return item.x <= x <= bounds[3] and item.y <= y <= bounds[4]
-        return any(
-            item.x + int(offset.get("x", 0)) == x
-            and item.y + int(offset.get("y", 0)) == y
-            for offset in item.occupiedOffsets
-        )
+        return nearest_item_cell(item, x, y, z) == (x, y)
 
     def drop_carried_items_for_disconnect(
         self,

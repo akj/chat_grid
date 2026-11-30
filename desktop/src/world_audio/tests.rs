@@ -358,3 +358,27 @@ fn transition_envelope_uses_linear_time_and_bypasses_interface_feedback() {
     scene.reset_presentation();
     assert_eq!(scene.transition_gain(AudioLayer::World), 1.0);
 }
+
+#[test]
+fn boarding_starts_once_forced_steps_are_silent_and_manual_steps_remain() {
+    let mut state = world();
+    let mut runtime = WorldAudioRuntime::default();
+    let mut packet = json!({"type":"update_position","id":"self","x":0,"y":0,"z":0,"facingDeg":0,"acousticZoneId":"floor:0","ridingTravelatorId":"belt"});
+    let cues = runtime.handle_packet(&state, &packet);
+    assert_eq!(cues.len(), 1);
+    assert_eq!(cues[0].sound, "/sounds/travelator_start.ogg");
+    assert!(cues[0].source.is_none());
+    state.apply(&packet).unwrap();
+    packet["x"] = json!(1);
+    packet["travelatorId"] = json!("belt");
+    assert!(runtime.handle_packet(&state, &packet).is_empty());
+    state.apply(&packet).unwrap();
+    packet["x"] = json!(2);
+    packet["travelatorId"] = Value::Null;
+    let cues = runtime.handle_packet(&state, &packet);
+    assert_eq!(cues.len(), 1);
+    assert!(cues[0].sound.contains("steps/bridge/"));
+    state.apply(&packet).unwrap();
+    packet["ridingTravelatorId"] = Value::Null;
+    assert!(runtime.handle_packet(&state, &packet).is_empty());
+}

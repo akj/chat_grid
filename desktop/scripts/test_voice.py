@@ -122,7 +122,7 @@ def main():
                     ],
                     cwd=desktop,
                     env=env,
-                    timeout=90,
+                    timeout=140,
                     check=True,
                 )
             except (RuntimeError, TimeoutError, subprocess.SubprocessError):

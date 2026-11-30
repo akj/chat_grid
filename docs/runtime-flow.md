@@ -122,7 +122,7 @@ Core incoming message effects:
 ## Stale Connection Recovery
 
 - Voice recovers independently when LiveKit disconnects while the grid session is running. It requests fresh credentials for up to three recovery attempts, with waits of 2, 4, and 8 seconds. It never rejoins with a cached token. After the final request it allows eight seconds for credentials to arrive; a received token cancels that timer while joining. Exhaustion reports failure and asks the user to disconnect and connect to retry.
-- Successful voice recovery announces â€œVoice reconnected.â€ and resets the attempt limit. Intentional cleanup cancels pending requests and prevents an unfinished join from reviving the voice session. The existing processed microphone track and peer subscription rules are retained during recovery.
+- Successful voice recovery announces “Voice reconnected.” and resets the attempt limit. Intentional cleanup cancels pending requests and prevents an unfinished join from reviving the voice session. The existing processed microphone track and peer subscription rules are retained during recovery.
 - When LiveKit reconnects its existing room, the client publishes or replaces any microphone track acquired during the interruption before announcing recovery. Publication failure starts the same bounded fresh-token recovery; completion after cleanup or room replacement cannot affect the current session.
 - Speaker selection applies to the Web Audio context that outputs voice, item, and effect sounds. The selector is disabled when the browser lacks Web Audio output-device selection.
 - An unplugged microphone is announced and capture falls back once to the default input. Replacement preserves user mute and voice permissions; failed fallback reports the unavailable microphone. Late captures after cleanup or a newer device selection are discarded. Device lists refresh on device changes while Settings is open.
@@ -130,7 +130,7 @@ Core incoming message effects:
 - If websocket closes unexpectedly, client starts reconnect flow immediately.
 - While running, client also sends heartbeat `ping` every 10 seconds (fallback for silent half-open cases).
 - Two consecutive heartbeat intervals without a `pong` start reconnect flow; one missed interval is tolerated. A received pong resets the miss counter.
-- Reconnect flow makes up to 8 attempts, then asks the user to press Connect. The delay before attempt n is min(30 s, 5 s Ã— 2^(n-1)) with Â±20% jitter so clients do not retry in lockstep (about 5, 10, 20, then 30 seconds; roughly 3 minutes in total). Each retry message states the next delay.
+- Reconnect flow makes up to 8 attempts, then asks the user to press Connect. The delay before attempt n is min(30 s, 5 s × 2^(n-1)) with ±20% jitter so clients do not retry in lockstep (about 5, 10, 20, then 30 seconds; roughly 3 minutes in total). Each retry message states the next delay.
 - Returning to a visible tab brings a waiting retry forward without exceeding the attempt limit.
 - Each attempt waits for a complete server welcome: socket opening has a 10-second timeout, followed by an 8-second welcome timeout. Saved-session authentication uses the same welcome deadline.
 - Disconnect, logout, and a new manual connection cancel pending retries and connection attempts. Closed, failed, and replaced sockets cannot affect a newer attempt; welcome timers are cleared when their attempt finishes.
@@ -142,20 +142,20 @@ Core incoming message effects:
 ## Carried Item Presentation
 
 - `H` announces all items held by the local player or says they are holding nothing.
-- `L` and `Shift+L` append carried item titles after the userâ€™s location, only when carrying something. These descriptions use the current server-synchronized `carrierId` on items.
-- Pickup enforces `items.max_carried_items` from server config, default `2`. Every held item follows walking, teleport, and elevator travel. Disconnect drops all of them at the last tile (or the elevatorâ€™s last completed landing); reconnect does not restore carrying.
+- `L` and `Shift+L` append carried item titles after the user’s location, only when carrying something. These descriptions use the current server-synchronized `carrierId` on items.
+- Pickup enforces `items.max_carried_items` from server config, default `2`. Every held item follows walking, teleport, and elevator travel. Disconnect drops all of them at the last tile (or the elevator’s last completed landing); reconnect does not restore carrying.
 - Item action menus combine held items with ground items on the current square. `Shift+D` selects a pickup or drop action by item; use, secondary use, edit, inspect, and management likewise select one target when there are several.
 - The item list and map actions can edit, duplicate, or transfer ownership of a selected ground item from any square. The server checks each action's permission and the current carrier. Duplication creates the copy at the caller's position and validates placement there. Pickup and deletion of ground items require the player to be on the item's square.
 
-- Selecting â€œHand to userâ€ requests eligible recipients from the server: online, on the same floor within five grid squares (Chebyshev distance), with pickup permission and a free carrying slot. Selecting a name sends the hand request; the server rechecks eligibility before moving the item into that userâ€™s hands, leaving ownership unchanged.
-- â€œTransfer ownershipâ€ works for ground items and items in your hands. The recipient list includes offline accounts and selecting a recipient opens a confirmation. The item keeps its carrier and position. Recipients can be anywhere and can already be holding their maximum number of items.
+- Selecting “Hand to user” requests eligible recipients from the server: online, on the same floor within five grid squares (Chebyshev distance), with pickup permission and a free carrying slot. Selecting a name sends the hand request; the server rechecks eligibility before moving the item into that user’s hands, leaving ownership unchanged.
+- “Transfer ownership” works for ground items and items in your hands. The recipient list includes offline accounts and selecting a recipient opens a confirmation. The item keeps its carrier and position. Recipients can be anywhere and can already be holding their maximum number of items.
 
 ## Authorization Runtime
 
 - Server enforces item/chat/nickname/voice/admin/World Builder permissions for each packet.
 - Role and permission changes apply live to connected users without reconnect.
-- `voice.send` revocation is pushed immediately via `auth_permissions`; client mutes outbound voice track. Current permissions and the userâ€™s mute setting are reapplied after microphone setup or replacement.
-- Successful role creation/deletion triggers a fresh `admin_roles_list` request so menus reflect the serverâ€™s current roles.
+- `voice.send` revocation is pushed immediately via `auth_permissions`; client mutes outbound voice track. Current permissions and the user’s mute setting are reapplied after microphone setup or replacement.
+- Successful role creation/deletion triggers a fresh `admin_roles_list` request so menus reflect the server’s current roles.
 
 ## Floors And Elevators
 
@@ -214,7 +214,7 @@ If saved platform geometry is corrupt, startup stops so the remaining files can 
 
 ## Ambiance audio
 
-The server persists authored ambiance rectangles and supplies the sound catalog. Welcome replaces the client's region snapshot; live upserts/removals update it without restarting the session. The ambiance builder keeps pending property edits separate from that snapshot so rapid adjustments build on the latest requested value. Each ordered update action result retires one pending edit, including rejected edits; welcome clears pending edits for the new session. Each active loop uses the nearest point on its region rather than the rectangle center. Inside is centered at the configured volume; outside uses `(1 - distance / fadeDistance)Â²`, clamped to silence beyond Fade distance. Gain and direction use shared spatial smoothing; leaving range fades the existing loop to silence before releasing its graph. Regions can overlap. Wall and acoustic-zone transmission applies at that nearest point before the shared standard/HRTF panner. The World layer controls all ambiance loops, and disconnect releases them.
+The server persists authored ambiance rectangles and supplies the sound catalog. Welcome replaces the client's region snapshot; live upserts/removals update it without restarting the session. The ambiance builder keeps pending property edits separate from that snapshot so rapid adjustments build on the latest requested value. Each ordered update action result retires one pending edit, including rejected edits; welcome clears pending edits for the new session. Each active loop uses the nearest point on its region rather than the rectangle center. Inside is centered at the configured volume; outside uses `(1 - distance / fadeDistance)²`, clamped to silence beyond Fade distance. Gain and direction use shared spatial smoothing; leaving range fades the existing loop to silence before releasing its graph. Regions can overlap. Wall and acoustic-zone transmission applies at that nearest point before the shared standard/HRTF panner. The World layer controls all ambiance loops, and disconnect releases them.
 
 ## Item teleport transitions
 
@@ -222,5 +222,6 @@ An item plugin can return `ItemUseResult.teleport_destination`. Shared server or
 
 The world-audio transition bus tracks its scheduled gain using the audio clock, including when no source is active. Arrival pins this bus to silence before starting the destination fade, so newly loaded radio streams follow the same fade as existing sources.
 
-Travelator transport uses a server task rather than the render loop. The task and packet-driven walking share platform validation, wall/door collision, canonical position delivery, saved position updates and carried-item synchronization. Automatic transport is separate from held-arrow timing, but both mutate the same confirmed player position. The world mutation gate prevents a belt tick from racing an exclusive checkpoint restore; shutdown and restore drain the task before replacing transient boarding state.
 Native Windows forms are dispatched after the initiating UI callback returns. The network/audio polling timer remains active while a form is open; no application state borrow spans a nested dialog event loop. Connection changes and world restores invalidate pending world edits and confirmations, so submitting an old form cannot mutate a newly connected or restored world.
+
+Travelator transport uses a server task rather than the render loop. The task and packet-driven walking share platform validation, wall/door collision, canonical position delivery, saved position updates and carried-item synchronization. Automatic transport is separate from held-arrow timing, but both mutate the same confirmed player position. The world mutation gate prevents a belt tick from racing an exclusive checkpoint restore; shutdown and restore drain the task before replacing transient boarding state.
