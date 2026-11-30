@@ -112,7 +112,7 @@ def main() -> None:
         items.save_state()
         if args.piano:
             listener = auth.register("PianoObserver", "Native-Test-Password")
-            auth.set_last_position(listener.user.id, 0, 0, 40)
+            auth.set_last_position(listener.user.id, 3, 0, 40)
         if args.doors:
             from argon2 import PasswordHasher
             from app.models import WallDoor
