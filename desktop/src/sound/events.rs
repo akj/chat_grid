@@ -76,7 +76,14 @@ pub(super) struct Events {
 }
 
 pub(super) fn decode(data: SoundData, cancelled: &AtomicBool) -> Result<Clip, String> {
-    let decoder = Decoder::new(Cursor::new(data)).map_err(|error| error.to_string())?;
+    // Cached/bundled bytes are seekable, including MP4 files with trailing metadata.
+    let length = data.as_ref().len() as u64;
+    let decoder = Decoder::builder()
+        .with_data(Cursor::new(data))
+        .with_byte_len(length)
+        .with_seekable(true)
+        .build()
+        .map_err(|error| error.to_string())?;
     decode_source(decoder, cancelled)
 }
 

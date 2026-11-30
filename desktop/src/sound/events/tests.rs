@@ -236,3 +236,25 @@ fn a_detached_pending_use_cannot_migrate_to_a_new_login_with_the_same_world() {
     assert!(events.ready_events(&scene, &mut cache).is_empty());
     assert!(events.pending.is_empty());
 }
+
+#[test]
+fn encoded_media_codecs_prepare_bundled_and_cached_event_pcm() {
+    use crate::media::codec_fixtures::{SUPPORTED, assert_pcm};
+    for &(name, bytes) in SUPPORTED {
+        for data in [
+            SoundData::Bundled(bytes),
+            SoundData::Cached(Arc::from(bytes)),
+        ] {
+            let (clip, mono) =
+                decode(data, &AtomicBool::new(false)).unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert!(!mono, "{name}");
+            assert_pcm(clip, name);
+        }
+    }
+    for bytes in [
+        include_bytes!("../../../tests/fixtures/media/opus.ogg").as_slice(),
+        include_bytes!("../../../tests/fixtures/media/opus.webm").as_slice(),
+    ] {
+        assert!(decode(SoundData::Bundled(bytes), &AtomicBool::new(false)).is_err());
+    }
+}
