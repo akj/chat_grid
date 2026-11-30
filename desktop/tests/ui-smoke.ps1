@@ -372,6 +372,16 @@ try {
         [void][ChatGridTestDesktop]::PostMessage([IntPtr]$editor.Current.NativeWindowHandle, 0x0100, [IntPtr]38, [IntPtr]::Zero)
         Find-NamedElement $editor 'Title: Renamed Beacon' | Out-Null
         Write-Output 'PASS: real-grid login, protected password, native item property list, title editing and value-only confirmation.'
+        Invoke-Element (Find-NamedElement $editor 'Emit effect: off')
+        $selector=Find-NamedElement $window 'Menu' -ControlType ([Windows.Automation.ControlType]::List)
+        Invoke-Element (Find-NamedElement $selector 'off')
+        $effect=Find-NamedElement $editor 'Emit effect: off'
+        $deadline=[DateTime]::UtcNow.AddSeconds(10)
+        while (-not $effect.Current.HasKeyboardFocus) {
+            if ([DateTime]::UtcNow -ge $deadline) {throw 'The selector did not return focus to the edited property.'}
+            Start-Sleep -Milliseconds 50
+        }
+        Write-Output 'PASS: property selector returns to the edited row without a duplicate item-name announcement.'
         if ($TestBuilder) {
             function Edit-BuilderField([string]$Label,[string]$Current,[string]$New,$ExpectedDraft=$null) {
                 $list=Find-NamedElement $window 'Menu' -ControlType ([Windows.Automation.ControlType]::List)
@@ -489,6 +499,24 @@ try {
             if ($null -ne $stop) { break }
             if ([DateTime]::UtcNow -ge $deadline) { throw 'Boarding the three-stop elevator did not open its accessible floor list.' }
         } while ($true)
+        if ($env:CHGRID_UI_ELEVATOR_MARKER) {
+            function Review-PeerNotice([string]$Expected) {
+                $deadline=[DateTime]::UtcNow.AddSeconds(10)
+                while (-not $transcript.DocumentRange.GetText(-1).Contains($Expected)) {
+                    if ([DateTime]::UtcNow -ge $deadline) {throw "Missing elevator peer notice: $Expected; got $($transcript.DocumentRange.GetText(-1))"}
+                    Start-Sleep -Milliseconds 50
+                }
+                $before=$transcript.DocumentRange.GetText(-1)
+                [void][ChatGridTestDesktop]::PostMessage($gridHandle,0x0100,[IntPtr]190,[IntPtr]::Zero)
+                Find-NamedElement $window $Expected -ControlType ([Windows.Automation.ControlType]::Text) | Out-Null
+                if ($transcript.DocumentRange.GetText(-1) -ne $before) {throw 'Reviewing an elevator peer notice appended history.'}
+            }
+            [IO.File]::WriteAllText($env:CHGRID_UI_ELEVATOR_MARKER,'enter')
+            Review-PeerNotice 'observer entered Test lift.'
+            [IO.File]::WriteAllText($env:CHGRID_UI_ELEVATOR_MARKER,'leave')
+            Review-PeerNotice 'observer left Test lift.'
+            Write-Output 'PASS: elevator peer entry/exit are reviewable without growing History.'
+        }
         Invoke-Element $stop
         $deadline = [DateTime]::UtcNow.AddSeconds(5)
         do {
