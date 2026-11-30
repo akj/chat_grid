@@ -314,7 +314,10 @@ impl App {
                     self.connection_lost(&reason);
                 }
                 SessionEvent::Packet(packet) => {
-                    if packet["type"] == "world_restored" {
+                    if matches!(
+                        packet["type"].as_str(),
+                        Some("welcome" | "world_restored" | "auth_required")
+                    ) {
                         self.world_generation = self.world_generation.wrapping_add(1);
                         self.builder = builder::Builder::default();
                         self.builder_option_parent = None;
