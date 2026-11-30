@@ -43,7 +43,8 @@ def main() -> None:
         auth = AuthService(data / "chatgrid.db", secret, 8, 32, 2, 32)
         account = auth.register("NativeUi", "Native-Test-Password")
         observer = auth.register("Observer", "Native-Test-Password")
-        auth.set_last_position(observer.user.id, 2, 0, 0)
+        auth.set_last_position(observer.user.id, 2, 0, 40)
+        auth.set_last_position(account.user.id, 0, 0, 40)
         owner = ClientConnection(
             websocket=cast(ServerConnection, None),
             id="fixture",
@@ -52,7 +53,7 @@ def main() -> None:
             nickname="NativeUi",
             x=0,
             y=0,
-            z=0,
+            z=40,
         )
         items = ItemService(data / "items.json")
         widget = items.default_item(owner, "widget")
@@ -65,6 +66,14 @@ def main() -> None:
         carried = items.default_item(owner, "widget")
         carried.title = "Satchel"
         items.add_item(carried)
+        owner.user_id = account.user.id
+        owner.username = account.user.username
+        owner.x = 1
+        owner.z = 0
+        elevator = items.default_item(owner, "elevator")
+        elevator.title = "Test lift"
+        elevator.params.update(floorZs=[0, 20, 40], doorOpenSeconds=10)
+        items.add_item(elevator)
         items.save_state()
         auth.close()
         config = runtime / "config.toml"

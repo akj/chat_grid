@@ -241,6 +241,53 @@ fn real_server_public_slash_commands_share_the_server_path() {
 
 #[test]
 #[ignore = "requires isolated server from scripts/test_session.py"]
+fn real_server_target_travel_is_server_phased() {
+    use chatgrid::teleport::{TeleportAction, TeleportPresentation};
+    use chatgrid::world_audio::AudioPosition;
+    let url = std::env::var("CHGRID_TEST_SERVER").unwrap();
+    let (target, mut target_state) = register(&url, "native_travel_target");
+    for _ in 0..3 {
+        std::thread::sleep(Duration::from_millis(220));
+        target.move_by(1, 0, 0, &target_state).unwrap();
+        wait_for(&target, &mut target_state, "update_position");
+    }
+    let (actor, mut state) = register(&url, "native_travel_actor");
+    let initial = state.player.as_ref().unwrap().clone();
+    let destination = target_state.player.as_ref().unwrap().clone();
+    actor.send(json!({"type":"teleport_to", "targetKind":"user", "targetId":destination.id, "requestId":"native-trip"})).unwrap();
+    let start = wait_for(&actor, &mut state, "teleport_transition");
+    assert_eq!(start["phase"], "start");
+    assert_eq!(start["style"], "travel");
+    assert_eq!(state.player.as_ref().unwrap().x, initial.x);
+    let mut presentation = TeleportPresentation::default();
+    let listener = AudioPosition::from(&initial);
+    assert!(matches!(
+        presentation.handle(&start, Some(&listener)),
+        TeleportAction::Started { fade: None }
+    ));
+    assert!(presentation.is_active());
+    assert!(presentation.listener().is_some());
+    let arrive = wait_for(&actor, &mut state, "teleport_transition");
+    assert_eq!(arrive["phase"], "arrive");
+    assert!(matches!(
+        presentation.handle(&arrive, Some(&listener)),
+        TeleportAction::Arrived { fade: None }
+    ));
+    assert!(presentation.listener().is_none());
+    let complete = wait_for(&actor, &mut state, "teleport_transition");
+    assert_eq!(complete["phase"], "complete");
+    assert!(matches!(
+        presentation.handle(&complete, Some(&listener)),
+        TeleportAction::Completed { .. }
+    ));
+    assert!(!presentation.is_active());
+    assert_eq!(state.player.as_ref().unwrap().x, destination.x);
+    assert_eq!(state.player.as_ref().unwrap().z, destination.z);
+    assert_eq!(state.player.as_ref().unwrap().id, initial.id);
+}
+
+#[test]
+#[ignore = "requires isolated server from scripts/test_session.py"]
 fn real_server_travelator_moves_without_client_ticks_and_allows_walking_off() {
     let url = std::env::var("CHGRID_TEST_SERVER").unwrap();
     let (session, mut state) = register(&url, "native_conveyor");

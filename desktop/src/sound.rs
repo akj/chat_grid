@@ -2,7 +2,9 @@ mod loops;
 
 use crate::audio_render::StandardSource;
 use crate::session::SessionState;
-use crate::world_audio::{AudioScene, AudioSettings, SharedAudioScene, WorldSoundCue};
+use crate::world_audio::{
+    AudioLayer, AudioScene, AudioSettings, HEARING_RADIUS, SharedAudioScene, WorldSoundCue,
+};
 use rodio::buffer::SamplesBuffer;
 use rodio::{Decoder, DeviceSinkBuilder, MixerDeviceSink, Source};
 use std::{
@@ -105,6 +107,32 @@ impl SoundPlayer {
             0.5,
             AudioLayer::World,
         ));
+    }
+
+    /// Return a stoppable handle for interface loops that bypass world fades.
+    pub fn loop_ui(&self, name: &str, gain: f32) -> Result<rodio::Player, String> {
+        let bytes = asset(name).ok_or_else(|| format!("Unknown bundled sound: {name}"))?;
+        let decoder = Decoder::new(Cursor::new(bytes)).map_err(|error| error.to_string())?;
+        if decoder.channels().get() > 2 {
+            return Err("Interface recordings must be mono or stereo.".into());
+        }
+        let gain = gain.clamp(0.0, 1.0)
+            * if decoder.channels().get() == 1 {
+                std::f32::consts::SQRT_2
+            } else {
+                1.0
+            };
+        let source = StandardSource::new(
+            decoder.repeat_infinite(),
+            self.scene(),
+            None,
+            HEARING_RADIUS,
+            gain,
+            AudioLayer::Feedback,
+        );
+        let player = rodio::Player::connect_new(self.output.mixer());
+        player.append(source);
+        Ok(player)
     }
 
     pub fn scene(&self) -> SharedAudioScene {

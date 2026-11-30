@@ -5,6 +5,7 @@ mod forms;
 mod history;
 mod locate;
 mod navigation;
+mod teleport;
 
 use browser::{ItemPurpose, Screen};
 use quiet_list::QuietList;
@@ -14,9 +15,11 @@ mod reconnect;
 
 use chatgrid::chat::{ChatAcknowledgement, ChatComposer};
 use chatgrid::session::{SavedServers, Session, SessionEvent, SessionState};
-use chatgrid::world_audio::{AudioSettings, WorldAudioRuntime};
+use chatgrid::teleport::TeleportPresentation;
+use chatgrid::world_audio::{AudioLayer, AudioSettings, WorldAudioRuntime};
 use serde_json::{Value, json};
 use std::collections::HashSet;
+
 use std::{cell::RefCell, path::PathBuf, rc::Rc, sync::mpsc};
 use wxdragon::prelude::*;
 
@@ -25,6 +28,7 @@ const LOGIN: i32 = 6011;
 const REGISTER: i32 = 6012;
 const DISCONNECT: i32 = 6013;
 const SETTINGS: i32 = 6014;
+const CHOOSE_FLOOR: i32 = 6016;
 const QUIT: i32 = 6015;
 const ABOUT: i32 = 6020;
 const COMMANDS: i32 = 6021;
@@ -61,6 +65,9 @@ struct App {
     disconnect_armed: bool,
     state: SessionState,
     world_audio: WorldAudioRuntime,
+    teleport: TeleportPresentation,
+    teleport_loop: Option<rodio::Player>,
+
     pressed_audio_keys: HashSet<i32>,
     speech: Option<prismer::Backend<'static>>,
     sounds: Option<crate::sound::SoundPlayer>,
@@ -210,6 +217,7 @@ impl App {
                 }
                 self.clear_history();
                 self.state = SessionState::default();
+                self.reset_teleport();
                 self.property_requests.clear();
                 self.property_drafts.clear();
                 self.board_requests.clear();
@@ -219,6 +227,7 @@ impl App {
                 self.monitor = None;
                 self.calibration = None;
                 self.update_audio_scene();
+
                 self.chat_composer.reset();
                 self.chat_target = None;
                 self.session = Some(session);
@@ -268,6 +277,8 @@ impl App {
         }
         self.clear_history();
         self.state = SessionState::default();
+        self.chat_composer.reset();
+        self.reset_teleport();
         self.property_requests.clear();
         self.property_drafts.clear();
         self.board_requests.clear();
@@ -275,6 +286,7 @@ impl App {
         self.board_expected.clear();
         self.walking_keys.clear();
         self.close_screen();
+
         self.chat_composer.reset();
         self.chat_target = None;
         self.update_audio_scene();
@@ -319,6 +331,7 @@ impl App {
                     self.clear_history();
                     self.state = SessionState::default();
                     self.chat_composer.reset();
+                    self.reset_teleport();
                     self.chat_target = None;
                     self.session = None;
                     self.walking_keys.clear();
@@ -332,6 +345,7 @@ impl App {
                     self.connection_lost(&reason);
                 }
                 SessionEvent::Packet(packet) => {
+                    let crossing = browser::elevator_notice(&self.state, &packet);
                     if matches!(
                         packet["type"].as_str(),
                         Some("welcome" | "world_restored" | "auth_required")
@@ -340,8 +354,16 @@ impl App {
                         sounds.reset_world();
                     }
                     let could_send_voice = self.can_send_voice();
-                    let cues = self.world_audio.handle_packet(&self.state, &packet);
+                    let mut cues = self.world_audio.handle_packet(&self.state, &packet);
+                    if self.teleport.is_active()
+                        && packet["type"] == "update_position"
+                        && packet["id"].as_str()
+                            == self.state.player.as_ref().map(|player| player.id.as_str())
+                    {
+                        cues.retain(|cue| cue.layer != AudioLayer::Feedback);
+                    }
                     let previous_items = browser::tile_indicators(&self.state);
+
                     if let Err(error) = self.state.apply(&packet) {
                         self.say(&error, false);
                         continue;
@@ -370,10 +392,15 @@ impl App {
                         }
                     }
                     self.present(&packet);
+                    if let Some(notice) = crossing {
+                        self.say(&notice, false);
+                    }
                     self.present_navigation(&packet, &previous_items);
                 }
             }
         }
+        self.tick_teleport();
+
         if let Some(sounds) = &self.sounds {
             sounds.tick_world();
         }
@@ -442,6 +469,16 @@ impl App {
     }
 
     fn present(&mut self, packet: &Value) {
+        if packet["type"] == "item_elevator_status"
+            && packet["event"] == "entered"
+            && let Some(id) = browser::occupied_elevator(&self.state)
+            && packet["itemId"] == id
+            && self.state.items[id]["params"]["floorZs"]
+                .as_array()
+                .is_some_and(|stops| stops.len() > 2)
+        {
+            self.choose_floor();
+        }
         let kind = packet["type"].as_str().unwrap_or_default();
         match kind {
             "locate_result" => self.locate_result(packet),
@@ -452,6 +489,16 @@ impl App {
                     self.status.set_label(&message);
                     self.say(&message, true);
                     self.ui_cue(crate::sound::UiCue::Blip);
+                }
+            }
+            "teleport_transition" => self.handle_teleport(packet),
+            "auth_required" | "world_restored" => {
+                if kind == "auth_required" {
+                    self.voice = None;
+                }
+                self.reset_teleport();
+                if let Some(message) = packet["message"].as_str() {
+                    self.say(message, false);
                 }
             }
             "chat_submit_result" => match self
@@ -469,9 +516,6 @@ impl App {
                 ChatAcknowledgement::Failed(message) => self.say(&message, true),
                 ChatAcknowledgement::Ignored => {}
             },
-            "auth_required" => {
-                self.voice = None;
-            }
             "livekit_token" => {
                 if self.state.player.is_some()
                     && self.voice.is_none()
@@ -724,6 +768,7 @@ impl App {
         if !key.shift_down() && navigation::is_walking_key(code) {
             self.walking_keys.insert(code);
             self.advance_movement();
+
             return;
         }
         match (code, letter, key.shift_down()) {
@@ -862,8 +907,14 @@ pub fn run() {
             .append_item(DISCONNECT, "&Disconnect", "Leave this grid")
             .append_separator()
             .append_item(SETTINGS, "&Settings", "Open settings")
+            .append_item(
+                CHOOSE_FLOOR,
+                "Choose &floor",
+                "Choose a stop in the elevator you are riding",
+            )
             .append_item(QUIT, "E&xit", "Close ChatGrid")
             .build();
+        grid_menu.enable_item(CHOOSE_FLOOR, false);
         let help_menu = wxdragon::menus::Menu::builder()
             .append_item(ABOUT, "&About", "About ChatGrid")
             .append_item(COMMANDS, "&Commands", "Read keyboard commands")
@@ -958,6 +1009,9 @@ pub fn run() {
             disconnect_armed: false,
             state: SessionState::default(),
             world_audio: WorldAudioRuntime::default(),
+            teleport: TeleportPresentation::default(),
+            teleport_loop: None,
+
             pressed_audio_keys: HashSet::new(),
             speech,
             sounds: crate::sound::SoundPlayer::new().ok(),
@@ -1073,6 +1127,17 @@ pub fn run() {
             }
         });
         let state = app.clone();
+        frame.on_menu_opened(move |_| {
+            if let Ok(app) = state.try_borrow()
+                && let Some(menu) = app.frame.get_menu_bar()
+            {
+                menu.enable_item(
+                    CHOOSE_FLOOR,
+                    browser::occupied_elevator(&app.state).is_some(),
+                );
+            }
+        });
+        let state = app.clone();
         frame.on_menu(move |event| {
             match event.get_id() {
                 ABOUT => {
@@ -1086,6 +1151,7 @@ pub fn run() {
                     match command {
                         CONNECT => app.connect(), LOGIN => app.authenticate(false), REGISTER => app.authenticate(true),
                         DISCONNECT => app.disconnect(), SETTINGS => app.settings(),
+                        CHOOSE_FLOOR => app.choose_floor(),
                         UPDATES if app.update_check.is_none() => {
                             let (tx, rx) = mpsc::channel(); app.update_check = Some(rx);
                             app.say("Checking for updates.", false);

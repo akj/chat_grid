@@ -340,6 +340,49 @@ mod tests {
     }
 
     #[test]
+    fn teleport_fade_silences_binaural_world_audio_but_keeps_feedback() {
+        let mut state = SessionState::default();
+        state.apply(&json!({"type":"welcome","player":{"id":"me","x":0,"y":0,"z":0,"facingDeg":0,"acousticZoneId":"floor:0"}})).unwrap();
+        let scene = Arc::new(RwLock::new(AudioScene::default()));
+        scene.write().unwrap().update(
+            &state,
+            AudioSettings {
+                hrtf: true,
+                ..Default::default()
+            },
+        );
+        let position = AudioPosition {
+            x: 3.0,
+            ..AudioPosition::from(state.player.as_ref().unwrap())
+        };
+        let energy = |layer| {
+            let input = SamplesBuffer::new(
+                NonZero::new(1).unwrap(),
+                NonZero::new(44100).unwrap(),
+                vec![0.5; 1000],
+            );
+            StandardSource::new(
+                input,
+                scene.clone(),
+                Some(position.clone()),
+                20.0,
+                1.0,
+                layer,
+            )
+            .map(f32::abs)
+            .sum::<f32>()
+        };
+        assert!(energy(AudioLayer::World) > 1.0);
+        scene
+            .write()
+            .unwrap()
+            .set_transition_gain(0.0, std::time::Duration::ZERO);
+        for layer in [AudioLayer::World, AudioLayer::Item, AudioLayer::Voice] {
+            assert_eq!(energy(layer), 0.0);
+        }
+        assert!(energy(AudioLayer::Feedback) > 1.0);
+    }
+    #[test]
     fn stereo_balance_keeps_original_channels_at_center_and_folds_at_edges() {
         for (pan, expected) in [(0.0, [1.0, 2.0]), (-1.0, [3.0, 0.0]), (1.0, [0.0, 3.0])] {
             let actual = stereo_balance(1.0, 2.0, pan);

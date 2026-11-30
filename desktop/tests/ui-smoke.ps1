@@ -310,7 +310,7 @@ try {
             Start-Sleep -Milliseconds 50
         }
         Write-Output 'PASS: two public chat echoes, previous and next history shortcuts, and a server round-trip ping.'
-        foreach ($lookup in @(@(73, 'Beacon \(widget\), here, 0, 0, 0, Ground floor'), @(76, 'Observer, 2 squares directly east, 2, 0, 0, Ground floor, carrying Satchel'))) {
+        foreach ($lookup in @(@(73, 'Beacon \(widget\), here, 0, 0, 40, Second floor'), @(76, 'Observer, 2 squares directly east, 2, 0, 40, Second floor, carrying Satchel'))) {
             [void][ChatGridTestDesktop]::PostMessage($gridHandle, 0x0100, [IntPtr]$lookup[0], [IntPtr]::Zero)
             $deadline = [DateTime]::UtcNow.AddSeconds(10)
             while ($transcript.DocumentRange.GetText(-1) -notmatch $lookup[1]) {
@@ -337,6 +337,30 @@ try {
             Start-Sleep -Milliseconds 50
         } while ($true)
         Write-Output 'PASS: real-grid login, protected password, native item property list, title editing and value-only confirmation.'
+        foreach ($escape in 1..2) {
+            [void][ChatGridTestDesktop]::PostMessage([IntPtr]$editor.Current.NativeWindowHandle, 0x0100, [IntPtr]27, [IntPtr]::Zero)
+            Start-Sleep -Milliseconds 100
+        }
+        [void][ChatGridTestDesktop]::PostMessage($gridHandle, 0x0100, [IntPtr]39, [IntPtr]::Zero)
+        [void][ChatGridTestDesktop]::PostMessage($gridHandle, 0x0101, [IntPtr]39, [IntPtr]::Zero)
+        $stopName = New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty, 'open air, 20, down')
+        $deadline = [DateTime]::UtcNow.AddSeconds(15)
+        do {
+            [void][ChatGridTestDesktop]::PostMessage($gridHandle, 0x0100, [IntPtr]13, [IntPtr]::Zero)
+            Start-Sleep -Milliseconds 250
+            $stop = $window.FindFirst([Windows.Automation.TreeScope]::Descendants, $stopName)
+            if ($null -ne $stop) { break }
+            if ([DateTime]::UtcNow -ge $deadline) { throw 'Boarding the three-stop elevator did not open its accessible floor list.' }
+        } while ($true)
+        Invoke-Element $stop
+        $deadline = [DateTime]::UtcNow.AddSeconds(5)
+        do {
+            $text = $history.GetCurrentPattern([Windows.Automation.TextPattern]::Pattern).DocumentRange.GetText(-1)
+            if ($text.Contains('Requested open air at z 20.')) { break }
+            if ([DateTime]::UtcNow -ge $deadline) { throw 'The server did not acknowledge the native elevator floor selection.' }
+            Start-Sleep -Milliseconds 50
+        } while ($true)
+        Write-Output 'PASS: call and board an elevator from its upper stop, select a lower destination, and receive server confirmation.'
     }
     Write-Output 'PASS: native accessibility, Connect validation/cancellation, Help documents, audio settings and repeat-safe layer toggle.'
     Write-Output "Isolated test profile: $profilePath"
