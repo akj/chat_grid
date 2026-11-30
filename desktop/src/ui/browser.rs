@@ -43,6 +43,15 @@ pub(super) enum Screen {
     Whiteboard {
         item_id: String,
     },
+    Builder,
+    BuilderPlatforms,
+    BuilderPlatform {
+        id: Option<String>,
+    },
+    BuilderOptions {
+        key: String,
+        options: Vec<Value>,
+    },
     WhiteboardEntry {
         item_id: String,
         entry_id: String,
@@ -64,6 +73,19 @@ pub(super) struct Row {
     pub id: String,
     pub label: String,
     pub tooltip: String,
+    pub target: Option<SelectionTarget>,
+}
+
+#[derive(Clone, Debug)]
+pub(super) enum SelectionTarget {
+    Item(String),
+    Door(chatgrid::door_input::DoorTarget),
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct NearbyDoor {
+    pub target: chatgrid::door_input::DoorTarget,
+    pub label: String,
 }
 
 pub(super) fn row(id: &str, label: impl Into<String>, tooltip: &str) -> Row {
@@ -71,6 +93,7 @@ pub(super) fn row(id: &str, label: impl Into<String>, tooltip: &str) -> Row {
         id: id.into(),
         label: label.into(),
         tooltip: tooltip.into(),
+        target: None,
     }
 }
 
@@ -271,6 +294,50 @@ pub(super) fn property_label(key: &str, metadata: &Value) -> String {
     label
 }
 
+pub(super) fn property_help(metadata: &Value, editable: bool) -> String {
+    let mut parts = vec![text(metadata, "tooltip").to_owned()];
+    if let Some(value_type) = metadata["valueType"].as_str() {
+        parts.push(format!("Type: {value_type}."));
+    }
+    if let Some(minimum) = metadata["range"]["min"].as_f64()
+        && let Some(maximum) = metadata["range"]["max"].as_f64()
+    {
+        parts.push(format!(
+            "Range {minimum} to {maximum}, step {}.",
+            metadata["range"]["step"].as_f64().unwrap_or(1.0)
+        ));
+    }
+    if let Some(maximum) = metadata["maxLength"].as_u64() {
+        parts.push(format!("Up to {maximum} characters."));
+    }
+    if let Some(options) = metadata["options"].as_array() {
+        parts.push(format!(
+            "Options: {}.",
+            options
+                .iter()
+                .map(|option| option["label"]
+                    .as_str()
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| value_label(option)))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
+    }
+    parts.push(
+        if editable {
+            "Left and Right adjust; Enter edits."
+        } else {
+            "Read only."
+        }
+        .into(),
+    );
+    parts
+        .into_iter()
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 pub(super) fn adjust(current: &Value, metadata: &Value, delta: i32) -> Option<Value> {
     if let Some(options) = metadata["options"]
         .as_array()
@@ -294,7 +361,8 @@ pub(super) fn adjust(current: &Value, metadata: &Value, delta: i32) -> Option<Va
                 return None;
             }
             let value = (current.as_f64()? + step * f64::from(delta)).clamp(minimum, maximum);
-            let value = ((value - minimum) / step).round() * step + minimum;
+            let anchor = range["anchor"].as_f64().unwrap_or(minimum);
+            let value = (((value - anchor) / step).round() * step + anchor).clamp(minimum, maximum);
             let value = (value * 1e9).round() / 1e9;
             Some(number_value(value))
         }
@@ -304,7 +372,6 @@ pub(super) fn adjust(current: &Value, metadata: &Value, delta: i32) -> Option<Va
 
 pub(super) fn rows(screen: &Screen, state: &SessionState) -> Vec<Row> {
     match screen {
-        Screen::Grid => vec![],
         Screen::PianoCommands {
             item_id,
             recording_state,
@@ -344,6 +411,11 @@ pub(super) fn rows(screen: &Screen, state: &SessionState) -> Vec<Row> {
             })
             .collect()
         }
+        Screen::Grid
+        | Screen::Builder
+        | Screen::BuilderPlatforms
+        | Screen::BuilderPlatform { .. }
+        | Screen::BuilderOptions { .. } => vec![],
         Screen::Admin(page) => page.rows(state),
         Screen::ElevatorFloors { item_id } => elevator_floors(state, item_id)
             .map(|(_, rows)| rows)
@@ -416,6 +488,30 @@ pub(super) fn rows(screen: &Screen, state: &SessionState) -> Vec<Row> {
                     )
                 })
                 .collect();
+            if let Screen::SelectItem { purpose } = screen {
+                for row in &mut rows {
+                    let item_id = row.id.clone();
+                    row.id = serde_json::to_string(&["item", &item_id]).unwrap();
+                    row.target = Some(SelectionTarget::Item(item_id));
+                }
+                if matches!(purpose, ItemPurpose::Use | ItemPurpose::SecondaryUse) {
+                    for door in adjacent_doors(state) {
+                        let id = serde_json::to_string(&[
+                            "door",
+                            &door.target.structure_id,
+                            &door.target.door_id,
+                        ])
+                        .unwrap();
+                        rows.push(Row {
+                            id,
+                            label: door.label,
+                            tooltip: "Enter operates this door. Shift+Enter locks or unlocks it."
+                                .into(),
+                            target: Some(SelectionTarget::Door(door.target)),
+                        });
+                    }
+                }
+            }
             sort(&mut rows);
             rows
         }
@@ -526,7 +622,7 @@ pub(super) fn rows(screen: &Screen, state: &SessionState) -> Vec<Row> {
                             property_label(&key, metadata),
                             value_label(&property_value(item, &key))
                         ),
-                        text(metadata, "tooltip"),
+                        &property_help(metadata, !inspect),
                     )
                 })
                 .collect()
@@ -748,6 +844,25 @@ pub(super) fn tile_indicators(state: &SessionState) -> std::collections::BTreeMa
             text(item, "title").into(),
         );
     }
+    for door in adjacent_doors(state) {
+        let key = serde_json::to_string(&[
+            "door",
+            &door.target.structure_id,
+            &door.target.door_id,
+            &door.label,
+        ])
+        .unwrap();
+        indicators.insert(key, door.label);
+    }
+
+    indicators
+}
+
+pub(super) fn adjacent_doors(state: &SessionState) -> Vec<NearbyDoor> {
+    let mut result = vec![];
+    let Some(player) = &state.player else {
+        return result;
+    };
     for structure in state.structures.values() {
         if structure["floorZ"].as_i64() != Some(player.z.into()) {
             continue;
@@ -787,18 +902,23 @@ pub(super) fn tile_indicators(state: &SessionState) -> std::collections::BTreeMa
                     .as_str()
                     .filter(|title| !title.is_empty())
                     .unwrap_or("Door");
-                indicators.insert(
-                    format!(
-                        "door/{}/{}/{direction}",
-                        text(structure, "id"),
-                        text(door, "id")
-                    ),
-                    format!("{title} {direction}"),
-                );
+                let label = if title.eq_ignore_ascii_case("door") {
+                    format!("Door {direction}")
+                } else {
+                    format!("Door {direction} ({title})")
+                };
+                result.push(NearbyDoor {
+                    target: chatgrid::door_input::DoorTarget {
+                        structure_id: text(structure, "id").into(),
+                        door_id: text(door, "id").into(),
+                        revision: door["revision"].as_u64().unwrap_or_default(),
+                    },
+                    label,
+                });
             }
         }
     }
-    indicators
+    result
 }
 
 #[cfg(test)]
@@ -858,6 +978,20 @@ mod tests {
             welcome,
             ..SessionState::default()
         }
+    }
+
+    #[test]
+    fn property_controls_honor_server_anchor_and_describe_limits() {
+        let metadata = json!({"valueType":"number","tooltip":"Choose the cutoff.","range":{"min":20,"max":20000,"step":100,"anchor":0}});
+        assert_eq!(adjust(&json!(20), &metadata, 1), Some(json!(100)));
+        assert_eq!(adjust(&json!(100), &metadata, -1), Some(json!(20)));
+        let help = property_help(&metadata, false);
+        assert!(help.contains("Choose the cutoff."));
+        assert!(help.contains("20 to 20000, step 100"));
+        assert!(help.contains("Read only."));
+        let options =
+            json!({"valueType":"list","options":[{"id":"default","label":"Default steps"}]});
+        assert!(property_help(&options, true).contains("Default steps"));
     }
 
     #[test]

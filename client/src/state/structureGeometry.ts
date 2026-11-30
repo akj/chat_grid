@@ -225,7 +225,7 @@ export function blockingWallForMove(
     .find((wall) => wall.movementBlocked) ?? null;
 }
 
-export type NearbyDoor = { wall: WallStructure; door: WallDoor; direction: string; freeSide: boolean };
+export type NearbyDoor = { wall: WallStructure; door: WallDoor; direction: string };
 
 export function adjacentDoors(structures: Iterable<WallStructure>, x: number, y: number, z: number): NearbyDoor[] {
   const result: NearbyDoor[] = [];
@@ -239,8 +239,7 @@ export function adjacentDoors(structures: Iterable<WallStructure>, x: number, y:
     if (!door) continue;
     const positive = across === 0;
     const direction = horizontal ? (positive ? 'south' : 'north') : (positive ? 'west' : 'east');
-    const side = positive ? 'positive' : 'negative';
-    result.push({ wall, door, direction, freeSide: door.keypadSides !== 'both' && door.keypadSides !== side });
+    result.push({ wall, door, direction });
   }
   return result;
 }

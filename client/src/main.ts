@@ -735,6 +735,7 @@ const doorControls = createDoorControls({
   textState: state,
   applyTextInputEdit,
   setReplaceTextOnNextType: (value) => { replaceTextOnNextType = value; },
+  getMode: () => state.mode,
   setMode: (mode) => { state.mode = mode; },
   getWall: (id) => state.structures.get(id),
   send: (message) => signaling.send(message),

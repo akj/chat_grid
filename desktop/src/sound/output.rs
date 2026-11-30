@@ -15,6 +15,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub(super) const CHANNELS: NonZeroU16 = NonZeroU16::new(2).unwrap();
+pub(super) const SAMPLE_RATE: NonZeroU32 = NonZeroU32::new(48_000).unwrap();
+
 pub(super) struct Output {
     pub mixer: Mixer,
     source: Arc<Mutex<MixerSource>>,
@@ -82,8 +85,7 @@ impl Output {
         output
     }
     fn detached() -> Self {
-        let (mixer, source) =
-            rodio::mixer::mixer(NonZeroU16::new(2).unwrap(), NonZeroU32::new(48000).unwrap());
+        let (mixer, source) = rodio::mixer::mixer(CHANNELS, SAMPLE_RATE);
         Self {
             mixer,
             source: Arc::new(Mutex::new(source)),
@@ -220,8 +222,7 @@ mod tests {
     use super::*;
     #[test]
     fn physical_sink_replacement_keeps_the_mixer_and_stereo_frame_boundary() {
-        let (mixer, source) =
-            rodio::mixer::mixer(NonZeroU16::new(2).unwrap(), NonZeroU32::new(48000).unwrap());
+        let (mixer, source) = rodio::mixer::mixer(CHANNELS, SAMPLE_RATE);
         let source = Arc::new(Mutex::new(source));
         let mut old = SharedOutput::new(source.clone(), Default::default(), Default::default());
         assert_eq!(old.next(), Some(0.0));
@@ -279,8 +280,7 @@ mod tests {
     }
     #[test]
     fn mono_folds_the_complete_application_mix_and_survives_a_sink_swap() {
-        let (mixer, source) =
-            rodio::mixer::mixer(NonZeroU16::new(2).unwrap(), NonZeroU32::new(48000).unwrap());
+        let (mixer, source) = rodio::mixer::mixer(CHANNELS, SAMPLE_RATE);
         let source = Arc::new(Mutex::new(source));
         let mono = Arc::new(AtomicBool::new(true));
         mixer.add(rodio::buffer::SamplesBuffer::new(
