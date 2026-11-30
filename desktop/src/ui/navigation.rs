@@ -273,31 +273,14 @@ impl App {
                 if matches!(self.screen, Screen::BuilderPlatform { .. }) =>
             {
                 let code = key.get_key_code().unwrap_or_default();
-                self.adjust_builder(
-                    if matches!(code, WXK_LEFT | WXK_PAGEUP) {
-                        -1
-                    } else {
-                        1
-                    } * if matches!(code, WXK_PAGEUP | WXK_PAGEDOWN) {
-                        10
-                    } else {
-                        1
-                    },
-                );
+                self.adjust_builder(browser::PropertyKey::from_wx(code).unwrap());
                 true
             }
             WXK_LEFT | WXK_RIGHT | WXK_PAGEUP | WXK_PAGEDOWN
                 if matches!(self.screen, Screen::Properties { inspect: false, .. }) =>
             {
                 let code = key.get_key_code().unwrap_or_default();
-                self.adjust_property(
-                    if matches!(code, WXK_LEFT | WXK_PAGEUP) {
-                        -1
-                    } else {
-                        1
-                    },
-                    matches!(code, WXK_PAGEUP | WXK_PAGEDOWN),
-                );
+                self.adjust_property(browser::PropertyKey::from_wx(code).unwrap());
                 true
             }
             _ => false,
@@ -599,7 +582,7 @@ impl App {
         }
     }
 
-    fn adjust_property(&mut self, delta: i32, page: bool) {
+    fn adjust_property(&mut self, keypress: browser::PropertyKey) {
         let Screen::Properties {
             item_id,
             inspect: false,
@@ -624,8 +607,12 @@ impl App {
             .find(|request| request.item_id == *item_id && request.key == key)
             .map(|request| request.value.clone())
             .unwrap_or_else(|| browser::property_value(item, &key));
-        let delta = delta * if page { 10 } else { 1 };
-        if let Some(value) = browser::adjust(&current, metadata, delta) {
+        if let Some(adjustment) = browser::adjust(&current, metadata, keypress) {
+            if adjustment.hit_boundary {
+                self.ui_cue(crate::sound::UiCue::Cancel);
+                return;
+            }
+            let value = adjustment.value;
             let item_id = item_id.clone();
             self.property_drafts.remove(&(item_id.clone(), key.clone()));
             self.queue_property(&item_id, &key, value);
@@ -653,9 +640,9 @@ impl App {
             return;
         }
         if metadata["valueType"] == "boolean"
-            && let Some(value) = browser::adjust(&current, metadata, 1)
+            && let Some(value) = browser::adjust(&current, metadata, browser::PropertyKey::Right)
         {
-            self.queue_property(item_id, key, value);
+            self.queue_property(item_id, key, value.value);
             return;
         }
         let label = browser::property_label(key, metadata);
