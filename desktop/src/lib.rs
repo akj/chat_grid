@@ -23,3 +23,5 @@ pub mod teleport;
 pub mod piano;
 
 pub mod property_controls;
+
+pub mod shortcut;

@@ -4,6 +4,7 @@ param(
     [string]$Report,
     [string]$ServerUrl,
     [switch]$PianoScenario,
+    [switch]$WritingScenario,
     [switch]$TestBuilder,
     [switch]$TestDoors,
     [switch]$TestWorldBuilders
@@ -44,6 +45,15 @@ public sealed class ChatGridTestDesktop : IDisposable {
     [DllImport("user32.dll", SetLastError=true)] public static extern bool PostMessage(IntPtr window, uint message, IntPtr wparam, IntPtr lparam);
     [DllImport("user32.dll", SetLastError=true)]
     static extern IntPtr SendMessageTimeout(IntPtr window, uint message, IntPtr wparam, IntPtr lparam, uint flags, uint timeout, out IntPtr result);
+    [DllImport("user32.dll", EntryPoint="SendMessageTimeoutW", SetLastError=true)]
+    static extern IntPtr ReadEditSelection(IntPtr window, uint message, out uint start, out uint end, uint flags, uint timeout, out IntPtr result);
+    public static uint[] EditSelection(IntPtr window) {
+        IntPtr result;
+        uint start, end;
+        if (ReadEditSelection(window, 0x00B0, out start, out end, 2, 1000, out result) == IntPtr.Zero)
+            throw new Win32Exception();
+        return new uint[] { start, end };
+    }
     public static bool IsResponsive(IntPtr window) {
         IntPtr result;
         return SendMessageTimeout(window, 0, IntPtr.Zero, IntPtr.Zero, 2, 10000, out result) != IntPtr.Zero;
@@ -125,6 +135,7 @@ if (-not $OnTestDesktop) {
     if ($TestWorldBuilders) { $arguments += ' -TestWorldBuilders' }
     if ($ServerUrl) { $arguments += ' -ServerUrl "' + $ServerUrl + '"' }
     if ($PianoScenario) { $arguments += ' -PianoScenario' }
+    if ($WritingScenario) { $arguments += ' -WritingScenario' }
     $harness = $testDesktop.Start($hostExecutable, $arguments, $profilePath)
     try {
         if (-not $harness.WaitForExit(180000)) { throw 'Isolated UI harness did not finish within three minutes.' }
@@ -181,6 +192,27 @@ function Editable-Value($Element) {
     if ($null -eq $edit) { throw 'The control does not expose an accessible text entry.' }
     return $edit.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)
 }
+function Numeric-Key($Field,[int]$Code) {
+    [void][ChatGridTestDesktop]::PostMessage([IntPtr]$Field.Current.NativeWindowHandle,0x0100,[IntPtr]$Code,[IntPtr]0x01000001)
+    [void][ChatGridTestDesktop]::PostMessage([IntPtr]$Field.Current.NativeWindowHandle,0x0101,[IntPtr]$Code,[IntPtr]0xC1000001)
+}
+function Wait-NumericValue($Field,[string]$Expected) {
+    $value=Editable-Value $Field
+    $deadline=[DateTime]::UtcNow.AddSeconds(5)
+    while ($value.Current.Value -ne $Expected) {
+        if ([DateTime]::UtcNow -ge $deadline) {throw "Expected numeric draft $Expected, got $($value.Current.Value)."}
+        Start-Sleep -Milliseconds 50
+    }
+}
+function Assert-NumericCaretEnd($Field) {
+    $selection=[ChatGridTestDesktop]::EditSelection([IntPtr]$Field.Current.NativeWindowHandle)
+    $start=$selection[0]
+    $end=$selection[1]
+    $length=(Editable-Value $Field).Current.Value.Length
+    if ($start -ne $length -or $end -ne $length) {throw "Numeric stepping left selection $start..$end instead of caret at $length."}
+}
+
+
 
 function Find-AdminAccount($Parent, [string]$Prefix) {
     $deadline = [DateTime]::UtcNow.AddSeconds(10)
@@ -444,7 +476,33 @@ try {
             Start-Sleep -Milliseconds 50
         }
         Write-Output 'PASS: Shift+E selects the current effect, Escape returns to the grid, and Shift+Plus/Minus change the saved Echo level.'
-        [void][ChatGridTestDesktop]::PostMessage($gridHandle,0x0100,[IntPtr]86,[IntPtr]::Zero)
+        # Native grid context uses the shared palette, not a square-only item menu.
+        [void][ChatGridTestDesktop]::PostMessage($gridHandle,0x007B,$gridHandle,[IntPtr](-1))
+        Find-NamedElement $window 'Grid commands' -ControlType ([Windows.Automation.ControlType]::Text) | Out-Null
+        $commands=Find-NamedElement $window 'Menu' -ControlType ([Windows.Automation.ControlType]::List)
+        Find-NamedElement $commands 'Speak coordinates: C' | Out-Null
+        Find-NamedElement $commands 'Raise master volume: equals' | Out-Null
+        Find-NamedElement $commands 'Set microphone gain: V' | Out-Null
+        [void][ChatGridTestDesktop]::PostMessage([IntPtr]$commands.Current.NativeWindowHandle,0x0102,[IntPtr]32,[IntPtr]::Zero)
+        $helpHistory=Find-NamedElement $window 'History' -ControlType ([Windows.Automation.ControlType]::Document)
+        $deadline=[DateTime]::UtcNow.AddSeconds(5)
+        while (-not $helpHistory.GetCurrentPattern([Windows.Automation.TextPattern]::Pattern).DocumentRange.GetText(-1).Contains('Edit your current nickname.')) {
+            if ([DateTime]::UtcNow -ge $deadline) {throw 'Space did not read the selected shared command tooltip.'}
+            Start-Sleep -Milliseconds 50
+        }
+        [void][ChatGridTestDesktop]::PostMessage([IntPtr]$commands.Current.NativeWindowHandle,0x0100,[IntPtr]27,[IntPtr]::Zero)
+        foreach ($shortcut in @(75,121)) {
+            [ChatGridTestDesktop]::ShiftKey($gridHandle,$shortcut)
+            Find-NamedElement $window 'Grid commands' -ControlType ([Windows.Automation.ControlType]::Text) | Out-Null
+            $commands=Find-NamedElement $window 'Menu' -ControlType ([Windows.Automation.ControlType]::List)
+            [void][ChatGridTestDesktop]::PostMessage([IntPtr]$commands.Current.NativeWindowHandle,0x0100,[IntPtr]27,[IntPtr]::Zero)
+            Wait-MainReady $window
+        }
+        # Applications uses the same palette and the selected action's normal handler.
+        [void][ChatGridTestDesktop]::PostMessage($gridHandle,0x0100,[IntPtr]93,[IntPtr]::Zero)
+        $commands=Find-NamedElement $window 'Menu' -ControlType ([Windows.Automation.ControlType]::List)
+        Invoke-Element (Find-NamedElement $commands 'Set microphone gain: V')
+        Write-Output 'PASS: grid context and Applications open the shared palette; selecting microphone gain uses the normal native form.'
         $gainDialog = Find-NamedElement $root 'Microphone gain' -ControlType ([Windows.Automation.ControlType]::Window)
         $gainField = Find-NamedElement $gainDialog 'Gain' -ControlType ([Windows.Automation.ControlType]::Edit)
         $gainValue = Editable-Value $gainField
@@ -466,11 +524,17 @@ try {
             if ([DateTime]::UtcNow -ge $deadline) { throw 'Up did not preview the next microphone gain value.' }
             Start-Sleep -Milliseconds 50
         }
+        foreach ($step in @(@(33,'1.8'),@(34,'1.3'),@(40,'1.25'),@(38,'1.3'))) {
+            Numeric-Key $gainField $step[0]
+            Wait-NumericValue $gainField $step[1]
+        }
+        Assert-NumericCaretEnd $gainField
+        $gainValue.SetValue('1.32')
         Invoke-Element $saveGain
         Wait-DialogClosed 'Microphone gain'
         $preferences = Get-Content -LiteralPath $preferencesFile -Raw | ConvertFrom-Json
         if ([Math]::Abs($preferences.microphone_gain - 1.3) -gt 0.0001) { throw 'Microphone gain did not persist.' }
-        Write-Output 'PASS: V opens microphone gain, rejects invalid input, previews one step, and saves the adjusted value.'
+        Write-Output 'PASS: microphone gain keeps validation and live tuning with shared Up/Down/Page keys, caret at the end, and normalized save.'
         $chat = Find-NamedElement $window 'Chat' -ControlType ([Windows.Automation.ControlType]::Edit)
         $chatHandle = [IntPtr]$chat.Current.NativeWindowHandle
         $history = Find-NamedElement $window 'History' -ControlType ([Windows.Automation.ControlType]::Document)
@@ -551,6 +615,7 @@ try {
         [void][ChatGridTestDesktop]::PostMessage([IntPtr]$editor.Current.NativeWindowHandle, 0x0100, [IntPtr]38, [IntPtr]::Zero)
         Find-NamedElement $editor 'Title: Renamed Beacon' | Out-Null
         Write-Output 'PASS: real-grid login, protected password, native item property list, title editing and value-only confirmation.'
+        if (-not $WritingScenario) {
         Invoke-Element (Find-NamedElement $editor 'Emit effect: off')
         $selector=Find-NamedElement $window 'Menu' -ControlType ([Windows.Automation.ControlType]::List)
         Invoke-Element (Find-NamedElement $selector 'off')
@@ -561,6 +626,7 @@ try {
             Start-Sleep -Milliseconds 50
         }
         Write-Output 'PASS: property selector returns to the edited row without a duplicate item-name announcement.'
+        }
         if ($TestWorldBuilders) { . (Join-Path $PSScriptRoot 'world-builders-scenario.ps1') }
         if ($env:CHATGRID_TEST_ADMIN -eq '1') {
             $adminId = 0
@@ -607,7 +673,11 @@ try {
             Find-AdminAccount $editor 'testtarget, soundtester, active,' | Out-Null
             Write-Output 'PASS: create role, assign role, ban and unban a fixture account, and cancel account deletion.'
         }
-        if ($PianoScenario) { . (Join-Path $PSScriptRoot 'piano-scenario.ps1') } else {
+        if ($PianoScenario -or $WritingScenario) {
+            . (Join-Path $PSScriptRoot 'item-scenario.ps1')
+            if ($WritingScenario) { . (Join-Path $PSScriptRoot 'writing-scenario.ps1') }
+            else { . (Join-Path $PSScriptRoot 'piano-scenario.ps1') }
+        } else {
         if ($TestBuilder) {
             function Control-History {
                 return $history.GetCurrentPattern([Windows.Automation.TextPattern]::Pattern).DocumentRange.GetText(-1)
@@ -627,6 +697,22 @@ try {
             }
             $propertyList=Find-NamedElement $window 'Menu' -ControlType ([Windows.Automation.ControlType]::List)
             $widthRow=Find-NamedElement $propertyList 'Width: 1'
+            Invoke-Element $widthRow
+            $numericDialog=Find-NamedElement $root 'Width' -ControlType ([Windows.Automation.ControlType]::Window)
+            $numericField=Find-NamedElement $numericDialog 'Width' -ControlType ([Windows.Automation.ControlType]::Edit)
+            foreach ($step in @(@(38,'2'),@(33,'12'),@(40,'11'),@(34,'1'))) {
+                Numeric-Key $numericField $step[0]
+                Wait-NumericValue $numericField $step[1]
+            }
+            Assert-NumericCaretEnd $numericField
+            (Editable-Value $numericField).SetValue('invalid')
+            Numeric-Key $numericField 38
+            Wait-NumericValue $numericField '2'
+            Invoke-Element (Find-NamedElement $numericDialog 'Cancel' -ControlType ([Windows.Automation.ControlType]::Button))
+            Wait-DialogClosed 'Width'
+            Wait-MainReady $window
+            $widthRow=Find-NamedElement $propertyList 'Width: 1'
+            Write-Output 'PASS: item numeric entry steps vertically, clears replacement selection, falls back from invalid draft and cancels without a world edit.'
             $widthRow.SetFocus()
             $deadline=[DateTime]::UtcNow.AddSeconds(5)
             while (-not $widthRow.Current.HasKeyboardFocus) {
@@ -708,6 +794,18 @@ try {
             Control-Key $list 34
             Wait-ControlValue '112' $before
             Write-Output 'PASS: real platform Page Up increases ten steps and Page Down decreases ten.'
+            $endRow=@($list.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition) | Where-Object { $_.Current.ControlType -eq [Windows.Automation.ControlType]::ListItem -and $_.Current.Name.StartsWith('End X: ') })[0]
+            Invoke-Element $endRow
+            $numericDialog=Find-NamedElement $root 'End X' -ControlType ([Windows.Automation.ControlType]::Window)
+            $numericField=Find-NamedElement $numericDialog 'End X' -ControlType ([Windows.Automation.ControlType]::Edit)
+            foreach ($step in @(@(38,'113'),@(33,'123'),@(40,'122'),@(34,'112'))) {
+                Numeric-Key $numericField $step[0]
+                Wait-NumericValue $numericField $step[1]
+            }
+            Invoke-Element (Find-NamedElement $numericDialog 'Cancel' -ControlType ([Windows.Automation.ControlType]::Button))
+            Wait-DialogClosed 'End X'
+            Wait-MainReady $window
+            Write-Output 'PASS: platform numeric forms use the same vertical and Page controls without committing a cancelled draft.'
             Edit-BuilderField 'Start Y' '100' '0'
             Edit-BuilderField 'Start X' '100' '0'
             $deadline=[DateTime]::UtcNow.AddSeconds(10)

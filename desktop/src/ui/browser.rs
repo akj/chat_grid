@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 pub(super) enum Screen {
     Admin(super::admin::Page),
     Grid,
+    GridCommands,
     VoiceEffects,
     PianoCommands {
         item_id: String,
@@ -431,7 +432,8 @@ pub(super) fn rows(screen: &Screen, state: &SessionState) -> Vec<Row> {
             })
             .collect()
         }
-        Screen::Grid
+        Screen::GridCommands
+        | Screen::Grid
         | Screen::WorldObjects { .. }
         | Screen::WorldObject { .. }
         | Screen::WorldOptions { .. }
