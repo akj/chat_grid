@@ -59,6 +59,8 @@ Press Shift+4 to toggle headphone HRTF. In this mode Q and E turn, movement foll
 
 ## Installer and updates
 
+Windows checks for updates in the background at startup. An available update is offered before connecting or after disconnecting. Choose **Help → Check for updates** to check during a session. Accepting the offer downloads and verifies the installer, closes the client, and reopens the updated app at its disconnected window.
+
 With NSIS on PATH, run `./installer/package.ps1`. The per-user installer is written to `dist/ChatGrid-<version>-windows-x64.exe`. You can also pass the path to `makensis.exe` with `-MakeNsis`. The Windows CI workflow builds the installer as a downloadable artifact.
 
 For a public release, set the Cargo package version, build and test that version, then attach the installer to a published GitHub release tagged `windows-v<version>`. **Help â†’ Check for updates** checks the ChatGrid repository independently of any connected server. An update requires user confirmation. The client verifies the release asset's size and SHA-256 digest before running setup.
@@ -163,6 +165,7 @@ sources release their playback slots. Failed radio starts in cooldown do not res
 a decoder choice. Relative asset caches are separated by grid connection and live
 login scope, even when two grids expose the same path.
 
+With the grid focused, Shift+K, Applications, Shift+F10 or right-click opens the shared grid command palette. Space reads help, Enter runs the selected action and Escape returns to the grid. The palette uses the same action handlers and current permissions as keyboard commands; user, item and piano context menus remain specific to their selection.
 Native property rows share one key helper with item and builder controls. Numeric
 Page Up adds ten steps and Page Down subtracts ten. Option pages move backward or
 forward by at most ten entries (wrapping); either page key toggles a boolean.

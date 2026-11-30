@@ -5,6 +5,7 @@ mod audio_settings;
 mod browser;
 mod builder;
 mod checkpoints;
+mod commands;
 mod dialogs;
 mod doors;
 mod forms;
@@ -98,7 +99,7 @@ struct App {
     servers: SavedServers,
     servers_path: PathBuf,
     preferences: Preferences,
-    update_check: Option<mpsc::Receiver<Result<Option<crate::updates::Release>, String>>>,
+    update_check: Option<crate::updates::UpdateCheck>,
     update_install: Option<mpsc::Receiver<Result<(), String>>>,
 }
 
@@ -533,15 +534,21 @@ impl App {
             }
         }
         self.advance_movement();
-        let result = self.update_check.as_ref().and_then(|rx| rx.try_recv().ok());
-        if let Some(result) = result {
+        if !self.dialog_active
+            && let Some(check) = &self.update_check
+            && let Some(result) = check.poll(self.session.is_none())
+        {
+            let manual = check.manual;
             self.update_check = None;
             match result {
-                Err(error) => self.say(&format!("Could not check for updates. {error}"), true),
-                Ok(None) => self.say("ChatGrid is up to date.", true),
+                Err(error) if manual => {
+                    self.say(&format!("Could not check for updates. {error}"), true)
+                }
+                Ok(None) if manual => self.say("ChatGrid is up to date.", true),
                 Ok(Some(release)) => {
                     self.request_dialog(dialogs::Request::Update(release));
                 }
+                _ => {}
             }
         }
     }
@@ -795,11 +802,8 @@ impl App {
         }
     }
 
-    fn audio_key(&mut self, letter: char, code: i32) -> bool {
+    fn audio_key(&mut self, letter: char) -> bool {
         if matches!(letter, '1' | '2' | '3' | '4') {
-            if !self.pressed_audio_keys.insert(code) {
-                return true;
-            }
             let (name, enabled) = match letter {
                 '1' => {
                     self.preferences.voice_enabled = !self.preferences.voice_enabled;
@@ -855,6 +859,7 @@ impl App {
             event.skip(true);
             return;
         }
+        event.skip(false);
         let code = key.get_key_code().unwrap_or_default();
         let letter = char::from_u32(key.get_unicode_key().unwrap_or_default() as u32)
             .unwrap_or_default()
@@ -873,6 +878,10 @@ impl App {
         if self.piano_key(key) {
             return;
         }
+        if commands::opens_palette(code, letter, key.shift_down()) {
+            self.open_grid_commands();
+            return;
+        }
         if let Some(target) = history::Review::from_key(letter, key.shift_down()) {
             self.review_chat(target);
             return;
@@ -884,51 +893,18 @@ impl App {
             if !self.pressed_audio_keys.insert(code) {
                 return;
             }
-            if self.monitor.take().is_some() {
-                self.say("Loopback off.", true);
-            } else if !self.can_send_voice() {
-                self.say("Voice send is disabled for this account.", true);
-            } else if let Some(sounds) = &self.sounds {
-                match crate::input_audio::Monitor::start(
-                    self.input.clone(),
-                    sounds.mixer(),
-                    self.preferences.master_gain,
-                ) {
-                    Ok(monitor) => {
-                        self.monitor = Some(monitor);
-                        self.say("Loopback on.", true);
-                    }
-                    Err(error) => self.say(&error, true),
-                }
-            } else {
-                self.say("Audio output unavailable.", true);
-            }
+            self.execute_grid_command("toggleLoopback");
             return;
         }
         if key.shift_down() && (code == i32::from(b'4') || matches!(letter, '$' | 'm')) {
             if !self.pressed_audio_keys.insert(code) {
                 return;
             }
-            let status = if letter == 'm' {
-                self.preferences.mono = !self.preferences.mono;
-                if self.preferences.mono {
-                    "Mono"
-                } else {
-                    "Stereo"
-                }
+            self.execute_grid_command(if letter == 'm' {
+                "toggleOutputMode"
             } else {
-                self.preferences.hrtf = !self.preferences.hrtf;
-                if self.preferences.hrtf {
-                    "HRTF on"
-                } else {
-                    "HRTF off"
-                }
-            };
-            self.update_audio_scene();
-            self.say(status, true);
-            if let Err(error) = self.preferences.save() {
-                self.say(&error, true);
-            }
+                "toggleHrtf"
+            });
             return;
         }
         let keypad_volume = match code {
@@ -936,9 +912,22 @@ impl App {
             WXK_NUMPAD_SUBTRACT | WXK_SUBTRACT => Some('-'),
             _ => None,
         };
-        if (keypad_volume.is_some() || !key.shift_down())
-            && self.audio_key(keypad_volume.unwrap_or(letter), code)
+        let audio_letter = keypad_volume.unwrap_or(letter);
+        if keypad_volume.is_some()
+            || (!key.shift_down() && matches!(letter, '1' | '2' | '3' | '4' | '-' | '='))
         {
+            if matches!(letter, '1' | '2' | '3' | '4') && !self.pressed_audio_keys.insert(code) {
+                return;
+            }
+            let command = match audio_letter {
+                '1' => "toggleVoiceLayer",
+                '2' => "toggleItemLayer",
+                '3' => "toggleMediaLayer",
+                '4' => "toggleWorldLayer",
+                '=' => "masterVolumeUp",
+                _ => "masterVolumeDown",
+            };
+            self.execute_grid_command(command);
             return;
         }
         if !key.shift_down() && navigation::is_walking_key(code) {
@@ -947,154 +936,10 @@ impl App {
 
             return;
         }
-        match (code, letter, key.shift_down()) {
-            (_, 'e', true) => self.open_screen(Screen::VoiceEffects),
-            (_, '+' | '=' | '_' | '-', true) => {
-                let mut effect = self.input.effect();
-                if effect.id != chatgrid::effects::EffectId::Off {
-                    let adjustment = if matches!(letter, '+' | '=') {
-                        5.0
-                    } else {
-                        -5.0
-                    };
-                    effect.level = (effect.level + adjustment).clamp(0.0, 100.0);
-                    self.preferences
-                        .effect_levels
-                        .insert(effect.id, effect.level);
-                    self.input.set_effect(effect);
-                    if let Some(preset) = chatgrid::effects::PRESETS
-                        .iter()
-                        .find(|p| p.id == effect.id)
-                    {
-                        self.say(&format!("{} {}", preset.label, effect.level), true);
-                        self.ui_cue(crate::sound::UiCue::EffectLevel {
-                            at_default: effect.level == preset.default_value,
-                        });
-                    }
-                    if let Err(error) = self.preferences.save() {
-                        self.say(&error, true);
-                    }
-                }
-            }
-            (_, 'v', true) => self.start_calibration(),
-            (_, 'v', false) => {
-                if !self.can_send_voice() {
-                    self.say("Voice send is disabled for this account.", true);
-                } else if self.calibration.is_some() {
-                    self.say("Mic calibration already running.", true);
-                } else {
-                    self.request_dialog(dialogs::Request::MicrophoneGain);
-                }
-            }
-            (_, 'm', false) => {
-                if !self.can_send_voice() {
-                    self.say("Voice send is disabled for this account.", true);
-                } else if let Some(voice) = &self.voice {
-                    voice.toggle_microphone();
-                } else {
-                    self.send(json!({"type":"livekit_token_request"}));
-                    self.say("Connecting to voice.", true);
-                }
-            }
-            (_, 'c', false) => self.coordinates(),
-            (_, 'p', false) => {
-                self.send(json!({"type":"ping", "clientSentAt":epoch_millis()}));
-            }
-            (_, 'l' | 'i', false) => {
-                self.send(
-                    json!({"type":"locate","kind": if letter == 'l' { "user" } else { "item" }}),
-                );
-            }
-            (_, 'l', true) => self.open_screen(Screen::Users),
-            (_, 'i', true) => self.open_screen(Screen::Items),
-            (_, 'a', true) => self.open_screen(Screen::AddItems),
-            (_, 'w', true) => self.open_builder(),
-            (_, 'o', false) => self.select_here(ItemPurpose::Edit),
-            (_, 'o', true) => self.select_here(ItemPurpose::Inspect),
-            (_, 'z', true) => self.open_admin(),
-            (_, 'z', false) => self.select_here(ItemPurpose::Manage),
-            (_, 'd', true) => self.select_here(ItemPurpose::Pickup),
-            (_, 'h', false) => {
-                let names: Vec<&str> = self
-                    .state
-                    .items
-                    .values()
-                    .filter(|item| browser::held(&self.state, item))
-                    .filter_map(|item| item["title"].as_str())
-                    .collect();
-                self.say(
-                    &if names.is_empty() {
-                        "You are not holding anything.".into()
-                    } else {
-                        format!("Holding {}", names.join(", "))
-                    },
-                    true,
-                );
-            }
-            (WXK_RETURN, _, false) => self.select_here(ItemPurpose::Use),
-            (WXK_RETURN, _, true) => self.select_here(ItemPurpose::SecondaryUse),
-
-            (_, 'f', false) => {
-                if let Some(player) = &self.state.player {
-                    self.say(&format!("Facing {}.", player.facing_direction()), true);
-                }
-            }
-            (_, 'u', false) => {
-                let mut names: Vec<&str> = self
-                    .state
-                    .users
-                    .values()
-                    .filter_map(|user| user["nickname"].as_str())
-                    .collect();
-                names.sort_by_key(|name| name.to_lowercase());
-                if names.is_empty() {
-                    self.say("No other users.", true);
-                } else {
-                    self.say(&names.join(", "), true);
-                }
-            }
-            (_, 'n', false) => {
-                if let Some(player) = &self.state.player {
-                    self.request_dialog(dialogs::Request::Text {
-                        title: "Nickname".into(),
-                        label: "Nickname".into(),
-                        initial: player.nickname.clone(),
-                        maximum: 32,
-                        controls: None,
-                        action: dialogs::TextAction::Nickname,
-                    });
-                }
-            }
-            (_, 'q', false) | (_, 'e', false) => {
-                if let Some(session) = &self.session
-                    && let Err(error) = session.turn(if letter == 'q' { "left" } else { "right" })
-                {
-                    self.say(&error, true);
-                }
-            }
-            (_, '/', _) | (_, '\'', _) => {
-                self.chat_composer.reset();
-                self.chat_target = None;
-                self.chat.set_name("Chat");
-                self.chat
-                    .change_value(if letter == '\'' { "/msg " } else { "" });
-                self.chat.set_focus();
-                self.chat.set_insertion_point_end();
-            }
-            (_, '?', _) => self.request_dialog(dialogs::Request::Document {
-                title: "Commands".into(),
-                body: crate::resources::commands(),
-            }),
-            (WXK_ESCAPE, _, _) => {
-                if self.disconnect_armed {
-                    self.disconnect();
-                    self.disconnect_armed = false;
-                } else {
-                    self.disconnect_armed = true;
-                    self.say("Press Escape again to disconnect.", true);
-                }
-            }
-            _ => event.skip(true),
+        if let Some(command) = commands::resolve(code, letter, key.shift_down()) {
+            self.execute_grid_command(command);
+        } else {
+            event.skip(true);
         }
     }
 }
@@ -1259,7 +1104,7 @@ pub fn run() {
             servers,
             servers_path,
             preferences,
-            update_check: None,
+            update_check: Some(crate::updates::UpdateCheck::start(false)),
             update_install: None,
         }));
         let state = app.clone();
@@ -1304,7 +1149,8 @@ pub fn run() {
         wxdragon::event::WxEvtHandler::bind_internal(
             &grid,
             wxdragon::event::EventType::CONTEXT_MENU,
-            move |_event| {
+            move |event| {
+                event.skip(false);
                 if let Ok(mut app) = state.try_borrow_mut() {
                     app.grid_context();
                 }
@@ -1417,10 +1263,9 @@ pub fn run() {
                         DISCONNECT => app.disconnect(), SETTINGS => app.settings(), BUILDER => app.open_builder(),
                         ADMIN => app.open_admin(),
                         CHOOSE_FLOOR => app.choose_floor(),
-                        UPDATES if app.update_check.is_none() => {
-                            let (tx, rx) = mpsc::channel(); app.update_check = Some(rx);
+                        UPDATES if app.update_install.is_none() => {
+                            app.update_check.get_or_insert_with(|| crate::updates::UpdateCheck::start(true)).manual = true;
                             app.say("Checking for updates.", false);
-                            std::thread::spawn(move || { let _ = tx.send(crate::updates::check()); });
                         }
                         _ => {}
                     }

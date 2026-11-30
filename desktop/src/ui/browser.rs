@@ -12,6 +12,7 @@ pub(super) enum Screen {
         y: i32,
         z: i32,
     },
+    GridCommands,
     VoiceEffects,
     PianoCommands {
         item_id: String,
@@ -402,7 +403,8 @@ pub(super) fn rows(screen: &Screen, state: &SessionState) -> Vec<Row> {
             })
             .collect()
         }
-        Screen::Grid
+        Screen::GridCommands
+        | Screen::Grid
         | Screen::Builder
         | Screen::BuilderPlatforms
         | Screen::Checkpoints(_)
