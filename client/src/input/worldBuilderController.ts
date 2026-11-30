@@ -50,7 +50,7 @@ const ROOT_ACTIONS = [
   { id: 'addRegion', label: 'Add region', tooltip: 'Create a one-square named region at your current position.' },
   { id: 'editRegions', label: 'Edit regions', tooltip: 'Choose a named region on this floor to edit.' },
   { id: 'checkpoints', label: 'World checkpoints', tooltip: 'Save the authored world, preview checkpoints, or restore one.' },
-  { id: 'travelators', label: 'Travelators', tooltip: 'Create or edit a straight moving sidewalk. Endpoint order sets its direction.' },
+  { id: 'travelators', label: 'Travelators', tooltip: 'Create or edit a moving sidewalk. Choose its direction, set its edges or slide the whole belt.' },
   { id: 'platforms', label: 'Platforms', tooltip: 'Create or edit flat platforms, including disconnected islands.' },
 ] as const;
 const DIRECTIONS = [
