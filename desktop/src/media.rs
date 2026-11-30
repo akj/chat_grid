@@ -13,3 +13,6 @@ pub(crate) const MAX_STREAMS: usize = 8;
 
 #[cfg(test)]
 pub(crate) mod test_grid;
+
+#[cfg(test)]
+pub(crate) mod codec_fixtures;

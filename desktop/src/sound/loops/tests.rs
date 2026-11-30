@@ -225,3 +225,32 @@ fn audible_loops_replace_silent_preload_and_departing_riders_release_slots() {
     runtime.sync(&mut cache);
     assert!(runtime.clocks.is_empty());
 }
+
+#[test]
+fn encoded_media_codecs_loop_from_cached_compressed_data() {
+    use crate::media::codec_fixtures::{SUPPORTED, assert_pcm};
+    for &(name, bytes) in SUPPORTED {
+        let data = SoundData::Cached(Arc::from(bytes));
+        assert_pcm(
+            decoder(data.clone()).unwrap_or_else(|e| panic!("{name}: {e}")),
+            name,
+        );
+        let expected: Vec<_> = decoder(data.clone()).unwrap().collect();
+        let mut source =
+            StreamingLoop::new(data, Duration::ZERO, Duration::ZERO, Duration::ZERO).unwrap();
+        let first: Vec<_> = source.by_ref().take(expected.len()).collect();
+        let repeat: Vec<_> = source.take(expected.len()).collect();
+        // AAC priming/PNS and seek-to-zero need not be bit-identical between
+        // decoder instances. Both complete cycles must produce actual tone PCM.
+        for cycle in [first, repeat] {
+            assert_pcm(
+                rodio::buffer::SamplesBuffer::new(
+                    2.try_into().unwrap(),
+                    48_000.try_into().unwrap(),
+                    cycle,
+                ),
+                name,
+            );
+        }
+    }
+}
