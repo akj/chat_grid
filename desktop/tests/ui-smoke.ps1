@@ -6,6 +6,7 @@ param(
     [switch]$PianoScenario,
     [switch]$WritingScenario,
     [switch]$TestBuilder,
+    [switch]$TestRegions,
     [switch]$TestDoors,
     [switch]$TestMap
 )
@@ -138,6 +139,7 @@ if (-not $OnTestDesktop) {
     $reportPath = Join-Path $profilePath 'ui-smoke.log'
     $hostExecutable = (Get-Process -Id $PID).Path
     $arguments = '-NoLogo -NoProfile -ExecutionPolicy Bypass -File "' + $PSCommandPath + '" -Executable "' + $executablePath + '" -OnTestDesktop -Report "' + $reportPath + '"'
+    if ($TestRegions) { $arguments += ' -TestRegions' }
     if ($TestBuilder) { $arguments += ' -TestBuilder' }
     if ($TestDoors) { $arguments += ' -TestDoors' }
     if ($TestMap) { $arguments += ' -TestMap' }
@@ -742,6 +744,8 @@ try {
             Control-Key $propertyList 34
             Wait-ControlValue '1' $before
             Write-Output 'PASS: real item Page Up increases ten steps and Page Down decreases ten.'
+        }
+        if ($TestBuilder -or $TestRegions) {
             function Edit-BuilderField([string]$Label,[string]$Current,[string]$New,$ExpectedDraft=$null) {
                 $list=Find-NamedElement $window 'Menu' -ControlType ([Windows.Automation.ControlType]::List)
                 Invoke-Element (Find-NamedElement $list "${Label}: $Current")
@@ -753,6 +757,8 @@ try {
                 Invoke-Element (Find-NamedElement $dialog 'Save' -ControlType ([Windows.Automation.ControlType]::Button))
                 Wait-DialogClosed $Label
             }
+        }
+        if ($TestBuilder) {
             $builderId=Find-MenuCommand $gridMenu 'World Builder'
             [void][ChatGridTestDesktop]::PostMessage($mainHandle,0x0111,[IntPtr]$builderId,[IntPtr]::Zero)
             $list=Find-NamedElement $window 'Menu' -ControlType ([Windows.Automation.ControlType]::List)
@@ -851,6 +857,51 @@ try {
             Wait-HistoryContains 'Restored checkpoint Before island.'
             Write-Output 'PASS: saved a checkpoint, previewed removal of the new platform, cancelled once, and completed a revision-bound restore.'
         }
+        if ($TestRegions) {
+            function Wait-RegionFeedback([string]$Expected,[switch]$Contains) {
+                $deadline=[DateTime]::UtcNow.AddSeconds(10)
+                do {
+                    $text=$history.GetCurrentPattern([Windows.Automation.TextPattern]::Pattern).DocumentRange.GetText(-1)
+                    $lastLine=($text.TrimEnd() -split '\r?\n')[-1]
+                    if (($Contains -and $lastLine.Contains($Expected)) -or (!$Contains -and $text.TrimEnd().EndsWith($Expected))) {return}
+                    if ([DateTime]::UtcNow -ge $deadline) {throw "Expected region feedback '$Expected', got: $text"}
+                    Start-Sleep -Milliseconds 50
+                } while($true)
+            }
+            $builderId=Find-MenuCommand $gridMenu 'World Builder'
+            [void][ChatGridTestDesktop]::PostMessage($mainHandle,0x0111,[IntPtr]$builderId,[IntPtr]::Zero)
+            $list=Find-NamedElement $window 'Menu' -ControlType ([Windows.Automation.ControlType]::List)
+            Invoke-Element (Find-NamedElement $list 'Regions')
+            Invoke-Element (Find-NamedElement $list 'Add region')
+            Wait-RegionFeedback 'Region created.'
+            Edit-BuilderField 'Name' 'Region' 'Native room'
+            Wait-RegionFeedback 'Native room'
+            foreach ($move in 1..3) {[void][ChatGridTestDesktop]::PostMessage([IntPtr]$list.Current.NativeWindowHandle,0x0100,[IntPtr]40,[IntPtr]::Zero)}
+            foreach ($adjust in 1..12) {[void][ChatGridTestDesktop]::PostMessage([IntPtr]$list.Current.NativeWindowHandle,0x0100,[IntPtr]39,[IntPtr]::Zero)}
+            Wait-RegionFeedback '12'
+            [void][ChatGridTestDesktop]::PostMessage([IntPtr]$list.Current.NativeWindowHandle,0x0100,[IntPtr]33,[IntPtr]::Zero)
+            Wait-RegionFeedback '22'
+            [void][ChatGridTestDesktop]::PostMessage([IntPtr]$list.Current.NativeWindowHandle,0x0100,[IntPtr]34,[IntPtr]::Zero)
+            Wait-RegionFeedback '12'
+            foreach ($escape in 1..3) {
+                [void][ChatGridTestDesktop]::PostMessage([IntPtr]$list.Current.NativeWindowHandle,0x0100,[IntPtr]27,[IntPtr]::Zero)
+                Start-Sleep -Milliseconds 100
+            }
+            [void][ChatGridTestDesktop]::PostMessage($gridHandle,0x0100,[IntPtr]67,[IntPtr]::Zero)
+            Wait-RegionFeedback 'Native room' -Contains
+            [void][ChatGridTestDesktop]::PostMessage($mainHandle,0x0111,[IntPtr]$builderId,[IntPtr]::Zero)
+            $list=Find-NamedElement $window 'Menu' -ControlType ([Windows.Automation.ControlType]::List)
+            Invoke-Element (Find-NamedElement $list 'Regions')
+            Invoke-Element (Find-NamedElement $list 'Native room, 0, 0 to 12, 0, elevation 40')
+            Invoke-Element (Find-NamedElement $list 'Delete region')
+            $confirmation=Find-NamedElement $root 'Delete region?' -ControlType ([Windows.Automation.ControlType]::Window)
+            Invoke-Element (Find-NamedElement $confirmation 'Yes' -ControlType ([Windows.Automation.ControlType]::Button))
+            Wait-DialogClosed 'Delete region?'
+            Wait-RegionFeedback 'Region deleted.'
+            Find-NamedElement $list 'Add region' | Out-Null
+            Write-Output 'PASS: server-authored region controls, creation, queued edge editing, location feedback and confirmed deletion.'
+        }
+
 
         if ($TestDoors) {
             function Wait-HistoryLine([string]$Expected) {

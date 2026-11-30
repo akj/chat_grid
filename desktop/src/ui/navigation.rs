@@ -170,6 +170,8 @@ impl App {
             Screen::Builder => "World Builder",
             Screen::Checkpoints(ref page) => page.title(),
             Screen::BuilderPlatforms => "Platforms",
+            Screen::BuilderRegions => "Regions",
+            Screen::BuilderRegion { .. } => "Region properties",
             Screen::BuilderPlatform { .. } => "Platform properties",
             Screen::BuilderOptions { .. } => "Choose value",
             Screen::Admin(ref page) => page.title(),
@@ -272,7 +274,10 @@ impl App {
                         self.open_screen(Screen::BuilderPlatform { id });
                     }
                     Screen::BuilderPlatform { .. } => self.open_screen(Screen::BuilderPlatforms),
-                    Screen::BuilderPlatforms => self.open_screen(Screen::Builder),
+                    Screen::BuilderPlatforms | Screen::BuilderRegions => {
+                        self.open_screen(Screen::Builder)
+                    }
+                    Screen::BuilderRegion { .. } => self.open_screen(Screen::BuilderRegions),
                     Screen::Checkpoints(page) => self.checkpoint_back(page),
                     Screen::Admin(page) => self.admin_back(page),
                     Screen::PropertyOptions { item_id, key, .. } => self.open_screen_key(
@@ -296,6 +301,15 @@ impl App {
             code @ (WXK_LEFT | WXK_RIGHT) if self.screen == Screen::Users => {
                 if let Some(id) = self.menu.selected() {
                     self.change_listen(&id, Some(if code == WXK_LEFT { -1 } else { 1 }));
+                }
+                true
+            }
+            WXK_LEFT | WXK_RIGHT | WXK_PAGEUP | WXK_PAGEDOWN
+                if matches!(self.screen, Screen::BuilderRegion { .. }) =>
+            {
+                let code = key.get_key_code().unwrap_or_default();
+                if let Some(adjustment) = browser::PropertyKey::from_wx(code) {
+                    self.adjust_region(adjustment);
                 }
                 true
             }
@@ -360,7 +374,9 @@ impl App {
         let Some(id) = self.menu.selected() else {
             return;
         };
-        if self.builder_select(self.screen.clone(), &id) {
+        if self.region_select(self.screen.clone(), &id)
+            || self.builder_select(self.screen.clone(), &id)
+        {
             return;
         }
         match self.screen.clone() {
@@ -550,6 +566,8 @@ impl App {
             Screen::Grid
             | Screen::Builder
             | Screen::BuilderPlatforms
+            | Screen::BuilderRegions
+            | Screen::BuilderRegion { .. }
             | Screen::Checkpoints(_)
             | Screen::BuilderPlatform { .. }
             | Screen::BuilderOptions { .. } => {}

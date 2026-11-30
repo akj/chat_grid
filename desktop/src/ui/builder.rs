@@ -29,12 +29,16 @@ struct Pending {
     draft_text: Option<String>,
 }
 
-fn catalog(app: &App) -> &[Value] {
+pub(super) fn catalog_for<'a>(app: &'a App, kind: &str) -> &'a [Value] {
     app.state
         .welcome
         .as_ref()
-        .and_then(|welcome| welcome["uiDefinitions"]["builderCatalog"]["platform"].as_array())
+        .and_then(|welcome| welcome["uiDefinitions"]["builderCatalog"][kind].as_array())
         .map_or(&[], Vec::as_slice)
+}
+
+fn catalog(app: &App) -> &[Value] {
+    catalog_for(app, "platform")
 }
 
 fn descriptor(app: &App, key: &str) -> Value {
@@ -85,22 +89,32 @@ pub(super) fn rows(app: &App, screen: &Screen) -> Option<Vec<Row>> {
     match screen {
         Screen::Checkpoints(page) => Some(page.rows(&app.state)),
         Screen::Builder => {
-            let mut rows = Vec::new();
+            let mut entries = Vec::new();
             if browser::permitted(&app.state, "world.platform.edit") && !catalog(app).is_empty() {
-                rows.push(browser::row(
+                entries.push(browser::row(
                     "platform",
                     "Platforms",
                     "Create or edit flat platforms on every elevation.",
                 ));
             }
+            if browser::permitted(&app.state, "world.structure.edit")
+                && browser::server_supports(&app.state, "builder_action_ids")
+                && !catalog_for(app, "region").is_empty()
+            {
+                entries.push(browser::row(
+                    "region",
+                    "Regions",
+                    "Name and edit areas on every elevation.",
+                ));
+            }
             if !super::checkpoints::Page::Home.rows(&app.state).is_empty() {
-                rows.push(browser::row(
+                entries.push(browser::row(
                     "checkpoints",
                     "World checkpoints",
                     "Save, preview and restore the authored world.",
                 ));
             }
-            Some(rows)
+            Some(entries)
         }
         Screen::BuilderPlatforms => {
             let mut rows = catalog(app)
@@ -208,7 +222,9 @@ pub(super) fn rows(app: &App, screen: &Screen) -> Option<Vec<Row>> {
 
 impl App {
     pub(super) fn navigation_rows(&self, screen: &Screen) -> Vec<Row> {
-        rows(self, screen).unwrap_or_else(|| browser::rows(screen, &self.state))
+        super::region_builder::rows(self, screen)
+            .or_else(|| rows(self, screen))
+            .unwrap_or_else(|| browser::rows(screen, &self.state))
     }
 
     pub(super) fn open_builder(&mut self) {
@@ -224,6 +240,7 @@ impl App {
 
     pub(super) fn builder_select(&mut self, screen: Screen, selected: &str) -> bool {
         match screen {
+            Screen::Builder if selected == "region" => self.open_screen(Screen::BuilderRegions),
             Screen::Builder if selected == "checkpoints" => {
                 self.checkpoint_request = None;
                 self.open_screen(Screen::Checkpoints(super::checkpoints::Page::Home));

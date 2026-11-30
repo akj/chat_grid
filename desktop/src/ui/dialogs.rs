@@ -14,6 +14,9 @@ pub(super) enum TextAction {
     CheckpointLabel,
     NewAdminRole,
     Nickname,
+    RegionName {
+        id: String,
+    },
     BuilderProperty {
         key: String,
         numeric: bool,
@@ -33,6 +36,9 @@ pub(super) enum TextAction {
 pub(super) enum Request {
     MicrophoneGain,
     Server,
+    ConfirmRegionDelete {
+        id: String,
+    },
     Credentials(bool),
     Settings,
     Text {
@@ -104,6 +110,14 @@ fn dispatch(state: &Rc<RefCell<App>>) {
     // All forms run without borrowing App. Timer callbacks continue to consume
     // world packets and update audio while the user types or reads a document.
     match pending.request {
+        Request::ConfirmRegionDelete { id } => {
+            let accepted = forms::confirm(&frame, "Delete region?", "Delete this named region?");
+            let mut app = state.borrow_mut();
+            app.dialog_active = false;
+            if accepted && valid(&app, pending.generation) {
+                app.delete_region(&id);
+            }
+        }
         Request::MicrophoneGain => {
             super::mic_gain::edit(state, pending.generation);
             state.borrow_mut().dialog_active = false;
@@ -244,6 +258,7 @@ fn apply_text(app: &mut App, action: TextAction, value: String) {
             };
             app.set_builder_property(&key, value);
         }
+        TextAction::RegionName { id } => app.rename_region(&id, value),
         TextAction::NewAdminRole => app.create_admin_role(value),
         TextAction::Nickname => {
             app.send(json!({"type":"update_nickname", "nickname":value}));

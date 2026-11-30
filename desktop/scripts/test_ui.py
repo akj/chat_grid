@@ -36,6 +36,7 @@ def main() -> None:
     parser.add_argument("--dialog-packets", action="store_true")
     parser.add_argument("--peer-elevator", action="store_true")
     parser.add_argument("--builder", action="store_true")
+    parser.add_argument("--regions", action="store_true")
     parser.add_argument(
         "--restart",
         action="store_true",
@@ -70,7 +71,7 @@ def main() -> None:
         account = auth.register("NativeUi", "Native-Test-Password")
         scout = auth.register("Scout", "Native-Test-Password")
         auth.set_last_position(scout.user.id, 2, 0, 40)
-        if args.builder or args.admin:
+        if args.builder or args.regions or args.admin:
             auth.set_user_role("NativeUi", "admin")
         if args.admin:
             auth.register("TestTarget", "Native-Test-Password")
@@ -470,6 +471,7 @@ def main() -> None:
                         *(["-PianoScenario"] if args.piano else []),
                         *(["-WritingScenario"] if args.writing else []),
                         *(["-TestBuilder"] if args.builder else []),
+                        *(["-TestRegions"] if args.regions else []),
                         *(["-TestDoors"] if args.doors else []),
                         *(["-TestMap"] if args.map else []),
                     ],

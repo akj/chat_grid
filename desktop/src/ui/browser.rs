@@ -52,6 +52,10 @@ pub(super) enum Screen {
     },
     Builder,
     BuilderPlatforms,
+    BuilderRegions,
+    BuilderRegion {
+        id: String,
+    },
     Checkpoints(super::checkpoints::Page),
     BuilderPlatform {
         id: Option<String>,
@@ -107,6 +111,14 @@ pub(super) fn row(id: &str, label: impl Into<String>, tooltip: &str) -> Row {
 
 pub(super) fn text<'a>(value: &'a Value, key: &str) -> &'a str {
     value[key].as_str().unwrap_or_default()
+}
+
+pub(super) fn server_supports(state: &SessionState, capability: &str) -> bool {
+    state
+        .welcome
+        .as_ref()
+        .and_then(|welcome| welcome["serverInfo"]["capabilities"].as_array())
+        .is_some_and(|capabilities| capabilities.iter().any(|value| value == capability))
 }
 
 pub(super) fn permitted(state: &SessionState, permission: &str) -> bool {
@@ -307,6 +319,10 @@ pub(super) fn property_label(key: &str, metadata: &Value) -> String {
 }
 
 pub(super) fn property_help(metadata: &Value, editable: bool) -> String {
+    property_help_for(metadata, editable, true)
+}
+
+pub(super) fn property_help_for(metadata: &Value, editable: bool, enter_edits: bool) -> String {
     let mut parts = vec![text(metadata, "tooltip").to_owned()];
     if let Some(value_type) = metadata["valueType"].as_str() {
         parts.push(format!("Type: {value_type}."));
@@ -336,7 +352,9 @@ pub(super) fn property_help(metadata: &Value, editable: bool) -> String {
         ));
     }
     parts.push(
-        if editable {
+        if editable && !enter_edits {
+            "Left and Right adjust; Page Up and Page Down adjust ten squares."
+        } else if editable {
             "Left and Right adjust; Enter edits."
         } else {
             "Read only."
@@ -407,6 +425,8 @@ pub(super) fn rows(screen: &Screen, state: &SessionState) -> Vec<Row> {
         | Screen::Grid
         | Screen::Builder
         | Screen::BuilderPlatforms
+        | Screen::BuilderRegions
+        | Screen::BuilderRegion { .. }
         | Screen::Checkpoints(_)
         | Screen::BuilderPlatform { .. }
         | Screen::BuilderOptions { .. } => vec![],
