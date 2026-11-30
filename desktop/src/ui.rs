@@ -621,7 +621,7 @@ pub fn run() {
         frame.on_menu(move |event| {
             match event.get_id() {
                 ABOUT => {
-                    forms::document(&frame, "About ChatGrid", &format!("ChatGrid\nAn Audio-first, Multiplayer Interactive Playground\nWindows version {}\nBy jage9", env!("CARGO_PKG_VERSION")));
+                    forms::document(&frame, "About ChatGrid", &format!("ChatGrid\nAn Audio-first, Multiplayer Interactive Playground\nWindows version {}\nBy jage9\nBridge footsteps by Zapsplat (www.zapsplat.com). See Third-party notices.txt in the installation folder for credits.", env!("CARGO_PKG_VERSION")));
                 }
                 COMMANDS => forms::document(&frame, "Commands", &crate::resources::commands()),
                 CHANGELOG => forms::document(&frame, "Changelog", &crate::resources::changelog()),
