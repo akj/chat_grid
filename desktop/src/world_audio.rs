@@ -1,9 +1,12 @@
 //! Positional audio presentation derived from confirmed server state.
 
 mod acoustics;
+mod emitters;
 
 use crate::session::{Player, SessionState};
 use acoustics::{AcousticWall, wall_mix};
+pub(crate) use emitters::PlaybackSpec;
+use emitters::{EmitterSpec, collect_emitters};
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -108,10 +111,12 @@ pub struct AudioScene {
     listener_id: Option<String>,
     presentation_listener: Option<AudioPosition>,
     transition: Option<TransitionGain>,
+    world_generation: u64,
     settings: AudioSettings,
     cabins: BTreeMap<String, Cabin>,
     users: BTreeMap<String, AudioPosition>,
     walls: Vec<AcousticWall>,
+    emitters: BTreeMap<String, EmitterSpec>,
 }
 
 pub type SharedAudioScene = Arc<RwLock<AudioScene>>;
@@ -124,11 +129,12 @@ impl AudioScene {
     pub fn update_at(&mut self, state: &SessionState, settings: AudioSettings, now: Instant) {
         let listener_id = state.player.as_ref().map(|player| player.id.clone());
         if listener_id != self.listener_id {
-            self.reset_presentation();
+            self.reset_world();
         }
         self.listener_id = listener_id;
         self.listener = state.player.as_ref().map(AudioPosition::from);
         self.settings = settings;
+        self.emitters = collect_emitters(state);
         self.users = state
             .users
             .iter()
@@ -185,19 +191,7 @@ impl AudioScene {
         let Some(listener) = self.listener() else {
             return SpatialMix::default();
         };
-        let enabled = self.settings.enabled
-            && match layer {
-                AudioLayer::Feedback => true,
-                AudioLayer::World => self.settings.world_enabled,
-                AudioLayer::Item => self.settings.item_enabled,
-                AudioLayer::Voice => self.settings.voice_enabled,
-            };
-        if !enabled
-            || !range.is_finite()
-            || range <= 0.0
-            || !gain.is_finite()
-            || !self.settings.master_gain.is_finite()
-        {
+        if !range.is_finite() || range <= 0.0 {
             return SpatialMix::default();
         }
         let dx = source.x - listener.x;
@@ -209,6 +203,35 @@ impl AudioScene {
         }
         let ratio = (1.0 - distance / range) as f32;
         let falloff = ratio * ratio * (3.0 - 2.0 * ratio);
+        let pan = ((dx / range).clamp(-1.0, 1.0) * std::f64::consts::FRAC_PI_2).sin() as f32;
+        self.apply_acoustics(source, gain * falloff, pan, layer, now)
+    }
+
+    fn layer_enabled(&self, layer: AudioLayer) -> bool {
+        self.settings.enabled
+            && match layer {
+                AudioLayer::Feedback => true,
+                AudioLayer::World => self.settings.world_enabled,
+                AudioLayer::Item => self.settings.item_enabled,
+                AudioLayer::Voice => self.settings.voice_enabled,
+            }
+    }
+
+    fn apply_acoustics(
+        &self,
+        source: &AudioPosition,
+        gain: f32,
+        pan: f32,
+        layer: AudioLayer,
+        now: Instant,
+    ) -> SpatialMix {
+        let Some(listener) = self.listener() else {
+            return SpatialMix::default();
+        };
+        if !self.layer_enabled(layer) || !gain.is_finite() || !self.settings.master_gain.is_finite()
+        {
+            return SpatialMix::default();
+        }
         let transmission = if source.acoustic_zone_id == listener.acoustic_zone_id {
             1.0
         } else {
@@ -218,11 +241,10 @@ impl AudioScene {
         let wall = wall_mix(&self.walls, listener, source);
         SpatialMix {
             gain: gain.max(0.0)
-                * falloff
                 * transmission
                 * wall.gain
                 * self.settings.master_gain.clamp(0.0, 1.0),
-            pan: ((dx / range).clamp(-1.0, 1.0) * std::f64::consts::FRAC_PI_2).sin() as f32,
+            pan,
             lowpass_hz: wall.lowpass_hz,
         }
     }
@@ -238,6 +260,14 @@ impl AudioScene {
         self.listener()
             .map(|listener| self.mix(listener, HEARING_RADIUS, gain, layer))
             .unwrap_or_default()
+    }
+
+    pub fn listener_position(&self) -> Option<&AudioPosition> {
+        self.listener()
+    }
+
+    pub fn user_position(&self, id: &str) -> Option<&AudioPosition> {
+        self.users.get(id)
     }
 
     fn listener(&self) -> Option<&AudioPosition> {
@@ -296,6 +326,15 @@ impl AudioScene {
             .min(1.0)
         };
         transition.from + (transition.target - transition.from) * progress
+    }
+
+    pub(crate) fn world_generation(&self) -> u64 {
+        self.world_generation
+    }
+
+    pub fn reset_world(&mut self) {
+        self.world_generation = self.world_generation.wrapping_add(1);
+        self.reset_presentation();
     }
 
     pub fn reset_presentation(&mut self) {

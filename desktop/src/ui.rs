@@ -78,6 +78,7 @@ impl App {
                     previous.disconnect();
                 }
                 self.state = SessionState::default();
+                self.update_audio_scene();
                 self.session = Some(session);
                 if let Err(error) = self
                     .servers
@@ -141,6 +142,13 @@ impl App {
                     self.say(&format!("Disconnected. {reason}"), true);
                 }
                 SessionEvent::Packet(packet) => {
+                    if matches!(
+                        packet["type"].as_str(),
+                        Some("welcome" | "world_restored" | "auth_required")
+                    ) && let Some(sounds) = &self.sounds
+                    {
+                        sounds.reset_world();
+                    }
                     let cues = self.world_audio.handle_packet(&self.state, &packet);
                     if let Err(error) = self.state.apply(&packet) {
                         self.say(&error, false);
@@ -155,6 +163,9 @@ impl App {
                     self.present(&packet);
                 }
             }
+        }
+        if let Some(sounds) = &self.sounds {
+            sounds.tick_world();
         }
         if let Some(result) = self
             .update_install
