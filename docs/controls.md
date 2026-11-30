@@ -243,3 +243,9 @@ Applies to effect select, user/item list modes, item selection, item property li
 - `Escape`: Cancel text/selection or return to the previous menu. Deletion uses the shared confirmation dialog.
 - World audio layer (`4`): Includes ambiance loops. `Shift+4` changes HRTF as usual.
 - Value adjustments play one confirmation when accepted by the server. Pressing past an existing numeric limit plays only the boundary sound.
+
+### Item actions
+
+Right-click an item on the map to open its actions. In the item list (Shift+I), press Applications or Shift+F10, or use Commands on touch. Edit, pick up/drop and delete are offered according to your permissions and the item's capabilities. Move onto an item before starting these actions. Deletion uses the shared confirmation controls.
+
+Once editable properties are open, you can continue changing that item if the player moves off it. Closing the editor ends that access. Permissions and ownership are checked for every edit.

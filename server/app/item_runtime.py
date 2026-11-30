@@ -67,6 +67,7 @@ from .models import (
     ItemTransferTargetsPacket,
     ItemTransferTargetsResultPacket,
     ItemUpdatePacket,
+    ItemEditPacket,
     ItemUpsertPacket,
     ItemUsePacket,
     ItemUseSoundPacket,
@@ -366,6 +367,9 @@ class ItemRuntime:
         if isinstance(packet, ItemPianoRecordingPacket):
             await self._handle_piano_recording(client, packet)
             return True
+        if isinstance(packet, ItemEditPacket):
+            await self._handle_edit(client, packet)
+            return True
         if isinstance(packet, ItemUpdatePacket):
             await self._handle_update(client, packet)
             return True
@@ -610,6 +614,9 @@ class ItemRuntime:
                 pickup_item.id,
             )
             return
+        for editor in self.clients.values():
+            if editor.id != client.id and editor.editing_item_id == pickup_item.id:
+                editor.editing_item_id = None
         pickup_item.carrierId = client.id
         move_item(pickup_item, client.x, client.y, client.z)
         pickup_item.updatedAt = self.item_service.now_ms()
@@ -783,6 +790,9 @@ class ItemRuntime:
         )
         self.piano.remove_item(delete_item)
         self.item_service.remove_item(delete_item.id)
+        for editor in self.clients.values():
+            if editor.editing_item_id == delete_item.id:
+                editor.editing_item_id = None
         await self.elevator.cancel(delete_item.id)
         self.item_last_use_ms.pop(delete_item.id, None)
         await self.delivery.broadcast(
@@ -966,6 +976,9 @@ class ItemRuntime:
             if target
             else stored_username or target_user_id
         )
+        for editor in self.clients.values():
+            if editor.editing_item_id == transfer_item.id:
+                editor.editing_item_id = None
         transfer_item.createdBy = target_user_id
         transfer_item.createdByName = target_username
         transfer_item.updatedAt = self.item_service.now_ms()
@@ -1490,6 +1503,33 @@ class ItemRuntime:
         await self.piano.handle_recording_action(client, packet)
         return
 
+    async def _handle_edit(
+        self, client: ClientConnection, packet: ItemEditPacket
+    ) -> None:
+        """Bind editing to one accessible item until the browser closes its editor."""
+        client.editing_item_id = None
+        if packet.itemId is None:
+            return
+        item = self.items.get(packet.itemId)
+        if item is None:
+            error = "Item not found."
+        elif item.carrierId not in (None, client.id):
+            error = "Item is not available for editing."
+        elif item.carrierId is None and not self.item_is_on_client_square(item, client):
+            error = "Item is not on your square."
+        elif not (
+            self.client_has_permission(client, "item.edit.any")
+            or (
+                self.client_has_permission(client, "item.edit.own")
+                and self._owns_item(client, item)
+            )
+        ):
+            error = "Not authorized to edit this item."
+        else:
+            client.editing_item_id = item.id
+            return
+        await self.send_result(client, False, "update", error, packet.itemId)
+
     async def _handle_update(
         self, client: ClientConnection, packet: ItemUpdatePacket
     ) -> None:
@@ -1511,6 +1551,7 @@ class ItemRuntime:
             return
         if update_item.carrierId is None and (
             not self.item_is_on_client_square(update_item, client)
+            and client.editing_item_id != update_item.id
         ):
             await send_result(
                 client,

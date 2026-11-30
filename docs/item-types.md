@@ -337,3 +337,5 @@ A minimal new item type usually needs:
   - validate params on update
   - build self/others use messages
   - optionally return delayed result text
+
+Item editing opens a connection-scoped session while the item is on the player?s square or held by the player. The session permits property updates after movement. Each update still checks ownership, permissions and whether another person is carrying the item. Closing the editor ends the session.

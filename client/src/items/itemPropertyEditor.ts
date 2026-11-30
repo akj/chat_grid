@@ -55,6 +55,7 @@ export function createItemPropertyEditor(deps: EditorDeps): {
   handleItemPropertiesModeInput: (code: string, key: string) => void;
   handleItemPropertyEditModeInput: (code: string, key: string, ctrlKey: boolean) => void;
   reset: () => void;
+  beginEditing: (itemId: string) => void;
   shouldAnnounceEcho: (itemId: string) => boolean;
   handleActionResult: (message: Extract<IncomingMessage, { type: 'item_action_result' }>) => boolean;
 } {
@@ -63,11 +64,20 @@ export function createItemPropertyEditor(deps: EditorDeps): {
   let pending: (Change & { requestId: string; previousStop: unknown }) | null = null;
   let requestSequence = 0;
   let session = 0;
+  let editingSession = false;
 
   function reset(): void {
+    if (editingSession) deps.signalingSend({ type: 'item_edit' });
+    editingSession = false;
     session += 1;
     queued.length = 0;
     pending = null;
+  }
+
+  function beginEditing(itemId: string): void {
+    reset();
+    editingSession = true;
+    deps.signalingSend({ type: 'item_edit', itemId });
   }
 
   function isEditing(itemId: string): boolean {
@@ -369,6 +379,7 @@ export function createItemPropertyEditor(deps: EditorDeps): {
     handleItemPropertiesModeInput,
     handleItemPropertyEditModeInput,
     reset,
+    beginEditing,
     shouldAnnounceEcho: (itemId) => pending?.itemId !== itemId,
     handleActionResult,
   };

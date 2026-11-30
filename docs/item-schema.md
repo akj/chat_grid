@@ -381,3 +381,5 @@ Metadata hides dependent controls with `visibleWhen: {"emitSound": "!"}`. Facing
 ```
 
 - `item_elevator_status` is sent only to a rider and reports `entered`, `moving`, `arrived`, or `exited`, with the current or intermediate `z`. It may include a user-facing `message`; arrival uses it to name the destination floor and open door.
+
+Item editing opens a connection-scoped session while the item is on the player?s square or held by the player. The session permits property updates after movement. Each update still checks ownership, permissions and whether another person is carrying the item. Closing the editor ends the session.
