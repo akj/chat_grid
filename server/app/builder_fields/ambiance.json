@@ -1,0 +1,112 @@
+[
+  {
+    "id": "add",
+    "label": "Add ambiance",
+    "tooltip": "Create a one-square ambiance at your current position.",
+    "context": "list"
+  },
+  {
+    "id": "type",
+    "label": "Type",
+    "tooltip": "Choose the looping sound used by this ambiance.",
+    "valueType": "list"
+  },
+  {
+    "id": "name",
+    "label": "Name",
+    "tooltip": "Set the name announced for this ambiance.",
+    "valueType": "text",
+    "maxLength": 100,
+    "default": "Ambiance"
+  },
+  {
+    "id": "startX",
+    "label": "Start X",
+    "tooltip": "Move the west edge by one square with Left or Right.",
+    "valueType": "number",
+    "range": {
+      "min": -1000000,
+      "max": 1000000,
+      "step": 1,
+      "anchor": 0
+    }
+  },
+  {
+    "id": "startY",
+    "label": "Start Y",
+    "tooltip": "Move the south edge by one square with Left or Right.",
+    "valueType": "number",
+    "range": {
+      "min": -1000000,
+      "max": 1000000,
+      "step": 1,
+      "anchor": 0
+    }
+  },
+  {
+    "id": "endX",
+    "label": "End X",
+    "tooltip": "Move the east edge by one square with Left or Right.",
+    "valueType": "number",
+    "range": {
+      "min": -1000000,
+      "max": 1000000,
+      "step": 1,
+      "anchor": 0
+    }
+  },
+  {
+    "id": "endY",
+    "label": "End Y",
+    "tooltip": "Move the north edge by one square with Left or Right.",
+    "valueType": "number",
+    "range": {
+      "min": -1000000,
+      "max": 1000000,
+      "step": 1,
+      "anchor": 0
+    }
+  },
+  {
+    "id": "slideX",
+    "label": "Slide X",
+    "tooltip": "Move the whole rectangle along X by one square with Left or Right.",
+    "valueType": "number"
+  },
+  {
+    "id": "slideY",
+    "label": "Slide Y",
+    "tooltip": "Move the whole rectangle along Y by one square with Left or Right.",
+    "valueType": "number"
+  },
+  {
+    "id": "volume",
+    "label": "Volume",
+    "tooltip": "Set the ambiance volume from silent to full volume.",
+    "valueType": "number",
+    "range": {
+      "min": 0,
+      "max": 100,
+      "step": 5,
+      "anchor": 0
+    }
+  },
+  {
+    "id": "fadeDistance",
+    "label": "Fade distance",
+    "tooltip": "Set how far the ambiance fades outside its rectangle.",
+    "valueType": "number",
+    "range": {
+      "min": 0,
+      "max": 100,
+      "step": 1,
+      "anchor": 0
+    }
+  },
+  {
+    "id": "delete",
+    "label": "Delete ambiance",
+    "tooltip": "Delete this entire ambiance region.",
+    "context": "existing"
+  }
+]

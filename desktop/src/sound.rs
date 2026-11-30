@@ -1,6 +1,10 @@
+mod loops;
+
 use crate::audio_render::StandardSource;
 use crate::session::SessionState;
-use crate::world_audio::{AudioScene, AudioSettings, SharedAudioScene, WorldSoundCue};
+use crate::world_audio::{
+    AudioLayer, AudioScene, AudioSettings, HEARING_RADIUS, SharedAudioScene, WorldSoundCue,
+};
 use rodio::buffer::SamplesBuffer;
 use rodio::{Decoder, DeviceSinkBuilder, MixerDeviceSink, Source};
 use std::{
@@ -13,25 +17,41 @@ use std::{
 include!(concat!(env!("OUT_DIR"), "/sounds.rs"));
 
 fn asset(name: &str) -> Option<&'static [u8]> {
-    let name = name.strip_prefix("/sounds/").unwrap_or(name);
+    let name = name
+        .strip_prefix("/sounds/")
+        .or_else(|| name.strip_prefix("sounds/"))
+        .unwrap_or(name);
     let index = SOUNDS.binary_search_by_key(&name, |(key, _)| key).ok()?;
     Some(SOUNDS[index].1)
+}
+
+#[derive(Clone, Copy)]
+pub enum UiCue {
+    Blip,
+    Cancel,
 }
 
 pub struct SoundPlayer {
     output: MixerDeviceSink,
     scene: SharedAudioScene,
     clips: RefCell<BTreeMap<String, (SamplesBuffer, bool)>>,
+    emitters: RefCell<loops::EmitterPlayback>,
 }
 
 impl SoundPlayer {
     pub fn new() -> Result<Self, String> {
         let mut sink = DeviceSinkBuilder::open_default_sink().map_err(|e| e.to_string())?;
         sink.log_on_drop(false);
+        let scene = Arc::new(RwLock::new(AudioScene::default()));
+        let emitters = RefCell::new(loops::EmitterPlayback::new(
+            sink.mixer().clone(),
+            scene.clone(),
+        ));
         Ok(Self {
             output: sink,
-            scene: Arc::new(RwLock::new(AudioScene::default())),
+            scene,
             clips: RefCell::new(BTreeMap::new()),
+            emitters,
         })
     }
 
@@ -48,6 +68,52 @@ impl SoundPlayer {
         self.output.mixer().clone()
     }
 
+    pub fn play_ui_cue(&self, cue: UiCue, master: f32) {
+        use rodio::source::{SawtoothWave, TriangleWave};
+        let (wave, duration, gain): (Box<dyn Source + Send>, f32, f32) = match cue {
+            UiCue::Blip => (Box::new(TriangleWave::new(660.0)), 0.05, 0.35),
+            UiCue::Cancel => (Box::new(SawtoothWave::new(440.0)), 0.1, 0.3),
+        };
+        let rate = wave.sample_rate();
+        let count = (rate.get() as f32 * duration) as usize;
+        let samples: Vec<f32> = wave
+            .take(count)
+            .enumerate()
+            .map(|(i, sample)| {
+                sample * gain * (0.001 / gain).powf(i as f32 / count as f32) * master
+            })
+            .collect();
+        self.output
+            .mixer()
+            .add(SamplesBuffer::new(1.try_into().unwrap(), rate, samples));
+    }
+
+    /// Return a stoppable handle for interface loops that bypass world fades.
+    pub fn loop_ui(&self, name: &str, gain: f32) -> Result<rodio::Player, String> {
+        let bytes = asset(name).ok_or_else(|| format!("Unknown bundled sound: {name}"))?;
+        let decoder = Decoder::new(Cursor::new(bytes)).map_err(|error| error.to_string())?;
+        if decoder.channels().get() > 2 {
+            return Err("Interface recordings must be mono or stereo.".into());
+        }
+        let gain = gain.clamp(0.0, 1.0)
+            * if decoder.channels().get() == 1 {
+                std::f32::consts::SQRT_2
+            } else {
+                1.0
+            };
+        let source = StandardSource::new(
+            decoder.repeat_infinite(),
+            self.scene(),
+            None,
+            HEARING_RADIUS,
+            gain,
+            AudioLayer::Feedback,
+        );
+        let player = rodio::Player::connect_new(self.output.mixer());
+        player.append(source);
+        Ok(player)
+    }
+
     pub fn scene(&self) -> SharedAudioScene {
         Arc::clone(&self.scene)
     }
@@ -55,6 +121,18 @@ impl SoundPlayer {
     pub fn update_world(&self, state: &SessionState, settings: AudioSettings) {
         if let Ok(mut scene) = self.scene.write() {
             scene.update(state, settings);
+        }
+        self.tick_world();
+    }
+
+    pub fn tick_world(&self) {
+        self.emitters.borrow_mut().sync();
+    }
+
+    pub fn reset_world(&self) {
+        self.emitters.borrow_mut().reset();
+        if let Ok(mut scene) = self.scene.write() {
+            scene.reset_world();
         }
     }
 
@@ -108,6 +186,7 @@ mod tests {
     #[test]
     fn bundled_web_cues_decode_without_a_playback_device() {
         assert_eq!(asset("chat.ogg"), asset("/sounds/chat.ogg"));
+        assert_eq!(asset("chat.ogg"), asset("sounds/chat.ogg"));
         assert!(asset("../chat.ogg").is_none());
         for (name, bytes) in SOUNDS {
             assert!(

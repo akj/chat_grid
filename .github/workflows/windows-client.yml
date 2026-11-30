@@ -45,22 +45,37 @@ jobs:
           curl.exe --fail --silent --show-error --location --output $archive https://github.com/livekit/livekit/releases/download/v1.13.11/livekit_1.13.11_windows_amd64.zip
           if ($LASTEXITCODE -or (Get-FileHash $archive).Hash -ne '5d071ea43339f0140d24a66f0b2ff8a7bf6c4d0dceb19b30abca835670213667') { throw 'LiveKit fixture verification failed' }
           Expand-Archive -LiteralPath $archive -DestinationPath $fixture
-          python scripts/test_voice.py --release "$fixture/livekit-server.exe"
+          # Native WebRTC gathers adapter addresses on hosted runners. Select the
+          # default IPv4 adapter so both peers and the SFU have a matching ICE path.
+          $nic = Get-NetIPConfiguration | Where-Object IPv4DefaultGateway | Select-Object -First 1
+          $mediaIp = $nic.IPv4Address.IPAddress | Select-Object -First 1
+          if (!$mediaIp) { throw 'No IPv4 adapter for the local RTC fixture' }
+          python scripts/test_voice.py --release --rtc-ip "$mediaIp" "$fixture/livekit-server.exe"
       - name: Build installer
         run: |
           $compiler = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
           if (!(Test-Path -LiteralPath $compiler)) { choco install nsis --yes --no-progress }
           ./installer/package.ps1 -MakeNsis $compiler
-      - name: Verify per-user install and uninstall on the runner
+      - name: Verify per-user install, upgrade, and uninstall on the runner
         run: |
           $setup = (Get-Item dist/ChatGrid-*-windows-x64.exe).FullName
           $app = Join-Path $env:LOCALAPPDATA Programs/ChatGrid
           if (Test-Path $app) { throw 'Expected a fresh runner' }
+          ./tests/seed-upgrade.ps1
           $install = Start-Process $setup -ArgumentList /S -WindowStyle Hidden -Wait -PassThru
           if ($install.ExitCode -or !(Test-Path "$app/chatgrid.exe")) { throw 'Install failed' }
           uv run --project ../server --frozen --all-groups python scripts/test_ui.py --dialog-packets --builder --executable "$app/chatgrid.exe"
+
+          $version = (cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json).packages[0].version
+          $registration = Get-ItemProperty 'HKCU:/Software/Microsoft/Windows/CurrentVersion/Uninstall/ChatGrid'
+          if ($registration.DisplayVersion -ne $version) { throw 'Upgrade did not update the registered version' }
+          if ((Get-FileHash "$app/chatgrid.exe").Hash -ne (Get-FileHash dist/payload/chatgrid.exe).Hash) { throw 'Upgrade did not replace the executable' }
           $uninstall = Start-Process "$app/Uninstall.exe" -ArgumentList '/S',("_?=" + $app) -WindowStyle Hidden -Wait -PassThru
           if ($uninstall.ExitCode -or (Test-Path "$app/chatgrid.exe")) { throw 'Uninstall failed' }
+          foreach ($file in @('servers.json', 'preferences.json')) {
+            $expected = (Get-FileHash "$env:RUNNER_TEMP/chgrid-upgrade/$file").Hash
+            if ((Get-FileHash "$env:APPDATA/ChatGrid/$file").Hash -ne $expected) { throw "Setup changed $file" }
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: ChatGrid-Windows-x64
