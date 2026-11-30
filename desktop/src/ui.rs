@@ -10,6 +10,7 @@ mod doors;
 mod forms;
 mod history;
 mod listen;
+mod locate;
 mod mic_gain;
 mod navigation;
 mod piano;
@@ -541,6 +542,7 @@ impl App {
         }
         let kind = packet["type"].as_str().unwrap_or_default();
         match kind {
+            "locate_result" => self.locate_result(packet),
             "item_clock_announce" => {
                 if let Some(sounds) = &self.sounds {
                     sounds.play_clock(packet);
@@ -910,6 +912,11 @@ impl App {
             (_, 'c', false) => self.coordinates(),
             (_, 'p', false) => {
                 self.send(json!({"type":"ping", "clientSentAt":epoch_millis()}));
+            }
+            (_, 'l' | 'i', false) => {
+                self.send(
+                    json!({"type":"locate","kind": if letter == 'l' { "user" } else { "item" }}),
+                );
             }
             (_, 'l', true) => self.open_screen(Screen::Users),
             (_, 'i', true) => self.open_screen(Screen::Items),

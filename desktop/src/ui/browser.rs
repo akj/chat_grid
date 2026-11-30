@@ -680,10 +680,14 @@ fn sort(rows: &mut [Row]) {
 
 pub(super) fn location_description(state: &SessionState) -> Option<String> {
     let player = state.player.as_ref()?;
+    Some(location_at(state, player.x, player.y, player.z))
+}
+
+pub(super) fn location_at(state: &SessionState, x: i32, y: i32, z: i32) -> String {
     let mut regions: Vec<&Value> = state
         .regions
         .values()
-        .filter(|region| within(region, player))
+        .filter(|region| contains_position(region, x.into(), y.into(), z.into()))
         .collect();
     regions.sort_by_key(|region| {
         (
@@ -703,19 +707,15 @@ pub(super) fn location_description(state: &SessionState) -> Option<String> {
     if let Some(platform) = state
         .platforms
         .values()
-        .find(|platform| within(platform, player))
+        .find(|platform| contains_position(platform, x.into(), y.into(), z.into()))
     {
         let name = text(platform, "name");
         if !name.is_empty() {
             labels.push(name.into());
         }
     }
-    labels.push(format!("{}, {}, {}", player.x, player.y, player.z));
-    Some(labels.join(", "))
-}
-
-fn within(rectangle: &Value, player: &Player) -> bool {
-    contains_position(rectangle, player.x.into(), player.y.into(), player.z.into())
+    labels.insert(0, format!("{x}, {y}, {z}"));
+    labels.join(", ")
 }
 
 fn contains_position(rectangle: &Value, x: i64, y: i64, z: i64) -> bool {
@@ -1071,7 +1071,7 @@ mod tests {
         );
         assert_eq!(
             location_description(&state).unwrap(),
-            "Closet, Studio, Ground, 1, 1, 0"
+            "1, 1, 0, Closet, Studio, Ground"
         );
     }
 

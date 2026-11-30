@@ -54,10 +54,11 @@ def main() -> None:
         secret = secrets.token_urlsafe(32)
         auth = AuthService(data / "chatgrid.db", secret, 8, 32, 2, 32)
         account = auth.register("NativeUi", "Native-Test-Password")
-        if args.builder:
+        scout = auth.register("Scout", "Native-Test-Password")
+        auth.set_last_position(scout.user.id, 2, 0, 40)
+        if args.builder or args.admin:
             auth.set_user_role("NativeUi", "admin")
         if args.admin:
-            auth.set_user_role("NativeUi", "admin")
             auth.register("TestTarget", "Native-Test-Password")
         auth.set_last_position(account.user.id, 0, 0, 40)
         owner = ClientConnection(
@@ -77,6 +78,14 @@ def main() -> None:
         if args.doors:
             widget.params["useSound"] = "/sounds/chat.ogg"
         items.add_item(widget)
+        owner.x = 2
+        owner.user_id = scout.user.id
+        owner.username = scout.user.username
+        carried = items.default_item(owner, "widget")
+        carried.title = "Satchel"
+        items.add_item(carried)
+        owner.user_id = account.user.id
+        owner.username = account.user.username
         if args.piano:
             instrument = items.default_item(owner, "piano")
             instrument.title = "Piano fixture"
@@ -151,6 +160,18 @@ def main() -> None:
         stop = threading.Event()
         failures: queue.Queue[BaseException] = queue.Queue()
 
+        def receive_until_stopped(peer) -> None:
+            # Keep consuming world packets so each observer can answer keepalives.
+            try:
+                while not stop.is_set():
+                    try:
+                        peer.recv(timeout=0.25)
+                    except TimeoutError:
+                        continue
+            except Exception as error:
+                if not stop.is_set():
+                    failures.put(error)
+
         def send_during_dialog() -> None:
             try:
                 with connect(
@@ -186,7 +207,7 @@ def main() -> None:
                             }
                         )
                     )
-                    stop.wait()
+                    receive_until_stopped(peer)
             except BaseException as error:
                 failures.put(error)
 
@@ -200,6 +221,7 @@ def main() -> None:
                 stdin=subprocess.DEVNULL,
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
+            peer = None
             try:
                 deadline = time.monotonic() + 15
                 while True:
@@ -218,6 +240,43 @@ def main() -> None:
                                 "Signaling server did not start"
                             ) from None
                         time.sleep(0.05)
+                peer = connect(
+                    f"ws://127.0.0.1:{port}/native-ui/ws",
+                    origin=f"http://127.0.0.1:{port}",
+                    open_timeout=5,
+                )
+                peer.send(
+                    json.dumps(
+                        {
+                            "type": "auth_login",
+                            "username": "Scout",
+                            "password": "Native-Test-Password",
+                        }
+                    )
+                )
+                deadline = time.monotonic() + 12
+                while (
+                    json.loads(peer.recv(timeout=max(0, deadline - time.monotonic())))[
+                        "type"
+                    ]
+                    != "welcome"
+                ):
+                    pass
+                peer.send(json.dumps({"type": "welcome_ready"}))
+                peer.send(json.dumps({"type": "item_pickup", "itemId": carried.id}))
+                while True:
+                    event = json.loads(
+                        peer.recv(timeout=max(0, deadline - time.monotonic()))
+                    )
+                    if (
+                        event["type"] == "item_upsert"
+                        and event["item"]["id"] == carried.id
+                        and event["item"]["carrierId"]
+                    ):
+                        break
+                threading.Thread(
+                    target=receive_until_stopped, args=(peer,), daemon=True
+                ).start()
                 powershell = shutil.which("pwsh")
                 if powershell is None:
                     raise RuntimeError(
@@ -376,6 +435,8 @@ def main() -> None:
                 if observer is not None:
                     observer.join(timeout=2)
                 stop.set()
+                if peer is not None:
+                    peer.close()
                 process.terminate()
                 try:
                     process.wait(timeout=5)

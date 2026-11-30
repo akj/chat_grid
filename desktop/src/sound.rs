@@ -176,6 +176,27 @@ impl SoundPlayer {
             .add(SamplesBuffer::new(1.try_into().unwrap(), rate, samples));
     }
 
+    pub fn play_locate(&self, position: crate::world_audio::AudioPosition) {
+        use crate::world_audio::{AudioLayer, HEARING_RADIUS};
+        let wave = rodio::source::SineWave::new(880.0);
+        let rate = wave.sample_rate();
+        let count = rate.get() as usize / 5;
+        let samples: Vec<_> = wave
+            .take(count)
+            .enumerate()
+            .map(|(i, sample)| sample * 0.002_f32.powf(i as f32 / count as f32))
+            .collect();
+        let tone = SamplesBuffer::new(1.try_into().unwrap(), rate, samples);
+        self.mixer().add(StandardSource::new(
+            tone,
+            self.scene(),
+            Some(position),
+            HEARING_RADIUS,
+            0.5,
+            AudioLayer::World,
+        ));
+    }
+
     /// Return a stoppable handle for interface loops that bypass world fades.
     pub fn loop_ui(&self, name: &str, gain: f32) -> Result<rodio::Player, String> {
         if !self.output.borrow().available() {

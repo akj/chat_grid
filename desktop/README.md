@@ -31,6 +31,8 @@ Run `python scripts/test_voice.py <path-to-livekit-server.exe>` for the media in
 
 With focus on the grid, press P for the signaling server's round-trip time in milliseconds. It plays the same short cue as the browser.
 
+Press I for the closest item or L for the closest other user on your level. Windows plays the directional locator tone and reads the distance, direction, coordinates, regions and platform. On a multi-square item, the locator uses its nearest occupied square.
+
 After a network interruption, Windows retries your last authenticated grid up to eight times. A successful reconnect restores the session using an in-memory token. Choosing Disconnect cancels retries. When the server has revoked the session, log in again.
 
 ## World sound
