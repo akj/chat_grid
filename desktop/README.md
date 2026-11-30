@@ -162,6 +162,7 @@ sources release their playback slots. Failed radio starts in cooldown do not res
 a decoder choice. Relative asset caches are separated by grid connection and live
 login scope, even when two grids expose the same path.
 
+With the grid focused, Shift+K, Applications, Shift+F10 or right-click opens the shared grid command palette. Space reads help, Enter runs the selected action and Escape returns to the grid. The palette uses the same action handlers and current permissions as keyboard commands; user, item and piano context menus remain specific to their selection.
 Native property rows share one key helper with item and builder controls. Numeric
 Page Up adds ten steps and Page Down subtracts ten. Option pages move backward or
 forward by at most ten entries (wrapping); either page key toggles a boolean.
@@ -173,3 +174,8 @@ Up/Page Down step ten times. Left/Right retain caret navigation. Stepping moves
 the caret to the end, so subsequent typing appends; cancelling keeps the canonical
 value. Invalid drafts step from the original value. Microphone gain uses the same
 keys while retaining its live monitor, range validation and normalized save.
+
+For new numeric `Request::Text` forms, pass
+`controls: NumericEntry::from_field(&server_field, canonical_value)`; text requests
+use `None`. Custom live editors reuse `forms::numeric_keys` with their own tuning
+and validation callbacks instead of adding another key handler.

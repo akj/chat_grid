@@ -120,7 +120,7 @@ impl App {
         if self.piano.is_some() {
             self.open_piano_commands();
         } else if self.screen == Screen::Grid {
-            self.select_here(ItemPurpose::Manage);
+            self.open_grid_commands();
         }
     }
 
@@ -335,10 +335,13 @@ impl App {
         let Some(position) = self.piano_position(item_id) else {
             return;
         };
-        let mut params = item["params"].clone();
+        let Some(mut params) = item["params"].as_object().cloned() else {
+            return;
+        };
         if let Some(value) = draft {
-            params[key] = value.clone();
+            params.insert(key.to_owned(), value.clone());
         }
+        let params = Value::Object(params);
         let midi = (60 + params["octave"].as_i64().unwrap_or(0) * 12).clamp(0, 127) as u8;
         if let Some(note) = PianoNote::from_values(
             &format!("preview:{}", player.id),
