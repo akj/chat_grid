@@ -11,6 +11,7 @@ thread_local! {
 }
 
 pub(super) enum TextAction {
+    CheckpointLabel,
     NewAdminRole,
     Nickname,
     BuilderProperty {
@@ -30,6 +31,7 @@ pub(super) enum TextAction {
 }
 
 pub(super) enum Request {
+    MicrophoneGain,
     Server,
     Credentials(bool),
     Settings,
@@ -101,6 +103,10 @@ fn dispatch(state: &Rc<RefCell<App>>) {
     // All forms run without borrowing App. Timer callbacks continue to consume
     // world packets and update audio while the user types or reads a document.
     match pending.request {
+        Request::MicrophoneGain => {
+            super::mic_gain::edit(state, pending.generation);
+            state.borrow_mut().dialog_active = false;
+        }
         Request::Server => {
             let value = forms::server(&frame, &servers);
             let mut app = state.borrow_mut();
@@ -193,6 +199,7 @@ fn valid(app: &App, generation: u64) -> bool {
 
 fn apply_text(app: &mut App, action: TextAction, value: String) {
     match action {
+        TextAction::CheckpointLabel => app.capture_checkpoint(value),
         TextAction::BuilderProperty { key, numeric } => {
             app.remember_builder_draft(&key, &value);
             let value = match parse_property_text(&value, numeric) {
