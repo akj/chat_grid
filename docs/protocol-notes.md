@@ -305,3 +305,13 @@ Preview and inspect do not consume mutation budgets. Existing correlated
 update packets remain validated by the same canonical service.
 
 The `builder_action_ids` capability explicitly advertises correlated results for the geometry editors. A catalog row alone does not imply request-ID support. Clients that depend on correlated results should require this capability before opening wall, ambiance or region editors.
+
+### Shared wall, door and ambiance authoring projections
+
+The `builder_authoring` capability advertises revision-bound semantic edits. A client sends `builder_authoring` with `kind` (`wall`, `door`, or `ambiance`), `action` (`inspect` or `set`), a `requestId`, `targetId`, and `parentId` for an embedded door. `set` also supplies the opaque `expectedRevision`, `field` and scalar `value`. Replies echo the request and contain the current public `entity`, ordered `fields` with values, help and live limits, and its `revision`. Rejected concurrent edits return the refreshed projection when the caller still has permission. A successful public upsert precedes the private reply; its projection is refreshed after that awaited broadcast.
+
+Wall endpoint and slide fields use absolute coordinates. The server owns the axis, endpoint limits, door offsets and rotation. Ambiance edges and slide origins also apply atomically through the same validation used by unit-arrow edits. Clients display server-provided `displayValue` where available, keeping scalar values for adjustment. These projections reuse `uiDefinitions.builderCatalog`; they do not define another platform or region catalog.
+
+A wall inspection also returns `placement`, sourced from the door catalog, describing the absolute coordinate for a new door along that wall. To add it, send `kind: "door"`, `action: "create"`, `parentId`, the wall's `expectedRevision`, and the chosen scalar position as `value`. The server resolves the offset and validates both walkable sides. If creation is rejected, inspect the wall again before retrying a retained typed position.
+
+Door fields hide keypad-only controls until keypad mode is enabled. `field: "pin"` carries the confirmed four-digit PIN in the dedicated private `pin` field, never in `value`; `field: "clearPin"` removes it. Projections expose only `hasPin`, never a PIN or verifier. PIN writes reuse the existing hashing, permission/revision recheck, keypad-session cleanup and lock defaults. Malformed builder packets receive secret-safe diagnostics. The browser door editor now reads labels, help, limits and option IDs from the same door catalog, preserving its existing private PIN confirmation controls.

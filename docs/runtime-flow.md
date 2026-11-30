@@ -235,3 +235,5 @@ last opaque revision so concurrent turns cannot reinterpret an endpoint on a new
 axis. Only canonical upserts update the world's travelator collection. Editor
 responses update the active projection and value announcements, using the shared
 property controls and preserving rejected typed input.
+
+Revision-bound World Builder projections adapt the existing wall, door and ambiance catalogs to live entities. Absolute geometry changes go through shared atomic service methods; legacy unit resize/slide intents delegate to those methods. Permission checks precede inspection, mutations consume their normal world-edit budget, and post-broadcast replies refresh from current canonical state. Door PIN writes continue through DoorRuntime, with hashing and final permission/parent checks before publication.

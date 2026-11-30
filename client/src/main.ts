@@ -730,6 +730,7 @@ const confirmationController = createConfirmationController({
   cancel: () => audio.sfxUiCancel(),
 });
 const doorControls = createDoorControls({
+  getFields: () => state.builderCatalog.door ?? [],
   blip: () => audio.sfxUiBlip(),
   textState: state,
   applyTextInputEdit,
