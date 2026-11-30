@@ -235,6 +235,7 @@ pub(super) fn settings(parent: &Frame, current: &super::Preferences) -> Option<s
     speech.set_focus();
     let result = (dialog.show_modal() == ID_OK).then(|| super::Preferences {
         listen: current.listen.clone(),
+        microphone_gain: current.microphone_gain,
         hrtf: hrtf.get_value(),
         mono: mono.get_value(),
         speech_enabled: speech.get_value(),

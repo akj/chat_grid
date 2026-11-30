@@ -198,6 +198,28 @@ class AdminUserDeletePacket(BasePacket):
     username: str = Field(min_length=1, max_length=128)
 
 
+class LocatePacket(BasePacket):
+    """Find the closest visible user or unheld item on the actor's elevation."""
+
+    type: Literal["locate"]
+    kind: Literal["user", "item"]
+
+
+class LocatedTarget(BaseModel):
+    """One target and its nearest occupied cell on this level."""
+
+    id: str
+    x: int
+    y: int
+    z: int
+
+
+class LocateResultPacket(BasePacket):
+    type: Literal["locate_result"] = "locate_result"
+    kind: Literal["user", "item"]
+    target: LocatedTarget | None
+
+
 class PingPacket(BasePacket):
     type: Literal["ping"]
     clientSentAt: int
@@ -325,6 +347,7 @@ class StructureAddWallPacket(BasePacket):
     """Request a one-edge wall from a configured preset beside the builder."""
 
     type: Literal["structure_add_wall"]
+    requestId: str | None = None
     preset: str = Field(min_length=1, max_length=40)
     direction: Literal["north", "south", "east", "west"]
 
@@ -333,6 +356,7 @@ class StructureResizeWallPacket(BasePacket):
     """Move one endpoint of an existing wall run by one grid edge."""
 
     type: Literal["structure_resize_wall"]
+    requestId: str | None = None
     structureId: str
     endpoint: Literal["start", "end"]
     delta: Literal[-1, 1]
@@ -342,6 +366,7 @@ class StructureSlideWallPacket(BasePacket):
     """Translate a complete wall run by one perpendicular grid edge."""
 
     type: Literal["structure_slide_wall"]
+    requestId: str | None = None
     structureId: str
     delta: Literal[-1, 1]
 
@@ -350,6 +375,7 @@ class StructureRotateWallPacket(BasePacket):
     """Rotate a wall run around its canonical start coordinate."""
 
     type: Literal["structure_rotate_wall"]
+    requestId: str | None = None
     structureId: str
     orientation: Literal["horizontal", "vertical"]
 
@@ -358,6 +384,7 @@ class StructureUpdateWallPacket(BasePacket):
     """Update editable properties or reapply a preset to a wall run."""
 
     type: Literal["structure_update_wall"]
+    requestId: str | None = None
     structureId: str
     preset: str | None = Field(default=None, min_length=1, max_length=40)
     soundTransmission: float | None = Field(default=None, ge=0.0, le=1.0)
@@ -369,6 +396,7 @@ class StructureDeletePacket(BasePacket):
     """Delete one complete world structure."""
 
     type: Literal["structure_delete"]
+    requestId: str | None = None
     structureId: str
 
 
@@ -406,12 +434,14 @@ class AmbianceAddPacket(BasePacket):
     """Request one default one-cell ambiance at the caller's position."""
 
     type: Literal["ambiance_add"]
+    requestId: str | None = None
 
 
 class AmbianceUpdatePacket(BasePacket):
     """Update editable properties on one ambiance region."""
 
     type: Literal["ambiance_update"]
+    requestId: str | None = None
     ambianceId: str
     name: str | None = Field(default=None, max_length=100)
     soundId: str | None = Field(default=None, max_length=128)
@@ -423,6 +453,7 @@ class AmbianceResizePacket(BasePacket):
     """Move one edge of an ambiance rectangle by one cell."""
 
     type: Literal["ambiance_resize"]
+    requestId: str | None = None
     ambianceId: str
     edge: Literal["west", "east", "south", "north"]
     delta: Literal[-1, 1]
@@ -432,6 +463,7 @@ class AmbianceSlidePacket(BasePacket):
     """Translate an ambiance rectangle by one cell along one axis."""
 
     type: Literal["ambiance_slide"]
+    requestId: str | None = None
     ambianceId: str
     axis: Literal["x", "y"]
     delta: Literal[-1, 1]
@@ -441,6 +473,7 @@ class AmbianceDeletePacket(BasePacket):
     """Delete one complete ambiance region."""
 
     type: Literal["ambiance_delete"]
+    requestId: str | None = None
     ambianceId: str
 
 
@@ -448,12 +481,14 @@ class RegionAddPacket(BasePacket):
     """Request one default one-cell region at the caller's position."""
 
     type: Literal["region_add"]
+    requestId: str | None = None
 
 
 class RegionUpdatePacket(BasePacket):
     """Update editable properties on one named region."""
 
     type: Literal["region_update"]
+    requestId: str | None = None
     regionId: str
     name: str | None = Field(default=None, max_length=100)
 
@@ -462,6 +497,7 @@ class RegionResizePacket(BasePacket):
     """Move one edge of an region rectangle by one cell."""
 
     type: Literal["region_resize"]
+    requestId: str | None = None
     regionId: str
     edge: Literal["west", "east", "south", "north"]
     delta: Literal[-1, 1]
@@ -471,6 +507,7 @@ class RegionSlidePacket(BasePacket):
     """Translate an region rectangle by one cell along one axis."""
 
     type: Literal["region_slide"]
+    requestId: str | None = None
     regionId: str
     axis: Literal["x", "y"]
     delta: Literal[-1, 1]
@@ -480,6 +517,7 @@ class RegionDeletePacket(BasePacket):
     """Delete one complete named region."""
 
     type: Literal["region_delete"]
+    requestId: str | None = None
     regionId: str
 
 
@@ -607,6 +645,7 @@ ClientPacket = (
     | AdminUserBanPacket
     | AdminUserUnbanPacket
     | AdminUserDeletePacket
+    | LocatePacket
     | PingPacket
     | ItemAddPacket
     | ItemDuplicatePacket
@@ -1060,6 +1099,7 @@ class StructureActionResultPacket(BasePacket):
     """Report a World Builder mutation result to its caller."""
 
     type: Literal["structure_action_result"]
+    requestId: str | None = None
     ok: bool
     action: Literal["add", "resize", "slide", "rotate", "update", "delete"]
     message: str
@@ -1084,6 +1124,7 @@ class AmbianceActionResultPacket(BasePacket):
     """Report one permission-gated ambiance mutation to its caller."""
 
     type: Literal["ambiance_action_result"]
+    requestId: str | None = None
     ok: bool
     action: Literal["add", "update", "resize", "slide", "delete"]
     message: str
@@ -1273,6 +1314,7 @@ class RegionActionResultPacket(BasePacket):
     """Report one permission-gated region mutation to its caller."""
 
     type: Literal["region_action_result"]
+    requestId: str | None = None
     ok: bool
     action: Literal["add", "update", "resize", "slide", "delete"]
     message: str

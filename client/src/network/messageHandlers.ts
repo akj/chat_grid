@@ -13,6 +13,7 @@ import { formatLandingAnnouncement } from '../state/locationReadout';
  * Dependency contract for creating a message handler without hard-coupling to `main.ts`.
  */
 type MessageHandlerDeps = {
+  handleLocate: (message: Extract<IncomingMessage, { type: 'locate_result' }>) => void;
   handleLocalPosition?: (message: Extract<IncomingMessage, { type: 'update_position' }>) => void;
   handleTravelatorLanding?: (previous: { x: number; y: number; z: number }) => void;
   handlePrivateRecipientResult?: (message: Extract<IncomingMessage, { type: 'private_recipient_result' }>) => void;
@@ -30,6 +31,7 @@ type MessageHandlerDeps = {
   applyServerItemUiDefinitions: (defs: unknown) => boolean;
   state: {
     builderCatalog: BuilderCatalog;
+    serverCapabilities?: string[];
     addItemTypeIndex: number;
     player: { id: string | null; nickname: string; x: number; y: number; z: number; facingDeg: number; acousticZoneId: string; ridingTravelatorId?: string | null };
     running: boolean;
@@ -243,6 +245,7 @@ export function createOnMessageHandler(deps: MessageHandlerDeps): (message: Inco
         deps.rendererSetGridSize(deps.getWorldGridSize());
         const schemaReady = deps.applyServerItemUiDefinitions(message.uiDefinitions);
         deps.state.builderCatalog = message.uiDefinitions?.builderCatalog ?? {};
+        deps.state.serverCapabilities = [...(message.serverInfo?.capabilities ?? [])];
         if (!schemaReady) {
           deps.updateStatus('Item schema missing from server. Item menus unavailable.');
         }
@@ -451,6 +454,10 @@ export function createOnMessageHandler(deps: MessageHandlerDeps): (message: Inco
         }
         break;
       }
+
+      case 'locate_result':
+        deps.handleLocate(message);
+        break;
 
       case 'pong': {
         const elapsed = Math.max(0, Date.now() - message.clientSentAt);
