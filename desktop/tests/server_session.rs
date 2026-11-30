@@ -90,6 +90,19 @@ fn real_server_registration_login_movement_and_chat() {
         before.z,
         "Server must reject changing floors by sending coordinates"
     );
+    let token = result["sessionToken"].as_str().unwrap();
+    session.disconnect();
+    drop(session);
+    let session = Session::connect(&url).unwrap();
+    let mut state = SessionState::default();
+    wait_for(&session, &mut state, "auth_required");
+    session
+        .send(json!({"type":"auth_resume","sessionToken":token}))
+        .unwrap();
+    assert_eq!(wait_for(&session, &mut state, "auth_result")["ok"], true);
+    wait_for(&session, &mut state, "welcome");
+    session.send(json!({"type":"welcome_ready"})).unwrap();
+    assert_eq!(state.player.as_ref().unwrap().nickname, before.nickname);
     session.send(json!({"type":"auth_logout"})).unwrap();
     assert_eq!(
         wait_for(&session, &mut state, "auth_result")["message"],
@@ -99,6 +112,10 @@ fn real_server_registration_login_movement_and_chat() {
     let session = Session::connect(&url).unwrap();
     let mut state = SessionState::default();
     wait_for(&session, &mut state, "auth_required");
+    session
+        .send(json!({"type":"auth_resume","sessionToken":token}))
+        .unwrap();
+    assert_eq!(wait_for(&session, &mut state, "auth_result")["ok"], false);
     session.login("native_test", "wrong-password").unwrap();
     let denied = wait_for(&session, &mut state, "auth_result");
     assert_eq!(denied["ok"], false);
