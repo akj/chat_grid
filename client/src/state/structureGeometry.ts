@@ -257,6 +257,14 @@ export function adjacentDoors(structures: Iterable<WallStructure>, x: number, y:
   return result;
 }
 
+/** Name the doors a player can reach from a landing square, using compass directions. */
+export function landingDoorLabels(structures: Iterable<WallStructure>, x: number, y: number, z: number): string[] {
+  return adjacentDoors(structures, x, y, z).map(({ door, direction }) => {
+    const label = `Door ${direction}`;
+    return door.title.trim().toLowerCase() === 'door' ? label : `${label} (${door.title})`;
+  });
+}
+
 /** Describe structures on the four edges surrounding one cell. */
 export function adjacentWallDescriptions(
   structures: Iterable<WallStructure>,

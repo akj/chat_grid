@@ -74,6 +74,8 @@ For saved platforms and items, you can press adjustment keys again or move to an
 
 ### Wall doors
 
+Landing on a square beside a door announces its compass direction, for example “Door north” or “Door west (Studio).” If several doors border the square, you hear each one alongside any items announced there.
+
 The keypad beeps once per digit. The success or failure sound plays after the fourth beep and a 0.3-second pause.
 
 - Press Enter (touch Use) beside a door to open or close it. When a door shares a square with a usable item, choose the target. C includes each adjacent door's direction and state.

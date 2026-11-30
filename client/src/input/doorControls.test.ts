@@ -4,6 +4,7 @@ import { createDoorControls } from './doorControls';
 import {
   adjacentDoors,
   adjacentWallDescriptions,
+  landingDoorLabels,
   blockingWallForMove,
   wallAcousticMixBetween,
 } from '../state/structureGeometry';
@@ -79,6 +80,15 @@ describe('door controls', () => {
     expect(status).not.toHaveBeenCalled();
     controls.result({ ...reply, ok: false, message: 'The door changed. Try again.' });
     expect(status).toHaveBeenLastCalledWith('The door changed. Try again.');
+  });
+
+  it('names doors on each reachable edge from the landing square', () => {
+    const crossing: WallStructure = { ...wall, orientation: 'vertical', startX: 2, startY: 0,
+      doors: [{ ...wall.doors![0], title: 'Door', isOpen: true }] };
+    expect(landingDoorLabels([wall, crossing], 1, 1, 0)).toEqual(['Door north (Studio)', 'Door east']);
+    expect(landingDoorLabels([wall, crossing], 2, 1, 0)).toEqual(['Door west']);
+    expect(landingDoorLabels([wall, crossing], 1, 2, 0)).toEqual(['Door south (Studio)']);
+    expect(landingDoorLabels([wall, crossing], 1, 1, 40)).toEqual([]);
   });
 
   it('uses the approach side, movement state and acoustics of the selected edge', () => {
