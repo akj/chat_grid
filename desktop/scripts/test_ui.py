@@ -137,6 +137,7 @@ def main() -> None:
         config = runtime / "config.toml"
         config.write_text(
             f'[server]\nport = {port}\nbase_path = "/native-ui/"\n'
+            'grid_name = "Studio grid"\nwelcome_message = "Welcome to the studio."\n'
             '[network]\nallow_insecure_ws = true\n[storage]\ndata_dir = "runtime"\n',
             encoding="utf-8",
         )

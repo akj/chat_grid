@@ -10,3 +10,6 @@ mod assets;
 pub(crate) use assets::AssetCache;
 
 pub(crate) const MAX_STREAMS: usize = 8;
+
+#[cfg(test)]
+pub(crate) mod test_grid;
