@@ -1,5 +1,11 @@
 # Protocol Notes
 
+## Browser World Builder field sessions
+
+The browser uses `builder_authoring` inspections and revision-bound `set` requests for wall, door and ambiance properties. It presents the returned fields, current values, display values, limits, choices and help through the existing global controls. Repeated arrow and Page keys queue behind the previous reply and adjust the latest accepted value. Rejected changes preserve canonical world state and refresh the available fields.
+
+Wall and ambiance creation/deletion retain their existing packets. Door placement and deletion retain the existing door menu. PIN entry stays private, confirms the new PIN, and plays digit beeps. The confirmed PIN is sent through the authoring request's `pin` field and is excluded from public field values.
+
 ## Replaced login sessions
 
 `session_replaced` carries the server's sign-out `message`. The browser stops automatic reconnect and any pending connection, clears this tab's account and private history, tears down local/remote media and the world, and returns focus to login. It announces the reason once. Replacement and failed resume do not clear the shared HttpOnly cookie: another tab may already have stored a newer login. A later login requires deliberately entered credentials.

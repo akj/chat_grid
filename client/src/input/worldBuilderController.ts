@@ -1,16 +1,15 @@
 import { createAuthoringRequests } from './authoringRequests';
-import { builderField, builderRows } from './builderDefinitions';
+import { createBuilderFieldSession } from './builderFieldSession';
+import type { IncomingMessage } from '../network/protocol';
+import { builderField } from './builderDefinitions';
 import type { BuilderField } from '../state/builderCatalog';
 import { handleMenuRowKey, restoreMenuRowIndex } from './listController';
-import { wallEdgeAnchor } from '../state/structureGeometry';
 import type { GameState, StructurePreset, WallStructure } from '../state/gameState';
 import type { OutgoingMessage } from '../network/protocol';
 import { getEditSessionAction } from './editSession';
-import { formatSteppedNumber } from './numeric';
 import type { OptionSelectorRequest } from './optionSelector';
 import type { ConfirmationRequest } from './confirmationController';
 import {
-  adjustPropertyValue,
   applyNumericPropertyKey,
   announcePropertyValue,
   describePropertyHelp,
@@ -59,12 +58,12 @@ const PROPERTY_IDS = ['soundTransmission', 'occlusionLowpassHz', 'contactSound']
 
 /** Create the accessible menu controller for live wall editing. */
 export function createWorldBuilderController(deps: WorldBuilderDeps) {
-  function definition(id: string): BuilderField { return builderField(deps.state.builderCatalog, 'wall', id)!; }
+  function definition(id: string): BuilderField { return fields.field(id) ?? builderField(deps.state.builderCatalog, 'wall', id)!; }
   function wallActions(): (BuilderField & { id: WallAction })[] {
-    return builderRows(deps.state.builderCatalog, 'wall', 'existing').filter((row) => WALL_ACTION_IDS.includes(row.id)) as (BuilderField & { id: WallAction })[];
+    return fields.fields().filter((row) => WALL_ACTION_IDS.includes(row.id)) as (BuilderField & { id: WallAction })[];
   }
   function propertyRows(): (BuilderField & { id: PropertyId })[] {
-    return builderRows(deps.state.builderCatalog, 'wall', 'existing').filter((row) => PROPERTY_IDS.includes(row.id)) as (BuilderField & { id: PropertyId })[];
+    return fields.fields().filter((row) => PROPERTY_IDS.includes(row.id)) as (BuilderField & { id: PropertyId })[];
   }
   function directions(): MenuEntry<'north' | 'south' | 'east' | 'west'>[] { return getPropertyOptions(definition('direction')).map((option) => ({ ...option, id: option.id as 'north' | 'south' | 'east' | 'west', tooltip: definition('direction').tooltip })); }
   function typeMetadata(): PropertyControlMetadata { return definition('type'); }
@@ -77,27 +76,16 @@ export function createWorldBuilderController(deps: WorldBuilderDeps) {
   let wallRows: MenuEntry[] = [];
   let selectedWallId: string | null = null;
   let editingProperty: PropertyId | null = null;
-  type WallProperty = PropertyId | 'preset' | 'orientation' | 'setStart' | 'setEnd' | 'slide';
-  const wallRequests = createAuthoringRequests<WallProperty>('wall', { concurrent: true });
-  type WallWrite = Extract<OutgoingMessage, { type: `structure_${string}` }>;
-
-  function sendWall(packet: WallWrite, property?: WallProperty, value?: string | number): void {
-    const kind = packet.type === 'structure_add_wall' ? 'add' : packet.type === 'structure_delete' ? 'delete' : 'update';
-    const field = property ?? (packet.type === 'structure_resize_wall' ? (packet.endpoint === 'start' ? 'setStart' : 'setEnd') : packet.type === 'structure_slide_wall' ? 'slide' : undefined);
-    const requestId = wallRequests.begin(kind, 'structureId' in packet ? packet.structureId : null, field, value);
+  const wallRequests = createAuthoringRequests('wall', { concurrent: true });
+  function sendWall(packet: Extract<OutgoingMessage, { type: 'structure_add_wall' | 'structure_delete' }>): void {
+    const kind = packet.type === 'structure_add_wall' ? 'add' : 'delete';
+    const requestId = wallRequests.begin(kind, 'structureId' in packet ? packet.structureId : null);
     deps.send({ ...packet, requestId });
   }
 
-  function sendSetting(
-    wall: WallStructure,
-    property: PropertyId | 'preset' | 'orientation',
-    value: string | number,
-  ): void {
-    if (property === 'orientation') {
-      sendWall({ type: 'structure_rotate_wall', structureId: wall.id, orientation: value as WallStructure['orientation'] }, property, value);
-    } else {
-      sendWall({ type: 'structure_update_wall', structureId: wall.id, [property]: value }, property, value);
-    }
+  const fields = createBuilderFieldSession({ send: deps.send, status: deps.updateStatus, cue: (ok) => ok ? deps.confirm() : deps.cancel() });
+  function sendSetting(_wall: WallStructure, property: PropertyId | 'preset' | 'orientation', value: string | number): void {
+    fields.set(property === 'preset' ? 'type' : property, value);
   }
   const checkpointController = createCheckpointController(deps, open);
   const regionBuilderController = createRegionBuilderController(deps, open);
@@ -109,60 +97,23 @@ export function createWorldBuilderController(deps: WorldBuilderDeps) {
   });
 
   function selectedWall(): WallStructure | null {
-    const canonical = selectedWallId ? deps.state.structures.get(selectedWallId) : undefined;
-    if (!canonical) return null;
-    const preview = { ...canonical };
-    for (const setting of wallRequests.operations) {
-      if (setting.objectId !== canonical.id || !setting.property || setting.value === undefined) continue;
-      if (setting.property === 'preset') {
-        const preset = presets.find((entry) => entry.id === setting.value);
-        if (preset) Object.assign(preview, preset, { id: canonical.id, preset: preset.id });
-      } else Object.assign(preview, { [setting.property]: setting.value });
-    }
-    return preview;
+    if (!selectedWallId || !deps.state.structures.has(selectedWallId)) return null;
+    return fields.entity() as WallStructure | null;
   }
 
   function wallLabel(wall: WallStructure): string {
     return `${wall.title}, ${wall.length} squares, ${wall.orientation}, start ${wall.startX}, ${wall.startY}, elevation ${wall.floorZ}`;
   }
 
-  function wallActionEntries(wall: WallStructure | null): MenuEntry<WallAction>[] {
+  function wallActionEntries(_wall: WallStructure | null): MenuEntry<WallAction>[] {
     return wallActions().map((entry) => {
-      if (!wall) return entry;
-      if (entry.id === 'type') {
-        const typeTitle = getPropertyOptions(typeMetadata()).find((preset) => preset.id === wall.preset)?.label ?? wall.title;
-        return { ...entry, label: formatPropertyRow(entry.label, typeTitle) };
-      }
-      if (entry.id === 'setStart' || entry.id === 'setEnd') {
-        const endpoint = entry.id === 'setStart' ? 'start' : 'end';
-        return { ...entry, label: formatPropertyRow(entry.label, wallEdgeAnchor(wall, endpoint).join(', ')) };
-      }
-      if (entry.id === 'slide') {
-        const horizontal = wall.orientation === 'horizontal';
-        return {
-          ...entry,
-          label: formatPropertyRow(`${entry.label} ${horizontal ? 'vertically' : 'horizontally'}`, horizontal ? wall.startY : wall.startX),
-        };
-      }
-      if (entry.id === 'orientation') {
-        const orientation = getPropertyOptions(orientationMetadata()).find((option) => option.id === wall.orientation)?.label ?? wall.orientation;
-        return { ...entry, label: formatPropertyRow(entry.label, orientation) };
-      }
-      return entry;
+      const projected = fields.field(entry.id)!;
+      return projected.value === undefined ? entry : { ...entry, label: formatPropertyRow(entry.label, fields.display(projected)) };
     });
   }
 
-  function propertyEntries(wall: WallStructure | null): MenuEntry<PropertyId>[] {
-    return propertyRows().map((entry) => {
-      if (!wall) return entry;
-      if (entry.id === 'soundTransmission') {
-        return { ...entry, label: formatPropertyRow(entry.label, formatSteppedNumber(wall.soundTransmission, definition('soundTransmission').range!.step!)) };
-      }
-      if (entry.id === 'occlusionLowpassHz') {
-        return { ...entry, label: formatPropertyRow(entry.label, `${wall.occlusionLowpassHz} hertz`) };
-      }
-      return { ...entry, label: formatPropertyRow(entry.label, wall.contactSound || 'none') };
-    });
+  function propertyEntries(_wall: WallStructure | null): MenuEntry<PropertyId>[] {
+    return propertyRows().map((entry) => ({ ...entry, label: formatPropertyRow(entry.label, fields.display(fields.field(entry.id)!)) }));
   }
 
   function rootActions() {
@@ -173,6 +124,8 @@ export function createWorldBuilderController(deps: WorldBuilderDeps) {
   }
 
   function open(): void {
+    fields.reset();
+    ambianceBuilderController.reset();
     wallRequests.reset();
     if (!rootActions().length) {
       deps.updateStatus('World Builder permission required.');
@@ -188,8 +141,10 @@ export function createWorldBuilderController(deps: WorldBuilderDeps) {
     wallRequests.reset();
     selectedWallId = wall.id;
     index = 0;
-    deps.state.mode = 'worldBuilderWallActions';
-    deps.announceMenuEntry(wall.title, wallActionEntries(wall)[0].label);
+    fields.open('wall', wall.id, undefined, () => {
+      deps.state.mode = 'worldBuilderWallActions';
+      deps.announceMenuEntry(wall.title, wallActionEntries(selectedWall())[0].label);
+    });
   }
 
   function refreshWallRows(selectedId?: string, previousIndex = 0): void {
@@ -206,6 +161,7 @@ export function createWorldBuilderController(deps: WorldBuilderDeps) {
   }
 
   function openWallList(focusId?: string, keepRequests = false): void {
+    fields.reset();
     if (!keepRequests) wallRequests.reset();
     if (!deps.state.serverCapabilities.includes('builder_action_ids')) {
       deps.updateStatus('Update this server to edit walls.');
@@ -228,6 +184,7 @@ export function createWorldBuilderController(deps: WorldBuilderDeps) {
     if (deps.state.mode === 'worldBuilderWallList') refreshWallRows(wallRows[index]?.id, index);
     else if (['worldBuilderWallActions', 'worldBuilderPropertyList', 'worldBuilderPropertyEdit'].includes(deps.state.mode)
       && selectedWallId && !deps.state.structures.has(selectedWallId)) openWallList(selectedWallId);
+    else if (selectedWallId) fields.refresh();
   }
 
   function handleList<T extends string>(
@@ -310,43 +267,7 @@ export function createWorldBuilderController(deps: WorldBuilderDeps) {
     const wall = selectedWall();
     const entries = wallActionEntries(wall);
     const currentAction = entries[index]?.id;
-    if (
-      wall
-      && (currentAction === 'setStart' || currentAction === 'setEnd')
-      && (code === 'ArrowLeft' || code === 'ArrowRight')
-    ) {
-      sendWall({
-        type: 'structure_resize_wall',
-        structureId: wall.id,
-        endpoint: currentAction === 'setStart' ? 'start' : 'end',
-        delta: code === 'ArrowLeft' ? -1 : 1,
-      });
-      return;
-    }
-    if (wall && currentAction === 'slide' && (code === 'ArrowLeft' || code === 'ArrowRight')) {
-      sendWall({
-        type: 'structure_slide_wall',
-        structureId: wall.id,
-        delta: code === 'ArrowLeft' ? -1 : 1,
-      });
-      return;
-    }
-    if (wall && currentAction === 'type') {
-      const adjustment = adjustPropertyValue(code, wall.preset, typeMetadata());
-      if (adjustment) {
-        const nextPreset = presets.find((preset) => preset.id === adjustment.value);
-        if (!nextPreset) return;
-        sendSetting(wall, 'preset', nextPreset.id);
-        return;
-      }
-    }
-    if (wall && currentAction === 'orientation') {
-      const adjustment = adjustPropertyValue(code, wall.orientation, orientationMetadata());
-      if (adjustment) {
-        sendSetting(wall, 'orientation', String(adjustment.value));
-        return;
-      }
-    }
+    if (wall && currentAction && fields.adjust(currentAction, code)) return;
     handleList(code, key, entries, (action) => {
       const wall = selectedWall();
       if (!wall) {
@@ -428,33 +349,15 @@ export function createWorldBuilderController(deps: WorldBuilderDeps) {
       }
       deps.updateStatus(entries[index].tooltip ?? 'No tooltip available.');
     }, 'Wall actions', () => openWallList(selectedWallId ?? undefined), (entry) => {
-      if (entry.id === 'type') return describePropertyHelp(definition('type').label, typeMetadata(), true);
-      if (entry.id === 'orientation') return describePropertyHelp(definition('orientation').label, orientationMetadata(), true);
-      return entry.tooltip;
+      const field = fields.field(entry.id);
+      return field?.valueType ? describePropertyHelp(field.label, field, true) : entry.tooltip;
     });
   }
 
   function handlePropertyList(code: string, key: string): void {
     const entries = propertyEntries(selectedWall());
     const property = propertyRows()[index]?.id;
-    if (property && ['ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown'].includes(code)) {
-      const wall = selectedWall();
-      if (!wall) return;
-      const currentValue = wall[property];
-      const adjustment = adjustPropertyValue(code, currentValue, propertyMetadata(property));
-      if (adjustment) {
-        if (property === 'soundTransmission' || property === 'occlusionLowpassHz') {
-          const nextValue = Number(adjustment.value);
-          if (nextValue !== wall[property]) {
-            sendSetting(wall, property, nextValue);
-            return;
-          }
-        }
-        announcePropertyValue(deps.updateStatus, adjustment.value, propertyMetadata(property));
-        deps.cancel();
-        return;
-      }
-    }
+    if (property && fields.adjust(property, code)) return;
     handleList(code, key, entries, (property) => {
       const wall = selectedWall();
       if (!wall) return;
@@ -521,6 +424,7 @@ export function createWorldBuilderController(deps: WorldBuilderDeps) {
       platformBuilderController.reset();
       checkpointController.reset();
       presets = [...next];
+      fields.reset();
       wallRequests.reset();
     },
     getEditingPropertyLabel() {
@@ -538,6 +442,9 @@ export function createWorldBuilderController(deps: WorldBuilderDeps) {
     handleDirection,
     handleWallList,
     reconcileWalls,
+    handleAuthoringResult(message: Extract<IncomingMessage, { type: 'builder_authoring_result' }>): boolean {
+      return fields.result(message) || ambianceBuilderController.handleAuthoringResult(message);
+    },
     reconcileAmbiances: ambianceBuilderController.reconcileWorld,
     reconcileRegions: regionBuilderController.reconcileWorld,
     handleWallActions,

@@ -731,6 +731,7 @@ const confirmationController = createConfirmationController({
   cancel: () => audio.sfxUiCancel(),
 });
 const doorControls = createDoorControls({
+  sendBuilder: (packet) => signaling.send(packet),
   getFields: () => state.builderCatalog.door ?? [],
   blip: () => audio.sfxUiBlip(),
   textState: state,
@@ -2032,6 +2033,9 @@ const onAppMessage = createOnMessageHandler({
     state.keysPressed = {};
     state.elevatorItemId = null;
   },
+  handleBuilderAuthoringResult: (message) => {
+    if (!doorControls.handleAuthoringResult(message)) worldBuilderController.handleAuthoringResult(message);
+  },
   handleStructureActionResult: (message) => worldBuilderController.handleActionResult(message),
   handleTravelatorAuthoringResult: (message) => worldBuilderController.handleTravelatorAuthoringResult(message),
   handleTravelatorActionResult: (message) => worldBuilderController.handleTravelatorActionResult(message),
@@ -2103,6 +2107,7 @@ async function onSignalingMessage(message: IncomingMessage, onWelcome?: () => vo
   worldBuilderController.reconcilePlatforms();
   if (message.type === 'structure_upsert' || message.type === 'structure_remove') {
     worldBuilderController.reconcileWalls();
+    doorControls.reconcileWorld();
   }
   if (message.type === 'ambiance_upsert' || message.type === 'ambiance_remove') worldBuilderController.reconcileAmbiances();
   if (message.type === 'region_upsert' || message.type === 'region_remove') worldBuilderController.reconcileRegions();

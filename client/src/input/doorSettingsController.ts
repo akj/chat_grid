@@ -1,17 +1,21 @@
 import type { BuilderField } from '../state/builderCatalog';
-import type { DoorAction, IncomingMessage } from '../network/protocol';
+import type { BuilderAuthoring, DoorAction, IncomingMessage } from '../network/protocol';
 import type { GameMode, WallDoor, WallStructure } from '../state/gameState';
 import type { OptionSelectorRequest } from './optionSelector';
+import type { ConfirmationRequest } from './confirmationController';
 import type { MobileTextEntry } from './mobileController';
+import { createBuilderFieldSession, type ProjectedBuilderField } from './builderFieldSession';
 import { handleMenuRowKey } from './listController';
 import { applyTextInput, mapTextInputKey } from './textInput';
-import { adjustPropertyValue, applyNumericPropertyKey, announcePropertyValue, formatPropertyValue, formatPropertyRow, describePropertyHelp } from './propertyControls';
+import { adjustPropertyValue, applyNumericPropertyKey, formatPropertyRow, describePropertyHelp } from './propertyControls';
 
-type Property = 'title' | 'unlockMode' | 'pin' | 'keypadSides' | 'pinRequiredFor' | 'unlockTimeoutSeconds';
+type Property = 'title' | 'unlockMode' | 'clearPin' | 'pin' | 'keypadSides' | 'pinRequiredFor' | 'unlockTimeoutSeconds';
 type Deps = {
   getFields: () => BuilderField[];
   send: (packet: DoorAction) => void;
+  sendBuilder: (packet: BuilderAuthoring) => void;
   choose: (request: OptionSelectorRequest) => void;
+  confirm: (request: ConfirmationRequest) => void;
   status: (message: string) => void;
   setMode: (mode: GameMode) => void;
   getWall: (id: string) => WallStructure | undefined;
@@ -39,7 +43,6 @@ export function createDoorSettingsController(deps: Deps) {
   let replace = false;
   let newPin = '';
   let enableKeypad = false;
-  let waiting = false;
   let digitSounds = Promise.resolve();
 
   function beep(count = 1) {
@@ -47,30 +50,18 @@ export function createDoorSettingsController(deps: Deps) {
       digitSounds = digitSounds.then(() => deps.keypadSound('keypad')).catch(() => undefined);
   }
 
+  const fields = createBuilderFieldSession({ send: deps.sendBuilder, status: deps.status, cue: deps.cue });
+
   function door(): WallDoor | undefined {
-    return (
-      (selection && deps.getWall(selection.wallId)?.doors?.find((entry) => entry.id === selection?.doorId)) ||
-      undefined
-    );
+    if (!selection || !deps.getWall(selection.wallId)?.doors?.some((entry) => entry.id === selection?.doorId)) return undefined;
+    return fields.entity() as WallDoor | undefined;
   }
 
   function options(property: Property): { id: string; label: string }[] {
-    const values = deps.getFields().find((field) => field.id === property)?.options ?? [];
-    if (property !== 'keypadSides') return values;
-    const horizontal = selection && deps.getWall(selection.wallId)?.orientation === 'horizontal';
-    return values.map((option) => ({ ...option, label: option.id === 'negative'
-      ? horizontal ? 'South' : 'West'
-      : option.id === 'positive' ? horizontal ? 'North' : 'East' : option.label }));
+    return fields.field(property)?.options ?? [];
   }
 
-  function propertyMetadata(property: Property) {
-    const field = deps.getFields().find((field) => field.id === property);
-    return { ...field, ...(['unlockMode', 'keypadSides', 'pinRequiredFor'].includes(property) ? { options: options(property) } : {}) };
-  }
-
-  function fieldLabel(property: Property) {
-    return deps.getFields().find((field) => field.id === property)?.label ?? property;
-  }
+  function propertyMetadata(property: Property): ProjectedBuilderField { return fields.field(property) ?? { id: property, label: property, tooltip: '' }; }
 
   function textLength(property: 'title' | 'unlockTimeoutSeconds') {
     const field = propertyMetadata(property);
@@ -78,25 +69,10 @@ export function createDoorSettingsController(deps: Deps) {
   }
 
   function entries() {
-    const current = door();
-    if (!current || !deps.getFields().length) return [];
-    function row(id: Property, name: string, value: string) {
-      return { id, name, value, label: formatPropertyRow(name, value, ', ') };
-    }
-    const optionRow = (id: 'unlockMode' | 'keypadSides' | 'pinRequiredFor', name: string) =>
-      row(id, name, formatPropertyValue(current[id], { options: options(id) }));
-    const result = [row('title', fieldLabel('title'), current.title), optionRow('unlockMode', fieldLabel('unlockMode'))];
-    if (current.unlockMode === 'keypad') {
-      const pinLabel = current.hasPin ? 'Change PIN' : 'Set PIN';
-      const seconds = current.unlockTimeoutSeconds;
-      result.push(
-        { id: 'pin', name: pinLabel, label: pinLabel, value: 'PIN set.' },
-        optionRow('keypadSides', fieldLabel('keypadSides')),
-        optionRow('pinRequiredFor', fieldLabel('pinRequiredFor')),
-        row('unlockTimeoutSeconds', fieldLabel('unlockTimeoutSeconds'), seconds === 0 ? 'Stays unlocked' : `${seconds} ${seconds === 1 ? 'second' : 'seconds'}`),
-      );
-    }
-    return result;
+    return fields.fields().filter((field) => field.id !== 'delete').map((field) => ({
+      id: field.id as Property, name: field.label, value: fields.display(field),
+      label: field.value === undefined ? field.label : formatPropertyRow(field.label, fields.display(field), ', '),
+    }));
   }
 
   function clearInput() {
@@ -124,24 +100,15 @@ export function createDoorSettingsController(deps: Deps) {
   function close() {
     clearInput();
     selection = null;
-    waiting = false;
+    fields.reset();
   }
 
   function send(update: Partial<DoorAction>) {
-    const current = door();
-    if (!current || !selection) {
-      menu();
-      return;
+    if (!door() || !selection) { menu(); return; }
+    for (const [key, value] of Object.entries(update)) {
+      if (key === 'pin') fields.set('pin', undefined, String(value), !('unlockMode' in update));
+      else fields.set(key, value as string | number | boolean);
     }
-    waiting = true;
-    deps.send({
-      type: 'door_action',
-      action: 'update',
-      structureId: selection.wallId,
-      doorId: current.id,
-      revision: current.revision,
-      ...update,
-    });
     clearInput();
     deps.setMode('doorSettings');
   }
@@ -183,7 +150,6 @@ export function createDoorSettingsController(deps: Deps) {
       back();
       return;
     }
-    if (waiting) return;
     const rows = entries();
     const current = door();
     if (!current || !rows.length) {
@@ -192,23 +158,12 @@ export function createDoorSettingsController(deps: Deps) {
     }
     index = Math.min(index, rows.length - 1);
     const property = rows[index].id;
-    if (property === 'unlockTimeoutSeconds') {
-      const adjustment = adjustPropertyValue(code, current.unlockTimeoutSeconds, propertyMetadata('unlockTimeoutSeconds'));
-      if (adjustment) {
-        if (adjustment.hitBoundary) deps.cue(false);
-        if (Number(adjustment.value) !== current.unlockTimeoutSeconds)
-          send({ unlockTimeoutSeconds: Number(adjustment.value) });
-        else announcePropertyValue(deps.status, rows[index].value);
-        return;
-      }
+    if (property === 'unlockMode' && !current.hasPin) {
+      const row = fields.field(property)!;
+      const adjustment = adjustPropertyValue(code, row.value, row);
+      if (adjustment && adjustment.value === 'keypad') { chooseValue(property, 'keypad'); return; }
     }
-    if (property === 'unlockMode' || property === 'keypadSides' || property === 'pinRequiredFor') {
-      const adjustment = adjustPropertyValue(code, current[property], propertyMetadata(property));
-      if (adjustment) {
-        chooseValue(property, String(adjustment.value));
-        return;
-      }
-    }
+    if (fields.adjust(property, code)) return;
     const control = handleMenuRowKey(code, key, rows, index, {
       label: (row) => row.label,
       tooltip: (row) => describePropertyHelp(row.name, propertyMetadata(row.id), true),
@@ -217,6 +172,10 @@ export function createDoorSettingsController(deps: Deps) {
     });
     if (control.type === 'move') index = control.index;
     if (control.type !== 'select') return;
+    if (property === 'clearPin') {
+      deps.confirm({ prompt: "Clear this door's PIN?", onConfirm: () => { fields.set('clearPin', undefined); deps.setMode('doorSettings'); }, onCancel: menu });
+      return;
+    }
     if (property === 'title' || property === 'unlockTimeoutSeconds' || property === 'pin') {
       beginEdit(property, property === 'pin' ? '' : String(current[property]));
       return;
@@ -317,31 +276,15 @@ export function createDoorSettingsController(deps: Deps) {
       }
       selection = { wallId: wall.id, doorId: selected.id, back };
       index = 0;
-      menu();
+      fields.open('door', selected.id, wall.id, menu);
     },
     handleInput(mode: GameMode, code: string, key: string, ctrlKey = false) {
       if (mode === 'doorSettings') handleMenu(code, key);
       else handleEdit(code, key, ctrlKey);
     },
-    result(reply: Extract<IncomingMessage, { type: 'door_action_result' }>) {
-      if (
-        !waiting ||
-        !selection ||
-        reply.action !== 'update' ||
-        reply.structureId !== selection.wallId ||
-        reply.doorId !== selection.doorId
-      )
-        return false;
-      waiting = false;
-      const rows = entries();
-      if (!rows.length) menu();
-      else {
-        index = Math.min(index, rows.length - 1);
-        if (reply.ok) announcePropertyValue(deps.status, rows[index].value);
-        else deps.status(reply.message);
-      }
-      return true;
-    },
+    result(_reply: Extract<IncomingMessage, { type: 'door_action_result' }>) { return false; },
+    handleAuthoringResult: fields.result,
+    reconcileWorld: fields.refresh,
     getTextEntry(): MobileTextEntry | null {
       if (!editing) return null;
       const secret = editing === 'pin' || editing === 'confirmPin';

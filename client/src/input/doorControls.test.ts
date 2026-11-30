@@ -53,31 +53,23 @@ afterEach(() => {
 });
 
 describe('door controls', () => {
-  it('announces the adjusted property once and suppresses save acknowledgements', () => {
+  it('suppresses unsolicited saved announcements while preserving errors', () => {
     const status = vi.fn();
     const choose = vi.fn<(request: OptionSelectorRequest) => void>();
     const edited = { ...wall, doors: wall.doors!.map((door) => ({ ...door })) };
-    const controls = createDoorControls({ getFields: () => sharedDoorFields,
+    const controls = createDoorControls({ sendBuilder: vi.fn(), getFields: () => sharedDoorFields,
       send: vi.fn(), blip: vi.fn(), textState: { nicknameInput: '', cursorPos: 0 },
       applyTextInputEdit: vi.fn(), setReplaceTextOnNextType: vi.fn(), setMode: vi.fn(),
       getMode: () => 'normal', getWall: () => edited, choose, confirm: vi.fn(), status, normal: vi.fn(),
       focusGrid: vi.fn(), hasPlatform: (x, y) => x >= 0 && y >= 0 && x < 41 && y < 41, cue: vi.fn(),
       keypadSound: vi.fn().mockResolvedValue(undefined),
     });
-    controls.edit(edited, vi.fn());
-    choose.mock.lastCall![0].onSelect('d');
-    choose.mock.lastCall![0].onSelect('settings');
-    controls.handleSettingsInput('doorSettings', 'ArrowDown', 'ArrowDown');
-    status.mockClear();
-    controls.handleSettingsInput('doorSettings', 'ArrowLeft', 'ArrowLeft');
-    expect(status).not.toHaveBeenCalled();
-    edited.doors![0].unlockMode = 'none';
     const reply = {
       type: 'door_action_result', action: 'update', ok: true,
       message: 'Door saved.', structureId: 'w', doorId: 'd', keypadActive: false,
     } as const;
     controls.result(reply);
-    expect(status.mock.calls.flat()).toEqual(['None']);
+    expect(status).not.toHaveBeenCalled();
     status.mockClear();
     controls.close();
     controls.result(reply);
@@ -116,7 +108,7 @@ describe('door controls', () => {
     const status = vi.fn();
     const setMode = vi.fn();
     const send = vi.fn();
-    const controls = createDoorControls({ getFields: () => sharedDoorFields,
+    const controls = createDoorControls({ sendBuilder: vi.fn(), getFields: () => sharedDoorFields,
       send,
       blip: vi.fn(),
       textState: { nicknameInput: '', cursorPos: 0 },
@@ -175,7 +167,7 @@ function interactionSetup() {
   const status = vi.fn();
   let mode: import('../state/gameState').GameMode = 'normal';
   const setMode = vi.fn((value: typeof mode) => { mode = value; });
-  const controls = createDoorControls({ getFields: () => sharedDoorFields,
+  const controls = createDoorControls({ sendBuilder: vi.fn(), getFields: () => sharedDoorFields,
     send, status, setMode, getMode: () => mode,
     blip: vi.fn(), textState: { nicknameInput: '', cursorPos: 0 },
     applyTextInputEdit: vi.fn(), setReplaceTextOnNextType: vi.fn(),
