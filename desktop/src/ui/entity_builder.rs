@@ -477,6 +477,10 @@ impl App {
                                     .cloned()
                                     .unwrap_or_else(|| browser::value_label(&entry["value"])),
                                 maximum: entry["maxLength"].as_u64().unwrap_or_default() as usize,
+                                controls: chatgrid::property_controls::NumericEntry::from_field(
+                                    &entry,
+                                    entry["value"].clone(),
+                                ),
                                 action: dialogs::TextAction::EntityProperty {
                                     target,
                                     key: key.into(),
@@ -752,6 +756,10 @@ impl App {
                                 .cloned()
                                 .unwrap_or_else(|| browser::value_label(&placement["value"])),
                             maximum: placement["maxLength"].as_u64().unwrap_or_default() as usize,
+                            controls: chatgrid::property_controls::NumericEntry::from_field(
+                                placement,
+                                placement["value"].clone(),
+                            ),
                             action: dialogs::TextAction::DoorPlacement {
                                 wall_id: target.id,
                                 revision: browser::text(packet, "revision").into(),

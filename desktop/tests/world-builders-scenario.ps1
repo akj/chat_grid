@@ -31,12 +31,21 @@ function World-Key([int]$Code) {
     [void][ChatGridTestDesktop]::PostMessage([IntPtr]$list.Current.NativeWindowHandle,0x0100,[IntPtr]$Code,[IntPtr]::Zero)
     Start-Sleep -Milliseconds 75
 }
-function World-Edit([string]$Prefix,[string]$Title,[string]$Value,$ExpectedDraft=$null) {
+function World-NumericKey($Input,[int]$Code,[string]$Expected) {
+    [void][ChatGridTestDesktop]::PostMessage([IntPtr]$Input.Current.NativeWindowHandle,0x0100,[IntPtr]$Code,[IntPtr]::Zero)
+    $deadline=[DateTime]::UtcNow.AddSeconds(5)
+    while ((Editable-Value $Input).Current.Value -ne $Expected) {
+        if ([DateTime]::UtcNow -ge $deadline) {throw "Numeric entry did not become $Expected."}
+        Start-Sleep -Milliseconds 50
+    }
+}
+function World-Edit([string]$Prefix,[string]$Title,[string]$Value,$ExpectedDraft=$null,[switch]$NumericProbe) {
     World-Use $Prefix
     $dialog=Find-NamedElement $root $Title -ControlType ([Windows.Automation.ControlType]::Window)
     $input=Find-NamedElement $dialog $Title -ControlType ([Windows.Automation.ControlType]::Edit)
     $pattern=Editable-Value $input
     if ($null -ne $ExpectedDraft -and $pattern.Current.Value -ne $ExpectedDraft) { throw "Expected retained $Title draft $ExpectedDraft, got $($pattern.Current.Value)." }
+    if ($NumericProbe) { World-NumericKey $input 38 '1'; World-NumericKey $input 40 '0' }
     $pattern.SetValue($Value)
     Invoke-Element (Find-NamedElement $dialog 'Save')
     Wait-DialogClosed $Title
@@ -68,6 +77,8 @@ World-Use 'Doors'
 World-Use 'Add door'
 $placement=Find-NamedElement $root 'Door position' -ControlType ([Windows.Automation.ControlType]::Window)
 $position=Find-NamedElement $placement 'Position' -ControlType ([Windows.Automation.ControlType]::Edit)
+World-NumericKey $position 38 '1'
+World-NumericKey $position 40 '0'
 (Editable-Value $position).SetValue('1')
 Invoke-Element (Find-NamedElement $placement 'Save')
 World-Row 'Name: Door' | Out-Null
@@ -125,7 +136,7 @@ World-Use 'Add ambiance'
 World-Row 'Name:' | Out-Null
 World-Edit 'Name:' 'Name' 'Studio ambience'
 World-Row 'Name: Studio ambience' | Out-Null
-World-Edit 'End X:' 'End X' '3'
+World-Edit 'End X:' 'End X' '3' -NumericProbe
 World-Row 'End X: 3' | Out-Null
 World-Edit 'Slide X:' 'Slide X' '2'
 World-Row 'Slide X: 2 to 5' | Out-Null
