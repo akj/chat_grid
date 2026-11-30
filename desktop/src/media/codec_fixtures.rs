@@ -2,6 +2,18 @@
 use rodio::Source;
 pub(crate) const SUPPORTED: &[(&str, &[u8])] = &[
     (
+        "opus120.ogg",
+        include_bytes!("../../tests/fixtures/media/opus120.ogg"),
+    ),
+    (
+        "opus.ogg",
+        include_bytes!("../../tests/fixtures/media/opus.ogg"),
+    ),
+    (
+        "opus.webm",
+        include_bytes!("../../tests/fixtures/media/opus.webm"),
+    ),
+    (
         "pcm.wav",
         include_bytes!("../../tests/fixtures/media/pcm.wav"),
     ),

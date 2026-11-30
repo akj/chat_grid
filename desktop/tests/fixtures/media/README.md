@@ -12,4 +12,8 @@ channels, length, energy and tone instead of encoded hashes.
 
 AAC and ALAC M4A each have trailing-metadata and faststart variants: cached
 playback supports both; the bounded, nonseekable HTTP decoder uses faststart.
-Ogg/WebM Opus fixtures establish the documented unsupported-codec boundary.
+Ogg/WebM Opus fixtures verify the bundled libopus path, including a 120 ms
+packet variant. The decoder tests compare a cached seek with linear playback,
+reset after EOF, fragmented input, byte-limited input and nonseekable streams.
+HTTP tests drop playback while the bounded PCM queue is full and verify the
+worker and reader are released.

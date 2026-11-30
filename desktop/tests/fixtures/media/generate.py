@@ -14,6 +14,7 @@ FORMATS = {
     "mpeg.mp3": ["-c:a", "libmp3lame", "-b:a", "96k"],
     "vorbis.ogg": ["-c:a", "libvorbis", "-q:a", "3"],
     "opus.ogg": ["-c:a", "libopus", "-b:a", "64k"],
+    "opus120.ogg": ["-c:a", "libopus", "-b:a", "64k", "-frame_duration", "120"],
     "vorbis.webm": ["-c:a", "libvorbis", "-q:a", "3"],
     "opus.webm": ["-c:a", "libopus", "-b:a", "64k"],
 }
