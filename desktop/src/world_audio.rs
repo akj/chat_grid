@@ -56,6 +56,8 @@ pub enum AudioLayer {
 
 #[derive(Clone, Copy, Debug)]
 pub struct AudioSettings {
+    pub hrtf: bool,
+    pub mono: bool,
     pub enabled: bool,
     pub world_enabled: bool,
     pub item_enabled: bool,
@@ -66,6 +68,8 @@ pub struct AudioSettings {
 impl Default for AudioSettings {
     fn default() -> Self {
         Self {
+            hrtf: false,
+            mono: false,
             enabled: true,
             world_enabled: true,
             item_enabled: true,
@@ -75,8 +79,17 @@ impl Default for AudioSettings {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum OutputMode {
+    #[default]
+    Stereo,
+    Mono,
+    Binaural(Option<crate::binaural::Bearing>),
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SpatialMix {
+    pub output: OutputMode,
     pub gain: f32,
     pub pan: f32,
     pub lowpass_hz: f32,
@@ -85,6 +98,7 @@ pub struct SpatialMix {
 impl Default for SpatialMix {
     fn default() -> Self {
         Self {
+            output: OutputMode::Stereo,
             gain: 0.0,
             pan: 0.0,
             lowpass_hz: 20_000.0,
@@ -107,6 +121,7 @@ struct Cabin {
 /// Reusable acoustic state for positional recordings and remote voice tracks.
 #[derive(Default)]
 pub struct AudioScene {
+    heading: f32,
     listener: Option<AudioPosition>,
     listener_id: Option<String>,
     presentation_listener: Option<AudioPosition>,
@@ -132,6 +147,7 @@ impl AudioScene {
             self.reset_world();
         }
         self.listener_id = listener_id;
+        self.heading = state.player.as_ref().map_or(0.0, |p| p.facing_deg as f32);
         self.listener = state.player.as_ref().map(AudioPosition::from);
         self.settings = settings;
         self.emitters = collect_emitters(state);
@@ -239,7 +255,24 @@ impl AudioScene {
                 * self.zone_gain(&listener.acoustic_zone_id, now)
         };
         let wall = wall_mix(&self.walls, listener, source);
+        let (dx, dy, dz) = (
+            source.x - listener.x,
+            source.y - listener.y,
+            source.z - listener.z,
+        );
+        let distance = dx.hypot(dy).hypot(dz);
+        let output = if self.settings.mono {
+            OutputMode::Mono
+        } else if self.settings.hrtf {
+            OutputMode::Binaural((distance > 0.0).then(|| crate::binaural::Bearing {
+                azimuth: dx.atan2(dy).to_degrees() as f32 - self.heading,
+                elevation: dz.atan2(dx.hypot(dy)).to_degrees() as f32,
+            }))
+        } else {
+            OutputMode::Stereo
+        };
         SpatialMix {
+            output,
             gain: gain.max(0.0)
                 * transmission
                 * wall.gain
@@ -364,6 +397,7 @@ impl AudioScene {
 
 #[derive(Clone, Debug)]
 pub struct WorldSoundCue {
+    pub preserve_stereo_at_source: bool,
     pub sound: String,
     /// Local footsteps retain the web client's centered, unattenuated presentation.
     pub source: Option<AudioPosition>,
@@ -396,6 +430,7 @@ impl WorldAudioRuntime {
             "update_position" => self.step(state, packet).into_iter().collect(),
             "teleport_complete" => AudioPosition::from_packet(packet)
                 .map(|source| WorldSoundCue {
+                    preserve_stereo_at_source: false,
                     sound: "/sounds/teleport.ogg".into(),
                     source: Some(source),
                     gain: 1.0,
@@ -435,6 +470,7 @@ impl WorldAudioRuntime {
                     return vec![];
                 };
                 vec![WorldSoundCue {
+                    preserve_stereo_at_source: packet["type"] == "item_use_sound",
                     sound: sound.into(),
                     source: Some(source),
                     gain: packet["gain"].as_f64().unwrap_or(1.0) as f32,
@@ -472,6 +508,7 @@ impl WorldAudioRuntime {
             self.footstep(state, &position)
         };
         Some(WorldSoundCue {
+            preserve_stereo_at_source: false,
             sound,
             source: (!local).then_some(position),
             gain: FOOTSTEP_GAIN,

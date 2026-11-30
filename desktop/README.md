@@ -2,7 +2,9 @@
 
 The native x64 Windows client is in development. Open **Connect to server** and enter the same grid URL you would visit in your browser, including its path. Each new installation starts with an empty list. After connecting, choose **Register** for a new account or **Log in** for an existing account on that grid.
 
-The first milestone covers connecting, registration, login, movement, facing, public chat, speech announcements, and focus shortcuts. The Help menu uses the web client's command reference and changelog. The command reference describes the full game. Individual Windows features are being brought online in stages.
+The first milestone covers connecting, registration, login, movement, facing, public and private chat, speech announcements, and focus shortcuts. The Help menu uses the web client's command reference and changelog. The command reference describes the full game. Individual Windows features are being brought online in stages.
+
+Use `/msg Alex Hello` or `'Alex Hello` in chat. Quote full names containing spaces, for example `/msg "Alex Lee" Hello`. The server owns command syntax and recipient matching. Sending keeps the compose draft until the server confirms delivery. Validation or delivery errors keep it for correction, and changing focus while waiting does not redirect focus when the result arrives. The connected server must advertise `chat_submit` support before the native client transmits compose text.
 
 ## Building and checking
 
@@ -30,6 +32,8 @@ Walking uses confirmed server movement. Local footsteps use the landing platform
 Generic item emitters use the server's sound, volume, range, and horizontal direction settings. Their source follows the nearest point of a multi-square footprint or the current carrier. Ambiance rectangles use their configured volume and edge fade, and matching recordings share a playback clock. Compressed recordings are decoded as they play. Item audio uses layer 2, and ambiances use layer 4.
 
 The shared renderer also exposes canonical per-user gain, pan, and filtering for native voice tracks. Sound settings apply to active sources as well as new recordings.
+
+Press Shift+4 to toggle headphone HRTF. In this mode Q and E turn, movement follows your facing direction, and positional sounds use measured ear responses for direction and height. When you stand on an item's sound source, you hear its original stereo recording. Shift+M toggles mono. Both preferences are also available in Settings and persist between sessions.
 
 ## Installer and updates
 

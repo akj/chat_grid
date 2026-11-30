@@ -2,6 +2,7 @@
 
 mod forms;
 
+use chatgrid::chat::{ChatAcknowledgement, ChatComposer};
 use chatgrid::session::{SavedServers, Session, SessionEvent, SessionState};
 use chatgrid::world_audio::{AudioSettings, WorldAudioRuntime};
 use serde_json::{Value, json};
@@ -24,6 +25,7 @@ struct App {
     frame: Frame,
     grid: TextCtrl,
     chat: TextCtrl,
+    chat_composer: ChatComposer,
     history: TextCtrl,
     status: StaticText,
     session: Option<Session>,
@@ -81,6 +83,7 @@ impl App {
                 }
                 self.state = SessionState::default();
                 self.update_audio_scene();
+                self.chat_composer.reset();
                 self.session = Some(session);
                 if let Err(error) = self
                     .servers
@@ -124,6 +127,7 @@ impl App {
             session.disconnect();
         }
         self.state = SessionState::default();
+        self.chat_composer.reset();
         self.update_audio_scene();
         self.status.set_label("Disconnected");
         self.grid.change_value("Connect to a grid to begin.");
@@ -150,6 +154,7 @@ impl App {
                     self.voice = None;
                     self.status.set_label("Disconnected");
                     self.state = SessionState::default();
+                    self.chat_composer.reset();
                     self.session = None;
                     self.update_audio_scene();
                     self.say(&format!("Disconnected. {reason}"), true);
@@ -179,6 +184,9 @@ impl App {
         }
         if let Some(sounds) = &self.sounds {
             sounds.tick_world();
+        }
+        if let Some(error) = self.chat_composer.expire(&self.chat.get_value()) {
+            self.say(&error, true);
         }
         if let Some(result) = self
             .update_install
@@ -226,6 +234,19 @@ impl App {
     fn present(&mut self, packet: &Value) {
         let kind = packet["type"].as_str().unwrap_or_default();
         match kind {
+            "chat_submit_result" => match self
+                .chat_composer
+                .acknowledge(packet, &self.chat.get_value())
+            {
+                ChatAcknowledgement::Confirmed => {
+                    self.chat.change_value("");
+                    if self.chat.has_focus() {
+                        self.grid.set_focus();
+                    }
+                }
+                ChatAcknowledgement::Failed(message) => self.say(&message, true),
+                ChatAcknowledgement::Ignored => {}
+            },
             "auth_required" => {
                 self.voice = None;
             }
@@ -244,6 +265,7 @@ impl App {
                     }
                 }
             }
+
             "chat_message" => {
                 let nickname = packet["senderNickname"].as_str().unwrap_or("Unknown");
                 let message = packet["message"].as_str().unwrap_or_default();
@@ -309,6 +331,8 @@ impl App {
                 &self.state,
                 AudioSettings {
                     enabled: true,
+                    hrtf: self.preferences.hrtf,
+                    mono: self.preferences.mono,
                     world_enabled: self.preferences.world_enabled,
                     item_enabled: self.preferences.item_enabled,
                     voice_enabled: self.preferences.voice_enabled,
@@ -381,6 +405,32 @@ impl App {
         if code != WXK_ESCAPE {
             self.disconnect_armed = false;
         }
+        if key.shift_down() && (code == i32::from(b'4') || matches!(letter, '$' | 'm')) {
+            if !self.pressed_audio_keys.insert(code) {
+                return;
+            }
+            let status = if letter == 'm' {
+                self.preferences.mono = !self.preferences.mono;
+                if self.preferences.mono {
+                    "Mono"
+                } else {
+                    "Stereo"
+                }
+            } else {
+                self.preferences.hrtf = !self.preferences.hrtf;
+                if self.preferences.hrtf {
+                    "HRTF on"
+                } else {
+                    "HRTF off"
+                }
+            };
+            self.update_audio_scene();
+            self.say(status, true);
+            if let Err(error) = self.preferences.save() {
+                self.say(&error, true);
+            }
+            return;
+        }
         if !key.shift_down() && self.audio_key(letter, code) {
             return;
         }
@@ -397,7 +447,7 @@ impl App {
         };
         if let Some((dx, dy, dz)) = direction {
             if let Some(session) = &self.session
-                && let Err(error) = session.move_by(dx, dy, dz, &self.state)
+                && let Err(error) = session.walk(dx, dy, dz, self.preferences.hrtf, &self.state)
             {
                 self.say(&error, true);
             }
@@ -553,6 +603,7 @@ pub fn run() {
             frame,
             grid,
             chat,
+            chat_composer: ChatComposer::default(),
             history,
             status,
             session: None,
@@ -600,19 +651,16 @@ pub fn run() {
                 return;
             };
             if key.get_key_code() == Some(WXK_RETURN) && !key.shift_down() {
-                let app = state.borrow();
+                let mut app = state.borrow_mut();
                 let message = app.chat.get_value();
-                if !message.trim().is_empty() {
-                    if private_draft(&message) {
-                        app.say("Private message entry requires the updated server. Your draft has been kept.", true);
-                    } else if let Some(session) = &app.session {
+                if !message.trim().is_empty() && !app.chat_composer.is_pending(&message) {
+                    if let Some(session) = &app.session {
                         match session.chat(&message) {
-                            Ok(()) => {
-                                app.chat.change_value("");
-                                app.grid.set_focus();
-                            }
+                            Ok(request_id) => app.chat_composer.submitted(request_id, message),
                             Err(error) => app.say(&error, true),
                         }
+                    } else {
+                        app.say("Connect to a grid first.", true);
                     }
                 }
             } else if key.get_key_code() == Some(WXK_ESCAPE) {
@@ -695,6 +743,8 @@ fn profile_path() -> PathBuf {
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 struct Preferences {
+    hrtf: bool,
+    mono: bool,
     speech_enabled: bool,
     sounds_enabled: bool,
     world_enabled: bool,
@@ -706,6 +756,8 @@ struct Preferences {
 impl Default for Preferences {
     fn default() -> Self {
         Self {
+            hrtf: false,
+            mono: false,
             speech_enabled: true,
             sounds_enabled: true,
             world_enabled: true,
@@ -735,36 +787,5 @@ impl Preferences {
         std::fs::create_dir_all(&path).map_err(|error| error.to_string())?;
         let bytes = serde_json::to_vec_pretty(self).map_err(|error| error.to_string())?;
         std::fs::write(path.join("preferences.json"), bytes).map_err(|error| error.to_string())
-    }
-}
-
-fn private_draft(message: &str) -> bool {
-    let message = message.trim_start();
-    message.starts_with('\'')
-        || message
-            .split_whitespace()
-            .next()
-            .is_some_and(|command| command.eq_ignore_ascii_case("/msg"))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::private_draft;
-
-    #[test]
-    fn private_drafts_never_fall_through_to_public_chat() {
-        for message in [
-            "/msg Alice secret",
-            "  /MSG Alice secret",
-            "'Alice secret",
-            "  'Alice secret",
-            "/msg",
-            "'",
-        ] {
-            assert!(private_draft(message), "{message}");
-        }
-        for message in ["Hello", "This /msg text is public", "/msgboard Alice"] {
-            assert!(!private_draft(message), "{message}");
-        }
     }
 }

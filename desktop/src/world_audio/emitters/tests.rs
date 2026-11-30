@@ -1,5 +1,5 @@
 use super::*;
-use crate::world_audio::{AudioSettings, SharedAudioScene};
+use crate::world_audio::{AudioSettings, OutputMode, SharedAudioScene};
 use serde_json::json;
 use std::sync::{Arc, RwLock};
 
@@ -102,14 +102,26 @@ fn ambiance_has_squared_edge_fade_and_retains_its_floor_contract() {
     player.z = 0;
     player.acoustic_zone_id = "floor:0".into();
     state.ambiances.insert("room".into(),json!({"id":"room","soundId":"room","startX":0,"startY":0,"endX":2,"endY":2,"floorZ":0,"volume":25,"fadeDistance":4}));
+    let settings = AudioSettings {
+        hrtf: true,
+        ..Default::default()
+    };
     let mut scene = scene(&state);
+    scene.update(&state, settings);
+    assert_eq!(
+        scene.mix_emitter("ambiance:room").output,
+        OutputMode::Binaural(None)
+    );
     assert_eq!(scene.mix_emitter("ambiance:room").gain, 0.25);
     state.player.as_mut().unwrap().x = 4;
-    scene.update(&state, AudioSettings::default());
+    scene.update(&state, settings);
     assert!((scene.mix_emitter("ambiance:room").gain - 0.0625).abs() < 0.00001);
+    assert!(
+        matches!(scene.mix_emitter("ambiance:room").output,OutputMode::Binaural(Some(bearing)) if bearing.azimuth == -90.0)
+    );
     state.player.as_mut().unwrap().z = 1;
     state.player.as_mut().unwrap().acoustic_zone_id = "floor:1".into();
-    scene.update(&state, AudioSettings::default());
+    scene.update(&state, settings);
     assert_eq!(scene.mix_emitter("ambiance:room").gain, 0.0);
 }
 
@@ -164,4 +176,88 @@ fn rendered_emitter_pcm_is_audible_inside_and_silent_outside_its_range() {
         .map(|sample| sample * sample)
         .sum();
     assert!(energy < 0.00001, "{energy}");
+}
+
+#[test]
+fn hrtf_tracks_the_nearest_footprint_and_preserves_inside_stereo_pcm() {
+    use crate::audio_render::StandardSource;
+    use rodio::buffer::SamplesBuffer;
+    use std::num::NonZero;
+    let mut state = world();
+    let settings = AudioSettings {
+        hrtf: true,
+        ..Default::default()
+    };
+    let shared: SharedAudioScene = Arc::new(RwLock::new(AudioScene::default()));
+    shared.write().unwrap().update(&state, settings);
+    assert_eq!(
+        shared.read().unwrap().mix_emitter("item:box").output,
+        OutputMode::Binaural(None)
+    );
+    let samples: Vec<f32> = (0..48_000)
+        .flat_map(|frame| {
+            let time = frame as f32 / 48_000.0;
+            let sample = 0.5 * (2.0 * std::f32::consts::PI * 440.0 * time).sin()
+                + 0.25 * (2.0 * std::f32::consts::PI * 2500.0 * time).sin()
+                + 0.125 * (2.0 * std::f32::consts::PI * 8000.0 * time).sin();
+            [sample, 0.0]
+        })
+        .collect();
+    let input = SamplesBuffer::new(
+        NonZero::new(2).unwrap(),
+        NonZero::new(48_000).unwrap(),
+        samples,
+    );
+    let mut output =
+        StandardSource::for_emitter(input, shared.clone(), "item:box".into(), AudioLayer::Item);
+    let inside: Vec<_> = output.by_ref().take(9_600).collect();
+    let inside_left: f32 = inside.iter().step_by(2).map(|sample| sample * sample).sum();
+    let inside_right: f32 = inside
+        .iter()
+        .skip(1)
+        .step_by(2)
+        .map(|sample| sample * sample)
+        .sum();
+    assert!(inside_left > 10.0 && inside_right < 0.000001);
+    state.player.as_mut().unwrap().x = 4;
+    shared.write().unwrap().update(&state, settings);
+    let source = shared.read().unwrap().emitter_position("item:box").unwrap();
+    assert_eq!((source.x, source.y, source.z), (2.0, 1.0, 1.0));
+    let mix = shared.read().unwrap().mix_emitter("item:box");
+    assert!(
+        matches!(mix.output,OutputMode::Binaural(Some(bearing)) if bearing.azimuth == -90.0 && bearing.elevation == 0.0)
+    );
+    output.by_ref().take(9_600).last();
+    let outside: Vec<_> = output.by_ref().take(9_600).collect();
+    let left: f32 = outside
+        .iter()
+        .step_by(2)
+        .map(|sample| sample * sample)
+        .sum();
+    let right: f32 = outside
+        .iter()
+        .skip(1)
+        .step_by(2)
+        .map(|sample| sample * sample)
+        .sum();
+    assert!(
+        left > right && right > 0.000001,
+        "left={left} right={right}"
+    );
+    shared.write().unwrap().update(
+        &state,
+        AudioSettings {
+            mono: true,
+            ..settings
+        },
+    );
+    output.by_ref().take(9_600).last();
+    let mono: Vec<_> = output.take(4_800).collect();
+    let (frames, remainder) = mono.as_chunks::<2>();
+    assert!(remainder.is_empty());
+    assert!(
+        frames
+            .iter()
+            .all(|frame| (frame[0] - frame[1]).abs() < 0.00001)
+    );
 }

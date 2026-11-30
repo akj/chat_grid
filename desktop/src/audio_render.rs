@@ -1,5 +1,7 @@
 //! Shared standard stereo rendering for confirmed world sources and voice PCM.
 
+use crate::binaural::{Bearing, Binaural};
+use crate::world_audio::OutputMode;
 use crate::world_audio::{AudioLayer, AudioPosition, SharedAudioScene, SpatialMix};
 use rodio::Source;
 use std::time::Duration;
@@ -14,6 +16,10 @@ pub struct StandardSource<I: Source> {
     emitter: Option<String>,
     world_generation: u64,
     filters: [Lowpass; 2],
+    binaural: Option<Binaural>,
+    wet: f32,
+    preserve_at_source: bool,
+    tail_left: usize,
     cutoff: f32,
     range: f64,
     base_gain: f32,
@@ -53,11 +59,15 @@ impl<I: Source> StandardSource<I> {
         Self {
             input,
             scene,
+            preserve_at_source: position.is_none() || matches!(layer, AudioLayer::Item),
             position,
             user: None,
             emitter: None,
             world_generation,
             filters: [Lowpass::default(); 2],
+            binaural: None,
+            wet: 0.0,
+            tail_left: 0,
             cutoff: target.lowpass_hz,
             range,
             base_gain,
@@ -71,6 +81,11 @@ impl<I: Source> StandardSource<I> {
         }
     }
 
+    pub fn preserve_stereo_at_source(mut self, enabled: bool) -> Self {
+        self.preserve_at_source = enabled;
+        self
+    }
+
     pub fn for_user(
         input: I,
         scene: SharedAudioScene,
@@ -80,6 +95,7 @@ impl<I: Source> StandardSource<I> {
     ) -> Self {
         let mut source = Self::new(input, scene, None, range, base_gain, AudioLayer::Voice);
         source.user = Some(user_id);
+        source.preserve_at_source = false;
         source.gain = 0.0;
         source
     }
@@ -116,7 +132,15 @@ impl<I: Source> Iterator for StandardSource<I> {
         if let Some(right) = self.right.take() {
             return Some(right);
         }
-        let sample = self.input.next()?;
+        let input = self.input.next();
+        let sample = match input {
+            Some(sample) => sample,
+            None if self.tail_left > 0 => {
+                self.tail_left -= 1;
+                0.0
+            }
+            None => return None,
+        };
         let (left, right) = if self.input.channels().get() == 1 {
             let sample = sample * std::f32::consts::FRAC_1_SQRT_2;
             (sample, sample)
@@ -137,7 +161,50 @@ impl<I: Source> Iterator for StandardSource<I> {
         self.pan += (self.target.pan - self.pan) * smoothing;
         let left = self.filters[0].sample(left);
         let right = self.filters[1].sample(right);
-        let [left, right] = stereo_balance(left, right, self.pan);
+        let bearing = match self.target.output {
+            OutputMode::Binaural(Some(bearing)) => Some(bearing),
+            OutputMode::Binaural(None) if !self.preserve_at_source => Some(Bearing::default()),
+            _ => None,
+        };
+        let mut dry = if self.target.output == OutputMode::Mono {
+            let mono = if self.input.channels().get() == 1 {
+                left
+            } else {
+                (left + right) * 0.5
+            };
+            [mono, mono]
+        } else {
+            stereo_balance(left, right, self.pan)
+        };
+        if let Some(bearing) = bearing {
+            if self.binaural.is_none() {
+                self.binaural = Some(Binaural::new(self.input.sample_rate().get(), bearing));
+            }
+            self.binaural.as_mut().unwrap().aim(bearing);
+            self.wet = (self.wet + 1.0 / 128.0).min(1.0);
+        } else {
+            self.wet = (self.wet - 1.0 / 128.0).max(0.0);
+        }
+        if self.wet > 0.0
+            && let Some(filter) = &mut self.binaural
+        {
+            let mono = if self.input.channels().get() == 1 {
+                left * std::f32::consts::SQRT_2
+            } else {
+                (left + right) * 0.5
+            };
+            let hrtf = filter.sample(mono);
+            for i in 0..2 {
+                dry[i] += self.wet * (hrtf[i] - dry[i]);
+            }
+            if input.is_some() {
+                self.tail_left = filter.tail_len();
+            }
+        } else {
+            self.binaural = None;
+            self.tail_left = 0;
+        }
+        let [left, right] = dry;
         self.right = Some(right * self.gain * self.transition_gain);
         Some(left * self.gain * self.transition_gain)
     }
@@ -146,7 +213,9 @@ impl<I: Source> Iterator for StandardSource<I> {
 impl<I: Source> Source for StandardSource<I> {
     fn current_span_len(&self) -> Option<usize> {
         self.input.current_span_len().map(|len| {
-            len * (2 / self.input.channels().get() as usize) + usize::from(self.right.is_some())
+            len * (2 / self.input.channels().get() as usize)
+                + usize::from(self.right.is_some())
+                + if len == 0 { 2 * self.tail_left } else { 0 }
         })
     }
     fn channels(&self) -> std::num::NonZeroU16 {
@@ -227,6 +296,48 @@ mod tests {
         num::NonZero,
         sync::{Arc, RwLock},
     };
+
+    #[test]
+    fn colocated_stereo_survives_hrtf_and_mono_centers_both_channels() {
+        let mut state = SessionState::default();
+        state.apply(&json!({"type":"welcome","player":{"id":"me","x":0,"y":0,"z":0,"facingDeg":90,"acousticZoneId":"floor:0"}})).unwrap();
+        let scene = Arc::new(RwLock::new(AudioScene::default()));
+        let mut settings = AudioSettings {
+            hrtf: true,
+            ..Default::default()
+        };
+        scene.write().unwrap().update(&state, settings);
+        let position = AudioPosition::from(state.player.as_ref().unwrap());
+        let east = AudioPosition {
+            x: 3.0,
+            ..position.clone()
+        };
+        let mix = scene
+            .read()
+            .unwrap()
+            .mix(&east, 20.0, 1.0, AudioLayer::World);
+        assert_eq!(mix.output, OutputMode::Binaural(Some(Bearing::default())));
+        let pcm = SamplesBuffer::new(
+            NonZero::new(2).unwrap(),
+            NonZero::new(44100).unwrap(),
+            [1.0f32, 0.25].repeat(2000),
+        );
+        let mut source = StandardSource::new(
+            pcm,
+            scene.clone(),
+            Some(position),
+            20.0,
+            1.0,
+            AudioLayer::Item,
+        );
+        let left = source.nth(1024).unwrap();
+        let right = source.next().unwrap();
+        assert!(left > 0.0 && (right / left - 0.25).abs() < 0.0001);
+        assert!(source.binaural.is_none());
+        settings.mono = true;
+        scene.write().unwrap().update(&state, settings);
+        assert_eq!(source.nth(1024), source.next());
+    }
 
     #[test]
     fn stereo_balance_keeps_original_channels_at_center_and_folds_at_edges() {

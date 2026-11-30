@@ -79,6 +79,7 @@ fn corner_side(
 ) -> SpatialMix {
     let closed = vertical.is_some() && horizontal.is_some();
     let mut mix = SpatialMix {
+        output: super::OutputMode::Stereo,
         gain: 1.0,
         ..Default::default()
     };
@@ -109,6 +110,7 @@ pub(super) fn wall_mix(
     source: &AudioPosition,
 ) -> SpatialMix {
     let mut mix = SpatialMix {
+        output: super::OutputMode::Stereo,
         gain: 1.0,
         ..Default::default()
     };

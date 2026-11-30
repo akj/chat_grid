@@ -9,6 +9,10 @@ pub use state::{Player, SessionState};
 use serde_json::{Value, json};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, AtomicU64, Ordering},
+};
 use std::time::Duration;
 use tungstenite::client::IntoClientRequest;
 use tungstenite::stream::MaybeTlsStream;
@@ -30,6 +34,7 @@ enum Command {
 
 /// One connection and its outgoing queue. Dropping the handle disconnects its worker.
 pub struct Session {
+    chat_submit_supported: Arc<AtomicBool>,
     commands: SyncSender<Command>,
     events: Receiver<SessionEvent>,
     pub server_url: String,
@@ -42,15 +47,19 @@ impl Session {
         let (commands, outgoing) = mpsc::sync_channel(128);
         let (incoming, events) = mpsc::channel();
         let url = server_url.clone();
+        let chat_submit_supported = Arc::new(AtomicBool::new(false));
+        let worker_capability = chat_submit_supported.clone();
         std::thread::Builder::new()
             .name("chatgrid-signaling".into())
             .spawn(move || {
-                let result = run(&url, outgoing, &incoming);
+                let result = run(&url, outgoing, &incoming, &worker_capability);
+                worker_capability.store(false, Ordering::Release);
                 let message = result.err().unwrap_or_else(|| "Disconnected.".into());
                 let _ = incoming.send(SessionEvent::Disconnected(message));
             })
             .map_err(|_| "Could not start the connection worker.".to_owned())?;
         Ok(Self {
+            chat_submit_supported,
             commands,
             events,
             server_url,
@@ -94,11 +103,26 @@ impl Session {
 
     /// Request a step from the server's canonical position, without local prediction.
     pub fn move_by(&self, dx: i32, dy: i32, dz: i32, state: &SessionState) -> Result<(), String> {
+        self.walk(dx, dy, dz, false, state)
+    }
+
+    pub fn walk(
+        &self,
+        dx: i32,
+        dy: i32,
+        dz: i32,
+        relative: bool,
+        state: &SessionState,
+    ) -> Result<(), String> {
         state.player.as_ref().ok_or("Join a grid first.")?;
         if !(-1..=1).contains(&dx) || !(-1..=1).contains(&dy) || dz != 0 {
             return Err("Walking requires a horizontal one-square step.".into());
         }
-        self.send(json!({"type":"move", "dx":dx, "dy":dy}))
+        let mut request = json!({"type":"move", "dx":dx, "dy":dy});
+        if relative {
+            request["relativeToFacing"] = Value::Bool(true);
+        }
+        self.send(request)
     }
 
     pub fn turn(&self, direction: &str) -> Result<(), String> {
@@ -108,17 +132,34 @@ impl Session {
         self.send(json!({"type":"turn", "direction":direction}))
     }
 
-    pub fn chat(&self, message: &str) -> Result<(), String> {
-        let text = message.trim_start();
-        if text.starts_with('\'')
-            || text
-                .split_whitespace()
-                .next()
-                .is_some_and(|s| s.eq_ignore_ascii_case("/msg"))
-        {
-            return Err("Private message not sent. This client requires private messaging support on the grid.".into());
+    /// Submit literal compose input for server-owned public/private command handling.
+    pub fn chat(&self, message: &str) -> Result<String, String> {
+        self.submit_chat(message, None)
+    }
+
+    /// The user menu targets a live connection, so its message body remains literal.
+    pub fn chat_to(&self, message: &str, target_id: &str) -> Result<String, String> {
+        self.submit_chat(message, Some(target_id))
+    }
+
+    fn submit_chat(&self, message: &str, target_id: Option<&str>) -> Result<String, String> {
+        if !self.chat_submit_supported.load(Ordering::Acquire) {
+            return Err(
+                "This grid needs an update to support chat submission. Your message was not sent."
+                    .into(),
+            );
         }
-        self.send(json!({"type":"chat_message", "message":message}))
+        static NEXT_REQUEST: AtomicU64 = AtomicU64::new(1);
+        let request_id = format!(
+            "native-chat-{}",
+            NEXT_REQUEST.fetch_add(1, Ordering::Relaxed)
+        );
+        let mut packet = json!({"type":"chat_submit", "requestId":request_id, "message":message});
+        if let Some(target_id) = target_id {
+            packet["targetId"] = json!(target_id);
+        }
+        self.send(packet)?;
+        Ok(request_id)
     }
 
     pub fn disconnect(&self) {
@@ -192,6 +233,7 @@ fn run(
     server_url: &str,
     commands: Receiver<Command>,
     events: &mpsc::Sender<SessionEvent>,
+    chat_submit_supported: &AtomicBool,
 ) -> Result<(), String> {
     let mut socket = connect_socket(server_url)?;
     events
@@ -217,6 +259,20 @@ fn run(
                 if !packet.is_object() || packet.get("type").and_then(Value::as_str).is_none() {
                     return Err("Server sent an invalid message.".into());
                 }
+                match packet["type"].as_str() {
+                    Some("welcome") => chat_submit_supported.store(
+                        packet["serverInfo"]["capabilities"].as_array().is_some_and(
+                            |capabilities| {
+                                capabilities
+                                    .iter()
+                                    .any(|capability| capability == "chat_submit")
+                            },
+                        ),
+                        Ordering::Release,
+                    ),
+                    Some("auth_required") => chat_submit_supported.store(false, Ordering::Release),
+                    _ => {}
+                }
                 events
                     .send(SessionEvent::Packet(packet))
                     .map_err(|_| "Disconnected.")?;
@@ -234,6 +290,16 @@ fn run(
                 ) => {}
             Err(tungstenite::Error::ConnectionClosed | tungstenite::Error::AlreadyClosed) => {
                 return Ok(());
+            }
+            Err(tungstenite::Error::Io(error)) => {
+                return Err(format!(
+                    "Connection was interrupted ({:?}, system error {:?}).",
+                    error.kind(),
+                    error.raw_os_error()
+                ));
+            }
+            Err(tungstenite::Error::Protocol(_)) => {
+                return Err("Connection was interrupted by a WebSocket protocol error.".into());
             }
             Err(_) => return Err("Connection was interrupted.".into()),
         }
@@ -292,13 +358,15 @@ mod tests {
                 login,
                 json!({"type":"auth_login", "username":"User", "password":"temporary"})
             );
-            socket.send(Message::Text(json!({"type":"welcome","player":{"id":"self","nickname":"User","x":1,"y":2,"z":40,"facingDeg":0,"acousticZoneId":"floor:40"}}).to_string().into())).unwrap();
+            socket.send(Message::Text(json!({"type":"welcome","serverInfo":{"capabilities":["chat_submit"]},"player":{"id":"self","nickname":"User","x":1,"y":2,"z":40,"facingDeg":0,"acousticZoneId":"floor:40"}}).to_string().into())).unwrap();
             let movement: Value =
                 serde_json::from_str(socket.read().unwrap().to_text().unwrap()).unwrap();
             assert_eq!(movement, json!({"type":"move", "dx":1,"dy":0}));
             let chat: Value =
                 serde_json::from_str(socket.read().unwrap().to_text().unwrap()).unwrap();
-            assert_eq!(chat, json!({"type":"chat_message", "message":"Hello"}));
+            assert_eq!(chat["type"], "chat_submit");
+            assert_eq!(chat["message"], "Hello");
+            assert!(chat["requestId"].as_str().is_some());
             socket.send(Message::Text(json!({"type":"update_position","id":"self","x":1,"y":2,"z":40,"facingDeg":0,"acousticZoneId":"floor:40"}).to_string().into())).unwrap();
             socket.close(None).unwrap();
         });
@@ -325,6 +393,43 @@ mod tests {
             next_event(&session),
             SessionEvent::Disconnected(_)
         ));
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn legacy_server_never_receives_private_compose_text() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let mut socket = tungstenite::accept(stream).unwrap();
+            socket
+                .send(Message::Text(
+                    json!({"type":"welcome","serverInfo":{}}).to_string().into(),
+                ))
+                .unwrap();
+            assert!(
+                matches!(socket.read().unwrap(), Message::Close(_)),
+                "Legacy server received compose text"
+            );
+        });
+        let session = Session::connect(&format!("http://{address}/")).unwrap();
+        assert!(matches!(next_event(&session), SessionEvent::Connected));
+        assert!(matches!(next_event(&session), SessionEvent::Packet(_)));
+        for message in [
+            "/msg Alex secret",
+            "'Alex secret",
+            "  /MSG Alex secret",
+            "/msg",
+            "hello",
+        ] {
+            assert!(session.chat(message).is_err());
+        }
+        assert!(session.chat_to("secret", "recipient-id").is_err());
+        session.disconnect();
         server.join().unwrap();
     }
 }
