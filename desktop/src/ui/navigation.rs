@@ -43,7 +43,7 @@ impl App {
             return;
         }
         if let Some(session) = &self.session {
-            if let Err(error) = session.move_by(dx, dy, 0, &self.state) {
+            if let Err(error) = session.walk(dx, dy, 0, self.preferences.hrtf, &self.state) {
                 self.say(&error, true);
             }
             self.last_move_at = Some(Instant::now());
@@ -289,9 +289,11 @@ impl App {
                 "teleport" => self.teleport_to("user", &user_id),
                 "message" => {
                     if let Some(user) = self.state.users.get(&user_id) {
-                        let name = serde_json::to_string(browser::text(user, "nickname"))
-                            .unwrap_or_default();
-                        self.chat.change_value(&format!("/msg {name} "));
+                        let name = browser::text(user, "nickname").to_owned();
+                        self.chat_composer.reset();
+                        self.chat_target = Some(user_id.clone());
+                        self.chat.set_name(&format!("Private message to {name}"));
+                        self.chat.change_value("");
                         self.close_screen();
                         self.chat.set_focus();
                         self.chat.set_insertion_point_end();
