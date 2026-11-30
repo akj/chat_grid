@@ -490,6 +490,11 @@ try {
         }
         [void][ChatGridTestDesktop]::PostMessage([IntPtr]$commands.Current.NativeWindowHandle,0x0100,[IntPtr]27,[IntPtr]::Zero)
         foreach ($shortcut in @(75,121)) {
+            $deadline=[DateTime]::UtcNow.AddSeconds(5)
+            while (-not [ChatGridTestDesktop]::HasThreadFocus($gridHandle)) {
+                if ([DateTime]::UtcNow -ge $deadline) {throw 'Escape from the command palette did not return focus to the grid.'}
+                Start-Sleep -Milliseconds 50
+            }
             [ChatGridTestDesktop]::ShiftKey($gridHandle,$shortcut)
             Find-NamedElement $window 'Grid commands' -ControlType ([Windows.Automation.ControlType]::Text) | Out-Null
             $commands=Find-NamedElement $window 'Menu' -ControlType ([Windows.Automation.ControlType]::List)
