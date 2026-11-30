@@ -60,6 +60,19 @@ pub(super) struct Row {
     pub id: String,
     pub label: String,
     pub tooltip: String,
+    pub target: Option<SelectionTarget>,
+}
+
+#[derive(Clone, Debug)]
+pub(super) enum SelectionTarget {
+    Item(String),
+    Door(chatgrid::door_input::DoorTarget),
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct NearbyDoor {
+    pub target: chatgrid::door_input::DoorTarget,
+    pub label: String,
 }
 
 pub(super) fn row(id: &str, label: impl Into<String>, tooltip: &str) -> Row {
@@ -67,6 +80,7 @@ pub(super) fn row(id: &str, label: impl Into<String>, tooltip: &str) -> Row {
         id: id.into(),
         label: label.into(),
         tooltip: tooltip.into(),
+        target: None,
     }
 }
 
@@ -366,6 +380,30 @@ pub(super) fn rows(screen: &Screen, state: &SessionState) -> Vec<Row> {
                     )
                 })
                 .collect();
+            if let Screen::SelectItem { purpose } = screen {
+                for row in &mut rows {
+                    let item_id = row.id.clone();
+                    row.id = serde_json::to_string(&["item", &item_id]).unwrap();
+                    row.target = Some(SelectionTarget::Item(item_id));
+                }
+                if matches!(purpose, ItemPurpose::Use | ItemPurpose::SecondaryUse) {
+                    for door in adjacent_doors(state) {
+                        let id = serde_json::to_string(&[
+                            "door",
+                            &door.target.structure_id,
+                            &door.target.door_id,
+                        ])
+                        .unwrap();
+                        rows.push(Row {
+                            id,
+                            label: door.label,
+                            tooltip: "Enter operates this door. Shift+Enter locks or unlocks it."
+                                .into(),
+                            target: Some(SelectionTarget::Door(door.target)),
+                        });
+                    }
+                }
+            }
             sort(&mut rows);
             rows
         }
@@ -698,6 +736,25 @@ pub(super) fn tile_indicators(state: &SessionState) -> std::collections::BTreeMa
             text(item, "title").into(),
         );
     }
+    for door in adjacent_doors(state) {
+        let key = serde_json::to_string(&[
+            "door",
+            &door.target.structure_id,
+            &door.target.door_id,
+            &door.label,
+        ])
+        .unwrap();
+        indicators.insert(key, door.label);
+    }
+
+    indicators
+}
+
+pub(super) fn adjacent_doors(state: &SessionState) -> Vec<NearbyDoor> {
+    let mut result = vec![];
+    let Some(player) = &state.player else {
+        return result;
+    };
     for structure in state.structures.values() {
         if structure["floorZ"].as_i64() != Some(player.z.into()) {
             continue;
@@ -737,18 +794,23 @@ pub(super) fn tile_indicators(state: &SessionState) -> std::collections::BTreeMa
                     .as_str()
                     .filter(|title| !title.is_empty())
                     .unwrap_or("Door");
-                indicators.insert(
-                    format!(
-                        "door/{}/{}/{direction}",
-                        text(structure, "id"),
-                        text(door, "id")
-                    ),
-                    format!("{title} {direction}"),
-                );
+                let label = if title.eq_ignore_ascii_case("door") {
+                    format!("Door {direction}")
+                } else {
+                    format!("Door {direction} ({title})")
+                };
+                result.push(NearbyDoor {
+                    target: chatgrid::door_input::DoorTarget {
+                        structure_id: text(structure, "id").into(),
+                        door_id: text(door, "id").into(),
+                        revision: door["revision"].as_u64().unwrap_or_default(),
+                    },
+                    label,
+                });
             }
         }
     }
-    indicators
+    result
 }
 
 #[cfg(test)]

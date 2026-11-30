@@ -29,6 +29,11 @@ fn asset(name: &str) -> Option<&'static [u8]> {
     Some(SOUNDS[index].1)
 }
 
+fn decode_sample(name: &str) -> Result<Decoder<Cursor<&'static [u8]>>, String> {
+    let bytes = asset(name).ok_or_else(|| format!("Unknown bundled sound: {name}"))?;
+    Decoder::new(Cursor::new(bytes)).map_err(|error| error.to_string())
+}
+
 #[derive(Clone)]
 enum SoundData {
     Bundled(&'static [u8]),
@@ -82,10 +87,26 @@ impl SoundPlayer {
         if !self.output.borrow().available() {
             return Ok(());
         }
-        let bytes = asset(name).ok_or_else(|| format!("Unknown bundled sound: {name}"))?;
-        let decoder = Decoder::new(Cursor::new(bytes)).map_err(|e| e.to_string())?;
+        let decoder = decode_sample(name)?;
         self.mixer().add(decoder.amplify(gain.clamp(0.0, 1.0)));
         Ok(())
+    }
+
+    /// One UI queue keeps sequential beeps and pauses independent of world sources.
+    pub fn ui_queue(&self) -> rodio::Player {
+        rodio::Player::connect_new(&self.mixer())
+    }
+
+    pub fn append_ui_sample(&self, queue: &rodio::Player, name: &str) -> Result<(), String> {
+        let source = decode_sample(name)?;
+        queue.append(source);
+        Ok(())
+    }
+
+    pub fn append_ui_pause(&self, queue: &rodio::Player, duration: std::time::Duration) {
+        queue.append(
+            rodio::source::Zero::new(output::CHANNELS, output::SAMPLE_RATE).take_duration(duration),
+        );
     }
 
     pub fn mixer(&self) -> rodio::mixer::Mixer {
