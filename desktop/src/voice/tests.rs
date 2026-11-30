@@ -106,3 +106,25 @@ fn energy(pcm: &mut impl Iterator<Item = f32>) -> (f32, f32) {
     }
     energy
 }
+#[test]
+fn revoking_voice_send_closes_the_existing_capture_gate() {
+    let (tx, rx) = tokio::sync::watch::channel(false);
+    let (_events, incoming) = std::sync::mpsc::channel();
+    let voice = super::Voice {
+        microphone: std::sync::Arc::new(tx),
+        events: incoming,
+    };
+    let mut state = chatgrid::session::SessionState::default();
+    state
+        .apply(&serde_json::json!({"type":"auth_result","ok":true,"permissions":["voice.send"]}))
+        .unwrap();
+    assert!(state.permitted("voice.send"));
+    voice.toggle_microphone();
+    assert!(*rx.borrow());
+    state
+        .apply(&serde_json::json!({"type":"auth_permissions","permissions":["item.use"]}))
+        .unwrap();
+    assert!(!state.permitted("voice.send"));
+    voice.mute();
+    assert!(!*rx.borrow());
+}
