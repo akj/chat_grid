@@ -511,21 +511,11 @@ pub(super) fn rows(screen: &Screen, state: &SessionState) -> Vec<Row> {
                     if let Screen::MapItems { x, y, z } = screen {
                         item_at(item, *x, *y, *z)
                     } else if let Screen::SelectItem { purpose } = screen {
-                        available_here(state, item)
-                            && match purpose {
-                                ItemPurpose::Edit => {
-                                    capability(item, "editable")
-                                        && item_permitted(state, item, "edit")
-                                }
-                                ItemPurpose::Pickup => {
-                                    capability(item, "carryable")
-                                        && item_permitted(state, item, "pickup_drop")
-                                }
-                                ItemPurpose::Use | ItemPurpose::SecondaryUse => {
-                                    capability(item, "usable") && permitted(state, "item.use")
-                                }
-                                _ => true,
-                            }
+                        if *purpose == ItemPurpose::Inspect {
+                            available_here(state, item)
+                        } else {
+                            super::item_actions::permits(state, item, *purpose)
+                        }
                     } else {
                         true
                     }
@@ -590,60 +580,23 @@ pub(super) fn rows(screen: &Screen, state: &SessionState) -> Vec<Row> {
             rows
         }
         Screen::ItemActions { item_id } => {
-            let Some(item) = state.items.get(item_id) else {
+            if !state.items.contains_key(item_id) {
                 return vec![];
-            };
-            let available = available_here(state, item);
-            let own_carrier = item["carrierId"].is_null() || held(state, item);
-            let mut rows = vec![];
-            if available && capability(item, "usable") && permitted(state, "item.use") {
-                rows.push(row("use", "Use", "Use this item."));
-                if item_type(state, item).is_some_and(|definition| {
-                    definition["interactionMetadata"]["secondaryUse"] == true
-                }) {
-                    rows.push(row(
-                        "secondary_use",
-                        "Secondary action",
-                        "Use this item's secondary action.",
-                    ));
-                }
             }
-            if can_edit_item(state, item) {
-                rows.push(row("edit", "Edit", "Edit this item's properties."));
-            }
-            rows.push(row("inspect", "Inspect", "Read all item properties."));
-            if available
-                && capability(item, "carryable")
-                && item_permitted(state, item, "pickup_drop")
-            {
-                rows.push(row(
-                    if held(state, item) { "drop" } else { "pickup" },
-                    if held(state, item) { "Drop" } else { "Pick up" },
-                    "Pick up or drop this item.",
-                ));
-            }
-            let definitions = state
-                .welcome
-                .as_ref()
-                .and_then(|welcome| {
-                    welcome["uiDefinitions"]["itemManagement"]["actions"].as_array()
-                })
+            let mut rows: Vec<Row> = state
+                .item_actions
+                .get(item_id)
                 .into_iter()
-                .flatten();
-            for action in definitions {
-                let id = text(action, "id");
-                let can = permitted(state, text(action, "anyPermission"))
-                    || (owned(state, item) && permitted(state, text(action, "ownPermission")));
-                let applicable = own_carrier
-                    && match id {
-                        "hand" => held(state, item),
-                        "delete" => available && capability(item, "deletable"),
-                        _ => true,
-                    };
-                if can && applicable {
-                    rows.push(row(id, text(action, "label"), text(action, "tooltip")));
-                }
-            }
+                .flatten()
+                .map(|action| {
+                    row(
+                        text(action, "id"),
+                        text(action, "label"),
+                        text(action, "tooltip"),
+                    )
+                })
+                .collect();
+            rows.push(row("inspect", "Inspect", "Read all item properties."));
             rows
         }
         Screen::PropertyOptions { options, .. } => options
@@ -1193,57 +1146,21 @@ mod tests {
     }
 
     #[test]
-    fn remote_item_actions_follow_ownership_and_carrier_permissions() {
+    fn item_actions_use_the_server_projection_and_preserve_local_inspection() {
         let mut state = state();
-        state.permissions = vec![
-            "item.create".into(),
-            "item.transfer.own".into(),
-            "item.edit.own".into(),
-            "item.delete.own".into(),
-            "item.pickup_drop.own".into(),
-        ];
-        state.items.insert("item".into(),json!({"id":"item","title":"Widget","type":"widget","x":20,"y":20,"z":0,"createdBy":"owner","carrierId":null,"capabilities":["editable","carryable","deletable"]}));
-        let screen = Screen::ItemActions {
-            item_id: "item".into(),
-        };
-        let ids: Vec<String> = rows(&screen, &state)
-            .iter()
-            .map(|row| row.id.clone())
-            .collect();
-        assert!(ids.contains(&"edit".into()));
-        assert!(ids.contains(&"duplicate".into()));
-        assert!(ids.contains(&"transfer".into()));
-        assert!(!ids.contains(&"pickup".into()));
-        assert!(!ids.contains(&"delete".into()));
-        state.items.get_mut("item").unwrap()["carrierId"] = json!("other");
-        assert_eq!(
-            rows(&screen, &state)
-                .iter()
-                .map(|row| row.id.as_str())
-                .collect::<Vec<_>>(),
-            vec!["inspect"]
-        );
-    }
-
-    #[test]
-    fn current_square_actions_hide_edit_and_pickup_without_their_grants() {
-        let mut state = state();
-        state.items.insert("item".into(), json!({"id":"item","title":"Widget","type":"widget","x":1,"y":1,"z":0,"createdBy":"owner","carrierId":null,"capabilities":["editable","carryable"]}));
-        let screen = Screen::ItemActions {
-            item_id: "item".into(),
-        };
-        let ids = |state: &SessionState| {
-            rows(&screen, state)
-                .into_iter()
-                .map(|row| row.id)
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(ids(&state), vec!["inspect"]);
-        state.permissions.push("item.pickup_drop.own".into());
-        assert!(ids(&state).contains(&"pickup".into()));
-        assert!(!ids(&state).contains(&"edit".into()));
-        state.permissions.push("item.edit.own".into());
-        assert!(ids(&state).contains(&"edit".into()));
+        state.items.insert("item".into(), json!({"id":"item","title":"Widget"}));
+        let screen = Screen::ItemActions { item_id:"item".into() };
+        assert_eq!(rows(&screen,&state).iter().map(|row|row.id.as_str()).collect::<Vec<_>>(),vec!["inspect"]);
+        state.item_actions.insert("item".into(),vec![
+            json!({"id":"duplicate","label":"Copy here","tooltip":"Grid copy help"}),
+            json!({"id":"edit","label":"Edit item","tooltip":"Grid editor help"}),
+        ]);
+        let projected = rows(&screen,&state);
+        assert_eq!(projected.iter().map(|row|row.id.as_str()).collect::<Vec<_>>(),vec!["duplicate","edit","inspect"]);
+        assert_eq!(projected[0].label,"Copy here");
+        assert_eq!(projected[0].tooltip,"Grid copy help");
+        state.item_actions.insert("item".into(),vec![]);
+        assert_eq!(rows(&screen,&state).len(),1);
     }
 
     #[test]

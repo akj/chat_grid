@@ -230,6 +230,31 @@ class ItemAddPacket(BasePacket):
     itemType: str = Field(min_length=1)
 
 
+class ItemActionsPacket(BasePacket):
+    """Request the current player's applicable actions, optionally on nearby items."""
+
+    type: Literal["item_actions"]
+    requestId: str = Field(min_length=1, max_length=128)
+    itemId: str | None = None
+    nearby: bool = False
+
+
+class ItemActionDescriptor(BaseModel):
+    """One stable action presented by both client implementations."""
+
+    id: str
+    label: str
+    tooltip: str
+
+
+class ItemActionsResultPacket(BasePacket):
+    """Correlated action projection for each requested item."""
+
+    type: Literal["item_actions_result"] = "item_actions_result"
+    requestId: str
+    items: dict[str, list[ItemActionDescriptor]]
+
+
 class ItemPickupPacket(BasePacket):
     type: Literal["item_pickup"]
     itemId: str
@@ -701,6 +726,7 @@ ClientPacket = (
     | PingPacket
     | ItemAddPacket
     | ItemDuplicatePacket
+    | ItemActionsPacket
     | ItemPickupPacket
     | ItemDropPacket
     | ItemDeletePacket

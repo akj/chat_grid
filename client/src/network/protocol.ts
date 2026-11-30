@@ -426,6 +426,12 @@ export const itemRemoveSchema = z.object({
   itemId: z.string(),
 });
 
+export const itemActionsResultSchema = z.object({
+  type: z.literal('item_actions_result'),
+  requestId: z.string(),
+  items: z.record(z.string(), z.array(z.object({ id: z.string(), label: z.string(), tooltip: z.string() }))),
+});
+
 export const itemActionResultSchema = z.object({
   type: z.literal('item_action_result'),
   ok: z.boolean(),
@@ -718,6 +724,7 @@ export const incomingMessageSchema = z.discriminatedUnion('type', [
   nicknameResultSchema,
   itemUpsertSchema,
   itemRemoveSchema,
+  itemActionsResultSchema,
   itemActionResultSchema,
   itemTransferTargetsSchema,
   itemHandTargetsSchema,
@@ -796,6 +803,7 @@ export type OutgoingMessage =
   | { type: 'ping'; clientSentAt: number }
   | { type: 'item_add'; itemType: string }
   | { type: 'item_pickup'; itemId: string }
+  | { type: 'item_actions'; requestId: string; itemId?: string; nearby?: boolean }
   | { type: 'item_drop'; itemId: string; x: number; y: number; z: number }
   | { type: 'item_delete'; itemId: string }
   | { type: 'item_duplicate'; itemId: string }

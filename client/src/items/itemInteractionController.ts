@@ -2,6 +2,7 @@ import { handleListControlKey, handleMenuRowKey } from '../input/listController'
 import type { ConfirmationRequest } from '../input/confirmationController';
 import type { IncomingMessage, OutgoingMessage } from '../network/protocol';
 import type { GameMode, SelectionContext, WorldItem } from '../state/gameState';
+import type { ItemAction } from './itemActionRequests';
 
 type ItemManagementAction = 'delete' | 'transfer' | 'hand' | 'duplicate';
 type ItemManagementTargetAction = 'transfer' | 'hand';
@@ -50,19 +51,8 @@ type ItemControllerDeps = {
   updateStatus: (message: string) => void;
   sfxUiBlip: () => void;
   sfxUiCancel: () => void;
-  hasPermission: (key: string) => boolean;
-  getAuthUserId: () => string;
-  isItemAccessible: (item: WorldItem) => boolean;
-  getItemManagementActionMetadata: (
-    action: ItemManagementAction,
-  ) =>
-    | {
-        label?: string;
-        tooltip?: string;
-        anyPermission?: string;
-        ownPermission?: string;
-      }
-    | undefined;
+  getActions: (itemId: string) => ItemAction[];
+  requestActions: (itemId: string, apply: () => void) => void;
   itemLabel: (item: WorldItem) => string;
   getEditableItemPropertyKeys: (item: WorldItem) => string[];
   getInspectItemPropertyKeys: (item: WorldItem) => string[];
@@ -100,63 +90,11 @@ export function createItemInteractionController(deps: ItemControllerDeps): {
   let itemManagementReturnMode: GameMode | null = null;
   let itemPropertiesShowAll = false;
 
-  function canManageDeleteItem(item: WorldItem): boolean {
-    if (item.type === 'elevator' && (item.params.state === 'moving' || deps.state.elevatorItemId === item.id)) return false;
-    const metadata = deps.getItemManagementActionMetadata('delete');
-    if (metadata?.anyPermission && deps.hasPermission(metadata.anyPermission)) return true;
-    return !!metadata?.ownPermission && deps.hasPermission(metadata.ownPermission) && deps.getAuthUserId().length > 0 && item.createdBy === deps.getAuthUserId();
-  }
-
-  function canManageTransferItem(item: WorldItem): boolean {
-    const metadata = deps.getItemManagementActionMetadata('transfer');
-    if (metadata?.anyPermission && deps.hasPermission(metadata.anyPermission)) return true;
-    return !!metadata?.ownPermission && deps.hasPermission(metadata.ownPermission) && deps.getAuthUserId().length > 0 && item.createdBy === deps.getAuthUserId();
-  }
-
-  function canManageHandItem(item: WorldItem): boolean {
-    if (deps.state.player.id === null || item.carrierId !== deps.state.player.id) return false;
-    if (!item.capabilities.includes('carryable')) return false;
-    const metadata = deps.getItemManagementActionMetadata('hand');
-    if (metadata?.anyPermission && deps.hasPermission(metadata.anyPermission)) return true;
-    return !!metadata?.ownPermission && deps.hasPermission(metadata.ownPermission) && deps.getAuthUserId().length > 0 && item.createdBy === deps.getAuthUserId();
-  }
-
   function getManagementOptions(item: WorldItem): ItemManagementOption[] {
-    if (item.carrierId && item.carrierId !== deps.state.player.id) return [];
-    const options: ItemManagementOption[] = [];
-    const transferMetadata = deps.getItemManagementActionMetadata('transfer');
-    if (canManageTransferItem(item) && (deps.state.player.id !== null || deps.state.peers.size > 0)) {
-      options.push({
-        action: 'transfer',
-        label: transferMetadata?.label ?? 'Transfer ownership',
-        tooltip: transferMetadata?.tooltip,
-      });
-    }
-    const handMetadata = deps.getItemManagementActionMetadata('hand');
-    if (canManageHandItem(item)) {
-      options.push({
-        action: 'hand',
-        label: handMetadata?.label ?? 'Hand to user',
-        tooltip: handMetadata?.tooltip,
-      });
-    }
-    const deleteMetadata = deps.getItemManagementActionMetadata('delete');
-    if (deps.isItemAccessible(item) && canManageDeleteItem(item)) {
-      options.push({
-        action: 'delete',
-        label: deleteMetadata?.label ?? 'Delete item',
-        tooltip: deleteMetadata?.tooltip,
-      });
-    }
-    if (deps.hasPermission('item.create')) {
-      const metadata = deps.getItemManagementActionMetadata('duplicate');
-      options.push({
-        action: 'duplicate',
-        label: metadata?.label ?? 'Duplicate here',
-        tooltip: metadata?.tooltip ?? 'Create an independent copy on your square. You own the copy.',
-      });
-    }
-    return options;
+    return deps.getActions(item.id)
+      .filter((action): action is ItemAction & { id: ItemManagementAction } =>
+        ['delete', 'transfer', 'hand', 'duplicate'].includes(action.id))
+      .map(({ id, label, tooltip }) => ({ action: id, label, tooltip }));
   }
 
   function transferTargetLabel(target: ItemTransferTarget): string {
@@ -245,6 +183,10 @@ export function createItemInteractionController(deps: ItemControllerDeps): {
   }
 
   function beginItemManagement(item: WorldItem): void {
+    deps.requestActions(item.id, () => openItemManagement(item));
+  }
+
+  function openItemManagement(item: WorldItem): void {
     const options = getManagementOptions(item);
     if (options.length === 0) {
       deps.updateStatus('No item management actions available.');
@@ -279,6 +221,10 @@ export function createItemInteractionController(deps: ItemControllerDeps): {
   }
 
   function runManagementAction(itemId: string, action: ItemManagementAction): void {
+    deps.requestActions(itemId, () => runCurrentManagementAction(itemId, action));
+  }
+
+  function runCurrentManagementAction(itemId: string, action: ItemManagementAction): void {
     const item = getManagementActionItem(itemId, action);
     if (!item) return;
     resetItemManagementState();
@@ -288,6 +234,18 @@ export function createItemInteractionController(deps: ItemControllerDeps): {
   }
 
   function beginItemProperties(item: WorldItem, showAll = false): void {
+    if (showAll) { openItemProperties(item, true); return; }
+    deps.requestActions(item.id, () => {
+      if (!deps.getActions(item.id).some((action) => action.id === 'edit')) {
+        deps.updateStatus('This item action is no longer available.');
+        deps.sfxUiCancel();
+        return;
+      }
+      openItemProperties(item, false);
+    });
+  }
+
+  function openItemProperties(item: WorldItem, showAll: boolean): void {
     itemPropertiesShowAll = showAll;
     deps.state.selectedItemId = item.id;
     deps.state.mode = 'itemProperties';
@@ -481,7 +439,11 @@ export function createItemInteractionController(deps: ItemControllerDeps): {
     }
     if (code === 'Space') return;
     if (control.type === 'select') {
-      startManagementAction(item, itemManagementOptions[itemManagementOptionIndex].action);
+      const action = itemManagementOptions[itemManagementOptionIndex].action;
+      deps.requestActions(item.id, () => {
+        const current = getManagementActionItem(item.id, action);
+        if (current) startManagementAction(current, action);
+      });
       return;
     }
     if (control.type === 'cancel') {

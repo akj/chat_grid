@@ -35,7 +35,7 @@ import {
 import { formatCommandMenuLabel, type CommandDescriptor, type ModeInput } from './input/commandTypes';
 import { getAvailableMainModeCommands } from './input/mainModeCommands';
 import { describeHeldItems, formatCarryingSuffix, getCarriedItems } from './items/carriedItems';
-import { getInteractionItems, isItemAccessible } from './items/itemTargets';
+import { getInteractionItems } from './items/itemTargets';
 import { resolveMainModeCommand, type MainModeCommand } from './input/mainCommandRouter';
 import { dispatchModeInput } from './input/modeDispatcher';
 import { handleListControlKey, handleMenuRowKey } from './input/listController';
@@ -87,7 +87,6 @@ import {
 } from './state/structureGeometry';
 import {
   applyServerItemUiDefinitions,
-  getItemManagementActionMetadata,
   getServerMainModeCommandMetadata,
   getItemTypeGlobalProperties,
   getItemTypeSequence,
@@ -106,6 +105,7 @@ import { ItemBehaviorRegistry } from './items/types/behaviorRegistry';
 import { SettingsStore } from './settings/settingsStore';
 import { VoiceMutePreferences } from './settings/voiceMutePreferences';
 import { getItemActions } from './input/itemActions';
+import { createItemActionRequests } from './items/itemActionRequests';
 import { getUserActions } from './input/userActions';
 import { CHAT_COMPOSE_MAX_LENGTH, PRIVATE_MESSAGE_MAX_LENGTH, ChatSubmissionController } from './input/chatSubmission';
 import { createAuthController } from './session/authController';
@@ -764,6 +764,10 @@ const worldBuilderController = createWorldBuilderController({
   openOptionSelector: (request) => optionSelector.open(request),
   openConfirmation: (request) => confirmationController.open(request),
 });
+const itemActionRequests = createItemActionRequests({
+  send: (packet) => signaling.send(packet),
+  context: () => `${state.mode}:${state.player.id}`,
+});
 const itemInteractionController = createItemInteractionController({
   onBeginProperties: () => itemPropertyEditor.reset(),
   state,
@@ -772,10 +776,8 @@ const itemInteractionController = createItemInteractionController({
   updateStatus,
   sfxUiBlip: () => audio.sfxUiBlip(),
   sfxUiCancel: () => audio.sfxUiCancel(),
-  hasPermission: (key) => authController.hasPermission(key),
-  getAuthUserId: () => authController.getAuthUserId(),
-  getItemManagementActionMetadata,
-  isItemAccessible: (item) => isItemAccessible(item, state.player, state.elevatorItemId),
+  getActions: itemActionRequests.get,
+  requestActions: (itemId, apply) => itemActionRequests.request(itemId, false, apply),
   itemLabel,
   getEditableItemPropertyKeys,
   getInspectItemPropertyKeys,
@@ -1291,11 +1293,6 @@ function beginItemSelection(
   items: WorldItem[],
 ): void {
   itemInteractionController.beginItemSelection(context, items);
-}
-
-/** Builds available item-management actions for one selected item. */
-function itemManagementOptionsFor(item: WorldItem) {
-  return itemInteractionController.getManagementOptions(item);
 }
 
 /** Opens item-management options for one selected item. */
@@ -1874,6 +1871,7 @@ function cancelReconnect(): void {
 /** Tears down active session state, media, peers, and UI back to pre-connect mode. */
 function disconnect(): void {
   chatSubmission.reset();
+  itemActionRequests.reset();
   privateChatTarget = null;
   privateNicknameCompose = false;
   itemPropertyEditor.reset();
@@ -2004,6 +2002,7 @@ const onAppMessage = createOnMessageHandler({
   handleAdminActionResult,
   handleItemTransferTargets,
   handleItemHandTargets,
+  handleItemActions: itemActionRequests.handle,
   handleDoorResult: doorControls.result,
   handleCheckpointResult: (message) => worldBuilderController.handleCheckpointResult(message),
   handleElevatorStatus: (message) => elevatorControls.handleStatus(message),
@@ -2165,7 +2164,7 @@ function getUsableInteractionItems(): WorldItem[] {
 }
 
 function getManageableInteractionItems(): WorldItem[] {
-  return getCurrentInteractionItems().filter((item) => itemManagementOptionsFor(item).length > 0);
+  return getCurrentInteractionItems();
 }
 
 function canEditCurrentItem(): boolean {
@@ -2419,48 +2418,28 @@ function pickupDropItem(item: WorldItem): void {
   }
 }
 
+/** Ask the grid for candidates before showing a keyboard item selector. */
+function selectActionItems(context: 'pickupDrop' | 'manage' | 'edit', ids: string[], empty: string, perform: (item: WorldItem) => void): void {
+  itemActionRequests.request(undefined, true, (projection) => {
+    const items = Object.entries(projection)
+      .filter(([, actions]) => actions.some((action) => ids.includes(action.id)))
+      .map(([id]) => state.items.get(id)).filter((item): item is WorldItem => Boolean(item));
+    if (!items.length) { updateStatus(empty); audio.sfxUiCancel(); return; }
+    if (items.length === 1) perform(items[0]);
+    else beginItemSelection(context, items);
+  });
+}
+
 function pickupDropItemCommand(): void {
-  const items = getCurrentInteractionItems().filter(
-    (item) => item.carrierId === state.player.id || item.capabilities.includes('carryable'),
-  );
-  if (items.length === 0) {
-    updateStatus('No items to pick up or drop.');
-    audio.sfxUiCancel();
-    return;
-  }
-  if (items.length === 1) {
-    pickupDropItem(items[0]);
-    return;
-  }
-  beginItemSelection('pickupDrop', items);
+  selectActionItems('pickupDrop', ['pickup', 'drop'], 'No items to pick up or drop.', pickupDropItem);
 }
 
 function openItemManagementCommand(): void {
-  const manageable = getManageableInteractionItems();
-  if (manageable.length === 0) {
-    updateStatus('No items.');
-    audio.sfxUiCancel();
-    return;
-  }
-  if (manageable.length === 1) {
-    beginItemManagement(manageable[0]);
-    return;
-  }
-  beginItemSelection('manage', manageable);
+  selectActionItems('manage', ['delete', 'transfer', 'hand', 'duplicate'], 'No items.', beginItemManagement);
 }
 
 function editItemCommand(): void {
-  const items = getCurrentInteractionItems();
-  if (items.length === 0) {
-    updateStatus('No editable item here.');
-    audio.sfxUiCancel();
-    return;
-  }
-  if (items.length === 1) {
-    beginItemProperties(items[0]);
-    return;
-  }
-  beginItemSelection('edit', items);
+  selectActionItems('edit', ['edit'], 'No editable item here.', beginItemProperties);
 }
 
 function inspectItemCommand(): void {
@@ -2607,28 +2586,42 @@ const mainModeCommandHandlers: Record<MainModeCommand, () => void> = {
 };
 
 function itemContextActions(itemId: string) {
-  const allowed = (item: WorldItem, action: 'edit' | 'pickup_drop') => authController.hasPermission(`item.${action}.any`)
-    || (Boolean(item.createdBy) && item.createdBy === authController.getAuthUserId() && authController.hasPermission(`item.${action}.own`));
-  return getItemActions(itemId, {
-    getItem: (id) => state.items.get(id),
-    isAccessible: (item) => isItemAccessible(item, state.player, state.elevatorItemId),
-    canEdit: (item) => (!item.carrierId || item.carrierId === state.player.id)
-      && allowed(item, 'edit') && getEditableItemPropertyKeys(item).length > 0,
-    canPickup: (item) => allowed(item, 'pickup_drop'),
-    edit: (item) => beginItemProperties(item), pickupDrop: pickupDropItem, announce: updateStatus,
-    getManagementOptions: itemInteractionController.getManagementOptions,
-    runManagementAction: itemInteractionController.runManagementAction,
+  return getItemActions([
+    ...itemActionRequests.get(itemId),
+    { id: 'inspect', label: 'Inspect', tooltip: 'Read all item properties.' },
+  ], (action) => {
+    if (action === 'inspect') {
+      const item = state.items.get(itemId);
+      if (item) beginItemProperties(item, true);
+      return;
+    }
+    itemActionRequests.request(itemId, false, () => {
+      if (!itemActionRequests.get(itemId).some((entry) => entry.id === action)) {
+        updateStatus('This item action is no longer available.'); audio.sfxUiCancel(); return;
+      }
+      const item = state.items.get(itemId);
+      if (!item) return;
+      if (action === 'edit') beginItemProperties(item);
+      else if (action === 'pickup' || action === 'drop') pickupDropItem(item);
+      else if (action === 'use') useItem(item);
+      else if (action === 'secondary_use') secondaryUseItem(item);
+      else if (['delete', 'transfer', 'hand', 'duplicate'].includes(action)) {
+        itemInteractionController.runManagementAction(itemId, action as 'delete' | 'transfer' | 'hand' | 'duplicate');
+      }
+    });
   });
 }
 
 function openItemContext(itemId: string): void {
-  const commands = itemContextActions(itemId);
-  if (!commands.length) { updateStatus('No item actions available.'); audio.sfxUiCancel(); return; }
-  commandPaletteCommands.splice(0, commandPaletteCommands.length, ...commands);
-  commandPaletteIndex = 0;
-  commandPaletteReturnMode = state.mode === 'optionSelect' ? 'normal' : state.mode;
-  state.mode = 'commandPalette';
-  announceMenuEntry('Item actions', formatCommandMenuLabel(commands[0]));
+  itemActionRequests.request(itemId, false, () => {
+    const commands = itemContextActions(itemId);
+    if (!commands.length) { updateStatus('No item actions available.'); audio.sfxUiCancel(); return; }
+    commandPaletteCommands.splice(0, commandPaletteCommands.length, ...commands);
+    commandPaletteIndex = 0;
+    commandPaletteReturnMode = state.mode === 'optionSelect' ? 'normal' : state.mode;
+    state.mode = 'commandPalette';
+    announceMenuEntry('Item actions', formatCommandMenuLabel(commands[0]));
+  });
 }
 
 function getAvailableCommandPaletteEntriesForMode(mode: GameMode): Array<CommandDescriptor & { run: () => void | Promise<void> }> {
@@ -2687,6 +2680,7 @@ function canOpenCommandPaletteInMode(mode: GameMode): boolean {
 }
 
 function openCommandPalette(): void {
+  if (state.mode === 'listItems') { openItemContext(state.sortedItemIds[state.itemListIndex]); return; }
   const sourceMode = state.mode;
   if (sourceMode === 'commandPalette') {
     return;
@@ -2701,7 +2695,7 @@ function openCommandPalette(): void {
   commandPaletteIndex = 0;
   commandPaletteReturnMode = sourceMode;
   state.mode = 'commandPalette';
-  announceMenuEntry(sourceMode === 'listUsers' ? 'User actions' : sourceMode === 'listItems' ? 'Item actions' : 'Commands', formatCommandMenuLabel(commandPaletteCommands[0]));
+  announceMenuEntry(sourceMode === 'listUsers' ? 'User actions' : 'Commands', formatCommandMenuLabel(commandPaletteCommands[0]));
 }
 
 function executeCommandPaletteSelection(): void {
