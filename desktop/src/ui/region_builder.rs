@@ -148,6 +148,7 @@ impl App {
                             .cloned()
                             .unwrap_or_else(|| browser::text(region, "name").into()),
                         maximum: entry["maxLength"].as_u64().unwrap_or_default() as usize,
+                        controls: None,
                         action: dialogs::TextAction::RegionName { id },
                     });
                 } else if selected == "delete" {
