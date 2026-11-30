@@ -39,4 +39,15 @@ while ((Board-Menu).FindFirst([Windows.Automation.TreeScope]::Descendants, $name
     if ([DateTime]::UtcNow -ge $deadline) { throw 'Erased message remained in the whiteboard list.' }
     Start-Sleep -Milliseconds 50
 }
-Write-Output 'PASS: landing on a sign announces its title, Enter reads it, and the whiteboard supports writing, replacing and erasing a message.'
+Send-ItemKey ([IntPtr](Board-Menu).Current.NativeWindowHandle) 27
+$grid.SetFocus()
+[ChatGridTestDesktop]::ShiftKey($gridHandle, 13)
+Set-BoardMessage 'Second visitor'
+$deadline = [DateTime]::UtcNow.AddSeconds(8)
+while ([regex]::Matches((Get-ItemHistory), 'Message added\.').Count -lt 2) {
+    if ([DateTime]::UtcNow -ge $deadline) { throw 'The server did not confirm the second message.' }
+    Start-Sleep -Milliseconds 50
+}
+Send-ItemKey $gridHandle 13
+Find-NamedElement (Board-Menu) 'Second visitor' | Out-Null
+Write-Output 'PASS: sign read-on-use, whiteboard list/write/replace/erase, and Shift+Enter to write directly.'
