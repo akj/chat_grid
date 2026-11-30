@@ -1,5 +1,6 @@
 //! The browser drum kit maps MIDI notes onto fourteen synthesized percussion sounds.
-use super::tone::{self, Biquad, FilterShape, RATE, Wave, oscillator, ramp};
+use super::tone::{self, RATE, Wave, oscillator, ramp};
+use crate::biquad::{Biquad, FilterShape};
 use crate::piano::PianoNote;
 
 enum Generator {
@@ -52,7 +53,7 @@ impl Layer {
                 frame: 0,
                 held: 0.0,
             },
-            filter: Some(Biquad::new(shape, hz, 1.0)),
+            filter: Some(Biquad::new(RATE, shape, hz, 1.0)),
             delay: 0.0,
             duration: (duration.max(0.02) + 0.03).min(if bits { 0.45 } else { 0.5 }),
             level: 1.0,
@@ -220,7 +221,7 @@ impl Drum {
                     d.max(0.06),
                     0.75,
                 );
-                pow.filter = Some(Biquad::new(FilterShape::Band, 1700.0, 1.2));
+                pow.filter = Some(Biquad::new(RATE, FilterShape::Band, 1700.0, 1.2));
                 layers.push(pow);
             }
             _ => layers.push(Layer::noise(

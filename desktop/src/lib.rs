@@ -7,6 +7,7 @@ pub mod world_audio;
 
 pub mod audio_render;
 mod binaural;
+mod biquad;
 
 pub mod sound;
 pub mod teleport;
