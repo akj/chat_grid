@@ -134,7 +134,7 @@ if (-not $OnTestDesktop) {
     if ($PianoScenario) { $arguments += ' -PianoScenario' }
     $harness = $testDesktop.Start($hostExecutable, $arguments, $profilePath)
     try {
-        if (-not $harness.WaitForExit(120000)) { throw 'Isolated UI harness did not finish within two minutes.' }
+        if (-not $harness.WaitForExit(180000)) { throw 'Isolated UI harness did not finish within three minutes.' }
         if ($harness.ExitCode -ne 0 -and (Test-Path -LiteralPath $reportPath)) { Get-Content -LiteralPath $reportPath | Where-Object { $_ -match 'Error|Exception|failed' } | Select-Object -Last 8 }
         if ($harness.ExitCode -ne 0) { throw "The isolated native UI checks failed (exit $($harness.ExitCode))." }
         exit 0
@@ -622,6 +622,7 @@ try {
             Write-Output 'PASS: create role, assign role, ban and unban a fixture account, and cancel account deletion.'
         }
         Write-Output 'PASS: real-grid login, protected password, native item property list, title editing and value-only confirmation.'
+        if ($env:CHGRID_UI_RESTART_DIR) { . (Join-Path $PSScriptRoot 'reconnect-scenario.ps1') }
         if ($PianoScenario) { . (Join-Path $PSScriptRoot 'piano-scenario.ps1') } else {
         if ($TestBuilder) {
             function Control-History {
