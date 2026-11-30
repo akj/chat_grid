@@ -22,6 +22,7 @@ const curtain: StructurePreset = {
 
 function setup() {
   const state = createInitialState();
+  state.builderActionIds = true;
   state.builderCatalog.wall = JSON.parse(readFileSync(new URL('../../../server/app/builder_fields/wall.json', import.meta.url), 'utf8'));
   state.builderCatalog.wall.find((field) => field.id === 'type')!.options = [brick, curtain].map((entry) => ({ id: entry.id, label: entry.title }));
   state.player.x = 4;
@@ -311,5 +312,17 @@ describe('wall authoring sessions', () => {
     controller.handleActionResult({ ok: true, action: 'update', structureId: 'wall-1', requestId: packet.requestId, message: 'Old value' });
     expect(updateStatus).not.toHaveBeenCalled();
     expect(state.mode).toBe('worldBuilder');
+  });
+});
+
+describe('builder correlation capability', () => {
+  it('requires the semantic capability even when an older server publishes fields', () => {
+    const { controller, state, updateStatus, send } = setup();
+    state.builderActionIds = false;
+    controller.open();
+    controller.handleRoot('Enter', '');
+    expect(state.mode).toBe('normal');
+    expect(updateStatus).toHaveBeenLastCalledWith('Update this server to edit walls.');
+    expect(send).not.toHaveBeenCalled();
   });
 });

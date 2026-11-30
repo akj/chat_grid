@@ -207,6 +207,12 @@ export function createWorldBuilderController(deps: WorldBuilderDeps) {
 
   function openWallList(focusId?: string, keepRequests = false): void {
     if (!keepRequests) wallRequests.reset();
+    if (!deps.state.builderActionIds) {
+      deps.updateStatus('Update this server to edit walls.');
+      deps.state.mode = 'normal';
+      deps.cancel();
+      return;
+    }
     if (!builderField(deps.state.builderCatalog, 'wall', 'add')) {
       deps.updateStatus('Wall builder definitions are unavailable. Reconnect to update them.');
       deps.state.mode = 'normal';

@@ -31,6 +31,7 @@ function ambiance(overrides: Partial<AmbianceRegion> = {}): AmbianceRegion {
 
 function setup(options: { permission?: boolean; regions?: AmbianceRegion[]; types?: AmbianceType[] } = {}) {
   const state = createInitialState();
+  state.builderActionIds = true;
   state.builderCatalog.ambiance = JSON.parse(readFileSync(new URL('../../../server/app/builder_fields/ambiance.json', import.meta.url), 'utf8'));
   state.builderCatalog.ambiance.find((field) => field.id === 'type')!.options = (options.types ?? types).map((entry) => ({ id: entry.id, label: entry.title }));
   state.player.x = 4;

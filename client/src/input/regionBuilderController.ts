@@ -42,6 +42,12 @@ export function createRegionBuilderController(deps: WorldBuilderDeps, onBack: ()
 
   function allowed(): boolean {
     if (deps.hasPermission('world.structure.edit')) {
+      if (!deps.state.builderActionIds) {
+        deps.updateStatus('Update this server to edit regions.');
+        deps.state.mode = 'normal';
+        deps.cancel();
+        return false;
+      }
       if (builderField(deps.state.builderCatalog, 'region', 'add') && actionRows().length) return true;
       deps.state.mode = 'normal';
       deps.updateStatus('Region builder definitions are unavailable. Reconnect to update them.');

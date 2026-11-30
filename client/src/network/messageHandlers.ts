@@ -30,6 +30,7 @@ type MessageHandlerDeps = {
   applyServerItemUiDefinitions: (defs: unknown) => boolean;
   state: {
     builderCatalog: BuilderCatalog;
+    builderActionIds?: boolean;
     addItemTypeIndex: number;
     player: { id: string | null; nickname: string; x: number; y: number; z: number; facingDeg: number; acousticZoneId: string; ridingTravelatorId?: string | null };
     running: boolean;
@@ -243,6 +244,7 @@ export function createOnMessageHandler(deps: MessageHandlerDeps): (message: Inco
         deps.rendererSetGridSize(deps.getWorldGridSize());
         const schemaReady = deps.applyServerItemUiDefinitions(message.uiDefinitions);
         deps.state.builderCatalog = message.uiDefinitions?.builderCatalog ?? {};
+        deps.state.builderActionIds = message.serverInfo?.capabilities?.includes('builder_action_ids') ?? false;
         if (!schemaReady) {
           deps.updateStatus('Item schema missing from server. Item menus unavailable.');
         }

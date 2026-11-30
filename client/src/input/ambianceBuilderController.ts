@@ -164,6 +164,12 @@ export function createAmbianceBuilderController(deps: WorldBuilderDeps & { onBac
 
   function hasPermission(): boolean {
     if (deps.hasPermission(AMBIANCE_PERMISSION)) {
+      if (!deps.state.builderActionIds) {
+        deps.updateStatus('Update this server to edit ambiances.');
+        deps.state.mode = 'normal';
+        deps.cancel();
+        return false;
+      }
       if (builderField(deps.state.builderCatalog, 'ambiance', 'add') && actionRows().length) return true;
       deps.updateStatus('Ambiance builder definitions are unavailable. Reconnect to update them.');
       deps.state.mode = 'normal';

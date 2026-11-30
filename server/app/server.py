@@ -1483,6 +1483,7 @@ class SignalingServer:
                     "move",
                     "teleport_to",
                     "travelator_motion",
+                    "builder_action_ids",
                 ],
                 "releaseVersion": self.release_version,
                 "serverVersion": self.server_version,
