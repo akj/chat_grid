@@ -150,3 +150,9 @@ Page Up adds ten steps and Page Down subtracts ten. Option pages move backward o
 forward by at most ten entries (wrapping); either page key toggles a boolean.
 Boundary attempts play the standard cancel cue without sending an unchanged or
 partially clamped setting. Labels and numeric limits still come from the server.
+
+Numeric entry forms share the same server metadata: Up/Down step once and Page
+Up/Page Down step ten times. Left/Right retain caret navigation. Stepping moves
+the caret to the end, so subsequent typing appends; cancelling keeps the canonical
+value. Invalid drafts step from the original value. Microphone gain uses the same
+keys while retaining its live monitor, range validation and normalized save.

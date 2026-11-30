@@ -968,6 +968,7 @@ impl App {
                         label: "Nickname".into(),
                         initial: player.nickname.clone(),
                         maximum: 32,
+                        controls: None,
                         action: dialogs::TextAction::Nickname,
                     });
                 }
