@@ -11,6 +11,7 @@ thread_local! {
 }
 
 pub(super) enum TextAction {
+    NewAdminRole,
     Nickname,
     Property {
         item_id: String,
@@ -187,6 +188,7 @@ fn valid(app: &App, generation: u64) -> bool {
 
 fn apply_text(app: &mut App, action: TextAction, value: String) {
     match action {
+        TextAction::NewAdminRole => app.create_admin_role(value),
         TextAction::Nickname => {
             app.send(json!({"type":"update_nickname", "nickname":value}));
         }
