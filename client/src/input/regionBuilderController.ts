@@ -1,21 +1,12 @@
 import { handleMenuRowKey, restoreMenuRowIndex } from './listController';
 import { getEditSessionAction } from './editSession';
-import { coordinateMetadata } from './coordinateControls';
+import { builderField, builderRows } from './builderDefinitions';
+import type { BuilderField } from '../state/builderCatalog';
 import { describePropertyHelp, formatPropertyRow } from './propertyControls';
 import type { NamedRegion } from '../state/gameState';
 import type { WorldBuilderDeps } from './worldBuilderController';
 
-const ACTIONS = [
-  { id: 'name', label: 'Name', tooltip: 'Set the name announced when someone checks their region.' },
-  { id: 'startX', label: 'Start X', tooltip: 'Move the west edge by one square with Left or Right.' },
-  { id: 'startY', label: 'Start Y', tooltip: 'Move the south edge by one square with Left or Right.' },
-  { id: 'endX', label: 'End X', tooltip: 'Move the east edge by one square with Left or Right.' },
-  { id: 'endY', label: 'End Y', tooltip: 'Move the north edge by one square with Left or Right.' },
-  { id: 'slideX', label: 'Slide X', tooltip: 'Move the whole rectangle along X by one square with Left or Right.' },
-  { id: 'slideY', label: 'Slide Y', tooltip: 'Move the whole rectangle along Y by one square with Left or Right.' },
-  { id: 'delete', label: 'Delete region', tooltip: 'Delete this named region after confirmation.' },
-] as const;
-type Action = typeof ACTIONS[number]['id'];
+type Action = 'name' | 'startX' | 'startY' | 'endX' | 'endY' | 'slideX' | 'slideY' | 'delete';
 const EDGES = { startX: 'west', endX: 'east', startY: 'south', endY: 'north' } as const;
 
 /** Build the existing accessible menu and text flows for named rectangles. */
@@ -27,8 +18,24 @@ export function createRegionBuilderController(deps: WorldBuilderDeps, onBack: ()
   let adding = false;
   let deleting = false;
 
+  function definition(id: string): BuilderField {
+    return builderField(deps.state.builderCatalog, 'region', id)!;
+  }
+
+  function actionRows() {
+    return builderRows(deps.state.builderCatalog, 'region', 'existing') as (BuilderField & { id: Action })[];
+  }
+
+  function maxLength(): number { return definition('name').maxLength!; }
+
   function allowed(): boolean {
-    if (deps.hasPermission('world.structure.edit')) return true;
+    if (deps.hasPermission('world.structure.edit')) {
+      if (builderField(deps.state.builderCatalog, 'region', 'add') && actionRows().length) return true;
+      deps.state.mode = 'normal';
+      deps.updateStatus('Region builder definitions are unavailable. Reconnect to update them.');
+      deps.cancel();
+      return false;
+    }
     deps.state.mode = 'normal';
     deps.updateStatus('World Builder permission required.');
     deps.cancel();
@@ -44,12 +51,22 @@ export function createRegionBuilderController(deps: WorldBuilderDeps, onBack: ()
     return null;
   }
 
+  function actionEntries(region: NamedRegion) {
+    return actionRows().map((entry) => ({
+      ...entry,
+      label: entry.id === 'name' ? formatPropertyRow(definition('name').label, region.name)
+        : entry.id in EDGES ? formatPropertyRow(entry.label, region[entry.id as keyof typeof EDGES])
+          : entry.id === 'slideX' ? formatPropertyRow(entry.label, `${region.startX} to ${region.endX}`)
+            : entry.id === 'slideY' ? formatPropertyRow(entry.label, `${region.startY} to ${region.endY}`) : entry.label,
+    }));
+  }
+
   function openActions(region: NamedRegion): void {
     selectedId = region.id;
     refreshList(region.id);
     index = 0;
     deps.state.mode = 'worldBuilderRegionActions';
-    deps.announceMenuEntry(region.name, formatPropertyRow('Name', region.name));
+    deps.announceMenuEntry(region.name, actionEntries(region)[0].label);
   }
 
   function label(region: NamedRegion): string {
@@ -66,7 +83,7 @@ export function createRegionBuilderController(deps: WorldBuilderDeps, onBack: ()
 
   function listEntries() {
     return [
-      { label: 'Add region', tooltip: 'Create a one-square named region at your current position.' },
+      definition('add'),
       ...regions.map((region) => ({ label: label(region), tooltip: 'Press Enter to edit this region.' })),
     ];
   }
@@ -135,13 +152,7 @@ export function createRegionBuilderController(deps: WorldBuilderDeps, onBack: ()
     }
     const region = current();
     if (!region) return;
-    const entries = ACTIONS.map((entry) => ({
-      ...entry,
-      label: entry.id === 'name' ? formatPropertyRow('Name', region.name)
-        : entry.id in EDGES ? formatPropertyRow(entry.label, region[entry.id as keyof typeof EDGES])
-          : entry.id === 'slideX' ? formatPropertyRow('Slide X', `${region.startX} to ${region.endX}`)
-            : entry.id === 'slideY' ? formatPropertyRow('Slide Y', `${region.startY} to ${region.endY}`) : entry.label,
-    }));
+    const entries = actionEntries(region);
     const action: Action = entries[index].id;
     if (code === 'ArrowLeft' || code === 'ArrowRight') {
       const delta = code === 'ArrowRight' ? 1 : -1;
@@ -155,7 +166,7 @@ export function createRegionBuilderController(deps: WorldBuilderDeps, onBack: ()
         deps.state.cursorPos = region.name.length;
         deps.setReplaceTextOnNextType(true);
         deps.state.mode = 'worldBuilderRegionEdit';
-        deps.updateStatus(`Edit name: ${region.name}`);
+        deps.updateStatus(`Edit ${definition('name').label.toLowerCase()}: ${region.name}`);
       } else if (entry.id === 'delete') {
         deps.openConfirmation({
           prompt: `Delete ${region.name}?`,
@@ -173,12 +184,7 @@ export function createRegionBuilderController(deps: WorldBuilderDeps, onBack: ()
       } else deps.updateStatus('Use Left or Right to adjust by one square.');
     }, () => openList(selectedId), (entry) => {
       if (entry.id === 'delete') return entry.tooltip;
-      return describePropertyHelp(entry.label, {
-        ...(entry.id in EDGES ? coordinateMetadata(entry.tooltip) : {}),
-        valueType: entry.id === 'name' ? 'text' : 'number',
-        tooltip: entry.tooltip,
-        ...(entry.id === 'name' ? { maxLength: 100 } : {}),
-      }, true);
+      return describePropertyHelp(definition(entry.id).label, definition(entry.id), true);
     });
   }
 
@@ -193,15 +199,15 @@ export function createRegionBuilderController(deps: WorldBuilderDeps, onBack: ()
       deps.cancel();
     } else if (action === 'submit') {
       const name = deps.state.nicknameInput.trim();
-      if (!name || name.length > 100) {
-        deps.updateStatus('Name must contain 1 to 100 characters.');
+      if (!name || name.length > maxLength()) {
+        deps.updateStatus(`${definition('name').label} must contain 1 to ${maxLength()} characters.`);
         deps.cancel();
         return;
       }
       deps.send({ type: 'region_update', regionId: region.id, name });
       deps.setReplaceTextOnNextType(false);
       deps.state.mode = 'worldBuilderRegionActions';
-    } else deps.applyTextInputEdit(code, key, 100, ctrlKey, true);
+    } else deps.applyTextInputEdit(code, key, maxLength(), ctrlKey, true);
   }
 
   return {
