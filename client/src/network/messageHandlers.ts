@@ -13,6 +13,7 @@ import { formatLandingAnnouncement } from '../state/locationReadout';
  * Dependency contract for creating a message handler without hard-coupling to `main.ts`.
  */
 type MessageHandlerDeps = {
+  handleLocate: (message: Extract<IncomingMessage, { type: 'locate_result' }>) => void;
   handleLocalPosition?: (message: Extract<IncomingMessage, { type: 'update_position' }>) => void;
   handleTravelatorLanding?: (previous: { x: number; y: number; z: number }) => void;
   handlePrivateRecipientResult?: (message: Extract<IncomingMessage, { type: 'private_recipient_result' }>) => void;
@@ -457,6 +458,10 @@ export function createOnMessageHandler(deps: MessageHandlerDeps): (message: Inco
         }
         break;
       }
+
+      case 'locate_result':
+        deps.handleLocate(message);
+        break;
 
       case 'pong': {
         const elapsed = Math.max(0, Date.now() - message.clientSentAt);
