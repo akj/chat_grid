@@ -122,6 +122,8 @@ and removing the belt stop its loop. Elevator cabin ambience uses item sound lay
 centered for occupants, and positional through the timed open/close door fade outside.
 Cabin loops start at a random nonzero recording offset, matching the browser.
 
+Press V to adjust microphone gain. Type a value from 0.5 to 4, use Up or Down for 0.05 steps, or use Page Up and Page Down for 0.5 steps. You hear the adjustments through local monitoring when an input and output are available. Enter saves the gain and Escape cancels. Either returns monitoring to its previous state.
+
 
 Using a piano enters the same keyboard layout as the browser. Instrument and octave
 shortcuts use canonical property updates; note and session controls use the shared
