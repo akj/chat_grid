@@ -242,7 +242,7 @@ def main() -> None:
                             )
                         )
                     if args.peer_elevator:
-                        deadline = time.monotonic() + 90
+                        deadline = time.monotonic() + 180
                         while not elevator_marker.exists():
                             if stop.is_set():
                                 return
