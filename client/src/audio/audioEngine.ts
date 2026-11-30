@@ -45,6 +45,11 @@ type SoundSpec = {
 type OutputMode = 'stereo' | 'mono';
 export type SpatialAudioPosition = { x: number; y: number; z: number; acousticZoneId: string };
 
+export type SpatialSampleLoop = {
+  updateSource: (position: SpatialAudioPosition) => void;
+  stop: () => void;
+};
+
 export type SpatialTransmissionResolver = (
   source: SpatialAudioPosition,
   listener: SpatialAudioPosition,
@@ -467,14 +472,37 @@ export class AudioEngine {
     gain = 1,
     range = HEARING_RADIUS,
   ): Promise<void> {
+    await this.startSpatialSample(url, sourcePosition, playerPosition, gain, range, false);
+  }
+
+  /** Loop one world sample while allowing its source to follow a moving peer. */
+  async startLoopingSpatialSample(
+    url: string,
+    sourcePosition: SpatialAudioPosition,
+    playerPosition: SpatialAudioPosition,
+    gain = 1,
+    range = HEARING_RADIUS,
+  ): Promise<SpatialSampleLoop | null> {
+    return this.startSpatialSample(url, sourcePosition, playerPosition, gain, range, true);
+  }
+
+  private async startSpatialSample(
+    url: string,
+    sourcePosition: SpatialAudioPosition,
+    playerPosition: SpatialAudioPosition,
+    gain: number,
+    range: number,
+    loop: boolean,
+  ): Promise<SpatialSampleLoop | null> {
     await this.ensureContext();
     const { audioCtx, sfxGainNode } = this;
-    if (!audioCtx || !sfxGainNode) return;
+    if (!audioCtx || !sfxGainNode) return null;
 
     try {
       const buffer = await this.getSampleBuffer(url);
       const source = audioCtx.createBufferSource();
       source.buffer = buffer;
+      source.loop = loop;
       const gainNode = audioCtx.createGain();
       const occlusionFilter = audioCtx.createBiquadFilter();
       occlusionFilter.type = 'lowpass';
@@ -509,8 +537,24 @@ export class AudioEngine {
         disconnectSpatialPanner(pannerNode);
       };
       source.start();
+      let stopped = false;
+      return {
+        updateSource: (position) => {
+          runtime.sourceX = position.x;
+          runtime.sourceY = position.y;
+          runtime.sourceZ = position.z;
+          runtime.sourceAcousticZoneId = position.acousticZoneId;
+        },
+        stop: () => {
+          if (stopped) return;
+          stopped = true;
+          this.activeSpatialSamples.delete(runtime);
+          source.stop();
+        },
+      };
     } catch {
       // Ignore sample decode/load errors.
+      return null;
     }
   }
 

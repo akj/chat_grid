@@ -2,6 +2,7 @@ import { formatCoordinate, formatLocationReadout } from './state/locationReadout
 import './styles.css';
 import { MOVEMENT_KEYS, resolveArrowMovement, WALKING_LETTERS } from './input/movement';
 import { TravelatorMovement, isTravelatorEntrance, travelatorAt } from './input/travelatorMovement';
+import { PeerTravelatorAudio } from './audio/peerTravelatorAudio';
 import { AudioEngine, type SpatialAudioPosition } from './audio/audioEngine';
 import { resolveWorldItemSourcePosition } from './audio/worldItemPosition';
 import {
@@ -330,6 +331,11 @@ const AUTH_SESSION_COOKIE_CLEAR_URL = withBase('auth/session/clear');
 const AUTH_SESSION_COOKIE_CLIENT_HEADER = 'X-Chgrid-Auth-Client';
 const ACTION_SOUND_URL = withBase('sounds/action.ogg');
 const CHAT_SOUND_URL = withBase('sounds/chat.ogg');
+const TRAVELATOR_SOUNDS = {
+  entrance: withBase('/sounds/travelator_entrance.ogg'),
+  start: withBase('/sounds/travelator_start.ogg'),
+  slide: withBase('/sounds/travelator_slide.ogg'),
+};
 const PRIVATE_SOUND_URL = withBase('sounds/private.ogg');
 let footstepSets: FootstepSet[] = [];
 const TELEPORT_START_SOUND_URL = withBase('sounds/teleport_start.ogg');
@@ -370,9 +376,9 @@ const travelatorMovement = new TravelatorMovement({
   position: () => state.player,
   intervalMs: () => Math.max(1, movementTickMs / 2),
   move: (dx, dy, travelatorId) => attemptMovement(dx, dy, Date.now(), travelatorId),
-  playEntrance: () => { void audio.playSample(withBase('/sounds/travelator_entrance.ogg'), WORLD_FOOTSTEP_GAIN); },
-  playStart: () => { void audio.playSample(withBase('/sounds/travelator_start.ogg'), WORLD_FOOTSTEP_GAIN); },
-  startLoop: () => audio.startLoopingSample(withBase('/sounds/travelator_slide.ogg'), WORLD_FOOTSTEP_GAIN),
+  playEntrance: () => { void audio.playSample(TRAVELATOR_SOUNDS.entrance, WORLD_FOOTSTEP_GAIN); },
+  playStart: () => { void audio.playSample(TRAVELATOR_SOUNDS.start, WORLD_FOOTSTEP_GAIN); },
+  startLoop: () => audio.startLoopingSample(TRAVELATOR_SOUNDS.slide, WORLD_FOOTSTEP_GAIN),
 });
 
 function wallAcousticMixTo(sourceX: number, sourceY: number, sourceZ: number) {
@@ -446,6 +452,11 @@ const worldAudio = new WorldAudioRouter(
     state.items,
   ),
 );
+const peerTravelatorAudio = new PeerTravelatorAudio({
+  playStart: (source) => worldAudio.playSample(TRAVELATOR_SOUNDS.start, { ...source, gain: WORLD_FOOTSTEP_GAIN }),
+  startLoop: (source, listener) => audio.startLoopingSpatialSample(TRAVELATOR_SOUNDS.slide, source, listener, WORLD_FOOTSTEP_GAIN),
+  canHear: (source, listener) => resolveWorldAcousticMix(source, listener).gain > 0,
+});
 let replaceTextOnNextType = false;
 let pendingEscapeDisconnect = false;
 let micGainLoopbackRestoreState: boolean | null = null;
@@ -1435,7 +1446,7 @@ function distanceDirectionPhrase(px: number, py: number, tx: number, ty: number)
 /** Picks one random footstep sample URL. */
 function randomFootstepUrl(x: number, y: number, z: number): string {
   const travelator = travelatorAt(state.travelators.values(), { x, y, z });
-  if (travelator && isTravelatorEntrance(travelator, { x, y, z })) return withBase('/sounds/travelator_entrance.ogg');
+  if (travelator && isTravelatorEntrance(travelator, { x, y, z })) return TRAVELATOR_SOUNDS.entrance;
   return resolveIncomingSoundUrl(footstepSample(footstepSets, platformAt(state.platforms, x, y, z)?.footstepSet));
 }
 
@@ -1539,6 +1550,7 @@ function gameLoop(): void {
   mobileControls?.sync();
   if (!state.running) {
     travelatorMovement.cleanup();
+    peerTravelatorAudio.cleanup();
     return;
   }
   updateTeleport();
@@ -1558,6 +1570,7 @@ function gameLoop(): void {
   };
   peerManager.setListenerPosition(listenerPosition.x, listenerPosition.y, listenerPosition.z);
   acousticZoneRuntime.sync(state.items.values());
+  peerTravelatorAudio.update(state.peers.values(), state.travelators.values(), listenerPosition, audioLayers.world);
   for (const peer of peerManager.getPeers()) {
     const acoustic = resolveWorldAcousticMix(peer, listenerPosition);
     peerManager.setPeerAcousticMix(peer.id, acoustic.gain, acoustic.lowpassHz);
@@ -1896,6 +1909,7 @@ function getConnectionFlowDeps(): ConnectFlowDeps {
     radioCleanupAll: () => radioRuntime.cleanupAll(),
     emitCleanupAll: () => {
       travelatorMovement.cleanup();
+      peerTravelatorAudio.cleanup();
       teleportTransition.reset();
       stopTeleportLoopAudio();
       activeTeleportLoopToken += 1;
@@ -2056,8 +2070,10 @@ const onAppMessage = createOnMessageHandler({
   handleDoorResult: doorControls.result,
   handleCheckpointResult: (message) => worldBuilderController.handleCheckpointResult(message),
   handleElevatorStatus: (message) => elevatorControls.handleStatus(message),
+  handlePeerTeleport: (message) => peerTravelatorAudio.prepareTeleport(message.id, message, state.travelators.values()),
   handleWorldRestored: () => {
     travelatorMovement.cleanup();
+    peerTravelatorAudio.cleanup();
     itemPropertyEditor.reset();
     elevatorControls.reset();
     worldBuilderController.resetTravelatorEditor();

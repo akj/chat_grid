@@ -21,6 +21,11 @@ export function isTravelatorEntrance(path: TravelatorPath, position: Position): 
   return position.x === path.startX && position.y === path.startY && position.z === path.floorZ;
 }
 
+/** Resolve boarding consistently for local movement and nearby riders' audio. */
+export function activeTravelatorId(path: TravelatorPath | undefined, position: Position, previousId: string | null): string | null {
+  return path && (path.id === previousId || !isTravelatorEntrance(path, position)) ? path.id : null;
+}
+
 type Dependencies = {
   paths: () => Iterable<TravelatorPath>;
   position: () => Position;
@@ -59,7 +64,7 @@ export class TravelatorMovement {
     const changed = !this.previousPosition || position.x !== this.previousPosition.x
       || position.y !== this.previousPosition.y || position.z !== this.previousPosition.z;
     if (path && changed && isTravelatorEntrance(path, position) && soundEnabled) this.deps.playEntrance();
-    const activeId = path && (path.id === this.activeId || !isTravelatorEntrance(path, position)) ? path.id : null;
+    const activeId = activeTravelatorId(path, position, this.activeId);
     if (activeId !== this.activeId) {
       this.activeId = activeId;
       this.nextStepAt = now + this.deps.intervalMs();
