@@ -101,6 +101,12 @@ export function runDisconnectFlow(deps: ConnectFlowDeps): void {
   deps.state.keysPressed = {};
   deps.state.peers.clear();
   deps.state.items.clear();
+  deps.state.structures.clear();
+  deps.state.platforms.clear();
+  deps.state.ambiances.clear();
+  deps.state.regions.clear();
+  deps.state.travelators.clear();
+  deps.state.elevatorItemId = null;
   deps.state.mode = 'normal';
   deps.state.sortedItemIds = [];
   deps.state.itemListIndex = 0;

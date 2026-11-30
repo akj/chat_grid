@@ -1,5 +1,11 @@
 # Protocol Notes
 
+## Replaced login sessions
+
+`session_replaced` carries the server's sign-out `message`. The browser stops automatic reconnect and any pending connection, clears this tab's account and private history, tears down local/remote media and the world, and returns focus to login. It announces the reason once. Replacement and failed resume do not clear the shared HttpOnly cookie: another tab may already have stored a newer login. A later login requires deliberately entered credentials.
+
+A deliberately submitted login/register opens signaling with `auth=credentials` in the WebSocket query, bypassing automatic cookie resume for that handshake. Automatic reconnect omits this flag and never resubmits password fields. Ordinary socket generation checks discard a late `session_replaced` from an older socket after a newer connection starts.
+
 ## Item duplication
 
 Send item_duplicate with itemId to duplicate a ground item anywhere in the world or an item held by the caller. The server broadcasts item_upsert for the independent caller-owned copy at the caller's position and replies with item_action_result, action duplicate, and the new itemId on success. The client announces the duplication result once and returns to normal play. Failures create neither an item nor a saved song. Duplication uses the same creation rate budget as item_add and the ordinary ownership quota.

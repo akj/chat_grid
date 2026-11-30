@@ -66,10 +66,12 @@ export function createAuthController(deps: AuthControllerDeps): {
   getVoiceSendAllowed: () => boolean;
   applyVoiceSendPermission: () => void;
   getAuthUserId: () => string;
+  beginConnection: (allowCredentials: boolean) => boolean;
   sendAuthRequest: () => void;
   setAuthMode: (mode: AuthMode) => void;
   handleAuthRequired: (message: Extract<IncomingMessage, { type: 'auth_required' }>) => void;
   handleAuthResult: (message: Extract<IncomingMessage, { type: 'auth_result' }>) => Promise<void>;
+  handleSessionReplaced: (message: Extract<IncomingMessage, { type: 'session_replaced' }>) => void;
   handleAuthPermissions: (message: Extract<IncomingMessage, { type: 'auth_permissions' }>) => void;
   applyWelcomeAuth: (
     auth: WelcomeAuth,
@@ -85,6 +87,8 @@ export function createAuthController(deps: AuthControllerDeps): {
   let authPermissions = new Set<string>();
   let voiceSendAllowed = true;
   let pendingAuthRequest = false;
+  let sessionReplaced = false;
+  let credentialsAllowed = false;
 
   function sanitizeAuthUsername(value: string): string {
     const maxLength = authPolicy?.usernameMaxLength ?? 128;
@@ -238,7 +242,7 @@ export function createAuthController(deps: AuthControllerDeps): {
   }
 
   function sendAuthRequest(): void {
-    const packet = buildAuthRequestPacket();
+    const packet = credentialsAllowed ? buildAuthRequestPacket() : null;
     if (!packet) {
       pendingAuthRequest = false;
       deps.setConnectionStatus('Attempting saved session...');
@@ -261,7 +265,7 @@ export function createAuthController(deps: AuthControllerDeps): {
     deps.setConnectionStatus('Authentication required.');
     deps.updateStatus(message.message);
     if (!hadPendingRequest) {
-      const packet = buildAuthRequestPacket();
+      const packet = credentialsAllowed ? buildAuthRequestPacket() : null;
       if (packet) {
         pendingAuthRequest = true;
         deps.setConnectionStatus('Authenticating...');
@@ -328,7 +332,8 @@ export function createAuthController(deps: AuthControllerDeps): {
       deps.dom.registerPasswordConfirm.value = '';
       if (message.message.toLowerCase().includes('session')) {
         resetSavedSessionHint();
-        void clearHttpOnlySessionCookie();
+        // Another tab may already own the shared cookie. Failed resume only
+        // forgets this tab's hint; it must never erase that tab's newer login.
       }
       applyAuthPermissions('user', []);
       deps.onServerAdminMenuActions([]);
@@ -368,6 +373,29 @@ export function createAuthController(deps: AuthControllerDeps): {
     }
   }
 
+  /** End this tab's session without changing a newer login's shared cookie. */
+  function handleSessionReplaced(message: Extract<IncomingMessage, { type: 'session_replaced' }>): void {
+    if (sessionReplaced) return;
+    sessionReplaced = true;
+    credentialsAllowed = false;
+    pendingAuthRequest = false;
+    resetSavedSessionHint();
+    deps.dom.authPassword.value = '';
+    deps.dom.registerPassword.value = '';
+    deps.dom.registerPasswordConfirm.value = '';
+    deps.clearChatHistory?.();
+    historyOwnerId = '';
+    applyAuthPermissions('user', []);
+    deps.onServerAdminMenuActions([]);
+    // The normal disconnect path aborts both connect and reconnect attempts,
+    // closes signaling, stops local media and clears the world and remote voice.
+    deps.disconnect();
+    deps.setConnecting(false);
+    setAuthMode('login');
+    deps.setConnectionStatus(message.message);
+    deps.dom.authUsername.focus();
+  }
+
   function applyWelcomeAuth(
     auth: WelcomeAuth,
     adminMenuActions: Array<{ id: string; label: string; tooltip?: string }> | null | undefined,
@@ -381,6 +409,8 @@ export function createAuthController(deps: AuthControllerDeps): {
   }
 
   function logOutAccount(): void {
+    // A queued click from the displaced tab must not clear the winner's cookie.
+    if (sessionReplaced) return;
     deps.clearChatHistory?.();
     historyOwnerId = '';
     authUserId = '';
@@ -462,10 +492,17 @@ export function createAuthController(deps: AuthControllerDeps): {
     getVoiceSendAllowed: () => voiceSendAllowed,
     applyVoiceSendPermission,
     getAuthUserId: () => authUserId,
+    beginConnection: (allowCredentials) => {
+      sessionReplaced = false;
+      pendingAuthRequest = false;
+      credentialsAllowed = allowCredentials;
+      return allowCredentials && buildAuthRequestPacket() !== null;
+    },
     sendAuthRequest,
     setAuthMode,
     handleAuthRequired,
     handleAuthResult,
+    handleSessionReplaced,
     handleAuthPermissions,
     applyWelcomeAuth,
     logOutAccount,
