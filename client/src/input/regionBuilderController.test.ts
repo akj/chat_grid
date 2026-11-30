@@ -5,7 +5,7 @@ import { createWorldBuilderController } from './worldBuilderController';
 
 function setup() {
   const state = createInitialState();
-  state.builderActionIds = true;
+  state.serverCapabilities = ['builder_action_ids'];
   state.builderCatalog.region = JSON.parse(readFileSync(new URL('../../../server/app/builder_fields/region.json', import.meta.url), 'utf8'));
   const send = vi.fn();
   const updateStatus = vi.fn();

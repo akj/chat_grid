@@ -42,7 +42,7 @@ export function createRegionBuilderController(deps: WorldBuilderDeps, onBack: ()
 
   function allowed(): boolean {
     if (deps.hasPermission('world.structure.edit')) {
-      if (!deps.state.builderActionIds) {
+      if (!deps.state.serverCapabilities.includes('builder_action_ids')) {
         deps.updateStatus('Update this server to edit regions.');
         deps.state.mode = 'normal';
         deps.cancel();

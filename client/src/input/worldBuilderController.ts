@@ -207,7 +207,7 @@ export function createWorldBuilderController(deps: WorldBuilderDeps) {
 
   function openWallList(focusId?: string, keepRequests = false): void {
     if (!keepRequests) wallRequests.reset();
-    if (!deps.state.builderActionIds) {
+    if (!deps.state.serverCapabilities.includes('builder_action_ids')) {
       deps.updateStatus('Update this server to edit walls.');
       deps.state.mode = 'normal';
       deps.cancel();
