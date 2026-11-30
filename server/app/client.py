@@ -9,7 +9,9 @@ from websockets.asyncio.server import ServerConnection
 
 from .models import FacingDeg
 
-RateLimitName = Literal["chat", "piano", "item_changes", "item_updates"]
+RateLimitName = Literal[
+    "chat", "nickname_lookup", "piano", "item_changes", "item_updates"
+]
 
 
 @dataclass

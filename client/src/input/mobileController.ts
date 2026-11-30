@@ -56,6 +56,7 @@ type MobileControllerDeps = {
   pressDirection: (code: DirectionCode) => void;
   releaseDirection: (code: DirectionCode) => void;
   openChat: () => void;
+  focusGrid: () => void;
   toggleMute: () => void;
   getTextEntry: () => MobileTextEntry | null;
   setTextEntry: (value: string, cursor: number) => void;
@@ -141,6 +142,7 @@ export function setupMobileControls(deps: MobileControllerDeps): MobileControlle
           closeCommandDialog();
           void command.run();
           sync();
+          if (!enabled && deps.getTextEntry()) deps.focusGrid();
         });
         deps.dom.commandList.appendChild(button);
       }

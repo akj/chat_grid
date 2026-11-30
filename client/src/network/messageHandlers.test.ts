@@ -17,6 +17,7 @@ function setupRemoteMovement() {
     acousticZoneId: 'floor:0',
   });
   const playWorldSound = vi.fn();
+  const playSample = vi.fn();
   const updateStatus = vi.fn();
   const pushChatMessage = vi.fn();
   const audioUiConfirm = vi.fn();
@@ -33,6 +34,8 @@ function setupRemoteMovement() {
     refreshAcousticModel: vi.fn(),
     randomFootstepUrl: (x: number, y: number, z: number) => (x === 5 && y === 4 && z === 0 ? '/sounds/steps/bridge/plank.ogg' : '/sounds/steps/default/step-1.ogg'),
     playWorldSound,
+    playSample,
+    PRIVATE_SOUND_URL: '/sounds/private.ogg',
     updateStatus,
     pushChatMessage,
     audioUiConfirm,
@@ -49,6 +52,7 @@ function setupRemoteMovement() {
   return {
     handler: createOnMessageHandler(deps),
     playWorldSound,
+    playSample,
     updateStatus,
     pushChatMessage,
     audioUiConfirm,
@@ -58,6 +62,15 @@ function setupRemoteMovement() {
     peerManager,
   };
 }
+
+describe('private message announcements', () => {
+  it.each(['incoming', 'outgoing'] as const)('adds one labeled history line and private cue for %s delivery', async (direction) => {
+    const { handler, pushChatMessage, playSample } = setupRemoteMovement();
+    await handler(incomingMessageSchema.parse({ type: 'private_message', direction, peerNickname: 'Alex', message: 'secret' }));
+    expect(pushChatMessage.mock.calls).toEqual([[`Private ${direction === 'incoming' ? 'from' : 'to'} Alex: secret`]]);
+    expect(playSample.mock.calls).toEqual([['/sounds/private.ogg', 1]]);
+  });
+});
 
 describe('remote account identity', () => {
   it('learns newly joining accounts and preserves identity across ordinary movement', async () => {

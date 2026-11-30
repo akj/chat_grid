@@ -29,6 +29,7 @@ from websockets.http11 import Request as HttpRequest, Response as HttpResponse
 from websockets.typing import Origin
 
 from .auth_service import AuthError, AuthService
+from .names import nickname_key, normalize_username
 from .acoustic_zones import (
     client_acoustic_zone_id,
     client_position_packet,
@@ -106,6 +107,10 @@ from .models import (
     BroadcastNicknamePacket,
     BroadcastTeleportCompletePacket,
     ChatMessagePacket,
+    PrivateMessagePacket,
+    PrivateRecipientLookupPacket,
+    PrivateRecipientResultPacket,
+    PrivateMessageDeliveryPacket,
     CheckpointActionPacket,
     CheckpointResultPacket,
     CheckpointPreview,
@@ -286,6 +291,7 @@ class SignalingServer:
         limits = rate_limits or RateLimitsConfigSection()
         self.rate_limits: dict[RateLimitName, tuple[int, int]] = {
             "chat": (limits.chat_messages, limits.chat_window_ms),
+            "nickname_lookup": (limits.chat_messages, limits.chat_window_ms),
             "piano": (limits.piano_notes, limits.piano_window_ms),
             "item_changes": (limits.item_changes, limits.item_window_ms),
             "item_updates": (limits.item_updates, limits.item_update_window_ms),
@@ -495,11 +501,6 @@ class SignalingServer:
         """Expose current item map owned by the item service."""
 
         return self.item_service.items
-
-    def _nickname_key(self, nickname: str) -> str:
-        """Normalize nickname for case-insensitive comparisons."""
-
-        return nickname.casefold()
 
     def _persist_client_position(
         self, client: ClientConnection, *, force: bool = False
@@ -866,11 +867,11 @@ class SignalingServer:
     ) -> bool:
         """Check whether nickname is already used by another active client."""
 
-        wanted = self._nickname_key(nickname)
+        wanted = nickname_key(nickname)
         for other in self.clients.values():
             if exclude_client_id is not None and other.id == exclude_client_id:
                 continue
-            if self._nickname_key(other.nickname) == wanted:
+            if nickname_key(other.nickname) == wanted:
                 return True
         return False
 
@@ -957,7 +958,7 @@ class SignalingServer:
         """Build username/IP scoped key used for auth failure throttling."""
 
         if isinstance(packet, (AuthLoginPacket, AuthRegisterPacket)):
-            username = packet.username.strip().lower()
+            username = normalize_username(packet.username)
         elif isinstance(packet, AuthResumePacket):
             username = "resume"
         else:
@@ -2236,11 +2237,30 @@ class SignalingServer:
         )
         return True
 
+    @staticmethod
+    def _is_private_chat_command(message: str) -> bool:
+        """Recognize private compose prefixes before any public delivery."""
+
+        text = message.lstrip()
+        return text.startswith("'") or (
+            bool(text) and text.split(maxsplit=1)[0].casefold() == "/msg"
+        )
+
     async def _handle_chat_command(
         self, client: ClientConnection, message: str
     ) -> bool:
         """Handle slash commands in chat input; return True when handled."""
 
+        if self._is_private_chat_command(message):
+            await self.delivery.send(
+                client,
+                BroadcastChatMessagePacket(
+                    type="chat_message",
+                    message="Use /msg <nickname> <message> in an updated client to send privately.",
+                    system=True,
+                ),
+            )
+            return True
         if not message.startswith("/"):
             return False
         command_line = message[1:]
@@ -2332,6 +2352,52 @@ class SignalingServer:
             ),
         )
         return True
+
+    async def _handle_private_message(
+        self, client: ClientConnection, packet: PrivateMessagePacket
+    ) -> None:
+        """Validate and send a private line using the shared chat quota."""
+
+        recipient = self._find_by_id(packet.targetId)
+        if not packet.message.strip():
+            rejection = "A private message cannot be empty."
+        elif recipient is client:
+            rejection = "Choose another person to send a private message."
+        elif (
+            recipient is None
+            or not recipient.authenticated
+            or not recipient.world_ready
+            or recipient.revoked
+        ):
+            rejection = "That person is no longer connected."
+        else:
+            delivered = await self.delivery.try_send(
+                recipient,
+                PrivateMessageDeliveryPacket(
+                    type="private_message",
+                    direction="incoming",
+                    peerNickname=client.nickname,
+                    message=packet.message,
+                ),
+            )
+            if delivered:
+                await self.delivery.send(
+                    client,
+                    PrivateMessageDeliveryPacket(
+                        type="private_message",
+                        direction="outgoing",
+                        peerNickname=recipient.nickname,
+                        message=packet.message,
+                    ),
+                )
+                return
+            rejection = "That person could not receive your private message."
+        await self.delivery.send(
+            client,
+            BroadcastChatMessagePacket(
+                type="chat_message", message=rejection, system=True
+            ),
+        )
 
     async def _handle_admin_packet(
         self, client: ClientConnection, packet: ClientPacket
@@ -2713,7 +2779,25 @@ class SignalingServer:
         try:
             packet = CLIENT_PACKET_ADAPTER.validate_python(payload)
         except ValidationError as exc:
-            if isinstance(payload, dict) and payload.get("type") == "door_action":
+            private_payload = isinstance(payload, dict) and (
+                payload.get("type") == "private_message"
+                or (
+                    payload.get("type") == "chat_message"
+                    and isinstance(payload.get("message"), str)
+                    and self._is_private_chat_command(payload["message"])
+                )
+            )
+            if private_payload:
+                PACKET_LOGGER.warning("invalid private message from id=%s", client.id)
+                await self.delivery.send(
+                    client,
+                    BroadcastChatMessagePacket(
+                        type="chat_message",
+                        message="A private message needs a recipient and 1 to 500 characters of text.",
+                        system=True,
+                    ),
+                )
+            elif isinstance(payload, dict) and payload.get("type") == "door_action":
                 PACKET_LOGGER.warning("invalid door packet from id=%s", client.id)
             else:
                 PACKET_LOGGER.warning("invalid packet from id=%s: %s", client.id, exc)
@@ -3143,7 +3227,11 @@ class SignalingServer:
             )
             return
 
-        if isinstance(packet, ChatMessagePacket):
+        if isinstance(packet, PrivateRecipientLookupPacket):
+            await self._lookup_private_recipient(client, packet)
+            return
+
+        if isinstance(packet, (ChatMessagePacket, PrivateMessagePacket)):
             if not self._client_has_permission(client, "chat.send"):
                 await self.delivery.send(
                     client,
@@ -3163,6 +3251,9 @@ class SignalingServer:
                         system=True,
                     ),
                 )
+                return
+            if isinstance(packet, PrivateMessagePacket):
+                await self._handle_private_message(client, packet)
                 return
             if await self._handle_chat_command(client, packet.message):
                 return
@@ -3234,6 +3325,37 @@ class SignalingServer:
             ),
             exclude=exclude,
         )
+
+    async def _lookup_private_recipient(
+        self, client: ClientConnection, packet: PrivateRecipientLookupPacket
+    ) -> None:
+        """Resolve a full nickname without spending the subsequent message's quota."""
+
+        result = PrivateRecipientResultPacket(requestId=packet.requestId)
+        if not self._client_has_permission(client, "chat.send"):
+            result.error = "You are not allowed to send chat messages."
+        elif not self._consume_rate_limit(client, "nickname_lookup"):
+            result.error = CHAT_RATE_LIMIT_MESSAGE
+        else:
+            wanted = nickname_key(packet.nickname)
+            matches = [
+                peer
+                for peer in self.clients.values()
+                if peer.authenticated
+                and peer.world_ready
+                and not peer.revoked
+                and nickname_key(peer.nickname) == wanted
+            ]
+            if not matches:
+                result.error = "That user is not online."
+            elif len(matches) > 1:
+                result.error = "More than one user has that nickname."
+            elif matches[0] is client:
+                result.error = "Choose another person to send a private message."
+            else:
+                result.targetId = matches[0].id
+                result.peerNickname = matches[0].nickname
+        await self.delivery.send(client, result)
 
     def _find_by_id(self, client_id: str) -> ClientConnection | None:
         """Resolve a client id to an active connection."""
@@ -3338,7 +3460,7 @@ def run() -> None:
             def prompt_create_admin() -> bool:
                 while True:
                     username = input("Admin username: ").strip()
-                    normalized_username = auth_service._normalize_username(username)
+                    normalized_username = normalize_username(username)
                     try:
                         auth_service._validate_username(normalized_username)
                     except AuthError as exc:
@@ -3383,7 +3505,7 @@ def run() -> None:
                         print("Username is required.")
                         continue
                     try:
-                        normalized = auth_service._normalize_username(username)
+                        normalized = normalize_username(username)
                         auth_service.set_user_role(normalized, "admin")
                         print(f"Admin promoted: {normalized}")
                         return True

@@ -46,6 +46,7 @@ it.each([false, true])('logs out and cancels recovery while disconnected, connec
   const controller = new AbortController();
   const disconnect = vi.fn(() => controller.abort());
   const signalingSend = vi.fn();
+  const clearChatHistory = vi.fn();
   const dom = Object.fromEntries([
     'loginView', 'registerView', 'authUsername', 'authPassword', 'registerUsername',
     'registerPassword', 'registerPasswordConfirm', 'registerEmail', 'authPolicyHintRegister',
@@ -72,9 +73,17 @@ it.each([false, true])('logs out and cancels recovery while disconnected, connec
       setConnectionStatus: vi.fn(),
       updateStatus: vi.fn(),
       pushChatMessage: vi.fn(),
+      clearChatHistory,
       onServerAdminMenuActions: vi.fn(),
     });
+    auth.applyWelcomeAuth({ authenticated: true, userId: 'first' }, []);
+    expect(clearChatHistory).toHaveBeenCalledOnce();
+    auth.applyWelcomeAuth({ authenticated: true, userId: 'first' }, []);
+    expect(clearChatHistory).toHaveBeenCalledOnce();
+    auth.applyWelcomeAuth({ authenticated: true, userId: 'second' }, []);
+    expect(clearChatHistory).toHaveBeenCalledTimes(2);
     auth.logOutAccount();
+    expect(clearChatHistory).toHaveBeenCalledTimes(3);
     expect(disconnect).toHaveBeenCalledOnce();
     expect(controller.signal.aborted).toBe(true);
     expect(signalingSend).not.toHaveBeenCalled();

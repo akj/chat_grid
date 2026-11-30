@@ -38,6 +38,7 @@ export type MainModeCommand =
   | 'listUsers'
   | 'openHelp'
   | 'openChat'
+  | 'openPrivateChat'
   | 'openAdminMenu'
   | 'openWorldBuilder'
   | 'chatPrev'
@@ -75,6 +76,7 @@ export function resolveMainModeCommand(code: string, shiftKey: boolean): MainMod
   if (code === 'KeyP') return shiftKey ? null : 'pingServer';
   if (code === 'KeyL') return shiftKey ? 'listUsers' : 'locateNearestUser';
   if (code === 'Slash') return shiftKey ? 'openHelp' : 'openChat';
+  if (code === 'Quote') return shiftKey ? null : 'openPrivateChat';
   if (code === 'KeyZ') return shiftKey ? 'openAdminMenu' : 'openItemManagement';
   if (code === 'KeyW') return shiftKey ? null : 'openWorldBuilder';
   if (code === 'Comma') return shiftKey ? 'chatFirst' : 'chatPrev';

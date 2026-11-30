@@ -30,4 +30,21 @@ describe('personal voice action', () => {
     expect(toggleMute).not.toHaveBeenCalled();
     expect(announce).toHaveBeenCalledWith('Alex has left.');
   });
+
+  it('keeps a private message action pinned to the selected connection', () => {
+    const getPeer = vi.fn().mockReturnValue(alex);
+    const sendPrivateMessage = vi.fn();
+    const announce = vi.fn();
+    const action = getUserActions(alex.id, {
+      getPeer, isMuted: () => false, toggleMute: vi.fn(), announce, sendPrivateMessage,
+    }).find((entry) => entry.id === 'sendPrivateMessage')!;
+    getPeer.mockReturnValue({ ...alex, nickname: 'Renamed' });
+    action.run();
+    expect(sendPrivateMessage).toHaveBeenCalledWith({ ...alex, nickname: 'Renamed' });
+    getPeer.mockReturnValue(undefined);
+    action.run();
+    expect(sendPrivateMessage).toHaveBeenCalledOnce();
+    expect(getPeer).toHaveBeenLastCalledWith(alex.id);
+    expect(announce).toHaveBeenLastCalledWith('Alex has left.');
+  });
 });
