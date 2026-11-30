@@ -1,4 +1,7 @@
+import markers from './itemMarkers.json';
 import { GRID_SIZE, hasItemBounds, itemBounds, isItemOnFloor, itemOccupiesPosition, type GameState, type PeerState, type WorldItem } from '../state/gameState';
+
+const itemMarkers = new Map(Object.entries(markers));
 
 export class CanvasRenderer {
   private readonly ctx: CanvasRenderingContext2D;
@@ -169,38 +172,14 @@ export class CanvasRenderer {
   private drawItem(item: WorldItem, offsetX: number, offsetY: number, width = 1, depth = 1): void {
     const drawX = (item.x + offsetX) * this.squarePixelSize;
     const drawY = this.canvas.height - ((item.y + offsetY) * this.squarePixelSize) - this.squarePixelSize;
-    this.ctx.fillStyle =
-      item.type === 'radio_station'
-        ? '#fbbf24'
-        : item.type === 'wheel'
-          ? '#f97316'
-          : item.type === 'piano'
-            ? '#c4b5fd'
-          : item.type === 'clock'
-            ? '#86efac'
-            : item.type === 'elevator'
-              ? '#9ca3af'
-            : item.type === 'widget'
-              ? '#22d3ee'
-              : '#60a5fa';
+    const marker = itemMarkers.get(item.type) ?? markers.default;
+    this.ctx.fillStyle = `rgb(${marker.rgb.join(',')})`;
     this.ctx.fillRect(drawX, drawY - (depth - 1) * this.squarePixelSize, width * this.squarePixelSize, depth * this.squarePixelSize);
     this.ctx.fillStyle = '#111827';
     this.ctx.font = 'bold 12px Courier New';
     this.ctx.textAlign = 'center';
     this.ctx.fillText(
-      item.type === 'radio_station'
-        ? 'R'
-        : item.type === 'wheel'
-          ? 'W'
-          : item.type === 'piano'
-            ? 'P'
-          : item.type === 'clock'
-            ? 'C'
-            : item.type === 'elevator'
-              ? 'E'
-            : item.type === 'widget'
-              ? 'B'
-              : 'D',
+      marker.letter,
       drawX + this.squarePixelSize / 2,
       drawY + 13,
     );

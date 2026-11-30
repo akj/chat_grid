@@ -7,7 +7,8 @@ param(
     [switch]$WritingScenario,
     [switch]$TestBuilder,
     [switch]$TestRegions,
-    [switch]$TestDoors
+    [switch]$TestDoors,
+    [switch]$TestMap
 )
 
 $ErrorActionPreference = 'Stop'
@@ -43,6 +44,14 @@ public sealed class ChatGridTestDesktop : IDisposable {
     [DllImport("user32.dll")] public static extern uint GetMenuItemID(IntPtr menu, int position);
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetMenuString(IntPtr menu, uint item, StringBuilder text, int maximum, uint flags);
     [DllImport("user32.dll", SetLastError=true)] public static extern bool PostMessage(IntPtr window, uint message, IntPtr wparam, IntPtr lparam);
+    [StructLayout(LayoutKind.Sequential)] struct ClientRect { public int left,top,right,bottom; }
+    [DllImport("user32.dll", SetLastError=true)] static extern bool GetClientRect(IntPtr window,out ClientRect rect);
+    public static int[] ClientSize(IntPtr window) {
+        ClientRect rect;
+        if (!GetClientRect(window,out rect)) throw new Win32Exception();
+        return new [] {rect.right-rect.left,rect.bottom-rect.top};
+    }
+
     [DllImport("user32.dll", SetLastError=true)]
     static extern IntPtr SendMessageTimeout(IntPtr window, uint message, IntPtr wparam, IntPtr lparam, uint flags, uint timeout, out IntPtr result);
     [DllImport("user32.dll", EntryPoint="SendMessageTimeoutW", SetLastError=true)]
@@ -133,6 +142,7 @@ if (-not $OnTestDesktop) {
     if ($TestRegions) { $arguments += ' -TestRegions' }
     if ($TestBuilder) { $arguments += ' -TestBuilder' }
     if ($TestDoors) { $arguments += ' -TestDoors' }
+    if ($TestMap) { $arguments += ' -TestMap' }
     if ($ServerUrl) { $arguments += ' -ServerUrl "' + $ServerUrl + '"' }
     if ($PianoScenario) { $arguments += ' -PianoScenario' }
     if ($WritingScenario) { $arguments += ' -WritingScenario' }
@@ -660,6 +670,7 @@ try {
             Write-Output 'PASS: create role, assign role, ban and unban a fixture account, and cancel account deletion.'
         }
         Write-Output 'PASS: real-grid login, protected password, native item property list, title editing and value-only confirmation.'
+
         if (-not $WritingScenario) {
         Invoke-Element (Find-NamedElement $editor 'Emit effect: off')
         $selector=Find-NamedElement $window 'Menu' -ControlType ([Windows.Automation.ControlType]::List)
@@ -673,6 +684,7 @@ try {
         Write-Output 'PASS: property selector returns to the edited row without a duplicate item-name announcement.'
         }
         if ($env:CHGRID_UI_RESTART_DIR) { . (Join-Path $PSScriptRoot 'reconnect-scenario.ps1') }
+        if ($TestMap) { . (Join-Path $PSScriptRoot 'map-scenario.ps1') }
         if ($PianoScenario -or $WritingScenario) {
             . (Join-Path $PSScriptRoot 'item-scenario.ps1')
             if ($WritingScenario) { . (Join-Path $PSScriptRoot 'writing-scenario.ps1') }

@@ -7,6 +7,11 @@ use serde_json::{Value, json};
 pub(super) enum Screen {
     Admin(super::admin::Page),
     Grid,
+    MapItems {
+        x: i32,
+        y: i32,
+        z: i32,
+    },
     GridCommands,
     VoiceEffects,
     PianoCommands {
@@ -148,21 +153,25 @@ pub(super) fn held(state: &SessionState, item: &Value) -> bool {
 }
 
 pub(super) fn on_item(player: &Player, item: &Value) -> bool {
-    if !item["carrierId"].is_null() {
-        return false;
-    }
-    let within = |start: &str, end: &str, pos: i32| {
-        item[start]
-            .as_i64()
-            .is_some_and(|min| (min..=item[end].as_i64().unwrap_or(min)).contains(&i64::from(pos)))
-    };
-    let on_floor = match item["params"]["floorZs"].as_array() {
-        Some(stops) => stops
-            .iter()
-            .any(|stop| stop.as_i64() == Some(i64::from(player.z))),
-        None => within("z", "endZ", player.z),
-    };
-    if !on_floor {
+    item_at(item, player.x, player.y, player.z)
+}
+
+fn within_item_axis(item: &Value, start: &str, end: &str, pos: i32) -> bool {
+    item[start]
+        .as_i64()
+        .is_some_and(|min| (min..=item[end].as_i64().unwrap_or(min)).contains(&i64::from(pos)))
+}
+
+pub(super) fn item_on_floor(item: &Value, z: i32) -> bool {
+    item["carrierId"].is_null()
+        && match item["params"]["floorZs"].as_array() {
+            Some(stops) => stops.iter().any(|stop| stop.as_i64() == Some(i64::from(z))),
+            None => within_item_axis(item, "z", "endZ", z),
+        }
+}
+
+pub(super) fn item_at(item: &Value, x: i32, y: i32, z: i32) -> bool {
+    if !item_on_floor(item, z) {
         return false;
     }
     if ["endX", "endY", "endZ"]
@@ -172,15 +181,15 @@ pub(super) fn on_item(player: &Player, item: &Value) -> bool {
     {
         let dx = item["x"]
             .as_i64()
-            .and_then(|x| i64::from(player.x).checked_sub(x));
+            .and_then(|start| i64::from(x).checked_sub(start));
         let dy = item["y"]
             .as_i64()
-            .and_then(|y| i64::from(player.y).checked_sub(y));
+            .and_then(|start| i64::from(y).checked_sub(start));
         return offsets.iter().any(|offset| {
             dx.is_some() && dy.is_some() && dx == offset["x"].as_i64() && dy == offset["y"].as_i64()
         });
     }
-    within("x", "endX", player.x) && within("y", "endY", player.y)
+    within_item_axis(item, "x", "endX", x) && within_item_axis(item, "y", "endY", y)
 }
 
 pub(super) fn available_here(state: &SessionState, item: &Value) -> bool {
@@ -454,12 +463,14 @@ pub(super) fn rows(screen: &Screen, state: &SessionState) -> Vec<Row> {
                 "Write a private message to this user.",
             ),
         ],
-        Screen::Items | Screen::SelectItem { .. } => {
+        Screen::Items | Screen::SelectItem { .. } | Screen::MapItems { .. } => {
             let mut rows: Vec<Row> = state
                 .items
                 .values()
                 .filter(|item| {
-                    if let Screen::SelectItem { purpose } = screen {
+                    if let Screen::MapItems { x, y, z } = screen {
+                        item_at(item, *x, *y, *z)
+                    } else if let Screen::SelectItem { purpose } = screen {
                         available_here(state, item)
                             && match purpose {
                                 ItemPurpose::Edit => {
@@ -971,6 +982,20 @@ pub(super) fn adjacent_doors(state: &SessionState) -> Vec<NearbyDoor> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn map_hit_testing_respects_volume_stops_and_carried_items() {
+        use super::item_at;
+        use serde_json::json;
+        let widget = json!({"x":4,"y":5,"z":6,"endX":6,"endY":8,"endZ":10});
+        assert!(item_at(&widget, 6, 8, 10));
+        assert!(!item_at(&widget, 6, 8, 11));
+        let mut lift = json!({"x":4,"y":5,"z":0,"params":{"floorZs":[0,40]},"occupiedOffsets":[{"x":0,"y":0},{"x":1,"y":1}]});
+        assert!(item_at(&lift, 5, 6, 40));
+        assert!(!item_at(&lift, 5, 5, 40));
+        assert!(!item_at(&lift, 5, 6, 20));
+        lift["carrierId"] = json!("peer");
+        assert!(!item_at(&lift, 5, 6, 40));
+    }
     #[test]
     fn passenger_falling_after_exit_is_heard_at_departure_and_inside_the_car() {
         use serde_json::json;

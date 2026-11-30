@@ -31,6 +31,7 @@ def main() -> None:
     item_scenario.add_argument("--piano", action="store_true")
     item_scenario.add_argument("--writing", action="store_true")
     parser.add_argument("--doors", action="store_true")
+    parser.add_argument("--map", action="store_true")
 
     parser.add_argument("--dialog-packets", action="store_true")
     parser.add_argument("--peer-elevator", action="store_true")
@@ -121,6 +122,20 @@ def main() -> None:
         elevator.title = "Test lift"
         elevator.params.update(floorZs=[0, 20, 40], doorOpenSeconds=10)
         items.add_item(elevator)
+        if args.map:
+            owner.z = 40
+            for title, x, y in [
+                ("Map remote", 3, 3),
+                ("Map overlap A", 5, 3),
+                ("Map overlap B", 5, 3),
+                ("Map footprint", 7, 3),
+            ]:
+                owner.x, owner.y = x, y
+                fixture = items.default_item(owner, "widget")
+                fixture.title = title
+                if title == "Map footprint":
+                    fixture.endX, fixture.endY, fixture.endZ = 8, 4, 40
+                items.add_item(fixture)
         items.save_state()
         if args.piano:
             listener = auth.register("PianoObserver", "Native-Test-Password")
@@ -458,6 +473,7 @@ def main() -> None:
                         *(["-TestBuilder"] if args.builder else []),
                         *(["-TestRegions"] if args.regions else []),
                         *(["-TestDoors"] if args.doors else []),
+                        *(["-TestMap"] if args.map else []),
                     ],
                     cwd=desktop,
                     env=environment,
