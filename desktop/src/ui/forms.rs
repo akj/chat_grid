@@ -72,20 +72,31 @@ pub(super) fn server(parent: &Frame, servers: &SavedServers) -> Option<String> {
     }
 }
 
-pub(super) fn credentials(parent: &Frame, register: bool) -> Option<Credentials> {
+pub(super) fn credentials(
+    parent: &Frame,
+    register: bool,
+    policy: Option<chatgrid::session::AuthPolicy>,
+) -> Option<Credentials> {
     let title = if register { "Register" } else { "Log in" };
     let dialog = Dialog::builder(parent, title).with_size(520, 320).build();
     let layout = BoxSizer::builder(Orientation::Vertical).build();
     let username = input(&dialog, &layout, "Username", false);
     let password = input(&dialog, &layout, "Password", true);
+    let confirmation = register.then(|| input(&dialog, &layout, "Confirm password", true));
     let email = register.then(|| input(&dialog, &layout, "Email (optional)", false));
     let feedback = StaticText::builder(&dialog).with_label("").build();
     layout.add(&feedback, 0, SizerFlag::All, 8);
+    if register && let Some(policy) = policy {
+        feedback.set_label(&format!(
+            "Usernames may have {} to {} characters. Passwords may have {} to {} characters.",
+            policy.username_min_length,
+            policy.username_max_length,
+            policy.password_min_length,
+            policy.password_max_length
+        ));
+    }
     let buttons = BoxSizer::builder(Orientation::Horizontal).build();
-    let submit = Button::builder(&dialog)
-        .with_id(ID_OK)
-        .with_label(title)
-        .build();
+    let submit = Button::builder(&dialog).with_label(title).build();
     let cancel = Button::builder(&dialog)
         .with_id(ID_CANCEL)
         .with_label("Cancel")
@@ -96,22 +107,54 @@ pub(super) fn credentials(parent: &Frame, register: bool) -> Option<Credentials>
         event.event.skip(false);
         let name = username.get_value().trim().to_owned();
         let secret = password.get_value();
-        if name.is_empty() || secret.is_empty() {
-            feedback.set_label("Enter a username and password.");
-            feedback.set_name("Enter a username and password.");
+        let invalid = if name.is_empty() {
+            Some(("Enter a username.".to_owned(), username))
+        } else if secret.is_empty() {
+            Some(("Enter a password.".to_owned(), password))
+        } else if let Some(policy) = policy.filter(|_| register)
+            && !(policy.username_min_length..=policy.username_max_length)
+                .contains(&name.chars().count())
+        {
+            Some((
+                format!(
+                    "Username must be {} to {} characters.",
+                    policy.username_min_length, policy.username_max_length
+                ),
+                username,
+            ))
+        } else if let Some(policy) = policy.filter(|_| register)
+            && !(policy.password_min_length..=policy.password_max_length)
+                .contains(&secret.chars().count())
+        {
+            Some((
+                format!(
+                    "Password must be {} to {} characters.",
+                    policy.password_min_length, policy.password_max_length
+                ),
+                password,
+            ))
+        } else if let Some(confirm) = confirmation
+            && confirm.get_value() != secret
+        {
+            Some(("Passwords do not match.".to_owned(), confirm))
+        } else {
+            None
+        };
+        if let Some((message, field)) = invalid {
+            feedback.set_label(&message);
+            feedback.set_name(&message);
             dialog.layout();
             dialog.fit();
-            if name.is_empty() {
-                username.set_focus();
-            } else {
-                password.set_focus();
-            }
+            field.set_focus();
             return;
         }
         let email = email
             .map(|value| value.get_value().trim().to_owned())
             .filter(|value| !value.is_empty());
         password.change_value("");
+        if let Some(confirm) = confirmation {
+            confirm.change_value("");
+        }
         *submitted.borrow_mut() = Some(Credentials {
             username: name,
             password: secret,
