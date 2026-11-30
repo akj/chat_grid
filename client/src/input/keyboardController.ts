@@ -6,6 +6,8 @@ import { setupGridContextMenu } from './contextMenuController';
 type KeyboardControllerDeps = {
   dom: {
     settingsModal: HTMLDivElement;
+    settingsButton: HTMLButtonElement;
+    mobileCommandDialog: HTMLDialogElement;
     canvas: HTMLCanvasElement;
   };
   state: {
@@ -36,6 +38,7 @@ type KeyboardControllerDeps = {
 export function setupKeyboardInputHandlers(deps: KeyboardControllerDeps): void {
   let internalClipboardText = '';
   const keysDown = new Set<string>();
+  const focusShortcutKeysDown = new Set<string>();
   const armContextMenuGuard = setupGridContextMenu(
     deps.dom.canvas,
     () => deps.state.running && deps.canOpenCommandPaletteInMode(deps.state.mode),
@@ -102,6 +105,27 @@ export function setupKeyboardInputHandlers(deps: KeyboardControllerDeps): void {
     const code = normalizeInputCode(event);
     if (!code) return;
     const hasShortcutModifier = event.ctrlKey || event.metaKey;
+    const settingsOpen = !deps.dom.settingsModal.classList.contains('hidden');
+
+    if (focusShortcutKeysDown.has(code)) {
+      event.preventDefault();
+      return;
+    }
+
+    if (event.altKey && !hasShortcutModifier && !event.shiftKey && !event.getModifierState('AltGraph')
+      && !event.isComposing && !event.defaultPrevented && !settingsOpen && !deps.dom.mobileCommandDialog.open) {
+      const target = code === 'KeyS' ? deps.dom.settingsButton
+        : code === 'Digit1' && deps.state.running ? deps.dom.canvas : null;
+      if (target) {
+        event.preventDefault();
+        if (!event.repeat) {
+          focusShortcutKeysDown.add(code);
+          target.focus();
+        }
+        return;
+      }
+    }
+
     const input: ModeInput = {
       code,
       key: event.key,
@@ -109,7 +133,7 @@ export function setupKeyboardInputHandlers(deps: KeyboardControllerDeps): void {
       shiftKey: event.shiftKey,
     };
 
-    if (!deps.dom.settingsModal.classList.contains('hidden') && code === 'Escape') {
+    if (settingsOpen && code === 'Escape') {
       deps.closeSettings();
       return;
     }
@@ -174,6 +198,7 @@ export function setupKeyboardInputHandlers(deps: KeyboardControllerDeps): void {
 
   document.addEventListener('keyup', (event) => {
     const code = normalizeInputCode(event);
+    if (focusShortcutKeysDown.delete(code)) return;
     keysDown.delete(code);
     const keyUpMode = deps.getModeKeyUpTarget(deps.state.mode);
     if (code && keyUpMode) {
@@ -192,6 +217,7 @@ export function setupKeyboardInputHandlers(deps: KeyboardControllerDeps): void {
 
   function releaseAllKeys(): void {
     keysDown.clear();
+    focusShortcutKeysDown.clear();
     for (const code of Object.keys(deps.state.keysPressed)) {
       deps.state.keysPressed[code] = false;
     }

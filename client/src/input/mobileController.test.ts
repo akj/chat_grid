@@ -15,6 +15,7 @@ function element<T extends HTMLElement>(id: string): T {
 function setupHarness(privateMessageAction = false) {
   document.body.innerHTML = `
     <canvas id="canvas" tabindex="0"></canvas>
+    <button id="settingsButton" type="button">Settings</button>
     <div id="settingsModal" class="hidden"></div>
     <input id="enabled" type="checkbox">
     <section id="container" class="hidden">
@@ -285,7 +286,12 @@ describe('mobile controls', () => {
     const documentListeners = vi.spyOn(document, 'addEventListener');
     const windowListeners = vi.spyOn(window, 'addEventListener');
     setupKeyboardInputHandlers({
-      dom: { canvas: element<HTMLCanvasElement>('canvas'), settingsModal: element('settingsModal') },
+      dom: {
+        canvas: element('canvas'),
+        settingsModal: element('settingsModal'),
+        settingsButton: element('settingsButton'),
+        mobileCommandDialog: element('commandDialog'),
+      },
       state: {
         running: true,
         get mode() { return harness.getMode(); },

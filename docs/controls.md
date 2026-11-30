@@ -2,6 +2,12 @@
 
 This document is the authoritative keymap for the client.
 
+## Page focus
+
+- `Alt+1` moves focus to the Chat Grid when connected.
+- `Alt+S` moves focus to the Settings button. Press `Enter` to open Settings.
+- Close an open dialog to use either shortcut.
+
 ## Property editors
 
 In property editors, moving to a setting reads its name and current value. Adjusting the selected setting reads only the new value. For example, stepping a door's unlock timeout from 10 to 11 seconds reads “11 seconds.” Validation errors still explain what needs to change.
