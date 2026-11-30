@@ -1148,19 +1148,38 @@ mod tests {
     #[test]
     fn item_actions_use_the_server_projection_and_preserve_local_inspection() {
         let mut state = state();
-        state.items.insert("item".into(), json!({"id":"item","title":"Widget"}));
-        let screen = Screen::ItemActions { item_id:"item".into() };
-        assert_eq!(rows(&screen,&state).iter().map(|row|row.id.as_str()).collect::<Vec<_>>(),vec!["inspect"]);
-        state.item_actions.insert("item".into(),vec![
-            json!({"id":"duplicate","label":"Copy here","tooltip":"Grid copy help"}),
-            json!({"id":"edit","label":"Edit item","tooltip":"Grid editor help"}),
-        ]);
-        let projected = rows(&screen,&state);
-        assert_eq!(projected.iter().map(|row|row.id.as_str()).collect::<Vec<_>>(),vec!["duplicate","edit","inspect"]);
-        assert_eq!(projected[0].label,"Copy here");
-        assert_eq!(projected[0].tooltip,"Grid copy help");
-        state.item_actions.insert("item".into(),vec![]);
-        assert_eq!(rows(&screen,&state).len(),1);
+        state
+            .items
+            .insert("item".into(), json!({"id":"item","title":"Widget"}));
+        let screen = Screen::ItemActions {
+            item_id: "item".into(),
+        };
+        assert_eq!(
+            rows(&screen, &state)
+                .iter()
+                .map(|row| row.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["inspect"]
+        );
+        state.item_actions.insert(
+            "item".into(),
+            vec![
+                json!({"id":"duplicate","label":"Copy here","tooltip":"Grid copy help"}),
+                json!({"id":"edit","label":"Edit item","tooltip":"Grid editor help"}),
+            ],
+        );
+        let projected = rows(&screen, &state);
+        assert_eq!(
+            projected
+                .iter()
+                .map(|row| row.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["duplicate", "edit", "inspect"]
+        );
+        assert_eq!(projected[0].label, "Copy here");
+        assert_eq!(projected[0].tooltip, "Grid copy help");
+        state.item_actions.insert("item".into(), vec![]);
+        assert_eq!(rows(&screen, &state).len(), 1);
     }
 
     #[test]
