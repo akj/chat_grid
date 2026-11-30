@@ -737,6 +737,15 @@ fn sort(rows: &mut [Row]) {
     rows.sort_by_key(|row| (row.label.to_lowercase(), row.id.clone()));
 }
 
+pub(super) fn format_titles(titles: &[&str]) -> String {
+    match titles {
+        [] => String::new(),
+        [one] => (*one).into(),
+        [first, last] => format!("{first} and {last}"),
+        [rest @ .., last] => format!("{}, and {last}", rest.join(", ")),
+    }
+}
+
 pub(super) fn location_description(state: &SessionState) -> Option<String> {
     let player = state.player.as_ref()?;
     Some(location_at(state, player.x, player.y, player.z))
@@ -963,66 +972,28 @@ fn tile_features(
 }
 
 pub(super) fn adjacent_doors(state: &SessionState) -> Vec<NearbyDoor> {
-    let mut result = vec![];
-    let Some(player) = &state.player else {
-        return result;
-    };
-    for structure in state.structures.values() {
-        if structure["floorZ"].as_i64() != Some(player.z.into()) {
-            continue;
-        }
-        let horizontal = structure["orientation"] == "horizontal";
-        let Some(start_x) = structure["startX"].as_i64() else {
-            continue;
-        };
-        let Some(start_y) = structure["startY"].as_i64() else {
-            continue;
-        };
-        for door in structure["doors"].as_array().into_iter().flatten() {
-            let Some(offset) = door["offset"].as_i64() else {
-                continue;
-            };
-            let direction = if horizontal && i64::from(player.x) == start_x + offset {
-                if i64::from(player.y) == start_y - 1 {
-                    Some("north")
-                } else if i64::from(player.y) == start_y {
-                    Some("south")
+    super::structures::adjacent(state)
+        .into_iter()
+        .filter_map(|edge| {
+            let door = edge.door?;
+            let title = door["title"]
+                .as_str()
+                .filter(|title| !title.is_empty())
+                .unwrap_or("Door");
+            Some(NearbyDoor {
+                target: chatgrid::door_input::DoorTarget {
+                    structure_id: text(edge.wall, "id").into(),
+                    door_id: text(door, "id").into(),
+                    revision: door["revision"].as_u64().unwrap_or_default(),
+                },
+                label: if title.eq_ignore_ascii_case("door") {
+                    format!("Door {}", edge.direction)
                 } else {
-                    None
-                }
-            } else if !horizontal && i64::from(player.y) == start_y + offset {
-                if i64::from(player.x) == start_x - 1 {
-                    Some("east")
-                } else if i64::from(player.x) == start_x {
-                    Some("west")
-                } else {
-                    None
-                }
-            } else {
-                None
-            };
-            if let Some(direction) = direction {
-                let title = door["title"]
-                    .as_str()
-                    .filter(|title| !title.is_empty())
-                    .unwrap_or("Door");
-                let label = if title.eq_ignore_ascii_case("door") {
-                    format!("Door {direction}")
-                } else {
-                    format!("Door {direction} ({title})")
-                };
-                result.push(NearbyDoor {
-                    target: chatgrid::door_input::DoorTarget {
-                        structure_id: text(structure, "id").into(),
-                        door_id: text(door, "id").into(),
-                        revision: door["revision"].as_u64().unwrap_or_default(),
-                    },
-                    label,
-                });
-            }
-        }
-    }
-    result
+                    format!("Door {} ({title})", edge.direction)
+                },
+            })
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -1204,7 +1175,7 @@ mod tests {
             "item".into(),
             json!({"id":"item","title":"Cabinet","x":1,"endX":2,"y":1,"z":0,"carrierId":null}),
         );
-        state.structures.insert("wall".into(),json!({"id":"wall","floorZ":0,"startX":1,"startY":2,"orientation":"horizontal","doors":[{"id":"door","offset":0,"title":"Door"}]}));
+        state.structures.insert("wall".into(),json!({"id":"wall","floorZ":0,"startX":1,"startY":2,"orientation":"horizontal","length":1,"doors":[{"id":"door","offset":0,"title":"Door"}]}));
         let found = tile_discovery(&state, &Default::default());
         assert!(found.has_item && found.has_door);
         assert_eq!(found.labels.len(), 2);

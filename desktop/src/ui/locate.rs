@@ -67,11 +67,10 @@ impl App {
             .filter(|i| !item && i["carrierId"] == target.id)
             .filter_map(|i| i["title"].as_str())
             .collect();
-        let carrying = match titles.as_slice() {
-            [] => String::new(),
-            [one] => format!(", carrying {one}"),
-            [first, last] => format!(", carrying {first} and {last}"),
-            [rest @ .., last] => format!(", carrying {}, and {last}", rest.join(", ")),
+        let carrying = if titles.is_empty() {
+            String::new()
+        } else {
+            format!(", carrying {}", browser::format_titles(&titles))
         };
         self.say(&format!("{label}, {direction}, {place}{carrying}"), true);
     }

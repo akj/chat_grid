@@ -593,6 +593,16 @@ try {
             if (-not [ChatGridTestDesktop]::MenuEnabled($mainHandle,$gridMenu,$builderCommand)) {throw 'World Builder must be enabled after login with builder permissions.'}
         }
         Write-Output 'PASS: U includes yourself and the user count; Shift+Escape leaves the connection active.'
+        foreach ($readout in @(@(67, $(if ($TestDoors) {'0, 0, 40, Second floor. Structures: Door, north, closed, locked.'} else {'0, 0, 40, Second floor.'})),@(72,'You are holding nothing.'))) {
+            [void][ChatGridTestDesktop]::PostMessage($gridHandle,0x0100,[IntPtr]$readout[0],[IntPtr]::Zero)
+            $deadline=[DateTime]::UtcNow.AddSeconds(8)
+            while (($transcript.DocumentRange.GetText(-1).TrimEnd() -split '[\r\n]')[-1] -cne $readout[1]) {
+                if ([DateTime]::UtcNow -ge $deadline) {throw "Missing command readout $($readout[1]): $($transcript.DocumentRange.GetText(-1))"}
+                Start-Sleep -Milliseconds 50
+            }
+        }
+        Write-Output 'PASS: C reads the current location and adjacent structure state; H uses the shared held-item wording.'
+
 
         foreach ($line in @('First review line', 'Second review line')) {
             (Editable-Value $chat).SetValue($line)

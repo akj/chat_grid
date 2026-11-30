@@ -289,3 +289,5 @@ If items overlap there, select one first. Editing follows the item's permissions
 Pick up appears when your character stands on a square the item occupies.
 
 In Windows, U includes your own nickname and announces the connected-user count. Shift+Escape has no disconnect action. World Builder and user administration in the Grid menu are disabled when your current server permissions provide no actions.
+
+Windows C reads nearby wall titles and door direction/open/lock state after your current location. Its higher blip indicates an adjacent structure. Command feedback uses interface audio independently of voice, item, media and world layers; master-volume feedback uses the newly selected volume.

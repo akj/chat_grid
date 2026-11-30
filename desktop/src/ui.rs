@@ -19,6 +19,7 @@ mod navigation;
 mod piano;
 mod pin_entry;
 mod region_builder;
+mod structures;
 mod teleport;
 mod travelator_builder;
 
@@ -125,6 +126,7 @@ impl App {
     fn start_calibration(&mut self) {
         if !self.can_send_voice() {
             self.say("Voice send is disabled for this account.", true);
+            self.ui_cue(crate::sound::UiCue::Cancel);
         } else if self.calibration.is_some() {
             self.say("Mic calibration already running.", true);
         } else {
@@ -833,24 +835,24 @@ impl App {
             let (name, enabled) = match letter {
                 '1' => {
                     self.preferences.voice_enabled = !self.preferences.voice_enabled;
-                    ("Voice", self.preferences.voice_enabled)
+                    ("voice", self.preferences.voice_enabled)
                 }
                 '2' => {
                     self.preferences.item_enabled = !self.preferences.item_enabled;
-                    ("Item sounds", self.preferences.item_enabled)
+                    ("items", self.preferences.item_enabled)
                 }
                 '3' => {
                     self.preferences.media_enabled = !self.preferences.media_enabled;
-                    ("Media", self.preferences.media_enabled)
+                    ("media", self.preferences.media_enabled)
                 }
                 _ => {
                     self.preferences.world_enabled = !self.preferences.world_enabled;
-                    ("World sounds", self.preferences.world_enabled)
+                    ("world", self.preferences.world_enabled)
                 }
             };
             self.update_audio_scene();
             self.say(
-                &format!("{name} {}", if enabled { "on" } else { "off" }),
+                &format!("{name} layer {}.", if enabled { "on" } else { "off" }),
                 true,
             );
         } else if matches!(letter, '-' | '=') {
@@ -859,7 +861,10 @@ impl App {
             .clamp(0.0, 1.0);
             self.update_audio_scene();
             self.say(
-                &format!("{}%", (self.preferences.master_gain * 100.0).round() as u32),
+                &format!(
+                    "Master volume {}",
+                    (self.preferences.master_gain * 100.0).round() as u32
+                ),
                 true,
             );
         } else {
@@ -872,8 +877,9 @@ impl App {
     }
 
     fn coordinates(&self) {
-        if let Some(description) = browser::location_description(&self.state) {
+        if let Some((description, near_structure)) = structures::coordinate_readout(&self.state) {
             self.say(&description, true);
+            self.ui_cue(crate::sound::UiCue::Coordinates { near_structure });
         }
     }
 
