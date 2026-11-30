@@ -485,15 +485,15 @@ impl App {
         let Some(id) = self.menu.selected() else {
             return;
         };
-        if let Screen::ItemActions { item_id } = &self.screen {
-            if id != "inspect" {
-                self.request_item_actions(
-                    Some(&item_id.clone()),
-                    false,
-                    super::item_actions::Intent::Activate(item_id.clone(), id),
-                );
-                return;
-            }
+        if let Screen::ItemActions { item_id } = &self.screen
+            && id != "inspect"
+        {
+            self.request_item_actions(
+                Some(&item_id.clone()),
+                false,
+                super::item_actions::Intent::Activate(item_id.clone(), id),
+            );
+            return;
         }
         self.activate_menu_row(id);
     }
