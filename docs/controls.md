@@ -155,6 +155,10 @@ The number-key audio toggles act once per press; holding a key does not toggle r
 - `ArrowUp` / `ArrowDown`: Step value
 - `PageUp` / `PageDown`: Step by 10 increments
 
+These controls also apply to Windows numeric forms, including microphone gain.
+Stepping places the caret at the end; subsequent typing appends. Left/Right keep
+ordinary caret movement, and Escape cancels the draft.
+
 ## Menu/List Navigation Modes
 
 Applies to effect select, user/item list modes, item selection, item property list, and the shared option selector.
