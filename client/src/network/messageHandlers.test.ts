@@ -1,6 +1,6 @@
 import { incomingMessageSchema } from './protocol';
 import { describe, expect, it, vi } from 'vitest';
-import { createInitialState, type WorldItem } from '../state/gameState';
+import { createInitialState, type WallStructure, type WorldItem } from '../state/gameState';
 import { createOnMessageHandler } from './messageHandlers';
 import { createWhiteboardBehavior } from '../items/types/whiteboard/behavior';
 import type { ItemBehaviorDeps } from '../items/types/runtimeShared';
@@ -87,6 +87,57 @@ describe('travelator position audio', () => {
     }));
     expect(state.peers.get('peer-1')?.x).toBe(5);
     expect(playWorldSound).not.toHaveBeenCalled();
+  });
+});
+
+describe('elevator landing doors', () => {
+  function setup() {
+    const test = setupRemoteMovement();
+    test.state.player.x = 1;
+    test.state.player.y = 1;
+    test.state.elevatorItemId = 'car';
+    const wall: WallStructure = {
+      id: 'wall', title: 'Wall', floorZ: 0, orientation: 'horizontal', startX: 0, startY: 2, length: 3,
+      movementBlocked: true, soundTransmission: 0, occlusionLowpassHz: 500, height: 40, preset: 'brick', contactSound: '',
+      doors: [{
+        id: 'door', title: 'Door', offset: 1, revision: 1, hasPin: false, isLocked: false, isOpen: false,
+        unlockMode: 'none', keypadSides: 'both', pinRequiredFor: 'unlock', unlockTimeoutSeconds: 10,
+      }],
+    };
+    test.state.structures.set(wall.id, wall);
+    return test;
+  }
+
+  it('combines nearby doors with the normal exit result exactly once', async () => {
+    const { handler, updateStatus, pushChatMessage } = setup();
+    await handler({ type: 'item_elevator_status', itemId: 'car', event: 'exited', z: 0 });
+    expect(updateStatus).not.toHaveBeenCalled();
+    await handler({ type: 'item_action_result', itemId: 'car', action: 'use', ok: true, message: 'You exit Elevator on Ground.' });
+    expect(pushChatMessage).toHaveBeenLastCalledWith('You exit Elevator on Ground. Door north');
+    await handler({ type: 'item_action_result', itemId: 'car', action: 'use', ok: true, message: 'The elevator door is opening.' });
+    expect(pushChatMessage).toHaveBeenLastCalledWith('The elevator door is opening.');
+  });
+
+  it('includes nearby doors in an unexpected exit announcement', async () => {
+    const { handler, updateStatus, pushChatMessage } = setup();
+    await handler({ type: 'item_elevator_status', itemId: 'car', event: 'exited', z: 0, message: 'Elevator stopped unexpectedly.' });
+    expect(updateStatus).toHaveBeenLastCalledWith('Elevator stopped unexpectedly. Door north');
+    expect(pushChatMessage).not.toHaveBeenCalled();
+  });
+
+  it.each(['entered', 'moving', 'arrived'] as const)('does not announce landing doors while %s', async (event) => {
+    const { handler, updateStatus, pushChatMessage } = setup();
+    await handler({ type: 'item_elevator_status', itemId: 'car', event, z: 0 });
+    expect(updateStatus).not.toHaveBeenCalled();
+    expect(pushChatMessage).not.toHaveBeenCalled();
+  });
+
+  it('discards a pending landing after the player changes squares', async () => {
+    const { handler, state, pushChatMessage } = setup();
+    await handler({ type: 'item_elevator_status', itemId: 'car', event: 'exited', z: 0 });
+    state.player.x = 4;
+    await handler({ type: 'item_action_result', itemId: 'car', action: 'use', ok: true, message: 'You exit Elevator.' });
+    expect(pushChatMessage).toHaveBeenLastCalledWith('You exit Elevator.');
   });
 });
 

@@ -20,3 +20,10 @@ export function formatLocationReadout(
   if (platform) parts.push(platform.name);
   return parts.join(', ');
 }
+
+/** Combine arrival feedback and nearby features into a single screen-reader announcement. */
+export function formatLandingAnnouncement(prefix: string, labels: string[]): string {
+  const features = labels.join(', ');
+  if (!prefix || !features) return prefix || features;
+  return prefix + (/[.!?]$/.test(prefix) ? ' ' : '. ') + features;
+}

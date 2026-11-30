@@ -1,4 +1,4 @@
-import { formatCoordinate, formatLocationReadout } from './state/locationReadout';
+import { formatCoordinate, formatLandingAnnouncement, formatLocationReadout } from './state/locationReadout';
 import './styles.css';
 import { MOVEMENT_KEYS, resolveArrowMovement, WALKING_LETTERS } from './input/movement';
 import { TravelatorMovement, isTravelatorEntrance, travelatorAt } from './input/travelatorMovement';
@@ -41,7 +41,7 @@ import { dispatchModeInput } from './input/modeDispatcher';
 import { handleListControlKey, handleMenuRowKey } from './input/listController';
 import { createAdminController, type AdminMenuAction } from './input/adminController';
 import { createDoorControls } from './input/doorControls';
-import { adjacentDoors } from './state/structureGeometry';
+import { adjacentDoors, landingDoorLabels } from './state/structureGeometry';
 import { createWorldBuilderController } from './input/worldBuilderController';
 import { setupKeyboardInputHandlers } from './input/keyboardController';
 import {
@@ -547,6 +547,7 @@ const teleportTransition = new TeleportTransitionController({
     stopTeleportLoopAudio();
     activeTeleportLoopToken += 1;
     void audio.playSample(TELEPORT_SOUND_URL, WORLD_FOOTSTEP_GAIN);
+    announceLanding();
   },
   onCancel: () => {
     stopTeleportLoopAudio();
@@ -1541,7 +1542,7 @@ function updateTeleport(): void {
   stopTeleportLoopAudio();
   void refreshAudioSubscriptions(true);
   void audio.playSample(TELEPORT_SOUND_URL, WORLD_FOOTSTEP_GAIN);
-  updateStatus(completionStatus);
+  announceLanding(completionStatus);
 }
 
 /** Main animation/update loop for movement, spatial audio, and rendering. */
@@ -1674,18 +1675,19 @@ function attemptMovement(dx: number, dy: number, now: number, travelatorId?: str
   travelatorMovement.observe(now, audioLayers.world);
 
   const namesOnTile = getPeerNamesAtPosition(nextX, nextY);
-  const tileAnnouncements: string[] = [];
   if (namesOnTile.length > 0) {
-    tileAnnouncements.push(namesOnTile.join(', '));
     audio.sfxTileUserPing();
   }
-  if (itemsToAnnounce.length > 0) {
-    tileAnnouncements.push(itemsToAnnounce.map((item) => itemLabel(item)).join(', '));
-    audio.sfxTileItemPing();
-  }
-  if (tileAnnouncements.length > 0) {
-    updateStatus(tileAnnouncements.join('. '));
-  }
+  announceLanding(namesOnTile.join(', '), itemsToAnnounce.map(itemLabel));
+}
+
+/** Speak one arrival message and play one discovery cue for items and doors together. */
+function announceLanding(prefix = '', itemLabels: string[] = []): void {
+  const { x, y, z } = state.player;
+  const features = [...itemLabels, ...landingDoorLabels(state.structures.values(), x, y, z)];
+  if (features.length) audio.sfxTileItemPing();
+  const message = formatLandingAnnouncement(prefix, features);
+  if (message) updateStatus(message);
 }
 
 /** Checks microphone permission state when Permissions API support is available. */
