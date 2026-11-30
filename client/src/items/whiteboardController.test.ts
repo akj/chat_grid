@@ -1,9 +1,11 @@
+import { applyServerItemUiDefinitions } from './itemRegistry';
 import { describe, expect, it, vi } from 'vitest';
 import { createInitialState, type WorldItem } from '../state/gameState';
 import { createConfirmationController } from '../input/confirmationController';
 import { createWhiteboardController } from './whiteboardController';
 
 function setup() {
+  applyServerItemUiDefinitions({ itemTypes: [{ type: 'whiteboard', editableProperties: ['title'], interactionMetadata: { maxEntries: 20, maxMessageLength: 255 } }] });
   const state = createInitialState();
   state.player.id = 'self';
   const item: WorldItem = {
@@ -27,6 +29,19 @@ function setup() {
 }
 
 describe('whiteboard controls', () => {
+  it('uses server interaction limits for entry availability and writing', () => {
+    const { controller, input, state, applyTextInputEdit } = setup();
+    applyServerItemUiDefinitions({ itemTypes: [{ type: 'whiteboard', interactionMetadata: { maxEntries: 2, maxMessageLength: 17 } }] });
+    controller.open('board', 'read');
+    input('Enter', '', true);
+    expect(state.mode).toBe('whiteboardRead');
+    applyServerItemUiDefinitions({ itemTypes: [{ type: 'whiteboard', interactionMetadata: { maxEntries: 3, maxMessageLength: 17 } }] });
+    input('Enter', '', true);
+    expect(controller.textEntry()?.maxLength).toBe(17);
+    input('KeyX', 'x');
+    expect(applyTextInputEdit).toHaveBeenLastCalledWith('KeyX', 'x', 17, false);
+  });
+
   it('reads one selected row and offers message actions on Enter', () => {
     const { controller, status, input, send, state } = setup();
     controller.open('board', 'read');

@@ -70,6 +70,7 @@ from .item_catalog import (
     ITEM_TYPE_EDITABLE_PROPERTIES,
     ITEM_TYPE_LABELS,
     ITEM_TYPE_PROPERTY_METADATA,
+    get_item_interaction_metadata,
     ITEM_TYPE_SEQUENCE,
     ITEM_TYPE_TOOLTIPS,
     get_item_definition,
@@ -1793,6 +1794,7 @@ class SignalingServer:
                     "capabilities": list(get_item_definition(item_type).capabilities),
                     "editableProperties": editable,
                     "propertyMetadata": ITEM_TYPE_PROPERTY_METADATA.get(item_type, {}),
+                    "interactionMetadata": get_item_interaction_metadata(item_type),
                     "globalProperties": get_item_global_properties(item_type),
                 }
             )
