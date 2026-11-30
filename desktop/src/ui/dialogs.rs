@@ -11,6 +11,7 @@ thread_local! {
 }
 
 pub(super) enum TextAction {
+    CheckpointLabel,
     Nickname,
     BuilderProperty {
         key: String,
@@ -195,6 +196,7 @@ fn valid(app: &App, generation: u64) -> bool {
 
 fn apply_text(app: &mut App, action: TextAction, value: String) {
     match action {
+        TextAction::CheckpointLabel => app.capture_checkpoint(value),
         TextAction::BuilderProperty { key, numeric } => {
             app.remember_builder_draft(&key, &value);
             let value = match parse_property_text(&value, numeric) {

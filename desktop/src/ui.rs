@@ -2,6 +2,7 @@
 
 mod browser;
 mod builder;
+mod checkpoints;
 mod dialogs;
 mod forms;
 mod navigation;
@@ -55,6 +56,7 @@ struct App {
     dialog_active: bool,
     world_generation: u64,
     builder: builder::Builder,
+    checkpoint_request: Option<checkpoints::Pending>,
     builder_option_parent: Option<Option<String>>,
     history: TextCtrl,
     status: StaticText,
@@ -118,6 +120,7 @@ impl App {
                     previous.disconnect();
                 }
                 self.world_generation = self.world_generation.wrapping_add(1);
+                self.checkpoint_request = None;
                 self.builder = builder::Builder::default();
                 self.builder_option_parent = None;
                 self.state = SessionState::default();
@@ -179,6 +182,7 @@ impl App {
             session.disconnect();
         }
         self.world_generation = self.world_generation.wrapping_add(1);
+        self.checkpoint_request = None;
         self.builder = builder::Builder::default();
         self.builder_option_parent = None;
         self.state = SessionState::default();
@@ -229,6 +233,7 @@ impl App {
                     self.voice = None;
                     self.status.set_label("Disconnected");
                     self.world_generation = self.world_generation.wrapping_add(1);
+                    self.checkpoint_request = None;
                     self.builder = builder::Builder::default();
                     self.builder_option_parent = None;
                     self.state = SessionState::default();
@@ -248,6 +253,7 @@ impl App {
                 SessionEvent::Packet(packet) => {
                     if packet["type"] == "world_restored" {
                         self.world_generation = self.world_generation.wrapping_add(1);
+                        self.checkpoint_world_restored();
                         self.builder = builder::Builder::default();
                         self.builder_option_parent = None;
                     }
@@ -263,7 +269,7 @@ impl App {
                             let _ = sounds.play_world(cue);
                         }
                     }
-                    if !self.builder_result(&packet) {
+                    if !self.checkpoint_result(&packet) && !self.builder_result(&packet) {
                         self.present(&packet);
                     }
                     self.present_navigation(&packet, &previous_items);
@@ -779,6 +785,7 @@ pub fn run() {
             dialog_active: false,
             world_generation: 0,
             builder: builder::Builder::default(),
+            checkpoint_request: None,
             builder_option_parent: None,
             history,
             status,

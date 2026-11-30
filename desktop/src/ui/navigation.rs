@@ -60,6 +60,7 @@ impl App {
         self.menu_rows = rows;
         self.menu_label.set_label(match self.screen {
             Screen::Builder => "World Builder",
+            Screen::Checkpoints(ref page) => page.title(),
             Screen::BuilderPlatforms => "Platforms",
             Screen::BuilderPlatform { .. } => "Platform properties",
             Screen::BuilderOptions { .. } => "Choose value",
@@ -148,6 +149,7 @@ impl App {
                     }
                     Screen::BuilderPlatform { .. } => self.open_screen(Screen::BuilderPlatforms),
                     Screen::BuilderPlatforms => self.open_screen(Screen::Builder),
+                    Screen::Checkpoints(page) => self.checkpoint_back(page),
                     Screen::PropertyOptions { item_id, .. } => {
                         self.open_screen(Screen::Properties {
                             item_id,
@@ -372,6 +374,7 @@ impl App {
             Screen::Grid
             | Screen::Builder
             | Screen::BuilderPlatforms
+            | Screen::Checkpoints(_)
             | Screen::BuilderPlatform { .. }
             | Screen::BuilderOptions { .. } => {}
         }
