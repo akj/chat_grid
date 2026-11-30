@@ -181,6 +181,51 @@ pub(super) fn collect_emitters(state: &SessionState) -> BTreeMap<String, Emitter
             },
         );
     }
+    let local = state.player.as_ref().and_then(|player| {
+        player.riding_travelator_id.as_deref().map(|belt| {
+            (
+                player.id.clone(),
+                belt.to_owned(),
+                player.acoustic_zone_id.clone(),
+            )
+        })
+    });
+    let peers = state.users.iter().filter_map(|(id, user)| {
+        user["ridingTravelatorId"].as_str().map(|belt| {
+            (
+                id.clone(),
+                belt.to_owned(),
+                user["acousticZoneId"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned(),
+            )
+        })
+    });
+    for (id, belt, zone) in local.into_iter().chain(peers) {
+        if !state.travelators.contains_key(&belt) || zone.starts_with("elevator:") {
+            continue;
+        }
+        emitters.insert(
+            format!("rider:{id}"),
+            EmitterSpec {
+                sound: "/sounds/travelator_slide.ogg".into(),
+                layer: AudioLayer::World,
+                initial_delay: Duration::ZERO,
+                loop_delay: Duration::ZERO,
+                geometry: Geometry::Item {
+                    min: [0.0; 3],
+                    max: [0.0; 3],
+                    carrier: Some(id),
+                    floors: Vec::new(),
+                },
+                volume: super::FOOTSTEP_GAIN,
+                range: HEARING_RADIUS,
+                directional: false,
+                facing: 0.0,
+            },
+        );
+    }
     let catalog = state
         .welcome
         .as_ref()

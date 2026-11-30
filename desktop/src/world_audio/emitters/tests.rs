@@ -305,3 +305,40 @@ fn cabin_ambience_is_centered_for_riders_and_fades_through_real_door_phases() {
     scene.update(&state, AudioSettings::default());
     assert!(scene.playback_specs(&BTreeSet::new()).is_empty());
 }
+
+#[test]
+fn canonical_riders_have_moving_shared_world_sources_and_stop_on_departure() {
+    let mut state = world();
+    state.items.clear();
+    state.travelators.insert(
+        "belt".into(),
+        json!({"id":"belt","startX":0,"startY":1,"endX":5,"endY":1,"floorZ":1,"direction":"east"}),
+    );
+    state.player.as_mut().unwrap().riding_travelator_id = Some("belt".into());
+    state.users.insert("peer".into(),json!({"id":"peer","x":3,"y":1,"z":1,"acousticZoneId":"floor:1","ridingTravelatorId":"belt"}));
+    let mut scene = scene(&state);
+    assert_eq!(
+        scene.mix_emitter("rider:self").gain,
+        super::super::FOOTSTEP_GAIN
+    );
+    assert_eq!(scene.mix_emitter("rider:self").pan, 0.0);
+    assert!(scene.mix_emitter("rider:peer").gain > 0.0);
+    assert!(scene.mix_emitter("rider:peer").pan > 0.0);
+    assert_eq!(scene.emitter_position("rider:peer").unwrap().x, 3.0);
+    state.users.get_mut("peer").unwrap()["x"] = json!(4);
+    scene.update(&state, AudioSettings::default());
+    assert_eq!(scene.emitter_position("rider:peer").unwrap().x, 4.0);
+    scene.update(
+        &state,
+        AudioSettings {
+            world_enabled: false,
+            ..Default::default()
+        },
+    );
+    assert!(scene.playback_specs(&BTreeSet::new()).is_empty());
+    state.player.as_mut().unwrap().riding_travelator_id = None;
+    state.users.get_mut("peer").unwrap()["ridingTravelatorId"] = Value::Null;
+    scene.update(&state, AudioSettings::default());
+    assert!(scene.emitter_position("rider:self").is_none());
+    assert!(scene.emitter_position("rider:peer").is_none());
+}
