@@ -285,6 +285,7 @@ pub(super) fn settings(parent: &Frame, current: &super::Preferences) -> Option<s
             .get_selection()
             .and_then(|index| output_choices.get(index as usize))
             .and_then(|choice| choice.id.clone()),
+        listen: current.listen.clone(),
         microphone_gain: current.microphone_gain,
         hrtf: hrtf.get_value(),
         mono: mono.get_value(),

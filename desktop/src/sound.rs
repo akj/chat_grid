@@ -198,10 +198,16 @@ impl SoundPlayer {
         }
     }
 
-    pub fn update_world(&self, state: &SessionState, settings: AudioSettings) {
+    pub fn update_world(
+        &self,
+        state: &SessionState,
+        volumes: BTreeMap<String, f32>,
+        settings: AudioSettings,
+    ) {
         self.set_mono(settings.mono);
         if let Ok(mut scene) = self.scene.write() {
             scene.update(state, settings);
+            scene.set_voice_gains(volumes);
         }
         if let Some(sets) = state
             .welcome

@@ -4,7 +4,7 @@ use super::{App, Preferences};
 impl App {
     pub(super) fn apply_settings(&mut self, mut preferences: Preferences) {
         // Calibration can finish while Settings is open; its live gain is authoritative.
-        preferences.microphone_gain = self.preferences.microphone_gain;
+        preserve_live_settings(&mut preferences, &self.preferences);
         let prepared = (|| {
             let output = prepare_output(
                 self.sounds.as_ref(),
@@ -71,6 +71,12 @@ impl App {
     }
 }
 
+// These fields are managed outside Settings and can change while its form is open.
+fn preserve_live_settings(draft: &mut Preferences, current: &Preferences) {
+    draft.microphone_gain = current.microphone_gain;
+    draft.listen = current.listen.clone();
+}
+
 // An unavailable unchanged output must not prevent saving independent local preferences.
 fn prepare_output(
     sounds: Option<&crate::sound::SoundPlayer>,
@@ -90,6 +96,22 @@ fn prepare_output(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn settings_save_preserves_live_capture_and_personal_listening_changes() {
+        let mut current = Preferences::default();
+        let mut draft = current.clone();
+        draft.master_gain = 0.2;
+        current.microphone_gain = 2.0;
+        let peer = serde_json::json!({"id":"peer","userId":"42","nickname":"Alice"});
+        current.listen.adjust(&peer, 1);
+        current.listen.toggle("grid", "listener", &peer);
+        preserve_live_settings(&mut draft, &current);
+        assert_eq!(draft.master_gain, 0.2);
+        assert_eq!(draft.microphone_gain, 2.0);
+        assert_eq!(draft.listen.gain(&peer), 1.05);
+        assert!(draft.listen.muted("grid", "listener", &peer));
+    }
 
     #[test]
     fn unchanged_output_allows_local_settings_without_any_playback_device() {
