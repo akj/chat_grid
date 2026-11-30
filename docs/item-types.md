@@ -4,9 +4,9 @@
 
 Add a **Sign** for text that visitors can read with Enter. A new sign is blank. Its owner, or someone with permission to edit any item, can set up to 1,000 characters in the ordinary item property editor. Reading a sign announces its text only to the reader.
 
-Add a **Whiteboard** for up to 20 shared messages of 255 characters each. Messages appear in insertion order. Enter opens the list and reads one row. Anyone permitted to use the board can add, replace, or remove a message, including one written by another user. Replacing a message keeps its position. The **Add message** row appears whenever a slot is available, including on an empty board. The board must still be accessible when a change is submitted. The item title uses normal ownership permissions.
+Add a **Whiteboard** for up to 20 shared messages of 255 characters each. Messages appear in insertion order. Enter opens the list and reads one row. Anyone permitted to use the board can add, replace, or erase a message, including one written by another user. Replacing a message keeps its position. The **Add message** row appears whenever a slot is available, including on an empty board. The board must still be accessible when a change is submitted. The item title uses normal ownership permissions.
 
-Sign text and board messages are saved with the item. Duplicates have independent contents. Adding or replacing a message plays a short writing sound at the whiteboard. Reading or removing a message is silent to other players.
+Sign text and board messages are saved with the item. Duplicates have independent contents. Adding or replacing a message plays a short writing sound at the whiteboard. Reading or erasing a message is silent to other players.
 
 ## Widget dimensions
 

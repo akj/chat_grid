@@ -1,7 +1,7 @@
 """Whiteboard metadata and limits shared by its authoritative actions."""
 
 LABEL = "whiteboard"
-TOOLTIP = "Enter opens the list of messages. Choose one to replace or remove it. Shift+Enter adds a message when there is room."
+TOOLTIP = "Enter opens the list of messages. Choose one to replace or erase it. Shift+Enter adds a message when there is room."
 EDITABLE_PROPERTIES: tuple[str, ...] = ("title",)
 CAPABILITIES: tuple[str, ...] = ("editable", "carryable", "deletable", "usable")
 USE_SOUND = "sounds/whiteboard.ogg"
@@ -22,6 +22,6 @@ PROPERTY_METADATA: dict[str, dict[str, object]] = {
     },
     "entries": {
         "valueType": "text",
-        "tooltip": "Up to 20 shared messages. Use the board to read, add, replace or remove a message.",
+        "tooltip": "Up to 20 shared messages. Use the board to read, add, replace or erase a message.",
     },
 }

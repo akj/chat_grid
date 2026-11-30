@@ -10,7 +10,7 @@ def validate_update(item: WorldItem, next_params: dict) -> dict:
     entries = next_params.get("entries", [])
     if entries != item.params.get("entries", []):
         raise ValueError(
-            "Use the whiteboard's add and remove actions to change messages."
+            "Use the whiteboard's add, replace, and erase actions to change messages."
         )
     if not isinstance(entries, list) or len(entries) > MAX_ENTRIES:
         raise ValueError("Invalid whiteboard messages.")

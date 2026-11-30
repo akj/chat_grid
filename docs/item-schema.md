@@ -79,9 +79,9 @@ The optional integer fields `endX`, `endY` and `endZ` give compact inclusive per
 
 ### Signs and whiteboards
 
-The whiteboard's `useSound` is `sounds/whiteboard.ogg`. The server plays it once after accepting an addition or replacement. Opening the reader or editor, removing a message, and rejected writes do not play it.
+The whiteboard's `useSound` is `sounds/whiteboard.ogg`. The server plays it once after accepting an addition or replacement. Opening the reader or editor, erasing a message, and rejected writes do not play it.
 
-Signs store their text in `params.text`, initially an empty string, with a 1,000-character maximum. Whiteboards store an ordered `params.entries` list, initially empty. Each entry has a stable `id` and nonblank `text` of at most 255 characters. The server assigns the ID on append and removes by ID so concurrent changes cannot shift a deletion to another message. A board holds at most 20 entries.
+Signs store their text in `params.text`, initially an empty string, with a 1,000-character maximum. Whiteboards store an ordered `params.entries` list, initially empty. Each entry has a stable `id` and nonblank `text` of at most 255 characters. The server assigns the ID on append and erases by ID so concurrent changes cannot shift an erasure to another message. A board holds at most 20 entries.
 
 ### Shared emitter params (all types except `radio_station`, `sign`, and `whiteboard`)
 

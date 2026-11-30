@@ -1469,7 +1469,7 @@ class ItemRuntime:
                 or {
                     "add": "Message added.",
                     "replace": "Message replaced.",
-                    "remove": "Message removed.",
+                    "remove": "Message erased.",
                 }[packet.action],
             ),
         )

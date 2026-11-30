@@ -39,7 +39,7 @@ describe('whiteboard controls', () => {
     input('ArrowDown');
     expect(status).toHaveBeenLastCalledWith('Welcome');
     input('Space');
-    expect(status.mock.lastCall?.[0]).toContain('Remove current message');
+    expect(status.mock.lastCall?.[0]).toContain('Erase message');
     expect(send).not.toHaveBeenCalled();
   });
 
@@ -137,8 +137,8 @@ describe('whiteboard controls', () => {
     confirmation.handleInput('ArrowDown', '');
     confirmation.handleInput('Enter', '');
     item.params.entries = [];
-    controller.result({ type: 'whiteboard_result', itemId: 'board', requestId: 'whiteboard-1', ok: true, message: 'Message removed.' });
-    expect(status).toHaveBeenLastCalledWith('Message removed. Add message');
+    controller.result({ type: 'whiteboard_result', itemId: 'board', requestId: 'whiteboard-1', ok: true, message: 'Message erased.' });
+    expect(status).toHaveBeenLastCalledWith('Message erased. Add message');
     input('Enter');
     expect(state.mode).toBe('whiteboardEdit');
   });
@@ -167,7 +167,7 @@ describe('whiteboard controls', () => {
     const commands = when === 'before menu' ? controller.commands() : priorCommands;
     commands.find((entry) => entry.id === 'whiteboardRemove')?.run();
     expect(send).not.toHaveBeenCalled();
-    expect(status).toHaveBeenLastCalledWith('That message was removed. Read another message before choosing an action.');
+    expect(status).toHaveBeenLastCalledWith('That message was erased. Read another message before choosing an action.');
   });
 
   it('closes its confirmation if the board disappears and ignores the old confirmation', () => {

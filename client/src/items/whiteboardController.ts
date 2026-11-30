@@ -73,7 +73,7 @@ export function createWhiteboardController(deps: Deps) {
     if (pending) return;
     if (!entry && entries().length >= 20) {
       deps.state.mode = 'whiteboardRead';
-      readCurrent('The whiteboard is full. Remove a message to make room. ');
+      readCurrent('The whiteboard is full. Erase a message to make room. ');
       return;
     }
     editingEntry = entry ? { ...entry } : null;
@@ -101,7 +101,7 @@ export function createWhiteboardController(deps: Deps) {
     const entry = entries().find((value) => value.id === entryId);
     if (!entry) {
       deps.state.mode = 'whiteboardRead';
-      deps.status('That message was removed. Read another message before choosing an action.');
+      deps.status('That message was erased. Read another message before choosing an action.');
     }
     return entry;
   }
@@ -110,7 +110,7 @@ export function createWhiteboardController(deps: Deps) {
     const entry = findEntry(boardId, entryId);
     if (!entry || pending) return;
     confirmation = {
-      prompt: `Remove message ${entry.text}?`,
+      prompt: `Erase message ${entry.text}?`,
       onConfirm: () => {
         confirmation = null;
         if (boardId !== itemId || !deps.state.items.has(boardId)) { deps.state.mode = 'normal'; return; }
@@ -130,8 +130,8 @@ export function createWhiteboardController(deps: Deps) {
         if (entry) edit(entry);
       },
     }, {
-      id: 'whiteboardRemove', label: 'Remove current message', shortcut: '', section: 'Whiteboard',
-      tooltip: 'Remove the selected message after confirmation.', run: () => remove(boardId, entryId),
+      id: 'whiteboardRemove', label: 'Erase message', shortcut: '', section: 'Whiteboard',
+      tooltip: 'Erase the selected message after confirmation.', run: () => remove(boardId, entryId),
     }];
   }
 
@@ -228,7 +228,7 @@ export function createWhiteboardController(deps: Deps) {
     const selectedIndex = list.findIndex((entry) => entry.id === selectedId);
     const control = handleMenuRowKey(input.code, input.key, list, selectedIndex >= 0 ? selectedIndex : index - 1, {
       label: (entry) => entry.text,
-      tooltip: (entry) => entry.id ? 'Enter offers Replace message and Remove current message. Up and Down browse. Shift+Enter adds a message when there is room.' : 'Enter adds a message of up to 255 characters.',
+      tooltip: (entry) => entry.id ? 'Enter offers Replace message and Erase message. Up and Down browse. Shift+Enter adds a message when there is room.' : 'Enter adds a message of up to 255 characters.',
       updateStatus: deps.status,
       blip: deps.blip,
     });

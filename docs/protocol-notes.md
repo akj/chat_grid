@@ -39,7 +39,7 @@ This is a behavior guide for packet semantics beyond raw schemas.
 - `chat_message`: player chat.
 - `ping`: latency measurement.
 - `item_add`, `item_pickup`, `item_drop`, `item_delete`, `item_use`, `item_update`: item actions.
-- `whiteboard_action` includes the board's `itemId` and a `requestId`. Add supplies `text`. Replace supplies `entryId`, `expectedText` and the new `text`. Remove supplies `entryId` and the text shown in the confirmation as `expectedText`. The server checks item-use permission, current access and the expected text before applying the change. Successful changes use the normal item upsert and persistence paths.
+- `whiteboard_action` includes the board's `itemId` and a `requestId`. Add supplies `text`. Replace supplies `entryId`, `expectedText` and the new `text`. Erase (`remove`) supplies `entryId` and the text shown in the confirmation as `expectedText`. The server checks item-use permission, current access and the expected text before applying the change. Successful changes use the normal item upsert and persistence paths.
 - `item_transfer_targets`: request active ownership-transfer accounts, including offline accounts and excluding the current owner. The item must be on the ground at the sender’s square or held by the sender.
 - `item_transfer`: transfer item ownership to another account (`targetUserId` required), without moving it or changing its carrier.
 - `item_hand_targets`: request eligible recipients for an item held by the sender: online, another user on the same floor within five grid squares (Chebyshev distance), with pickup permission for the item and a free carrying slot. The sender also needs pickup/drop permission.

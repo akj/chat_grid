@@ -44,7 +44,7 @@ def change_entries(
         (i for i, entry in enumerate(entries) if entry["id"] == entry_id), None
     )
     if index is None:
-        raise ValueError("That message has already been removed.")
+        raise ValueError("That message has already been erased.")
     if (action == "replace" or expected_text is not None) and entries[index][
         "text"
     ] != expected_text:
