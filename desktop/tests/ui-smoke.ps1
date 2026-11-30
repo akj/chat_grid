@@ -4,6 +4,7 @@ param(
     [string]$Report,
     [string]$ServerUrl,
     [switch]$PianoScenario,
+    [switch]$WritingScenario,
     [switch]$TestBuilder,
     [switch]$TestDoors
 )
@@ -86,6 +87,7 @@ if (-not $OnTestDesktop) {
     if ($TestDoors) { $arguments += ' -TestDoors' }
     if ($ServerUrl) { $arguments += ' -ServerUrl "' + $ServerUrl + '"' }
     if ($PianoScenario) { $arguments += ' -PianoScenario' }
+    if ($WritingScenario) { $arguments += ' -WritingScenario' }
     $harness = $testDesktop.Start($hostExecutable, $arguments, $profilePath)
     try {
         if (-not $harness.WaitForExit(120000)) { throw 'Isolated UI harness did not finish within two minutes.' }
@@ -491,7 +493,11 @@ try {
             Write-Output 'PASS: create role, assign role, ban and unban a fixture account, and cancel account deletion.'
         }
         Write-Output 'PASS: real-grid login, protected password, native item property list, title editing and value-only confirmation.'
-        if ($PianoScenario) { . (Join-Path $PSScriptRoot 'piano-scenario.ps1') } else {
+        if ($PianoScenario -or $WritingScenario) {
+            . (Join-Path $PSScriptRoot 'item-scenario.ps1')
+            if ($WritingScenario) { . (Join-Path $PSScriptRoot 'writing-scenario.ps1') }
+            else { . (Join-Path $PSScriptRoot 'piano-scenario.ps1') }
+        } else {
         if ($TestBuilder) {
             function Edit-BuilderField([string]$Label,[string]$Current,[string]$New,$ExpectedDraft=$null) {
                 $list=Find-NamedElement $window 'Menu' -ControlType ([Windows.Automation.ControlType]::List)
