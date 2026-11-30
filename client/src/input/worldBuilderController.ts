@@ -520,6 +520,7 @@ export function createWorldBuilderController(deps: WorldBuilderDeps) {
       ambianceBuilderController.setTypes(next);
     },
     open,
+    hasActions: () => rootActions().length > 0,
     handleRoot,
     handleCheckpointInput: checkpointController.handleInput,
     handleCheckpointResult: checkpointController.result,
