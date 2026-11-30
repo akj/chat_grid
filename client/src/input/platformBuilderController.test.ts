@@ -3,8 +3,15 @@ import { createInitialState } from '../state/gameState';
 import { createPlatformBuilderController } from './platformBuilderController';
 import { parseCoordinate } from './coordinateControls';
 
+import catalog from '../../../server/app/builder_fields/platform.json';
+import { builderFieldSchema } from '../state/builderCatalog';
+
 function setup() {
   const state = createInitialState();
+  state.builderCatalog.platform = builderFieldSchema.array().parse(catalog);
+  state.builderCatalog.platform.find((row) => row.id === 'footstepSet')!.options = [
+    { id: 'default', label: 'Default' }, { id: 'wood', label: 'Wood' },
+  ];
   state.player.x = 0;
   state.player.y = 0;
   const platform = { id: 'ground', name: 'Ground', startX: 0, startY: 0, endX: 40, endY: 40, z: 0 };
@@ -26,10 +33,6 @@ function setup() {
 describe('platform coordinate editing', () => {
   it('uses shared footstep choices and announces only the accepted sound set', () => {
     const { controller, state, send, updateStatus, openOptionSelector } = setup();
-    controller.setFootstepSets([
-      { id: 'default', title: 'Default', urls: ['/sounds/steps/default/step-1.ogg'] },
-      { id: 'wood', title: 'Wood', urls: ['/sounds/steps/wood/step-1.ogg'] },
-    ]);
     controller.openList();
     controller.handleList('ArrowDown', 'ArrowDown');
     controller.handleList('Enter', 'Enter');

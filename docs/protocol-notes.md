@@ -170,7 +170,8 @@ This is a behavior guide for packet semantics beyond raw schemas.
   - `expectedClientRevision`: browser asset revision required by this server instance
   - `gridName`: server-owned user-facing grid name
   - `welcomeMessage`: server-owned pre-login welcome string
-- `welcome.uiDefinitions`: server-provided item UI definitions:
+- `welcome.uiDefinitions` supplies shared editor definitions.
+  - `builderCatalog` supplies ordered World Builder rows for platforms, regions and travelators. Each row provides its label, tooltip and value type. Fields may include a range, choices, a default or a text length limit. A contextual action appears only in the object list, new draft or existing object editor. Platform footstep choices come from the connected grid.
   - `itemTypeOrder`: add-item menu order, alphabetical by displayed type label
   - `itemTypes[].tooltip`: item-level tooltip/help text
   - `itemTypes[].capabilities`: server-declared actions supported by the type
