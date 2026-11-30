@@ -59,6 +59,7 @@ async fn real_room_positions_and_filters_remote_pcm() {
         crate::input_audio::InputAudio::new(1.0),
     )
     .unwrap();
+    tokio::join!(wait_until_joined(&sender), wait_until_joined(&voice));
     let calibration = crate::input_audio::Calibration::start(input.clone()).unwrap();
     let gain = tokio::time::timeout(Duration::from_secs(10), async {
         loop {
@@ -80,7 +81,8 @@ async fn real_room_positions_and_filters_remote_pcm() {
     sender.toggle_microphone();
     assert!(
         hear_side(&mut pcm, true).await,
-        "Expected right-positioned voice; {:?}",
+        "Expected right-positioned voice; sender {:?}, listener {:?}",
+        sender.messages().collect::<Vec<_>>(),
         voice.messages().collect::<Vec<_>>()
     );
     state.users.get_mut("speaker").unwrap()["z"] = json!(50);
@@ -140,6 +142,27 @@ async fn real_room_positions_and_filters_remote_pcm() {
     drop(voice);
     tone.abort();
     drop(sender);
+}
+
+async fn wait_until_joined(voice: &Voice) {
+    tokio::time::timeout(Duration::from_secs(65), async {
+        loop {
+            if let Some(message) = voice.messages().next() {
+                assert_eq!(
+                    message, "Test room joined.",
+                    "Unexpected RTC connection result"
+                );
+                return;
+            }
+            assert!(
+                !voice.disconnected(),
+                "RTC room ended before the test joined"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("RTC connection did not complete");
 }
 
 async fn hear_side(pcm: &mut impl Iterator<Item = f32>, right: bool) -> bool {

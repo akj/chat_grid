@@ -120,6 +120,8 @@ async fn run(
             change = controls.changed() => if change.is_err() { return; }
         }
     };
+    #[cfg(test)]
+    let _ = events_tx.send("Test room joined.".into());
     let mut mic: Option<Microphone> = None;
     let mut next_check = tokio::time::interval(Duration::from_millis(50));
     let mut leaving = HashMap::new();
