@@ -1,3 +1,7 @@
+import { URL as NodeURL } from 'node:url';
+import { readFileSync } from 'node:fs';
+import { builderFieldSchema } from '../state/builderCatalog';
+const sharedDoorFields = builderFieldSchema.array().parse(JSON.parse(readFileSync(new NodeURL('../../../server/app/builder_fields/door.json', import.meta.url), 'utf8')));
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createDoorControls } from './doorControls';
@@ -53,7 +57,7 @@ describe('door controls', () => {
     const status = vi.fn();
     const choose = vi.fn<(request: OptionSelectorRequest) => void>();
     const edited = { ...wall, doors: wall.doors!.map((door) => ({ ...door })) };
-    const controls = createDoorControls({
+    const controls = createDoorControls({ getFields: () => sharedDoorFields,
       send: vi.fn(), blip: vi.fn(), textState: { nicknameInput: '', cursorPos: 0 },
       applyTextInputEdit: vi.fn(), setReplaceTextOnNextType: vi.fn(), setMode: vi.fn(),
       getMode: () => 'normal', getWall: () => edited, choose, confirm: vi.fn(), status, normal: vi.fn(),
@@ -112,7 +116,7 @@ describe('door controls', () => {
     const status = vi.fn();
     const setMode = vi.fn();
     const send = vi.fn();
-    const controls = createDoorControls({
+    const controls = createDoorControls({ getFields: () => sharedDoorFields,
       send,
       blip: vi.fn(),
       textState: { nicknameInput: '', cursorPos: 0 },
@@ -171,7 +175,7 @@ function interactionSetup() {
   const status = vi.fn();
   let mode: import('../state/gameState').GameMode = 'normal';
   const setMode = vi.fn((value: typeof mode) => { mode = value; });
-  const controls = createDoorControls({
+  const controls = createDoorControls({ getFields: () => sharedDoorFields,
     send, status, setMode, getMode: () => mode,
     blip: vi.fn(), textState: { nicknameInput: '', cursorPos: 0 },
     applyTextInputEdit: vi.fn(), setReplaceTextOnNextType: vi.fn(),

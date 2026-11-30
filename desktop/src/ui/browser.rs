@@ -55,6 +55,7 @@ pub(super) enum Screen {
     BuilderRegion {
         id: String,
     },
+    Checkpoints(super::checkpoints::Page),
     BuilderPlatform {
         id: Option<String>,
     },
@@ -426,6 +427,7 @@ pub(super) fn rows(screen: &Screen, state: &SessionState) -> Vec<Row> {
         | Screen::TravelatorOptions { .. }
         | Screen::BuilderRegions
         | Screen::BuilderRegion { .. }
+        | Screen::Checkpoints(_)
         | Screen::BuilderPlatform { .. }
         | Screen::BuilderOptions { .. } => vec![],
         Screen::Admin(page) => page.rows(state),

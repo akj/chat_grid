@@ -209,37 +209,60 @@ class AmbianceService:
             raise AmbianceError("Unknown ambiance edge.")
         if delta not in {-1, 1}:
             raise AmbianceError("Ambiance resize delta must be -1 or 1.")
-        values = current.model_dump()
         coordinate = {
             "west": "startX",
             "east": "endX",
             "south": "startY",
             "north": "endY",
         }[edge]
-        values[coordinate] += delta
-        resized = self._validated_replacement(values)
-        self.ambiances[resized.id] = resized
-        return resized
+        return self.set_ambiance_edge(
+            ambiance_id, edge=edge, coordinate=getattr(current, coordinate) + delta
+        )
+
+    def set_ambiance_edge(
+        self, ambiance_id: str, *, edge: str, coordinate: int
+    ) -> AmbianceRegion:
+        """Atomically replace one absolute edge using the shared geometry validation."""
+        current = self._get(ambiance_id)
+        key = {
+            "west": "startX",
+            "east": "endX",
+            "south": "startY",
+            "north": "endY",
+        }.get(edge)
+        if key is None:
+            raise AmbianceError("Unknown ambiance edge.")
+        values = current.model_dump()
+        values[key] = coordinate
+        updated = self._validated_replacement(values)
+        self.ambiances[updated.id] = updated
+        return updated
 
     def slide_ambiance(
-        self,
-        ambiance_id: str,
-        *,
-        axis: str,
-        delta: int,
+        self, ambiance_id: str, *, axis: str, delta: int
     ) -> AmbianceRegion:
         """Translate a complete rectangle by one cell along one axis."""
+        if delta not in {-1, 1}:
+            raise AmbianceError("Ambiance slide delta must be -1 or 1.")
+        current = self._get(ambiance_id)
+        coordinate = current.startX if axis == "x" else current.startY
+        return self.slide_ambiance_to(
+            ambiance_id, axis=axis, coordinate=coordinate + delta
+        )
 
+    def slide_ambiance_to(
+        self, ambiance_id: str, *, axis: str, coordinate: int
+    ) -> AmbianceRegion:
+        """Translate a rectangle to an absolute origin without partial intermediate edits."""
         current = self._get(ambiance_id)
         if axis not in {"x", "y"}:
             raise AmbianceError("Unknown ambiance slide axis.")
-        if delta not in {-1, 1}:
-            raise AmbianceError("Ambiance slide delta must be -1 or 1.")
+        start = "startX" if axis == "x" else "startY"
+        end = "endX" if axis == "x" else "endY"
         values = current.model_dump()
-        start_coordinate = "startX" if axis == "x" else "startY"
-        end_coordinate = "endX" if axis == "x" else "endY"
-        values[start_coordinate] += delta
-        values[end_coordinate] += delta
+        delta = coordinate - values[start]
+        values[start] += delta
+        values[end] += delta
         moved = self._validated_replacement(values)
         self.ambiances[moved.id] = moved
         return moved
