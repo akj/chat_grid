@@ -705,6 +705,9 @@ pub fn run() {
         input.set_initial_device(preferences.input_device.clone());
         let sounds =
             crate::sound::SoundPlayer::with_output(preferences.output_device.as_deref()).ok();
+        if let Some(sounds) = &sounds {
+            sounds.set_mono(preferences.mono);
+        }
         let app = Rc::new(RefCell::new(App {
             input,
             calibration: None,

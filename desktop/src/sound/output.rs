@@ -20,6 +20,7 @@ pub(super) struct Output {
     preferred: Option<String>,
     effective_id: String,
     lost: Arc<AtomicBool>,
+    mono: Arc<AtomicBool>,
     retry: Instant,
 }
 pub struct OutputCandidate {
@@ -81,6 +82,7 @@ impl Output {
             preferred: None,
             effective_id: String::new(),
             lost: Default::default(),
+            mono: Default::default(),
             retry: Instant::now(),
         };
         output.apply(candidate);
@@ -91,12 +93,16 @@ impl Output {
         self.sink.take();
         candidate.sink.mixer().add(SharedOutput {
             source: self.source.clone(),
+            mono: self.mono.clone(),
             right: None,
         });
         self.preferred = candidate.preferred;
         self.effective_id = candidate.effective_id;
         self.lost = candidate.lost;
         self.sink = Some(candidate.sink);
+    }
+    pub fn set_mono(&self, mono: bool) {
+        self.mono.store(mono, Ordering::Release);
     }
     pub fn matches(&self, preferred: Option<&str>) -> bool {
         self.preferred.as_deref() == preferred && preferred.is_none_or(|id| id == self.effective_id)
@@ -116,6 +122,7 @@ impl Output {
 // Pull complete stereo frames so swapping a physical sink mid-frame cannot exchange ears.
 struct SharedOutput {
     source: Arc<Mutex<MixerSource>>,
+    mono: Arc<AtomicBool>,
     right: Option<f32>,
 }
 impl Iterator for SharedOutput {
@@ -126,8 +133,15 @@ impl Iterator for SharedOutput {
         }
         let mut source = self.source.lock().ok()?;
         let left = source.next().unwrap_or(0.0);
-        self.right = Some(source.next().unwrap_or(0.0));
-        Some(left)
+        let right = source.next().unwrap_or(0.0);
+        if self.mono.load(Ordering::Acquire) {
+            let sample = (left + right) / 2.0;
+            self.right = Some(sample);
+            Some(sample)
+        } else {
+            self.right = Some(right);
+            Some(left)
+        }
     }
 }
 impl Source for SharedOutput {
@@ -155,6 +169,7 @@ mod tests {
         let source = Arc::new(Mutex::new(source));
         let mut old = SharedOutput {
             source: source.clone(),
+            mono: Default::default(),
             right: None,
         };
         assert_eq!(old.next(), Some(0.0));
@@ -168,6 +183,7 @@ mod tests {
         drop(old);
         let mut replacement = SharedOutput {
             source,
+            mono: Default::default(),
             right: None,
         };
         assert_eq!(replacement.next(), Some(0.3));
@@ -202,5 +218,32 @@ mod tests {
         output.apply(unavailable);
         assert!(Arc::ptr_eq(&source, &output.source));
         assert!(!output.matches(Some("missing-device-for-test")));
+    }
+    #[test]
+    fn mono_folds_the_complete_application_mix_and_survives_a_sink_swap() {
+        let (mixer, source) =
+            rodio::mixer::mixer(NonZeroU16::new(2).unwrap(), NonZeroU32::new(48000).unwrap());
+        let source = Arc::new(Mutex::new(source));
+        let mono = Arc::new(AtomicBool::new(true));
+        mixer.add(rodio::buffer::SamplesBuffer::new(
+            NonZeroU16::new(2).unwrap(),
+            NonZeroU32::new(48000).unwrap(),
+            vec![0.25, 0.75, 0.2, 0.6],
+        ));
+        let mut old = SharedOutput {
+            source: source.clone(),
+            mono: mono.clone(),
+            right: None,
+        };
+        assert_eq!(old.next(), Some(0.5));
+        assert_eq!(old.next(), Some(0.5));
+        drop(old);
+        let mut replacement = SharedOutput {
+            source,
+            mono,
+            right: None,
+        };
+        assert_eq!(replacement.next(), Some(0.4));
+        assert_eq!(replacement.next(), Some(0.4));
     }
 }

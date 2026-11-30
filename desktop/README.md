@@ -62,3 +62,6 @@ same application mixer, so active voice, media and world streams keep their rout
 and current state. A failed replacement retains the working sink; device errors
 retry the selected/default output. The device fixture tests are explicitly opt-in
 because they require actual capture/playback endpoints.
+
+Mono output folds the full application mix, including interface cues, and retains
+that mode when the playback device changes.

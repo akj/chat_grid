@@ -66,6 +66,9 @@ impl SoundPlayer {
     pub fn apply_output(&self, candidate: OutputCandidate) {
         self.output.borrow_mut().apply(candidate);
     }
+    pub fn set_mono(&self, mono: bool) {
+        self.output.borrow().set_mono(mono);
+    }
     pub fn recover_output(&self) {
         self.output.borrow_mut().recover();
     }
@@ -75,6 +78,7 @@ impl SoundPlayer {
     }
 
     pub fn update_world(&self, state: &SessionState, settings: AudioSettings) {
+        self.set_mono(settings.mono);
         if let Ok(mut scene) = self.scene.write() {
             scene.update(state, settings);
         }
