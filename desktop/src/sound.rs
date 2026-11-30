@@ -130,6 +130,9 @@ impl SoundPlayer {
     }
 
     pub fn play_ui_cue(&self, cue: UiCue, master: f32) {
+        if !self.output.borrow().available() {
+            return;
+        }
         use rodio::source::{SawtoothWave, TriangleWave};
         let (wave, duration, gain): (Box<dyn Source + Send>, f32, f32) = match cue {
             UiCue::Blip => (Box::new(TriangleWave::new(660.0)), 0.05, 0.35),
@@ -144,8 +147,7 @@ impl SoundPlayer {
                 sample * gain * (0.001 / gain).powf(i as f32 / count as f32) * master
             })
             .collect();
-        self.output
-            .mixer()
+        self.mixer()
             .add(SamplesBuffer::new(1.try_into().unwrap(), rate, samples));
     }
 
