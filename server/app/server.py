@@ -1091,10 +1091,13 @@ class SignalingServer:
         dx, dy = travelator.direction
         if (packet.x - client.x, packet.y - client.y) != (dx, dy):
             return False
-        window = now_ms // max(1, self.movement_tick_ms // 2)
-        if window == client.travelator_window_index:
+        interval_ms = round(travelator.secondsPerSquare * 1000)
+        if (
+            client.last_travelator_step_ms is not None
+            and now_ms // interval_ms == client.last_travelator_step_ms // interval_ms
+        ):
             return False
-        client.travelator_window_index = window
+        client.last_travelator_step_ms = now_ms
         return True
 
     def _consume_rate_limit(

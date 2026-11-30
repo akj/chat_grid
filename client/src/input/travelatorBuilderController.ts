@@ -1,11 +1,12 @@
 import { createAuthoringRequests } from './authoringRequests';
 import type { Travelator } from '../state/gameState';
+import { TRAVELATOR_SPEED } from '../state/travelators';
 import type { WorldBuilderDeps } from './worldBuilderController';
 import { handleMenuRowKey } from './listController';
 import { getEditSessionAction } from './editSession';
 import { coordinateMetadata, parseCoordinate } from './coordinateControls';
 import type { MobileTextEntry } from './mobileController';
-import { adjustPropertyValue, announcePropertyValue, applyNumericPropertyKey, describePropertyHelp, formatPropertyRow, formatPropertyValue, getPropertyOptions, type PropertyControlMetadata } from './propertyControls';
+import { adjustPropertyValue, announcePropertyValue, applyNumericPropertyKey, describePropertyHelp, formatPropertyRow, formatPropertyValue, getPropertyOptions, validateNumericPropertyInput, type PropertyControlMetadata } from './propertyControls';
 
 const PROPERTIES = [
   { id: 'name', label: 'Name', tooltip: 'Name this travelator.' },
@@ -14,6 +15,7 @@ const PROPERTIES = [
   { id: 'slide', label: 'Slide', tooltip: 'Move the complete travelator perpendicular to its run.' },
   { id: 'direction', label: 'Direction', tooltip: 'Choose the travel direction. Reversing swaps the entrance and exit. Turning keeps the entrance and length.' },
   { id: 'floorZ', label: 'Elevation', tooltip: 'Set the height of this flat travelator. Every occupied square needs a platform at this elevation.' },
+  { id: 'secondsPerSquare', label: 'Speed (seconds per square)', tooltip: 'Set the time to move one square. Lower values move faster. Default is 0.1 seconds per square.' },
 ] as const;
 type Property = typeof PROPERTIES[number]['id'];
 type TravelatorDraft = Omit<Travelator, 'id'>;
@@ -70,6 +72,10 @@ export function createTravelatorBuilderController(deps: WorldBuilderDeps, back: 
     const entry = PROPERTIES.find((row) => row.id === property)!;
     if (property === 'name') return { valueType: 'text', tooltip: entry.tooltip, maxLength: 100 };
     if (property === 'direction') return { valueType: 'list', tooltip: entry.tooltip, options: DIRECTIONS };
+    if (property === 'secondsPerSquare') return {
+      valueType: 'number', tooltip: entry.tooltip,
+      range: { min: TRAVELATOR_SPEED.min, max: TRAVELATOR_SPEED.max, step: TRAVELATOR_SPEED.step, anchor: 0 },
+    };
     const result = coordinateMetadata(entry.tooltip);
     if (travelator && (property === 'setStart' || property === 'setEnd')) {
       const start = horizontal(travelator) ? travelator.startX : travelator.startY;
@@ -116,6 +122,7 @@ export function createTravelatorBuilderController(deps: WorldBuilderDeps, back: 
     if (property === 'setEnd') return horizontal(travelator) ? travelator.endX : travelator.endY;
     if (property === 'slide') return horizontal(travelator) ? travelator.startY : travelator.startX;
     if (property === 'direction') return direction(travelator);
+    if (property === 'secondsPerSquare') return travelator.secondsPerSquare ?? TRAVELATOR_SPEED.defaultValue;
     return travelator[property];
   }
 
@@ -187,7 +194,7 @@ export function createTravelatorBuilderController(deps: WorldBuilderDeps, back: 
         const player = deps.state.player;
         const x = Math.round(player.x);
         const y = Math.round(player.y);
-        draft = { name: 'Travelator', startX: x, startY: y, endX: x < COORDINATE_RANGE.max ? x + 1 : x - 1, endY: y, floorZ: player.z };
+        draft = { name: 'Travelator', startX: x, startY: y, endX: x < COORDINATE_RANGE.max ? x + 1 : x - 1, endY: y, floorZ: player.z, secondsPerSquare: TRAVELATOR_SPEED.defaultValue };
         selectedId = null;
       } else selectedId = rows[index].id;
       index = 0;
@@ -327,7 +334,9 @@ export function createTravelatorBuilderController(deps: WorldBuilderDeps, back: 
     } else if (action === 'submit') {
       const raw = deps.state.nicknameInput.trim();
       const parsed = editing === 'name' ? (raw.length > 0 && raw.length <= 100 ? { ok: true as const, value: raw } : { ok: false as const, message: 'Name must contain 1 to 100 characters.' })
-        : parseCoordinate(propertyLabel(editing), raw);
+        : editing === 'secondsPerSquare'
+          ? validateNumericPropertyInput(propertyLabel(editing), raw, metadata(editing), false)
+          : parseCoordinate(propertyLabel(editing), raw);
       if (!parsed.ok) { deps.updateStatus(parsed.message); deps.cancel(); return; }
       if (!setProperty(editing, parsed.value)) return;
       deps.setReplaceTextOnNextType(false);
@@ -342,7 +351,7 @@ export function createTravelatorBuilderController(deps: WorldBuilderDeps, back: 
       label: propertyLabel(editing),
       value: deps.state.nicknameInput,
       maxLength: editing === 'name' ? 100 : 8,
-      inputMode: 'text',
+      inputMode: editing === 'secondsPerSquare' ? 'decimal' : 'text',
       submitLabel: 'Save',
     }),
     handleActionResult(message: { ok: boolean; message: string; travelatorId?: string; requestId?: string }) {

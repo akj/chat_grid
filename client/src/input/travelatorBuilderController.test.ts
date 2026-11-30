@@ -29,7 +29,7 @@ function setup(belt: Partial<Travelator> = {}) {
     const packet = send.mock.lastCall![0];
     const { requestId } = packet;
     const accepted = { ...state.travelators.get('belt')! };
-    for (const property of ['startX', 'startY', 'endX', 'endY', 'floorZ', 'name'] as const) {
+    for (const property of ['startX', 'startY', 'endX', 'endY', 'floorZ', 'name', 'secondsPerSquare'] as const) {
       if (packet[property] !== undefined) Object.assign(accepted, { [property]: packet[property] });
     }
     state.travelators.set('belt', accepted);
@@ -49,10 +49,10 @@ describe('travelator builder', () => {
     expect(send).not.toHaveBeenCalled();
     down(2);
     controller.handleActions('ArrowRight', 'ArrowRight');
-    down(3);
+    down(4);
     controller.handleActions('Enter', 'Enter');
     expect(send).toHaveBeenCalledWith(expect.objectContaining({
-      type: 'travelator_add', startX: -1, endX: 1, startY: 1, endY: 1, floorZ: 0,
+      type: 'travelator_add', startX: -1, endX: 1, startY: 1, endY: 1, floorZ: 0, secondsPerSquare: 0.1,
     }));
   });
 
@@ -139,5 +139,47 @@ describe('travelator builder', () => {
     updateStatus.mockClear();
     controller.handleActionResult({ ok: false, requestId, message: 'Old rejection' });
     expect(updateStatus).not.toHaveBeenCalled();
+  });
+
+  it('adjusts speed in hundredths from accepted replies and announces only its value', () => {
+    const { controller, down, send, updateStatus, openSaved, acceptLastUpdate } = setup();
+    openSaved();
+    down(6);
+    controller.handleActions('Space', ' ');
+    expect(updateStatus.mock.lastCall?.[0]).toMatch(/0.05.*1.*0.01/);
+    updateStatus.mockClear();
+    controller.handleActions('ArrowRight', 'ArrowRight');
+    controller.handleActions('ArrowRight', 'ArrowRight');
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.lastCall?.[0]).toMatchObject({ secondsPerSquare: 0.11 });
+    expect(updateStatus).not.toHaveBeenCalled();
+    acceptLastUpdate();
+    expect(updateStatus).toHaveBeenLastCalledWith('0.11');
+    expect(send.mock.lastCall?.[0]).toMatchObject({ secondsPerSquare: 0.12 });
+  });
+
+  it('accepts decimal speed entry and rejects values outside its range', () => {
+    const { controller, down, state, send, openSaved } = setup();
+    openSaved();
+    down(6);
+    controller.handleActions('Enter', 'Enter');
+    expect(controller.getTextEntry()).toMatchObject({ inputMode: 'decimal', value: '0.1' });
+    for (const raw of ['0.04', '1.01', '']) {
+      state.nicknameInput = raw;
+      controller.handleEdit('Enter', 'Enter');
+      expect(state.mode).toBe('worldBuilderTravelatorEdit');
+      expect(send).not.toHaveBeenCalled();
+    }
+    state.nicknameInput = '0.05';
+    controller.handleEdit('Enter', 'Enter');
+    expect(send.mock.lastCall?.[0]).toMatchObject({ secondsPerSquare: 0.05 });
+  });
+
+  it.each([0.05, 1])('keeps speed adjustments within the boundary at %s', (secondsPerSquare) => {
+    const { controller, down, send, openSaved } = setup({ secondsPerSquare });
+    openSaved();
+    down(6);
+    controller.handleActions(secondsPerSquare === 1 ? 'ArrowRight' : 'ArrowLeft', '');
+    expect(send).not.toHaveBeenCalled();
   });
 });

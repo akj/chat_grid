@@ -10,6 +10,10 @@ COORDINATE_LIMIT = 1_000_000
 WorldCoordinate: TypeAlias = Annotated[
     StrictInt, Field(ge=-COORDINATE_LIMIT, le=COORDINATE_LIMIT)
 ]
+DEFAULT_TRAVELATOR_SECONDS_PER_SQUARE = 0.10
+TravelatorSecondsPerSquare: TypeAlias = Annotated[
+    FiniteFloat, Field(strict=True, ge=0.05, le=1, multiple_of=0.01)
+]
 
 FacingDeg: TypeAlias = Literal[0, 45, 90, 135, 180, 225, 270, 315]
 
@@ -449,6 +453,7 @@ class TravelatorAddPacket(BasePacket):
     startY: WorldCoordinate
     endX: WorldCoordinate
     endY: WorldCoordinate
+    secondsPerSquare: TravelatorSecondsPerSquare = DEFAULT_TRAVELATOR_SECONDS_PER_SQUARE
 
 
 class TravelatorUpdatePacket(BasePacket):
@@ -463,6 +468,7 @@ class TravelatorUpdatePacket(BasePacket):
     startY: WorldCoordinate | None = None
     endX: WorldCoordinate | None = None
     endY: WorldCoordinate | None = None
+    secondsPerSquare: TravelatorSecondsPerSquare | None = None
 
 
 class TravelatorDeletePacket(BasePacket):
@@ -945,6 +951,7 @@ class Travelator(BaseModel):
     startY: WorldCoordinate
     endX: WorldCoordinate
     endY: WorldCoordinate
+    secondsPerSquare: TravelatorSecondsPerSquare = DEFAULT_TRAVELATOR_SECONDS_PER_SQUARE
 
     def contains(self, x: int, y: int, z: int) -> bool:
         """Return whether a world cell belongs to the inclusive belt."""

@@ -55,7 +55,7 @@ export type NamedRegion = {
 };
 
 /** Ordered endpoints of a one-square-wide moving sidewalk. */
-export type Travelator = NamedRegion;
+export type Travelator = NamedRegion & { secondsPerSquare?: number };
 
 export type AmbianceType = { id: string; title: string; url: string };
 

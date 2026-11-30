@@ -374,7 +374,6 @@ let audioLayers: AudioLayerState = {
 const travelatorMovement = new TravelatorMovement({
   paths: () => state.travelators.values(),
   position: () => state.player,
-  intervalMs: () => Math.max(1, movementTickMs / 2),
   move: (dx, dy, travelatorId) => attemptMovement(dx, dy, Date.now(), travelatorId),
   playEntrance: () => { void audio.playSample(TRAVELATOR_SOUNDS.entrance, WORLD_FOOTSTEP_GAIN); },
   playStart: () => { void audio.playSample(TRAVELATOR_SOUNDS.start, WORLD_FOOTSTEP_GAIN); },
