@@ -58,13 +58,15 @@ jobs:
             throw 'NSIS compiler download or verification failed'
           }
           Expand-Archive -LiteralPath $archive -DestinationPath $env:RUNNER_TEMP
-          ./installer/package.ps1 -MakeNsis (Join-Path $env:RUNNER_TEMP 'nsis-3.13/Bin/makensis.exe')
+          $compiler = Join-Path $env:RUNNER_TEMP 'nsis-3.13/Bin/makensis.exe'
+          "CHGRID_NSIS=$compiler" >> $env:GITHUB_ENV
+          ./installer/package.ps1 -MakeNsis $compiler
       - name: Verify per-user install, upgrade, and uninstall on the runner
         run: |
           $setup = (Get-Item dist/ChatGrid-*-windows-x64.exe).FullName
           $app = Join-Path $env:LOCALAPPDATA Programs/ChatGrid
           if (Test-Path $app) { throw 'Expected a fresh runner' }
-          ./tests/seed-upgrade.ps1
+          ./tests/seed-upgrade.ps1 -MakeNsis $env:CHGRID_NSIS
           $install = Start-Process $setup -ArgumentList /S -WindowStyle Hidden -Wait -PassThru
           if ($install.ExitCode -or !(Test-Path "$app/chatgrid.exe")) { throw 'Install failed' }
           uv run --project ../server --frozen --all-groups python scripts/test_ui.py --admin --executable "$app/chatgrid.exe"
