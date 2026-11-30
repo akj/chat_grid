@@ -1,235 +1,140 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
-import { createInitialState, type Travelator } from '../state/gameState';
-import type { OptionSelectorRequest } from './optionSelector';
+import { createInitialState } from '../state/gameState';
 import { createTravelatorBuilderController } from './travelatorBuilderController';
+import fixture from './travelatorAuthoring.fixture.json';
+import type { IncomingMessage } from '../network/protocol';
 
-function setup(belt: Partial<Travelator> = {}) {
+type Result = Extract<IncomingMessage, { type: 'travelator_authoring_result' }>;
+function setup() {
   const state = createInitialState();
+  state.serverCapabilities = ['travelator_authoring'];
   state.builderCatalog.travelator = JSON.parse(readFileSync(new URL('../../../server/app/builder_fields/travelator.json', import.meta.url), 'utf8'));
-  state.player.x = 0;
-  state.player.y = 0;
-  state.travelators.set('belt', { id: 'belt', name: 'Belt', startX: 0, startY: 0, endX: 5, endY: 0, floorZ: 0, ...belt });
+  state.travelators.set('belt', { id: 'belt', ...fixture.draft });
   const send = vi.fn();
   const updateStatus = vi.fn();
   const cancel = vi.fn();
-  const openOptionSelector = vi.fn<(request: OptionSelectorRequest) => void>();
-  const controller = createTravelatorBuilderController({
-    state, send, updateStatus, hasPermission: () => true, announceMenuEntry: vi.fn(),
-    blip: vi.fn(), confirm: vi.fn(), cancel, applyTextInputEdit: vi.fn(),
-    setReplaceTextOnNextType: vi.fn(), openOptionSelector, openConfirmation: vi.fn(),
+  const announceMenuEntry = vi.fn();
+  const controller = createTravelatorBuilderController({ state, send, updateStatus, cancel, announceMenuEntry,
+    hasPermission: () => true, blip: vi.fn(), confirm: vi.fn(), applyTextInputEdit: vi.fn(),
+    setReplaceTextOnNextType: vi.fn(), openOptionSelector: vi.fn(), openConfirmation: vi.fn(),
   }, vi.fn());
   controller.openList();
-  const down = (count = 1) => {
-    for (let i = 0; i < count; i++) controller.handleActions('ArrowDown', 'ArrowDown');
-  };
-  const openSaved = () => {
-    controller.handleList('ArrowDown', 'ArrowDown');
-    controller.handleList('Enter', 'Enter');
-  };
-  const acceptLastUpdate = () => {
+  const reply = (changes: Partial<Result> = {}) => {
     const packet = send.mock.lastCall![0];
-    const { requestId } = packet;
-    const accepted = { ...state.travelators.get('belt')! };
-    for (const property of ['startX', 'startY', 'endX', 'endY', 'floorZ', 'name', 'secondsPerSquare'] as const) {
-      if (packet[property] !== undefined) Object.assign(accepted, { [property]: packet[property] });
-    }
-    state.travelators.set('belt', accepted);
-    controller.handleActionResult({ ok: true, requestId, message: '' });
+    controller.handleAuthoringResult({ type: 'travelator_authoring_result', action: packet.action,
+      requestId: packet.requestId, ok: true, message: '', ...structuredClone(fixture) as Pick<Result, 'draft' | 'fields'>,
+      ...(packet.travelatorId ? { travelatorId: 'belt', revision: 'revision-1' } : {}), ...changes });
   };
-  return { state, send, updateStatus, cancel, openOptionSelector, controller, down, openSaved, acceptLastUpdate };
+  const open = (saved = true) => {
+    if (saved) controller.handleList('ArrowDown', 'ArrowDown');
+    controller.handleList('Enter', 'Enter');
+    reply();
+    send.mockClear();
+  };
+  const down = (count = 1) => { for (let i = 0; i < count; i++) controller.handleActions('ArrowDown', 'ArrowDown'); };
+  return { state, send, updateStatus, cancel, announceMenuEntry, controller, reply, open, down };
 }
 
-describe('travelator builder', () => {
-  it('edits a local draft with edge and slide controls before creating it', () => {
-    const { controller, down, send, updateStatus } = setup();
+describe('server-projected travelator builder', () => {
+  it('requests canonical placement before opening a new draft', () => {
+    const { controller, send, state, reply } = setup();
     controller.handleList('Enter', 'Enter');
-    down();
-    controller.handleActions('Space', ' ');
-    expect(updateStatus.mock.lastCall?.[0]).toMatch(/start|entrance/i);
-    controller.handleActions('ArrowLeft', 'ArrowLeft');
-    expect(send).not.toHaveBeenCalled();
-    down(2);
-    controller.handleActions('ArrowRight', 'ArrowRight');
-    down(4);
-    controller.handleActions('Enter', 'Enter');
-    expect(send).toHaveBeenCalledWith(expect.objectContaining({
-      type: 'travelator_add', startX: -1, endX: 1, startY: 1, endY: 1, floorZ: 0, secondsPerSquare: 0.1,
-    }));
+    expect(send.mock.lastCall![0]).toMatchObject({ type: 'travelator_authoring', action: 'new' });
+    expect(state.mode).toBe('worldBuilderTravelatorList');
+    reply();
+    expect(state.mode).toBe('worldBuilderTravelatorActions');
   });
 
-  it.each([
-    [{}, { startX: 1 }, 'startY'],
-    [{ endX: 0, endY: 5 }, { startY: 1 }, 'startX'],
-  ])('locks the perpendicular coordinate when adjusting a start edge', (belt, expected, locked) => {
-    const { controller, down, send, openSaved } = setup(belt);
-    openSaved();
-    down();
+  it('uses server values and emits semantic edits without endpoint geometry', () => {
+    const { open, down, controller, send } = setup();
+    open(); down();
     controller.handleActions('ArrowRight', 'ArrowRight');
-    expect(send.mock.lastCall?.[0]).toMatchObject({ type: 'travelator_update', ...expected });
-    expect(send.mock.lastCall?.[0]).not.toHaveProperty(locked);
+    expect(send.mock.lastCall![0]).toMatchObject({ type: 'travelator_authoring', action: 'set', field: 'setStart', value: 1, travelatorId: 'belt', expectedRevision: 'revision-1' });
+    expect(send.mock.lastCall![0]).not.toHaveProperty('startX');
   });
 
-  it('moves both endpoints when sliding and edits the slide coordinate through shared text entry', () => {
-    const { controller, down, send, state, openSaved, acceptLastUpdate } = setup();
-    openSaved();
-    down(3);
-    controller.handleActions('ArrowRight', 'ArrowRight');
-    expect(send.mock.lastCall?.[0]).toMatchObject({ startY: 1, endY: 1 });
-    acceptLastUpdate();
-    controller.handleActions('Enter', 'Enter');
-    expect(controller.getTextEntry().label).toMatch(/slide/i);
-    state.nicknameInput = '-4';
-    controller.handleEdit('Enter', 'Enter');
-    expect(send.mock.lastCall?.[0]).toMatchObject({ startY: -4, endY: -4 });
-  });
-
-  it('queues edge adjustments from accepted geometry and speaks only the accepted value', () => {
-    const { controller, down, send, updateStatus, openSaved, acceptLastUpdate } = setup();
-    openSaved();
-    down();
-    updateStatus.mockClear();
+  it('serializes repeated arrows against fresh returned projections', () => {
+    const { open, down, controller, send, reply, updateStatus } = setup();
+    open(); down(); updateStatus.mockClear();
     controller.handleActions('ArrowRight', 'ArrowRight');
     controller.handleActions('ArrowRight', 'ArrowRight');
     expect(send).toHaveBeenCalledTimes(1);
     expect(updateStatus).not.toHaveBeenCalled();
-    acceptLastUpdate();
-    expect(String(updateStatus.mock.lastCall?.[0])).not.toMatch(/saved|Belt|start edge/i);
-    expect(send.mock.lastCall?.[0]).toMatchObject({ type: 'travelator_update', startX: 2 });
+    const fields = structuredClone(fixture.fields) as Result['fields'];
+    Object.assign(fields!.find((field) => field.id === 'setStart')!, { value: 1, displayValue: '1, 0, 0' });
+    reply({ draft: { ...fixture.draft, startX: 1 }, fields, revision: 'revision-2' });
+    expect(updateStatus.mock.lastCall![0]).toBe('1, 0, 0');
+    expect(send.mock.lastCall![0]).toMatchObject({ field: 'setStart', value: 2, expectedRevision: 'revision-2' });
   });
 
-  it('keeps a two-square belt from shrinking or reversing through its edge control', () => {
-    const { controller, down, send, cancel, state, openSaved } = setup({ endX: 1 });
-    openSaved();
-    down();
-    controller.handleActions('ArrowRight', 'ArrowRight');
-    expect(send).not.toHaveBeenCalled();
-    expect(cancel).toHaveBeenCalled();
-    controller.handleActions('Enter', 'Enter');
-    state.nicknameInput = '2';
-    controller.handleEdit('Enter', 'Enter');
-    expect(send).not.toHaveBeenCalled();
-  });
-
-  it('uses shared direction options to reverse the same footprint or rotate about the entrance', () => {
-    const { controller, down, send, state, openOptionSelector, openSaved, acceptLastUpdate } = setup();
-    openSaved();
-    down(4);
-    controller.handleActions('Enter', 'Enter');
-    const direction = openOptionSelector.mock.lastCall![0];
-    expect(direction.options.map((option) => option.label)).toEqual(['North', 'East', 'South', 'West']);
-    expect(direction.selectedId).toBe('east');
-    direction.onSelect('west');
-    expect(send.mock.lastCall?.[0]).toMatchObject({ startX: 5, startY: 0, endX: 0, endY: 0 });
-    acceptLastUpdate();
-    controller.handleActions('ArrowRight', 'ArrowRight');
-    expect(send.mock.lastCall?.[0]).toMatchObject({ endX: 5, endY: 5 });
-    acceptLastUpdate();
-    expect(state.travelators.get('belt')).toMatchObject({ startX: 5, startY: 0, endX: 5, endY: 5 });
-  });
-
-  it('ignores stale replies after leaving the editor and uses the shared text entry', () => {
-    const { controller, send, updateStatus, openSaved, down } = setup();
-    openSaved();
-    controller.handleActions('Enter', 'Enter');
-    expect(controller.getTextEntry()).toMatchObject({ label: 'Name', maxLength: 100 });
-    controller.handleEdit('Escape', 'Escape');
-    down();
-    controller.handleActions('ArrowRight', 'ArrowRight');
-    const requestId = send.mock.lastCall![0].requestId;
-    controller.reset();
-    updateStatus.mockClear();
-    controller.handleActionResult({ ok: false, requestId, message: 'Old rejection' });
-    expect(updateStatus).not.toHaveBeenCalled();
-  });
-
-  it('adjusts speed in hundredths from accepted replies and announces only its value', () => {
-    const { controller, down, send, updateStatus, openSaved, acceptLastUpdate } = setup();
-    openSaved();
-    down(6);
+  it('uses server-provided numeric boundaries and help', () => {
+    const { controller, send, down, reply, updateStatus, cancel } = setup();
+    controller.handleList('ArrowDown', 'ArrowDown'); controller.handleList('Enter', 'Enter');
+    const fields = structuredClone(fixture.fields) as Result['fields'];
+    Object.assign(fields![1], { value: 4, range: { min: 4, max: 4, step: 1 }, tooltip: 'Server geometry help.' });
+    reply({ fields }); send.mockClear(); down();
     controller.handleActions('Space', ' ');
-    expect(updateStatus.mock.lastCall?.[0]).toMatch(/0.05.*1.*0.01/);
-    updateStatus.mockClear();
+    expect(updateStatus.mock.lastCall![0]).toContain('Server geometry help.');
     controller.handleActions('ArrowRight', 'ArrowRight');
-    controller.handleActions('ArrowRight', 'ArrowRight');
-    expect(send).toHaveBeenCalledTimes(1);
-    expect(send.mock.lastCall?.[0]).toMatchObject({ secondsPerSquare: 0.11 });
-    expect(updateStatus).not.toHaveBeenCalled();
-    acceptLastUpdate();
-    expect(updateStatus).toHaveBeenLastCalledWith('0.11');
-    expect(send.mock.lastCall?.[0]).toMatchObject({ secondsPerSquare: 0.12 });
+    expect(cancel).toHaveBeenCalled(); expect(send).not.toHaveBeenCalled();
   });
 
-  it('accepts decimal speed entry and rejects values outside its range', () => {
-    const { controller, down, state, send, openSaved } = setup();
-    openSaved();
-    down(6);
-    controller.handleActions('Enter', 'Enter');
-    expect(controller.getTextEntry()).toMatchObject({ inputMode: 'decimal', value: '0.1' });
-    for (const raw of ['0.04', '1.01', '']) {
-      state.nicknameInput = raw;
-      controller.handleEdit('Enter', 'Enter');
-      expect(state.mode).toBe('worldBuilderTravelatorEdit');
-      expect(send).not.toHaveBeenCalled();
-    }
-    state.nicknameInput = '0.05';
+  it('retains typed text after rejection and refreshes the server revision', () => {
+    const { open, down, controller, send, state, reply } = setup();
+    open(); down(); controller.handleActions('Enter', 'Enter');
+    state.nicknameInput = '2'; controller.handleEdit('Enter', 'Enter');
+    reply({ ok: false, message: 'Changed by another builder.', revision: 'revision-2' });
+    expect(state.mode).toBe('worldBuilderTravelatorEdit');
+    expect(state.nicknameInput).toBe('2');
     controller.handleEdit('Enter', 'Enter');
-    expect(send.mock.lastCall?.[0]).toMatchObject({ secondsPerSquare: 0.05 });
+    expect(send.mock.lastCall![0]).toMatchObject({ expectedRevision: 'revision-2', value: 2 });
   });
 
-  it.each([0.05, 1])('keeps speed adjustments within the boundary at %s', (secondsPerSquare) => {
-    const { controller, down, send, openSaved } = setup({ secondsPerSquare });
-    openSaved();
-    down(6);
-    controller.handleActions(secondsPerSquare === 1 ? 'ArrowRight' : 'ArrowLeft', '');
-    expect(send).not.toHaveBeenCalled();
-  });
-});
-
-describe('server travelator descriptors', () => {
-  it('uses the server speed step and formats only the adjusted value', () => {
-    const { state, controller, down, openSaved, send, acceptLastUpdate, updateStatus } = setup();
-    const speed = state.builderCatalog.travelator.find((field) => field.id === 'secondsPerSquare')!;
-    speed.range = { min: 0.05, max: 0.2, step: 0.05, anchor: 0 };
-    openSaved();
-    down(6);
-    controller.handleActions('ArrowRight', 'ArrowRight');
-    expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'travelator_update', secondsPerSquare: 0.15 }));
-    acceptLastUpdate();
-    expect(updateStatus).toHaveBeenLastCalledWith('0.15');
-  });
-
-  it('keeps geometry limits local without mutating shared server metadata', () => {
-    const { state, controller, down, openSaved } = setup();
-    const start = state.builderCatalog.travelator.find((field) => field.id === 'setStart')!;
-    const original = { ...start.range! };
-    openSaved();
-    down();
-    controller.handleActions('Space', ' ');
-    expect(start.range).toEqual(original);
-  });
-
-  it('uses server direction option labels and draft defaults', () => {
-    const { state, controller, down, openOptionSelector } = setup();
-    const name = state.builderCatalog.travelator.find((field) => field.id === 'name')!;
-    Object.assign(name, { default: 'Walkway', label: 'Belt title', maxLength: 12 });
-    const direction = state.builderCatalog.travelator.find((field) => field.id === 'direction')!;
-    direction.options![0].label = 'Northward';
-    controller.handleList('Enter', '');
-    controller.handleActions('Enter', '');
-    expect(controller.getTextEntry()).toEqual(expect.objectContaining({ label: 'Belt title', value: 'Walkway', maxLength: 12 }));
-    controller.handleEdit('Escape', '');
-    down(4);
-    controller.handleActions('Enter', '');
-    expect(openOptionSelector).toHaveBeenLastCalledWith(expect.objectContaining({ options: expect.arrayContaining([{ id: 'north', label: 'Northward' }]) }));
-  });
-
-  it('reports missing definitions without creating a second default set', () => {
-    const { state, controller, updateStatus, send } = setup();
-    state.builderCatalog = {};
-    controller.openList();
+  it('ignores late opening results after leaving the list', () => {
+    const { controller, send, reply, state } = setup();
+    controller.handleList('Enter', 'Enter');
+    expect(send).toHaveBeenCalled();
+    controller.handleList('Escape', 'Escape');
+    state.mode = 'normal'; reply();
     expect(state.mode).toBe('normal');
-    expect(updateStatus).toHaveBeenLastCalledWith('Travelator builder definitions are unavailable. Reconnect to update them.');
-    expect(send).not.toHaveBeenCalled();
   });
+
+  it('previews a draft on the server without modifying canonical world state', () => {
+    const { open, down, controller, send, reply, state } = setup();
+    open(false); down(3); controller.handleActions('ArrowRight', 'ArrowRight');
+    expect(send.mock.lastCall![0]).toMatchObject({ action: 'set', field: 'slide', value: 1, draft: fixture.draft });
+    reply({ draft: { ...fixture.draft, startY: 1, endY: 1 } });
+    expect(state.travelators.get('belt')!.startY).toBe(0);
+  });
+
+  it('refuses old servers without the authoring capability', () => {
+    const { controller, state, send } = setup();
+    state.serverCapabilities = []; controller.openList();
+    expect(state.mode).toBe('normal'); expect(send).not.toHaveBeenCalled();
+  });
+  it('refreshes canonical changes without moving the selected row or reading a saved message', () => {
+    const { open, down, controller, send, state, reply, updateStatus } = setup();
+    open(); down(3); updateStatus.mockClear();
+    state.travelators.set('belt', { ...state.travelators.get('belt')!, name: 'Renamed' });
+    controller.reconcileWorld();
+    expect(send.mock.lastCall![0]).toMatchObject({ action: 'inspect', travelatorId: 'belt' });
+    reply({ draft: { ...fixture.draft, name: 'Renamed' }, revision: 'revision-2' });
+    expect(updateStatus).not.toHaveBeenCalled();
+    controller.handleActions('ArrowRight', 'ArrowRight');
+    expect(send.mock.lastCall![0]).toMatchObject({ field: 'slide', expectedRevision: 'revision-2' });
+  });
+
+  it('ignores results from a cancelled editor and clears queued arrows after rejection', () => {
+    const { open, down, controller, send, reply } = setup();
+    open(); down();
+    controller.handleActions('ArrowRight', 'ArrowRight');
+    controller.handleActions('ArrowRight', 'ArrowRight');
+    reply({ ok: false, message: 'Changed.' });
+    expect(send).toHaveBeenCalledTimes(1);
+    controller.handleActions('Escape', 'Escape');
+    reply();
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
 });
