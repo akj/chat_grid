@@ -623,8 +623,41 @@ class CheckpointActionPacket(BasePacket):
     worldRevision: str | None = Field(default=None, min_length=1, max_length=128)
 
 
+class BuilderAuthoringPacket(BasePacket):
+    """Request a revision-bound semantic wall, door or ambiance edit."""
+
+    type: Literal["builder_authoring"]
+    requestId: str = Field(min_length=1, max_length=128)
+    kind: Literal["wall", "door", "ambiance"]
+    action: Literal["inspect", "set", "create"]
+    targetId: str | None = Field(default=None, min_length=1, max_length=128)
+    parentId: str | None = Field(default=None, min_length=1, max_length=128)
+    expectedRevision: str | None = Field(default=None, min_length=1, max_length=128)
+    field: str | None = Field(default=None, min_length=1, max_length=80)
+    value: str | int | float | bool | None = None
+    pin: str | None = Field(default=None, max_length=4, repr=False)
+
+
+class BuilderAuthoringResultPacket(BasePacket):
+    """Return only public entity fields, ordered controls and an opaque revision."""
+
+    type: Literal["builder_authoring_result"] = "builder_authoring_result"
+    requestId: str
+    kind: Literal["wall", "door", "ambiance"]
+    action: Literal["inspect", "set", "create"]
+    ok: bool
+    message: str = ""
+    targetId: str | None = None
+    parentId: str | None = None
+    entity: dict | None = None
+    fields: list[dict] | None = None
+    revision: str | None = None
+    placement: dict | None = None
+
+
 ClientPacket = (
-    UpdatePositionPacket
+    BuilderAuthoringPacket
+    | UpdatePositionPacket
     | MovePacket
     | UpdateFacingPacket
     | TurnPacket

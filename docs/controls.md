@@ -266,3 +266,5 @@ In the native client, `Alt+1` focuses the current grid or menu, and `Alt+S` focu
 In the Windows grid, Enter includes adjacent doors alongside usable items. Shift+Enter requests the door's lock/unlock action. PIN entry stays on the grid and plays one beep per digit, then waits 0.3 seconds after the fourth beep before the result tone. Escape cancels entry. The server owns keypad exclusivity, inactivity expiry and unlock deadlines.
 
 Moving sidewalks use the server's belt clock in web and Windows clients. The entrance waits for one walking step onto the path; other belt squares board automatically, including teleport arrivals. Arrows/WASD remain normal walking controls, so walking against the belt is possible and a sideways step leaves it. A wall or closed door keeps the belt running underneath the rider until passage opens.
+
+Door property labels, options, limits and Space help come from the shared server builder catalog. The private four-digit PIN entry and confirmation interaction remains separate from ordinary text properties; existing PINs are never displayed.

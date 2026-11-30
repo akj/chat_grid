@@ -19,7 +19,7 @@ import ssl
 import time
 import uuid
 from pathlib import Path
-from typing import Literal, TypeAlias
+from typing import Literal, TypeAlias, cast
 from urllib.parse import urlsplit, urlunsplit
 
 from pydantic import ValidationError, TypeAdapter
@@ -28,6 +28,7 @@ from websockets.datastructures import Headers, MultipleValuesError
 from websockets.http11 import Request as HttpRequest, Response as HttpResponse
 from websockets.typing import Origin
 
+from . import builder_authoring
 from .auth_service import AuthError, AuthService
 from .chat_submission import parse_chat_submission
 from .teleport_targets import TeleportTargetRuntime, TeleportTargetCallbacks
@@ -172,7 +173,13 @@ from .models import (
 from .network_security import normalize_origin
 from .structure_service import StructureError, StructureService
 from .door_runtime import DoorRuntime
-from .models import DoorActionPacket, DoorActionResultPacket, WallDoor
+from .models import (
+    BuilderAuthoringPacket,
+    BuilderAuthoringResultPacket,
+    DoorActionPacket,
+    DoorActionResultPacket,
+    WallDoor,
+)
 from .ui_metadata import (
     ADMIN_MENU_ACTION_DEFINITIONS,
     ITEM_MANAGEMENT_ACTION_DEFINITIONS,
@@ -1488,6 +1495,7 @@ class SignalingServer:
                     "travelator_motion",
                     "builder_action_ids",
                     "door_interact",
+                    "builder_authoring",
                 ],
                 "releaseVersion": self.release_version,
                 "serverVersion": self.server_version,
@@ -3125,6 +3133,31 @@ class SignalingServer:
                         system=True,
                     ),
                 )
+            elif (
+                isinstance(payload, dict) and payload.get("type") == "builder_authoring"
+            ):
+                PACKET_LOGGER.warning("invalid builder packet from id=%s", client.id)
+                request_id = payload.get("requestId")
+                kind = payload.get("kind")
+                action = payload.get("action")
+                if (
+                    isinstance(request_id, str)
+                    and 1 <= len(request_id) <= 128
+                    and isinstance(kind, str)
+                    and kind in {"wall", "door", "ambiance"}
+                    and isinstance(action, str)
+                    and action in {"inspect", "set", "create"}
+                ):
+                    await self.delivery.send(
+                        client,
+                        BuilderAuthoringResultPacket(
+                            requestId=request_id,
+                            kind=cast(Literal["wall", "door", "ambiance"], kind),
+                            action=cast(Literal["inspect", "set", "create"], action),
+                            ok=False,
+                            message="Builder action is invalid.",
+                        ),
+                    )
             elif isinstance(payload, dict) and payload.get("type") == "door_action":
                 PACKET_LOGGER.warning("invalid door packet from id=%s", client.id)
             else:
@@ -3267,6 +3300,9 @@ class SignalingServer:
         if await self._handle_admin_packet(client, packet):
             return
 
+        if isinstance(packet, BuilderAuthoringPacket):
+            await builder_authoring.handle(self, client, packet)
+            return
         if isinstance(packet, DoorActionPacket):
             try:
                 if not self._consume_rate_limit(client, "item_updates"):

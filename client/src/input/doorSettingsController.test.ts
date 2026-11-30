@@ -1,3 +1,7 @@
+import { URL as NodeURL } from 'node:url';
+import { readFileSync } from 'node:fs';
+import { builderFieldSchema } from '../state/builderCatalog';
+const sharedDoorFields = builderFieldSchema.array().parse(JSON.parse(readFileSync(new NodeURL('../../../server/app/builder_fields/door.json', import.meta.url), 'utf8')));
 import { describe, expect, it, vi } from 'vitest';
 import { applyTextInput, mapTextInputKey } from './textInput';
 import { createDoorSettingsController } from './doorSettingsController';
@@ -35,7 +39,7 @@ function setup(keypad = true) {
     textState.nicknameInput = result.newString;
     textState.cursorPos = result.newCursorPos;
   });
-  const controller = createDoorSettingsController({
+  const controller = createDoorSettingsController({ getFields: () => sharedDoorFields,
     textState,
     setReplaceTextOnNextType: vi.fn(),
     applyTextInputEdit: edit,
