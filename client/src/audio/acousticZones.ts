@@ -1,4 +1,4 @@
-import type { WorldItem } from '../state/gameState';
+import { HEARING_RADIUS, type WorldItem } from '../state/gameState';
 import { resolveWorldItemSourcePosition } from './worldItemPosition';
 
 const ELEVATOR_OPEN_SECONDS = 2.563107;
@@ -33,6 +33,28 @@ export function worldItemAcousticZoneId(item: WorldItem, state: {
 
 function parseElevatorZone(zoneId: string): string | null {
   return zoneId.startsWith('elevator:') ? zoneId.slice('elevator:'.length) || null : null;
+}
+
+type ZonedPosition = { x: number; y: number; z: number; acousticZoneId: string };
+
+/** Report another passenger crossing the doorway to the cabin and its nearby landing. */
+export function elevatorPresenceNotice(
+  previous: ZonedPosition & { nickname: string },
+  next: ZonedPosition,
+  listener: ZonedPosition,
+  items: ReadonlyMap<string, WorldItem>,
+): string | undefined {
+  if (previous.acousticZoneId === next.acousticZoneId || previous.nickname === 'user...') return;
+  const entering = parseElevatorZone(next.acousticZoneId);
+  const cabinId = entering ?? parseElevatorZone(previous.acousticZoneId);
+  if (!cabinId) return;
+  // An exit can land the passenger several floors below the doorway.
+  const doorway = entering ? next : previous;
+  if (listener.acousticZoneId !== doorway.acousticZoneId && (
+    listener.acousticZoneId !== floorAcousticZoneId(doorway.z)
+    || Math.hypot(listener.x - doorway.x, listener.y - doorway.y) > HEARING_RADIUS
+  )) return;
+  return `${previous.nickname} ${entering ? 'entered' : 'left'} ${items.get(cabinId)?.title || 'the elevator'}.`;
 }
 
 /** Tracks local door progress and resolves transmission between acoustic zones. */
