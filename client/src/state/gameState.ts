@@ -88,6 +88,7 @@ export type GameMode =
   | 'nickname'
   | 'chat'
   | 'whiteboardRead'
+  | 'whiteboardActions'
   | 'whiteboardEdit'
   | 'micGainEdit'
   | 'effectSelect'

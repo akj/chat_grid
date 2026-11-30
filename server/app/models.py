@@ -208,9 +208,10 @@ class WhiteboardActionPacket(BasePacket):
     type: Literal["whiteboard_action"]
     itemId: str
     requestId: str = Field(min_length=1, max_length=128)
-    action: Literal["add", "remove"]
+    action: Literal["add", "replace", "remove"]
     text: str | None = None
     entryId: str | None = None
+    expectedText: str | None = None
 
 
 class WhiteboardResultPacket(BasePacket):

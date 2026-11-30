@@ -2585,7 +2585,7 @@ const mainModeCommandHandlers: Record<MainModeCommand, () => void> = {
 };
 
 function getAvailableCommandPaletteEntriesForMode(mode: GameMode): Array<CommandDescriptor & { run: () => void | Promise<void> }> {
-  if (mode === 'whiteboardRead') return whiteboardController.commands();
+  if (mode === 'whiteboardRead' || mode === 'whiteboardActions') return whiteboardController.commands();
   if (mode === 'listUsers') {
     return getUserActions(state.sortedPeerIds[state.listIndex], {
       getPeer: (id) => state.peers.get(id),
@@ -2635,7 +2635,7 @@ function getAvailableCommandPaletteEntriesForMode(mode: GameMode): Array<Command
 }
 
 function canOpenCommandPaletteInMode(mode: GameMode): boolean {
-  return mode === 'normal' || mode === 'listUsers' || mode === 'whiteboardRead' || mode === 'commandPalette' || itemBehaviorRegistry.canOpenModeCommandPalette(mode);
+  return mode === 'normal' || mode === 'listUsers' || mode === 'whiteboardRead' || mode === 'whiteboardActions' || mode === 'commandPalette' || itemBehaviorRegistry.canOpenModeCommandPalette(mode);
 }
 
 function openCommandPalette(): void {

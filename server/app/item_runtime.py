@@ -1439,7 +1439,11 @@ class ItemRuntime:
         else:
             try:
                 entries = change_entries(
-                    item, packet.action, packet.text, packet.entryId
+                    item,
+                    packet.action,
+                    packet.text,
+                    packet.entryId,
+                    packet.expectedText,
                 )
             except ValueError as exc:
                 error = str(exc)
@@ -1452,7 +1456,7 @@ class ItemRuntime:
                 item.version += 1
                 self.request_state_save()
                 await self.broadcast_item(item)
-                if packet.action == "add":
+                if packet.action in ("add", "replace"):
                     await self._play_item_use_sound(item)
         await self.delivery.send(
             client,
@@ -1462,7 +1466,11 @@ class ItemRuntime:
                 requestId=packet.requestId,
                 ok=error is None,
                 message=error
-                or ("Message added." if packet.action == "add" else "Message removed."),
+                or {
+                    "add": "Message added.",
+                    "replace": "Message replaced.",
+                    "remove": "Message removed.",
+                }[packet.action],
             ),
         )
 

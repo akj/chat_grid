@@ -131,6 +131,90 @@ async def test_board_limits_and_owner_property_updates_preserve_message_actions(
 
 
 @pytest.mark.asyncio
+async def test_remove_checks_the_message_shown_by_the_confirmation(world):
+    owner = world.join("owner")
+    visitor = world.join("visitor", permissions={"item.use"})
+    item = board(world, owner)
+    item.params["entries"] = [{"id": "entry", "text": "new wording"}]
+    stale = await change(
+        world, visitor, item, "remove", entryId="entry", expectedText="old wording"
+    )
+    assert not stale.ok
+    assert item.params["entries"] == [{"id": "entry", "text": "new wording"}]
+    assert (
+        await change(
+            world, visitor, item, "remove", entryId="entry", expectedText="new wording"
+        )
+    ).ok
+
+
+@pytest.mark.asyncio
+async def test_any_visitor_replaces_a_message_when_full_without_changing_its_id(world):
+    owner = world.join("owner")
+    visitor = world.join("visitor", permissions={"item.use"})
+    item = board(world, owner)
+    item.params["entries"] = [
+        {"id": f"entry-{index}", "text": f"message {index}"} for index in range(20)
+    ]
+    original = [dict(entry) for entry in item.params["entries"]]
+    result = await change(
+        world,
+        visitor,
+        item,
+        "replace",
+        entryId="entry-3",
+        expectedText="message 3",
+        text="x" * 255,
+    )
+    assert result.ok and result.message == "Message replaced."
+    assert len(item.params["entries"]) == 20
+    assert item.params["entries"][3] == {"id": "entry-3", "text": "x" * 255}
+    assert item.params["entries"][:3] == original[:3]
+    assert item.params["entries"][4:] == original[4:]
+    sounds = world.transport.packets_of_type(owner, ItemUseSoundPacket)
+    assert len(sounds) == 1 and sounds[0].sound == "sounds/whiteboard.ogg"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "failure",
+    [
+        "removed",
+        "changed",
+        "missing_original",
+        "blank",
+        "length",
+        "permission",
+        "distance",
+    ],
+)
+async def test_rejected_replacement_preserves_contents_and_stays_silent(world, failure):
+    owner = world.join("owner")
+    visitor = world.join("visitor", permissions={"item.use"})
+    item = board(world, owner)
+    item.params["entries"] = [{"id": "entry", "text": "original"}]
+    fields = {"entryId": "entry", "expectedText": "original", "text": "replacement"}
+    if failure == "removed":
+        item.params["entries"] = []
+    elif failure == "changed":
+        item.params["entries"][0]["text"] = "someone else's update"
+    elif failure == "missing_original":
+        fields.pop("expectedText")
+    elif failure == "blank":
+        fields["text"] = "  "
+    elif failure == "length":
+        fields["text"] = "x" * 256
+    elif failure == "permission":
+        visitor.permissions.clear()
+    else:
+        visitor.x += 1
+    original = [dict(entry) for entry in item.params["entries"]]
+    assert not (await change(world, visitor, item, "replace", **fields)).ok
+    assert item.params["entries"] == original
+    assert not world.transport.packets_of_type(owner, ItemUseSoundPacket)
+
+
+@pytest.mark.asyncio
 async def test_board_content_persists_and_duplicate_is_independent(
     make_world, tmp_path
 ):

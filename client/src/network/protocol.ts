@@ -658,7 +658,7 @@ export type DoorAction = {
   pinRequiredFor?: 'lock' | 'unlock' | 'both'; unlockTimeoutSeconds?: number;
 };
 export type OutgoingMessage =
-  | { type: 'whiteboard_action'; itemId: string; requestId: string; action: 'add' | 'remove'; text?: string; entryId?: string }
+  | { type: 'whiteboard_action'; itemId: string; requestId: string; action: 'add' | 'replace' | 'remove'; text?: string; entryId?: string; expectedText?: string }
   | { type: 'elevator_select_floor'; itemId: string; z: number }
   | DoorAction
   | { type: 'checkpoint_action'; action: 'capture' | 'list' | 'preview' | 'restore'; requestId?: string; label?: string; checkpointId?: string; page?: number; worldRevision?: string }

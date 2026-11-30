@@ -27,15 +27,16 @@ function setup() {
 }
 
 describe('whiteboard controls', () => {
-  it('reads messages in sequence with Enter and arrows without removing anything', () => {
-    const { controller, status, input, send } = setup();
+  it('reads one selected row and offers message actions on Enter', () => {
+    const { controller, status, input, send, state } = setup();
     controller.open('board', 'read');
     expect(status).toHaveBeenLastCalledWith('Hello');
     input('Enter');
-    expect(status).toHaveBeenLastCalledWith('Welcome');
-    input('Enter');
+    expect(state.mode).toBe('whiteboardActions');
+    expect(status).toHaveBeenLastCalledWith('Replace message');
+    input('Escape');
     expect(status).toHaveBeenLastCalledWith('Hello');
-    input('ArrowUp');
+    input('ArrowDown');
     expect(status).toHaveBeenLastCalledWith('Welcome');
     input('Space');
     expect(status.mock.lastCall?.[0]).toContain('Remove current message');
@@ -45,14 +46,14 @@ describe('whiteboard controls', () => {
   it('removes the selected stable ID only after a default-No confirmation', () => {
     const { controller, input, confirmation, send } = setup();
     controller.open('board', 'read');
-    input('Enter');
+    input('ArrowDown');
     controller.commands().find((entry) => entry.id === 'whiteboardRemove')?.run();
     confirmation.handleInput('Enter', '');
     expect(send).not.toHaveBeenCalled();
     controller.commands().find((entry) => entry.id === 'whiteboardRemove')?.run();
     confirmation.handleInput('ArrowDown', '');
     confirmation.handleInput('Enter', '');
-    expect(send).toHaveBeenCalledWith({ type: 'whiteboard_action', itemId: 'board', action: 'remove', entryId: 'second', requestId: 'whiteboard-1' });
+    expect(send).toHaveBeenCalledWith({ type: 'whiteboard_action', itemId: 'board', action: 'remove', entryId: 'second', expectedText: 'Welcome', requestId: 'whiteboard-1' });
   });
 
   it('shares the keyboard and mobile add editor and waits for the server result', () => {
@@ -77,11 +78,84 @@ describe('whiteboard controls', () => {
   it('preserves the highlighted message when another entry is removed', () => {
     const { controller, item, input, status } = setup();
     controller.open('board', 'read');
-    input('Enter');
+    input('ArrowDown');
     item.params.entries = [{ id: 'second', text: 'Welcome' }];
     controller.reconcile();
     input('Enter');
-    expect(status).toHaveBeenLastCalledWith('Welcome');
+    expect(status.mock.lastCall?.[0]).toContain('Replace message');
+  });
+
+  it('shows one Add message row when room remains, including an empty board', () => {
+    const { controller, item, input, status, state } = setup();
+    controller.open('board', 'read');
+    input('ArrowUp');
+    expect(status).toHaveBeenLastCalledWith('Add message');
+    input('Enter');
+    expect(state.mode).toBe('whiteboardEdit');
+    item.params.entries = [];
+    controller.open('board', 'read');
+    expect(status).toHaveBeenLastCalledWith('Add message');
+    input('Enter');
+    expect(controller.textEntry()?.submitLabel).toBe('Add message');
+  });
+
+  it('offers replacement on a full board and guards stale Add commands', () => {
+    const { controller, item, input, state, status } = setup();
+    controller.open('board', 'read');
+    const oldAdd = controller.commands().find((command) => command.id === 'whiteboardAdd');
+    item.params.entries = Array.from({ length: 20 }, (_, i) => ({ id: String(i), text: `Message ${i}` }));
+    controller.open('board', 'read');
+    expect(controller.commands().some((command) => command.id === 'whiteboardAdd')).toBe(false);
+    input('ArrowUp');
+    expect(status).toHaveBeenLastCalledWith('Message 19');
+    oldAdd?.run();
+    expect(state.mode).toBe('whiteboardRead');
+    input('Enter', '', true);
+    expect(state.mode).toBe('whiteboardRead');
+    input('Enter');
+    input('Enter');
+    expect(state.mode).toBe('whiteboardEdit');
+    expect(state.nicknameInput).toBe('Message 19');
+  });
+
+  it('opens a usable selection when Shift+Enter is requested on a full board', () => {
+    const { controller, item, input, state } = setup();
+    item.params.entries = Array.from({ length: 20 }, (_, i) => ({ id: String(i), text: `Message ${i}` }));
+    controller.open('board', 'add');
+    expect(state.mode).toBe('whiteboardRead');
+    input('Enter');
+    input('Enter');
+    expect(state.nicknameInput).toBe('Message 0');
+    expect(state.mode).toBe('whiteboardEdit');
+  });
+
+  it('returns to a usable Add row after removing the last message', () => {
+    const { controller, item, state, confirmation, input, status } = setup();
+    item.params.entries = [{ id: 'first', text: 'Hello' }];
+    controller.open('board', 'read');
+    controller.commands().find((command) => command.id === 'whiteboardRemove')?.run();
+    confirmation.handleInput('ArrowDown', '');
+    confirmation.handleInput('Enter', '');
+    item.params.entries = [];
+    controller.result({ type: 'whiteboard_result', itemId: 'board', requestId: 'whiteboard-1', ok: true, message: 'Message removed.' });
+    expect(status).toHaveBeenLastCalledWith('Message removed. Add message');
+    input('Enter');
+    expect(state.mode).toBe('whiteboardEdit');
+  });
+
+  it('prefills replacement, pins its original contents and retains rejected drafts', () => {
+    const { controller, input, state, send, item } = setup();
+    controller.open('board', 'read');
+    input('Enter');
+    input('Enter');
+    expect(controller.textEntry()).toMatchObject({ value: 'Hello', maxLength: 255, submitLabel: 'Replace message' });
+    state.nicknameInput = 'Changed';
+    item.params.entries = [{ id: 'first', text: 'Concurrent edit' }];
+    input('Enter');
+    expect(send).toHaveBeenLastCalledWith({ type: 'whiteboard_action', itemId: 'board', requestId: 'whiteboard-1', action: 'replace', entryId: 'first', expectedText: 'Hello', text: 'Changed' });
+    controller.result({ type: 'whiteboard_result', itemId: 'board', requestId: 'whiteboard-1', ok: false, message: 'That message changed.' });
+    expect(state.mode).toBe('whiteboardEdit');
+    expect(state.nicknameInput).toBe('Changed');
   });
 
   it.each(['before menu', 'while menu is open'])('keeps Remove pinned when the message disappears %s', (when) => {
@@ -93,7 +167,7 @@ describe('whiteboard controls', () => {
     const commands = when === 'before menu' ? controller.commands() : priorCommands;
     commands.find((entry) => entry.id === 'whiteboardRemove')?.run();
     expect(send).not.toHaveBeenCalled();
-    expect(status).toHaveBeenLastCalledWith('That message was removed. Read another message before choosing Remove.');
+    expect(status).toHaveBeenLastCalledWith('That message was removed. Read another message before choosing an action.');
   });
 
   it('closes its confirmation if the board disappears and ignores the old confirmation', () => {
@@ -116,7 +190,7 @@ describe('whiteboard controls', () => {
     input('Enter');
     item.params.entries = [{ id: 'mine', text: 'Mine' }, { id: 'other', text: 'Other writer' }];
     controller.result({ type: 'whiteboard_result', itemId: 'board', requestId: 'whiteboard-1', ok: true, message: 'Message added.' });
-    expect(status).toHaveBeenLastCalledWith('Message added.');
+    expect(status).toHaveBeenLastCalledWith('Message added. Add message');
   });
 
   it('keeps a changed native text draft when the previous add completes', () => {

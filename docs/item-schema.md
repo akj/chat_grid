@@ -32,7 +32,7 @@ The optional integer fields `endX`, `endY` and `endZ` give compact inclusive per
 }
 ```
 
-- `useSound`: optional one-shot sound defined by the item type. Ordinary items play it on successful use. Whiteboards play it when someone adds a message.
+- `useSound`: optional one-shot sound defined by the item type. Ordinary items play it on successful use. Whiteboards play it when someone adds or replaces a message.
 - Top-level `emitSound` is the type default. Types with shared emitter controls support an editable, persisted `params.emitSound` override. Empty text, `none`, and `off` disable playback.
 - `capabilities`, `useSound`, and `emitSound` are derived from global item-type definitions at runtime (not stored per-instance in persisted state).
 - `carrierId`: carrying connection ID or `null` when on the grid. Several items may reference one carrier, up to the server’s `items.max_carried_items` limit (default `2`). Carrying is separate from ownership and is cleared on disconnect/restart.
@@ -79,7 +79,7 @@ The optional integer fields `endX`, `endY` and `endZ` give compact inclusive per
 
 ### Signs and whiteboards
 
-The whiteboard's `useSound` is `sounds/whiteboard.ogg`. The server plays it once after accepting an addition. Opening the reader or editor, removing a message, and rejected writes do not play it.
+The whiteboard's `useSound` is `sounds/whiteboard.ogg`. The server plays it once after accepting an addition or replacement. Opening the reader or editor, removing a message, and rejected writes do not play it.
 
 Signs store their text in `params.text`, initially an empty string, with a 1,000-character maximum. Whiteboards store an ordered `params.entries` list, initially empty. Each entry has a stable `id` and nonblank `text` of at most 255 characters. The server assigns the ID on append and removes by ID so concurrent changes cannot shift a deletion to another message. A board holds at most 20 entries.
 
