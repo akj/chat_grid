@@ -166,7 +166,7 @@ export type PeerState = {
 };
 
 export type GameState = {
-  builderActionIds: boolean;
+  serverCapabilities: string[];
   builderCatalog: import('./builderCatalog').BuilderCatalog;
   running: boolean;
   mode: GameMode;
@@ -235,27 +235,13 @@ export function createInitialState(): GameState {
     items: new Map(),
     structures: new Map(),
     builderCatalog: {},
-    builderActionIds: false,
+    serverCapabilities: [],
     platforms: new Map(),
     ambiances: new Map(),
     regions: new Map(),
     travelators: new Map(),
     elevatorItemId: null,
   };
-}
-
-export function getNearestPeer(state: GameState): { peerId: string | null; distance: number } {
-  let nearest: string | null = null;
-  let minDist = Infinity;
-  for (const [id, peer] of state.peers.entries()) {
-    if (peer.z !== state.player.z) continue;
-    const dist = Math.hypot(peer.x - state.player.x, peer.y - state.player.y);
-    if (dist < minDist) {
-      minDist = dist;
-      nearest = id;
-    }
-  }
-  return { peerId: nearest, distance: minDist };
 }
 
 /** Names a server-owned compass heading for spoken orientation. */
@@ -276,22 +262,6 @@ export function getDirection(px: number, py: number, tx: number, ty: number): st
   const rawIndex = Math.round(Math.atan2(dy, dx) / step);
   const index = ((rawIndex % octants.length) + octants.length) % octants.length;
   return octants[index];
-}
-
-export function getNearestItem(state: GameState): { itemId: string | null; distance: number } {
-  let nearest: string | null = null;
-  let minDist = Infinity;
-  for (const [id, item] of state.items.entries()) {
-    if (item.carrierId) continue;
-    if (!isItemOnFloor(item, state.player.z)) continue;
-    const nearestPosition = getNearestItemPosition(item, state.player.x, state.player.y);
-    const dist = Math.hypot(nearestPosition.x - state.player.x, nearestPosition.y - state.player.y);
-    if (dist < minDist) {
-      minDist = dist;
-      nearest = id;
-    }
-  }
-  return { itemId: nearest, distance: minDist };
 }
 
 /** Returns whether an item occupies the requested floor. */

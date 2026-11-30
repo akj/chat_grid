@@ -96,6 +96,9 @@ impl EmitterPlayback {
                     continue;
                 }
             };
+            if id.starts_with("cabin:") {
+                source.start_at_random_offset();
+            }
             source.timing = Some((self.scene.clone(), id.clone()));
             let player = Player::connect_new(&self.mixer);
             player.append(StandardSource::for_emitter(
@@ -186,6 +189,23 @@ impl StreamingLoop {
             timing: None,
             loop_delay_samples: (loop_delay.as_secs_f64() * samples_per_second).round() as u64,
         })
+    }
+
+    fn start_at_random_offset(&mut self) {
+        if let Some(duration) = self
+            .decoder
+            .total_duration()
+            .filter(|duration| !duration.is_zero())
+        {
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .subsec_nanos();
+            let minimum = 0.01_f64.min(duration.as_secs_f64() / 2.0);
+            let offset =
+                minimum + (duration.as_secs_f64() - minimum) * (f64::from(nanos) / 1_000_000_000.0);
+            let _ = self.decoder.try_seek(Duration::from_secs_f64(offset));
+        }
     }
 
     fn current_loop_delay(&self) -> u64 {
