@@ -97,6 +97,26 @@ pub fn check() -> Result<Option<Release>, String> {
 }
 
 impl Release {
+    fn copy_verified(&self, reader: impl Read, writer: &mut impl Write) -> Result<(), String> {
+        let mut reader = reader.take(self.size + 1);
+        let mut hash = Sha256::new();
+        let mut buf = [0; 65536];
+        let mut len = 0;
+        loop {
+            let n = reader.read(&mut buf).map_err(|e| e.to_string())?;
+            if n == 0 {
+                break;
+            }
+            writer.write_all(&buf[..n]).map_err(|e| e.to_string())?;
+            hash.update(&buf[..n]);
+            len += n as u64;
+        }
+        if len != self.size || hash.finalize().as_slice() != self.digest {
+            return Err("Installer verification failed.".into());
+        }
+        Ok(())
+    }
+
     pub fn install(&self) -> Result<(), String> {
         let name = filename(&self.version);
         let url = format!("{REPO}/releases/download/windows-v{}/{name}", self.version);
@@ -106,25 +126,12 @@ impl Release {
             .map_err(|e| e.to_string())?;
         let path = dir.path().join(name);
         let mut response = agent().get(url).call().map_err(|e| e.to_string())?;
-        let mut reader = response.body_mut().as_reader().take(self.size + 1);
-        let mut file = std::fs::File::create_new(&path).map_err(|e| e.to_string())?;
-        let mut hash = Sha256::new();
-        let mut buf = [0; 65536];
-        let mut len = 0;
-        loop {
-            let n = reader.read(&mut buf).map_err(|e| e.to_string())?;
-            if n == 0 {
-                break;
-            }
-            file.write_all(&buf[..n]).map_err(|e| e.to_string())?;
-            hash.update(&buf[..n]);
-            len += n as u64;
-        }
-        if len != self.size || hash.finalize().as_slice() != self.digest {
-            return Err("Installer verification failed.".into());
-        }
+        let partial = path.with_extension("part");
+        let mut file = std::fs::File::create_new(&partial).map_err(|e| e.to_string())?;
+        self.copy_verified(response.body_mut().as_reader(), &mut file)?;
         file.sync_all().map_err(|e| e.to_string())?;
         drop(file);
+        std::fs::rename(partial, &path).map_err(|e| e.to_string())?;
         Command::new(path).spawn().map_err(|e| e.to_string())?;
         let _ = dir.keep();
         Ok(())
@@ -134,6 +141,27 @@ impl Release {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn checks_the_actual_download_before_making_it_executable() {
+        let bytes = b"expected installer";
+        let release = Release {
+            version: "1.0.0".into(),
+            digest: Sha256::digest(bytes).into(),
+            size: bytes.len() as u64,
+        };
+        let mut written = Vec::new();
+        release
+            .copy_verified(bytes.as_slice(), &mut written)
+            .unwrap();
+        assert_eq!(written, bytes);
+        for invalid in [
+            b"changed! installer".as_slice(),
+            b"expected",
+            b"expected installer extra",
+        ] {
+            assert!(release.copy_verified(invalid, &mut Vec::new()).is_err());
+        }
+    }
     #[test]
     fn selects_verified_newer_desktop_channel_only() {
         let entry = |tag: &str, digest: Option<String>| Entry {
