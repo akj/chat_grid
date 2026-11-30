@@ -815,7 +815,7 @@ export type OutgoingMessage =
     }
   | { type: 'structure_delete'; structureId: string; requestId?: string }
   | { type: 'item_piano_note'; itemId: string; keyId: string; midi: number; on: boolean }
-  | { type: 'item_piano_recording'; itemId: string; action: 'toggle_record' | 'playback' | 'stop_playback' | 'stop_record' }
+  | { type: 'item_piano_recording'; itemId: string; action: 'toggle_record' | 'playback' | 'stop_playback' | 'stop_record' | 'demo' | 'stop_demo' }
   | {
       type: 'item_update';
       itemId: string;
