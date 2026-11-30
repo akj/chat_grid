@@ -1,7 +1,7 @@
 import { formatLandingAnnouncement, formatLocationReadout } from './state/locationReadout';
 import './styles.css';
 import { MOVEMENT_KEYS, resolveArrowMovement, WALKING_LETTERS } from './input/movement';
-import { TravelatorMovement, isTravelatorEntrance, travelatorAt } from './input/travelatorMovement';
+import { TravelatorPresentation, isTravelatorEntrance, travelatorAt } from './input/travelatorMovement';
 import { PeerTravelatorAudio } from './audio/peerTravelatorAudio';
 import { AudioEngine, type SpatialAudioPosition } from './audio/audioEngine';
 import { resolveWorldItemSourcePosition } from './audio/worldItemPosition';
@@ -70,9 +70,7 @@ import {
   createInitialState,
   getDirection,
   getFacingDirection,
-  getNearestItem,
   getNearestItemPosition,
-  getNearestPeer,
   isItemOnFloor,
   itemOccupiesPosition,
   type StructurePreset,
@@ -369,10 +367,9 @@ let audioLayers: AudioLayerState = {
   media: true,
   world: true,
 };
-const travelatorMovement = new TravelatorMovement({
+const travelatorPresentation = new TravelatorPresentation({
   paths: () => state.travelators.values(),
   position: () => state.player,
-  move: (dx, dy, travelatorId) => attemptMovement(dx, dy, Date.now(), travelatorId),
   playEntrance: () => { void audio.playSample(TRAVELATOR_SOUNDS.entrance, WORLD_FOOTSTEP_GAIN); },
   playStart: () => { void audio.playSample(TRAVELATOR_SOUNDS.start, WORLD_FOOTSTEP_GAIN); },
   startLoop: () => audio.startLoopingSample(TRAVELATOR_SOUNDS.slide, WORLD_FOOTSTEP_GAIN),
@@ -526,7 +523,7 @@ peerManager.setVoiceMuteResolver((peer) => voiceMutes.isMuted(state.peers.get(pe
 const teleportTransition = new TeleportTransitionController({
   setWorldTransitionGain: (gain, durationMs) => audio.setWorldTransitionGain(gain, durationMs),
   onStart: (destination) => {
-    travelatorMovement.prepareTeleport(destination);
+    travelatorPresentation.cleanup();
     activeTeleport = destination.style === 'travel' ? {
       startX: destination.origin?.x ?? state.player.x,
       startY: destination.origin?.y ?? state.player.y,
@@ -1470,16 +1467,15 @@ function updateTeleport(): void {
 function gameLoop(): void {
   mobileControls?.sync();
   if (!state.running) {
-    travelatorMovement.cleanup();
+    travelatorPresentation.cleanup();
     peerTravelatorAudio.cleanup();
     return;
   }
   updateTeleport();
   const canRideTravelator = !activeTeleport && !teleportTransition.isActive() && !state.elevatorItemId;
-  if (state.elevatorItemId) travelatorMovement.cleanup();
-  if (canRideTravelator) travelatorMovement.observe(Date.now(), audioLayers.world);
+  if (!canRideTravelator) travelatorPresentation.cleanup();
+  if (canRideTravelator) travelatorPresentation.observe(audioLayers.world);
   handleMovement();
-  if (canRideTravelator) travelatorMovement.tick(Date.now(), audioLayers.world);
   if (!activeTeleport) {
     void refreshAudioSubscriptions();
   }
@@ -1523,19 +1519,19 @@ function handleMovement(): void {
   );
 
   if (dx === 0 && dy === 0) {
-    if (!travelatorMovement.riding) lastWallCollisionDirection = null;
+    if (!travelatorPresentation.riding) lastWallCollisionDirection = null;
     return;
   }
   attemptMovement(dx, dy, now);
 }
 
-/** Apply manual and belt movement through the same collision, sound, and tile cues. */
-function attemptMovement(dx: number, dy: number, now: number, travelatorId?: string): void {
+/** Predict manual walking with server correction, collision sounds and tile cues. */
+function attemptMovement(dx: number, dy: number, now: number): void {
   const nextX = state.player.x + dx;
   const nextY = state.player.y + dy;
   const attemptedDirection = `${dx},${dy}`;
   if (!canWalkTo(state.platforms, state.player.x, state.player.y, state.player.z, nextX, nextY)) {
-    if (!travelatorId) state.player.lastMoveTime = now;
+    state.player.lastMoveTime = now;
     if (lastWallCollisionDirection !== attemptedDirection) {
       void audio.playSample(WALL_SOUND_URL, 1);
       lastWallCollisionDirection = attemptedDirection;
@@ -1552,13 +1548,13 @@ function attemptMovement(dx: number, dy: number, now: number, travelatorId?: str
     wallEdgeIndex,
   );
   if (blockingWall) {
-    if (!travelatorId) state.player.lastMoveTime = now;
+    state.player.lastMoveTime = now;
     if (lastWallCollisionDirection !== attemptedDirection) {
       const contactSound = blockingWall.contactSound.trim();
       if (contactSound) {
         void audio.playSample(resolveIncomingSoundUrl(contactSound), 1);
       }
-      signaling.send({ type: 'update_position', x: nextX, y: nextY, z: state.player.z, travelatorId });
+      signaling.send({ type: 'update_position', x: nextX, y: nextY, z: state.player.z });
       lastWallCollisionDirection = attemptedDirection;
     }
     return;
@@ -1586,14 +1582,14 @@ function attemptMovement(dx: number, dy: number, now: number, travelatorId?: str
   state.player.x = nextX;
   state.player.y = nextY;
   lastWallCollisionDirection = null;
-  if (!travelatorId) state.player.lastMoveTime = now;
+  state.player.lastMoveTime = now;
   void refreshAudioSubscriptions(true);
   const nextTravelator = travelatorAt(state.travelators.values(), state.player);
-  if (!travelatorId && !(nextTravelator && isTravelatorEntrance(nextTravelator, state.player))) {
+  if (!(nextTravelator && isTravelatorEntrance(nextTravelator, state.player))) {
     void audio.playSample(randomFootstepUrl(nextX, nextY, state.player.z), WORLD_FOOTSTEP_GAIN, movementTickMs);
   }
-  signaling.send({ type: 'update_position', x: nextX, y: nextY, z: state.player.z, travelatorId });
-  travelatorMovement.observe(now, audioLayers.world);
+  signaling.send({ type: 'update_position', x: nextX, y: nextY, z: state.player.z });
+  travelatorPresentation.observe(audioLayers.world);
 
   const namesOnTile = getPeerNamesAtPosition(nextX, nextY);
   if (namesOnTile.length > 0) {
@@ -1831,7 +1827,7 @@ function getConnectionFlowDeps(): ConnectFlowDeps {
     },
     radioCleanupAll: () => radioRuntime.cleanupAll(),
     emitCleanupAll: () => {
-      travelatorMovement.cleanup();
+      travelatorPresentation.cleanup();
       peerTravelatorAudio.cleanup();
       teleportTransition.reset();
       stopTeleportLoopAudio();
@@ -1911,6 +1907,17 @@ async function connectLiveKit(url: string, token: string): Promise<void> {
 }
 
 const onAppMessage = createOnMessageHandler({
+  handleLocate,
+  handleTravelatorLanding: (previous) => {
+    const { x, y } = state.player;
+    const items = getItemsAtPosition(x, y).filter((item) => item.type !== 'widget'
+      || !itemOccupiesPosition(item, previous.x, previous.y, previous.z));
+    const names = getPeerNamesAtPosition(x, y);
+    if (names.length) audio.sfxTileUserPing();
+    announceLanding(names.join(', '), items.map(itemLabel));
+    travelatorPresentation.observe(audioLayers.world);
+    void refreshAudioSubscriptions(true);
+  },
   handleLocalPosition: (position) => {
     if (!activeTeleport || (position.x === activeTeleport.startX && position.y === activeTeleport.startY && position.z === activeTeleport.startZ)) return;
     activeTeleport = null;
@@ -1929,7 +1936,6 @@ const onAppMessage = createOnMessageHandler({
   },
   setFootstepSets: (sets) => {
     footstepSets = sets;
-    worldBuilderController.setFootstepSets(sets);
   },
   refreshStructureGeometry: () => {
     wallEdgeIndex = buildWallEdgeIndex(state.structures.values());
@@ -1998,7 +2004,7 @@ const onAppMessage = createOnMessageHandler({
   handleElevatorStatus: (message) => elevatorControls.handleStatus(message),
   handlePeerTeleport: (message) => peerTravelatorAudio.prepareTeleport(message.id, message, state.travelators.values()),
   handleWorldRestored: () => {
-    travelatorMovement.cleanup();
+    travelatorPresentation.cleanup();
     peerTravelatorAudio.cleanup();
     itemPropertyEditor.reset();
     elevatorControls.reset();
@@ -2383,18 +2389,19 @@ function listItemsCommand(): void {
   );
 }
 
-function locateNearestItemCommand(): void {
-  const nearest = getNearestItem(state);
-  if (!nearest.itemId) {
-    updateStatus('No items to locate.');
+function handleLocate(result: Extract<IncomingMessage, { type: 'locate_result' }>): void {
+  const { kind, target } = result;
+  const item = kind === 'item' && target ? state.items.get(target.id) : undefined;
+  const peer = kind === 'user' && target ? state.peers.get(target.id) : undefined;
+  if (!target || (!item && !peer)) {
+    updateStatus(kind === 'item' ? 'No items to locate.' : 'No users to locate.');
     audio.sfxUiCancel();
     return;
   }
-  const item = state.items.get(nearest.itemId);
-  if (!item) return;
-  const position = getNearestItemPosition(item, state.player.x, state.player.y);
-  audio.sfxLocate({ x: position.x - state.player.x, y: position.y - state.player.y });
-  updateStatus(`${itemLabel(item)}, ${distanceDirectionPhrase(state.player.x, state.player.y, position.x, position.y)}, ${locationPhrase(position.x, position.y, state.player.z)}`);
+  audio.sfxLocate({ x: target.x - state.player.x, y: target.y - state.player.y });
+  const label = item ? itemLabel(item) : peer!.nickname;
+  const carrying = peer ? formatCarryingSuffix(state.items.values(), peer.id) : '';
+  updateStatus(`${label}, ${distanceDirectionPhrase(state.player.x, state.player.y, target.x, target.y)}, ${locationPhrase(target.x, target.y, target.z)}${carrying}`);
 }
 
 /** Sends pickup or drop intent for the selected item using its current server state. */
@@ -2505,19 +2512,6 @@ function listUsersCommand(): void {
   announceMenuEntry(`${userCount} ${userLabelText}`, describeUserListRow(first));
 }
 
-function locateNearestUserCommand(): void {
-  const nearest = getNearestPeer(state);
-  if (!nearest.peerId) {
-    updateStatus('No users to locate.');
-    audio.sfxUiCancel();
-    return;
-  }
-  const peer = state.peers.get(nearest.peerId);
-  if (!peer) return;
-  audio.sfxLocate({ x: peer.x - state.player.x, y: peer.y - state.player.y });
-  updateStatus(`${peer.nickname}, ${distanceDirectionPhrase(state.player.x, state.player.y, peer.x, peer.y)}, ${locationPhrase(peer.x, peer.y, peer.z)}${formatCarryingSuffix(state.items.values(), peer.id)}`);
-}
-
 function openHelpCommand(): void {
   openHelpViewer(mainHelpViewerLines);
 }
@@ -2584,7 +2578,7 @@ const mainModeCommandHandlers: Record<MainModeCommand, () => void> = {
   secondaryUseItem: secondaryUseItemCommand,
   speakUsers: speakUsersCommand,
   addItem: addItemCommand,
-  locateNearestItem: locateNearestItemCommand,
+  locateNearestItem: () => signaling.send({ type: 'locate', kind: 'item' }),
   listItems: listItemsCommand,
   pickupDropItem: pickupDropItemCommand,
   speakHeldItems: () => updateStatus(describeHeldItems(state.items.values(), state.player.id)),
@@ -2592,7 +2586,7 @@ const mainModeCommandHandlers: Record<MainModeCommand, () => void> = {
   editItem: editItemCommand,
   inspectItem: inspectItemCommand,
   pingServer: pingServerCommand,
-  locateNearestUser: locateNearestUserCommand,
+  locateNearestUser: () => signaling.send({ type: 'locate', kind: 'user' }),
   listUsers: listUsersCommand,
   openHelp: openHelpCommand,
   openChat: openChatCommand,

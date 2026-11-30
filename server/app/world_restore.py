@@ -47,14 +47,23 @@ async def reconcile_world_restore(server: SignalingServer) -> None:
     """Retire old tasks before yielding, then publish the restored public world."""
     items_running = server.item_runtime.running
     doors_running = server.door_runtime.running
+    previous_riders = {
+        client.id
+        for client in server.clients.values()
+        if client.riding_travelator_id is not None
+    }
+    travelators_running = server.travelator_runtime.running
+    travelators_stopped = server.travelator_runtime.stop()
     doors_stopped = server.door_runtime.stop()
     try:
         await server.item_runtime.shutdown()
         await doors_stopped
+        await travelators_stopped
         corrected = []
         for client in server.clients.values():
             prior = (client.x, client.y, client.z, client.elevator_id)
             client.elevator_id = None
+            client.motion_generation += 1
             # Walls occupy edges. A valid tile remains a valid standing position.
             if not server.platform_service.contains(client.x, client.y, client.z):
                 landing = (
@@ -69,6 +78,12 @@ async def reconcile_world_restore(server: SignalingServer) -> None:
                 )
             if (client.x, client.y, client.z, client.elevator_id) != prior:
                 server._persist_client_position(client, force=True)
+            if (
+                client.x,
+                client.y,
+                client.z,
+                client.elevator_id,
+            ) != prior or client.id in previous_riders:
                 corrected.append(client)
         await server.delivery.broadcast(
             WorldRestoredPacket(type="world_restored", **public_world(server))
@@ -80,3 +95,5 @@ async def reconcile_world_restore(server: SignalingServer) -> None:
             server.item_runtime.start()
         if doors_running:
             server.door_runtime.start()
+        if travelators_running:
+            server.travelator_runtime.start()

@@ -1,0 +1,41 @@
+"""Ordered World Builder metadata with choices selected by the current server."""
+
+import json
+from collections.abc import Sequence
+from pathlib import Path
+
+from .models import FootstepSet
+
+_FIELDS = {
+    path.stem: json.loads(path.read_text("utf-8"))
+    for path in sorted(Path(__file__).with_name("builder_fields").glob("*.json"))
+}
+
+
+def builder_catalog(
+    footsteps: list[FootstepSet],
+    *,
+    wall_presets: Sequence[dict] = (),
+    ambiance_types: Sequence[dict] = (),
+) -> dict[str, list[dict]]:
+    """Present configured sound and wall choices beside the canonical field rows."""
+    choices = {
+        ("platform", "footstepSet"): [
+            {"id": entry.id, "label": entry.title} for entry in footsteps
+        ],
+        ("wall", "type"): [
+            {"id": entry["id"], "label": entry["title"]} for entry in wall_presets
+        ],
+        ("ambiance", "type"): [
+            {"id": entry["id"], "label": entry["title"]} for entry in ambiance_types
+        ],
+    }
+    return {
+        kind: [
+            {**field, "options": choices[(kind, field["id"])]}
+            if (kind, field["id"]) in choices
+            else field
+            for field in fields
+        ]
+        for kind, fields in _FIELDS.items()
+    }

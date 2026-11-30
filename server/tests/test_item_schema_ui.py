@@ -5,7 +5,44 @@ import asyncio
 import pytest
 
 from app.item_catalog import get_item_definition
+from app.models import Platform
 from app.server import SignalingServer
+
+
+def test_platform_builder_catalog_matches_validation_and_installed_sounds(
+    world,
+) -> None:
+    """Both clients receive the same controls and the running grid's footstep options."""
+    rows = world.server._build_ui_definitions()["builderCatalog"]["platform"]
+    fields = {row["id"]: row for row in rows}
+    schema = Platform.model_json_schema()["properties"]
+    assert list(fields) == [
+        "add",
+        "name",
+        "startX",
+        "startY",
+        "endX",
+        "endY",
+        "z",
+        "footstepSet",
+        "teleportable",
+        "create",
+        "delete",
+    ]
+    assert fields["name"]["maxLength"] == schema["name"]["maxLength"]
+    for key in ("startX", "startY", "endX", "endY", "z"):
+        assert fields[key]["range"] == {
+            "min": schema[key]["minimum"],
+            "max": schema[key]["maximum"],
+            "step": 1,
+            "anchor": 0,
+        }
+    for key in ("footstepSet", "teleportable"):
+        assert fields[key]["default"] == schema[key]["default"]
+    assert fields["footstepSet"]["options"] == [
+        {"id": s.id, "label": s.title}
+        for s in world.server.platform_service.footstep_sets
+    ]
 
 
 def test_ui_definitions_are_complete_for_all_item_types() -> None:
