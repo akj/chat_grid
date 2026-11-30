@@ -166,8 +166,8 @@ export type PeerState = {
 };
 
 export type GameState = {
-  builderCatalog: import('./builderCatalog').BuilderCatalog;
   serverCapabilities: string[];
+  builderCatalog: import('./builderCatalog').BuilderCatalog;
   running: boolean;
   mode: GameMode;
   keysPressed: Record<string, boolean>;

@@ -262,6 +262,10 @@ After durable publication, `world_restored` replaces each connected client's ite
 
 - `item_update` applies to ground items regardless of the caller's position and to items held by the caller. Each request validates the item's current carrier and the caller's edit permissions, including ownership for `item.edit.own`.
 
+Wall, ambiance and region authoring packets echo an optional `requestId` in their action result, including permission and validation failures. Editors match the result to the originating editor session and entity. Concurrent arrow input remains ordered; a newer canonical result retires older previews, while an earlier rejection preserves newer input. The server publishes the complete canonical entity before a successful result.
+
+`builderCatalog.wall.type.options` and `builderCatalog.ambiance.type.options` come from this grid's configured wall presets and discovered ambiance sounds. The ordered field rows provide the labels, property help, limits and controls shared by web and native editors.
+
 ### Server-owned travelator movement
 
 The server runs belt motion independently of each rider's manual walking budget. Landing on the directed entrance waits for a walking step onto the belt; landing anywhere else on it (including the opposite end or a teleport arrival) boards automatically. Belt timing uses `secondsPerSquare`, attempts at most one step when due, and does not catch up missed ticks. Manual walking can oppose the belt or leave sideways. A blocked belt continues retrying, so opening a door lets a waiting rider move without pressing a direction again. One wall-contact cue is emitted per unchanged obstruction; there is no spoken blockage message.
@@ -295,3 +299,5 @@ lack platform support; create/persist validate full platform coverage and overla
 Preview and inspect do not consume mutation budgets. Existing correlated
 `travelator_delete` remains the deletion operation. Older clients' absolute add and
 update packets remain validated by the same canonical service.
+
+The `builder_action_ids` capability explicitly advertises correlated results for the geometry editors. A catalog row alone does not imply request-ID support. Clients that depend on correlated results should require this capability before opening wall, ambiance or region editors.
