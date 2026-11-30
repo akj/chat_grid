@@ -1,7 +1,10 @@
 //! Streaming compressed recordings and lifecycle reconciliation for shared emitters.
 
+#[cfg(test)]
 use super::asset;
+use super::{SoundData, load_asset};
 use crate::audio_render::StandardSource;
+use crate::media::AssetCache;
 use crate::world_audio::{PlaybackSpec, SharedAudioScene};
 use rodio::{Decoder, Player, Source, mixer::Mixer};
 use std::collections::{BTreeMap, BTreeSet};
@@ -12,6 +15,7 @@ use std::time::{Duration, Instant};
 struct ActiveLoop {
     spec: PlaybackSpec,
     player: Player,
+    encoded_bytes: usize,
 }
 struct Clock {
     started: Instant,
@@ -38,7 +42,7 @@ impl EmitterPlayback {
         }
     }
 
-    pub fn sync(&mut self) {
+    pub fn sync(&mut self, cache: &mut AssetCache) {
         let active_ids = self.active.keys().cloned().collect();
         let desired: BTreeMap<_, _> = self
             .scene
@@ -75,10 +79,21 @@ impl EmitterPlayback {
             if self.active.contains_key(&id) || self.failed_assets.contains(&spec.sound) {
                 continue;
             }
-            let Some(data) = asset(&spec.sound) else {
-                self.failed_assets.insert(spec.sound);
+            let Some(data) = load_asset(&spec.sound, cache) else {
                 continue;
             };
+            if self.active.len() >= 64
+                || self
+                    .active
+                    .values()
+                    .map(|active| active.encoded_bytes)
+                    .sum::<usize>()
+                    + data.as_ref().len()
+                    > 128 * 1024 * 1024
+            {
+                continue;
+            }
+            let encoded_bytes = data.as_ref().len();
             let origin = self.clocks.entry(clock_key).or_insert_with(|| Clock {
                 started: now,
                 item: (!ambiance).then_some(id.clone()),
@@ -104,7 +119,14 @@ impl EmitterPlayback {
                 id.clone(),
                 spec.layer,
             ));
-            self.active.insert(id, ActiveLoop { spec, player });
+            self.active.insert(
+                id,
+                ActiveLoop {
+                    spec,
+                    player,
+                    encoded_bytes,
+                },
+            );
         }
         if let Ok(scene) = self.scene.read() {
             self.clocks.retain(|key, clock| match &clock.item {
@@ -125,19 +147,21 @@ impl EmitterPlayback {
 }
 
 fn decoder(
-    data: &'static [u8],
-) -> Result<Decoder<Cursor<&'static [u8]>>, rodio::decoder::DecoderError> {
+    data: impl Into<SoundData>,
+) -> Result<Decoder<Cursor<SoundData>>, rodio::decoder::DecoderError> {
+    let data = data.into();
+    let length = data.as_ref().len() as u64;
     Decoder::builder()
         .with_data(Cursor::new(data))
-        .with_byte_len(data.len() as u64)
+        .with_byte_len(length)
         .with_seekable(true)
         .build()
 }
 
 /// Rewinds compressed data at the end instead of retaining decoded ambiance PCM.
 struct StreamingLoop {
-    data: &'static [u8],
-    decoder: Decoder<Cursor<&'static [u8]>>,
+    data: SoundData,
+    decoder: Decoder<Cursor<SoundData>>,
     channels: NonZeroU16,
     sample_rate: NonZeroU32,
     waiting: u64,
@@ -148,12 +172,13 @@ struct StreamingLoop {
 
 impl StreamingLoop {
     fn new(
-        data: &'static [u8],
+        data: impl Into<SoundData>,
         initial_delay: Duration,
         loop_delay: Duration,
         elapsed: Duration,
     ) -> Result<Self, String> {
-        let mut decoder = decoder(data).map_err(|error| error.to_string())?;
+        let data = data.into();
+        let mut decoder = decoder(data.clone()).map_err(|error| error.to_string())?;
         let channels = decoder.channels();
         if channels.get() > 2 {
             return Err("Emitter recordings must be mono or stereo.".into());
@@ -223,7 +248,7 @@ impl Iterator for StreamingLoop {
         if let Some(sample) = self.decoder.next() {
             return Some(sample);
         }
-        self.decoder = decoder(self.data).ok()?;
+        self.decoder = decoder(self.data.clone()).ok()?;
         self.waiting = self.current_loop_delay();
         self.waiting_for_loop = true;
         if self.waiting > 0 {

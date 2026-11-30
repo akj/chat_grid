@@ -9,3 +9,7 @@ pub mod audio_render;
 mod binaural;
 
 pub mod sound;
+
+pub mod media;
+
+pub mod pcm;

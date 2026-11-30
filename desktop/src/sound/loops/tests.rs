@@ -48,7 +48,7 @@ fn retained_emitters_do_not_restart_when_volume_changes_and_stop_on_auth_or_rest
         NonZeroU32::new(48_000).unwrap(),
     );
     let mut runtime = EmitterPlayback::new(mixer, scene.clone());
-    runtime.sync();
+    runtime.sync(&mut AssetCache::default());
     assert_eq!(runtime.active.len(), 1);
     let before = runtime.clocks.values().next().unwrap().started;
     output.by_ref().take(48_000).last();
@@ -58,7 +58,7 @@ fn retained_emitters_do_not_restart_when_volume_changes_and_stop_on_auth_or_rest
         .write()
         .unwrap()
         .update(&state, AudioSettings::default());
-    runtime.sync();
+    runtime.sync(&mut AssetCache::default());
     assert_eq!(runtime.clocks.values().next().unwrap().started, before);
     assert_eq!(runtime.active["item:box"].player.get_pos(), position);
     state.items.get_mut("box").unwrap()["params"]["emitLoopDelay"] = json!(1);
@@ -66,14 +66,14 @@ fn retained_emitters_do_not_restart_when_volume_changes_and_stop_on_auth_or_rest
         .write()
         .unwrap()
         .update(&state, AudioSettings::default());
-    runtime.sync();
+    runtime.sync(&mut AssetCache::default());
     assert_eq!(runtime.active["item:box"].player.get_pos(), position);
     state.player.as_mut().unwrap().x = 100;
     scene
         .write()
         .unwrap()
         .update(&state, AudioSettings::default());
-    runtime.sync();
+    runtime.sync(&mut AssetCache::default());
     assert!(runtime.active.is_empty());
     assert_eq!(runtime.clocks.len(), 1);
     state.player.as_mut().unwrap().x = 0;
@@ -81,21 +81,21 @@ fn retained_emitters_do_not_restart_when_volume_changes_and_stop_on_auth_or_rest
         .write()
         .unwrap()
         .update(&state, AudioSettings::default());
-    runtime.sync();
+    runtime.sync(&mut AssetCache::default());
     assert_eq!(runtime.active.len(), 1);
     state.apply(&json!({"type":"world_restored","items":[],"platforms":[],"structures":[],"regions":[],"ambiances":[],"travelators":[]})).unwrap();
     scene
         .write()
         .unwrap()
         .update(&state, AudioSettings::default());
-    runtime.sync();
+    runtime.sync(&mut AssetCache::default());
     assert!(runtime.active.is_empty() && runtime.clocks.is_empty());
     state.apply(&json!({"type":"auth_required"})).unwrap();
     scene
         .write()
         .unwrap()
         .update(&state, AudioSettings::default());
-    runtime.sync();
+    runtime.sync(&mut AssetCache::default());
     assert!(runtime.active.is_empty() && runtime.clocks.is_empty());
 }
 
@@ -118,7 +118,7 @@ fn identical_ambiance_assets_share_a_clock_and_world_mute_stops_both() {
         NonZeroU32::new(48_000).unwrap(),
     );
     let mut runtime = EmitterPlayback::new(mixer, scene.clone());
-    runtime.sync();
+    runtime.sync(&mut AssetCache::default());
     assert_eq!(runtime.active.len(), 2);
     assert_eq!(runtime.clocks.len(), 1);
     scene.write().unwrap().update(
@@ -128,6 +128,6 @@ fn identical_ambiance_assets_share_a_clock_and_world_mute_stops_both() {
             ..Default::default()
         },
     );
-    runtime.sync();
+    runtime.sync(&mut AssetCache::default());
     assert!(runtime.active.is_empty() && runtime.clocks.is_empty());
 }
