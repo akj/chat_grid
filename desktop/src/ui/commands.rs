@@ -1,8 +1,11 @@
 //! Shared grid command metadata and one native semantic action dispatcher.
-use super::*;
+use super::{App, ItemPurpose, Screen, admin, browser, dialogs, epoch_millis};
+use chatgrid::session::SessionState;
+use serde_json::json;
+use wxdragon::WxWidget;
+use wxdragon::prelude::{WXK_ESCAPE, WXK_F10, WXK_MENU, WXK_RETURN, WXK_WINDOWS_MENU};
 
 pub(super) fn resolve(code: i32, letter: char, shift: bool) -> Option<&'static str> {
-    use wxdragon::prelude::*;
     Some(match (code, letter, shift) {
         (_, 'v', true) => "calibrateMicrophone",
         (_, 'v', false) => "openMicGainEdit",
@@ -30,6 +33,11 @@ pub(super) fn resolve(code: i32, letter: char, shift: bool) -> Option<&'static s
         (_, 'e', false) => "turnRight",
         (_, '/', _) => "openChat",
         (_, '\'', _) => "openPrivateChat",
+        (_, 'e', true) => "openEffectSelect",
+        (_, '+' | '=', true) => "effectValueUp",
+        (_, '_' | '-', true) => "effectValueDown",
+        (_, 'i', false) => "locateNearestItem",
+        (_, 'l', false) => "locateNearestUser",
         _ => return None,
     })
 }
@@ -45,6 +53,38 @@ impl App {
             self.disconnect_armed = false;
         }
         match command {
+            "openEffectSelect" => self.open_screen(Screen::VoiceEffects),
+            "effectValueUp" | "effectValueDown" => {
+                let mut effect = self.input.effect();
+                if effect.id != chatgrid::effects::EffectId::Off {
+                    let adjustment = if command == "effectValueUp" {
+                        5.0
+                    } else {
+                        -5.0
+                    };
+                    effect.level = (effect.level + adjustment).clamp(0.0, 100.0);
+                    self.preferences
+                        .effect_levels
+                        .insert(effect.id, effect.level);
+                    self.input.set_effect(effect);
+                    if let Some(preset) = chatgrid::effects::PRESETS
+                        .iter()
+                        .find(|p| p.id == effect.id)
+                    {
+                        self.say(&format!("{} {}", preset.label, effect.level), true);
+                        self.ui_cue(crate::sound::UiCue::EffectLevel {
+                            at_default: effect.level == preset.default_value,
+                        });
+                    }
+                    if let Err(error) = self.preferences.save() {
+                        self.say(&error, true);
+                    }
+                }
+            }
+            "locateNearestItem" | "locateNearestUser" => {
+                self.send(json!({"type":"locate","kind":if command == "locateNearestUser" {"user"} else {"item"}}));
+            }
+
             "toggleLoopback" => self.toggle_loopback(),
             "toggleOutputMode" | "toggleHrtf" => {
                 self.toggle_spatial_output(command == "toggleHrtf")
@@ -120,20 +160,7 @@ impl App {
 
             "speakFacing" => {
                 if let Some(player) = &self.state.player {
-                    let names = [
-                        "North",
-                        "Northeast",
-                        "East",
-                        "Southeast",
-                        "South",
-                        "Southwest",
-                        "West",
-                        "Northwest",
-                    ];
-                    self.say(
-                        names[(player.facing_deg.rem_euclid(360) / 45) as usize],
-                        true,
-                    );
+                    self.say(&format!("Facing {}.", player.facing_direction()), true);
                 }
             }
             "speakUsers" => {
@@ -314,15 +341,7 @@ fn palette_rows(state: &SessionState, available: impl Fn(&str) -> bool) -> Vec<b
     catalog()
         .iter()
         .filter(|command| {
-            // These UI features are not implemented natively yet; never expose dead actions.
-            !matches!(
-                command.id.as_str(),
-                "openEffectSelect"
-                    | "effectValueUp"
-                    | "effectValueDown"
-                    | "locateNearestItem"
-                    | "locateNearestUser"
-            ) && (command.when_any.is_empty() || command.when_any.iter().any(|key| available(key)))
+            command.when_any.is_empty() || command.when_any.iter().any(|key| available(key))
         })
         .map(|command| {
             let metadata = state
@@ -338,7 +357,10 @@ fn palette_rows(state: &SessionState, available: impl Fn(&str) -> bool) -> Vec<b
                 .unwrap_or(&command.tooltip);
             browser::row(
                 &command.id,
-                format!("{label}: {}", command.shortcut),
+                format!(
+                    "{label}: {}",
+                    chatgrid::shortcut::format_shortcut(&command.shortcut)
+                ),
                 tooltip,
             )
         })
@@ -348,6 +370,7 @@ fn palette_rows(state: &SessionState, available: impl Fn(&str) -> bool) -> Vec<b
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeSet;
 
     #[test]
     fn shared_catalog_is_complete_unique_and_permissions_hide_unavailable_actions() {

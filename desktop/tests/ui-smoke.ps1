@@ -47,6 +47,43 @@ public sealed class ChatGridTestDesktop : IDisposable {
         IntPtr result;
         return SendMessageTimeout(window, 0, IntPtr.Zero, IntPtr.Zero, 2, 10000, out result) != IntPtr.Zero;
     }
+    [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, IntPtr ignored);
+    [StructLayout(LayoutKind.Sequential)] struct GuiThreadInfo {
+        public uint size,flags;
+        public IntPtr active,focus,capture,menu,move,caret;
+        public int left,top,right,bottom;
+    }
+    [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint thread,ref GuiThreadInfo info);
+    public static bool HasThreadFocus(IntPtr window) {
+        var info=new GuiThreadInfo {size=(uint)Marshal.SizeOf<GuiThreadInfo>()};
+        return GetGUIThreadInfo(GetWindowThreadProcessId(window,IntPtr.Zero),ref info) && info.focus==window;
+    }
+    [DllImport("user32.dll", SetLastError=true)] static extern bool AttachThreadInput(uint source, uint target, bool attach);
+    [DllImport("user32.dll")] static extern bool GetKeyboardState(byte[] keys);
+    [DllImport("user32.dll")] static extern bool SetKeyboardState(byte[] keys);
+    [DllImport("user32.dll")] static extern uint MapVirtualKey(uint key, uint mode);
+    // Run in the fixture's child process on its private desktop. Set only this
+    // input queue's Shift modifier and restore it before detaching.
+    public static void ShiftKey(IntPtr window, int key) {
+        uint current = GetCurrentThreadId(), target = GetWindowThreadProcessId(window, IntPtr.Zero);
+        if (!AttachThreadInput(current,target,true)) throw new Win32Exception();
+        byte[] original = new byte[256];
+        try {
+            if (!GetKeyboardState(original)) throw new Win32Exception();
+            byte[] shifted = (byte[])original.Clone();
+            shifted[0x10] = shifted[0xA0] = 128;
+            if (!SetKeyboardState(shifted)) throw new Win32Exception();
+            IntPtr result;
+            int keyInfo=1 | ((int)MapVirtualKey((uint)key,0) << 16);
+            if (SendMessageTimeout(window,0x100,(IntPtr)key,(IntPtr)keyInfo,2,3000,out result)==IntPtr.Zero)
+                throw new Win32Exception();
+            SendMessageTimeout(window,0x101,(IntPtr)key,(IntPtr)(keyInfo | unchecked((int)0xC0000000)),2,3000,out result);
+        } finally {
+            SetKeyboardState(original);
+            AttachThreadInput(current,target,false);
+        }
+    }
     [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
     [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
     static extern bool CreateProcess(string application, StringBuilder command, IntPtr processAttributes,
@@ -357,11 +394,52 @@ try {
         Invoke-Element (Find-NamedElement $login 'Log in' -ControlType ([Windows.Automation.ControlType]::Button))
         Wait-DialogClosed 'Log in'
         Find-NamedElement $window 'Logged in' -ControlType ([Windows.Automation.ControlType]::Text) | Out-Null
+        [ChatGridTestDesktop]::ShiftKey($gridHandle, 69)
+        $effectsMenu=Find-NamedElement $window 'Menu' -ControlType ([Windows.Automation.ControlType]::List)
+        Find-NamedElement $effectsMenu 'Off' | Out-Null
+        Invoke-Element (Find-NamedElement $effectsMenu 'Echo')
+        $effectHistory=(Find-NamedElement $window 'History' -ControlType ([Windows.Automation.ControlType]::Document)).GetCurrentPattern([Windows.Automation.TextPattern]::Pattern)
+        $deadline=[DateTime]::UtcNow.AddSeconds(5)
+        while ($effectHistory.DocumentRange.GetText(-1) -notmatch '(?m)^Echo\s*$'){
+            if ([DateTime]::UtcNow -ge $deadline) {throw "Effect selection did not confirm Echo. $($effectHistory.DocumentRange.GetText(-1))"}
+            Start-Sleep -Milliseconds 50
+        }
+        [ChatGridTestDesktop]::ShiftKey($gridHandle, 187)
+        $deadline=[DateTime]::UtcNow.AddSeconds(5)
+        do {
+            $settings=Get-Content -LiteralPath $preferencesFile -Raw | ConvertFrom-Json
+            if ($settings.effect_levels.echo -eq 55) {break}
+            if ([DateTime]::UtcNow -ge $deadline) {throw "Shift+Plus did not raise Echo to 55. $($effectHistory.DocumentRange.GetText(-1))"}
+            Start-Sleep -Milliseconds 50
+        } while ($true)
+        [ChatGridTestDesktop]::ShiftKey($gridHandle, 69)
+        # Activate the current selection through the same Enter path used on the grid.
+        [void][ChatGridTestDesktop]::PostMessage([IntPtr]$effectsMenu.Current.NativeWindowHandle,0x0100,[IntPtr]13,[IntPtr]::Zero)
+        $deadline=[DateTime]::UtcNow.AddSeconds(5)
+        while ([regex]::Matches($effectHistory.DocumentRange.GetText(-1),'(?m)^Echo\s*$').Count -lt 2) {
+            if([DateTime]::UtcNow -ge $deadline){throw 'Reopening Effects did not select Echo.'}
+            Start-Sleep -Milliseconds 50
+        }
+        [ChatGridTestDesktop]::ShiftKey($gridHandle,69)
+        [void][ChatGridTestDesktop]::PostMessage([IntPtr]$effectsMenu.Current.NativeWindowHandle,0x0100,[IntPtr]27,[IntPtr]::Zero)
+        $deadline=[DateTime]::UtcNow.AddSeconds(5)
+        while(-not [ChatGridTestDesktop]::HasThreadFocus($gridHandle)) {
+            if([DateTime]::UtcNow -ge $deadline) {throw 'Escape from effects did not return focus to the grid.'}
+            Start-Sleep -Milliseconds 50
+        }
+        [ChatGridTestDesktop]::ShiftKey($gridHandle,189)
+        $deadline=[DateTime]::UtcNow.AddSeconds(5)
+        while ((Get-Content -LiteralPath $preferencesFile -Raw | ConvertFrom-Json).effect_levels.echo -ne 50) {
+            if([DateTime]::UtcNow -ge $deadline) {throw 'Shift+Minus did not restore the default Echo level.'}
+            Start-Sleep -Milliseconds 50
+        }
+        Write-Output 'PASS: Shift+E selects the current effect, Escape returns to the grid, and Shift+Plus/Minus change the saved Echo level.'
         # Native grid context uses the shared palette, not a square-only item menu.
         [void][ChatGridTestDesktop]::PostMessage($gridHandle,0x007B,$gridHandle,[IntPtr](-1))
         Find-NamedElement $window 'Grid commands' -ControlType ([Windows.Automation.ControlType]::Text) | Out-Null
         $commands=Find-NamedElement $window 'Menu' -ControlType ([Windows.Automation.ControlType]::List)
         Find-NamedElement $commands 'Speak coordinates: C' | Out-Null
+        Find-NamedElement $commands 'Raise master volume: equals' | Out-Null
         Find-NamedElement $commands 'Set microphone gain: V' | Out-Null
         [void][ChatGridTestDesktop]::PostMessage([IntPtr]$commands.Current.NativeWindowHandle,0x0102,[IntPtr]32,[IntPtr]::Zero)
         $helpHistory=Find-NamedElement $window 'History' -ControlType ([Windows.Automation.ControlType]::Document)
@@ -371,6 +449,13 @@ try {
             Start-Sleep -Milliseconds 50
         }
         [void][ChatGridTestDesktop]::PostMessage([IntPtr]$commands.Current.NativeWindowHandle,0x0100,[IntPtr]27,[IntPtr]::Zero)
+        foreach ($shortcut in @(75,121)) {
+            [ChatGridTestDesktop]::ShiftKey($gridHandle,$shortcut)
+            Find-NamedElement $window 'Grid commands' -ControlType ([Windows.Automation.ControlType]::Text) | Out-Null
+            $commands=Find-NamedElement $window 'Menu' -ControlType ([Windows.Automation.ControlType]::List)
+            [void][ChatGridTestDesktop]::PostMessage([IntPtr]$commands.Current.NativeWindowHandle,0x0100,[IntPtr]27,[IntPtr]::Zero)
+            Wait-MainReady $window
+        }
         # Applications uses the same palette and the selected action's normal handler.
         [void][ChatGridTestDesktop]::PostMessage($gridHandle,0x0100,[IntPtr]93,[IntPtr]::Zero)
         $commands=Find-NamedElement $window 'Menu' -ControlType ([Windows.Automation.ControlType]::List)
@@ -406,6 +491,15 @@ try {
         $chatHandle = [IntPtr]$chat.Current.NativeWindowHandle
         $history = Find-NamedElement $window 'History' -ControlType ([Windows.Automation.ControlType]::Document)
         $transcript = $history.GetCurrentPattern([Windows.Automation.TextPattern]::Pattern)
+        foreach ($turn in @(@(69, 'northeast'), @(81, 'north'), @(70, 'Facing north.'))) {
+            [void][ChatGridTestDesktop]::PostMessage($gridHandle, 0x0100, [IntPtr]$turn[0], [IntPtr]::Zero)
+            $deadline = [DateTime]::UtcNow.AddSeconds(8)
+            while (($transcript.DocumentRange.GetText(-1).TrimEnd() -split '[\r\n]')[-1] -cne $turn[1]) {
+                if ([DateTime]::UtcNow -ge $deadline) {throw "Expected heading $($turn[1]) after grid key $($turn[0])."}
+                Start-Sleep -Milliseconds 50
+            }
+        }
+        Write-Output 'PASS: E and Q announce server-confirmed headings and F reads the current direction.'
         foreach ($line in @('First review line', 'Second review line')) {
             (Editable-Value $chat).SetValue($line)
             [void][ChatGridTestDesktop]::PostMessage($chatHandle, 0x0100, [IntPtr]13, [IntPtr]::Zero)
@@ -426,6 +520,15 @@ try {
             Start-Sleep -Milliseconds 50
         }
         Write-Output 'PASS: two public chat echoes, previous and next history shortcuts, and a server round-trip ping.'
+        foreach ($lookup in @(@(73, 'Beacon \(widget\), here, 0, 0, 40, Second floor'), @(76, 'Scout, 2 squares directly east, 2, 0, 40, Second floor, carrying Satchel'))) {
+            [void][ChatGridTestDesktop]::PostMessage($gridHandle, 0x0100, [IntPtr]$lookup[0], [IntPtr]::Zero)
+            $deadline = [DateTime]::UtcNow.AddSeconds(10)
+            while ($transcript.DocumentRange.GetText(-1) -notmatch $lookup[1]) {
+                if ([DateTime]::UtcNow -ge $deadline) { throw "Missing discovery result: $($transcript.DocumentRange.GetText(-1))" }
+                Start-Sleep -Milliseconds 50
+            }
+        }
+        Write-Output 'PASS: I locates a widget here and L locates a second logged-in user with direction, distance, position, and held item.'
         [void][ChatGridTestDesktop]::PostMessage($gridHandle, 0x0100, [IntPtr]79, [IntPtr]::Zero)
         $editor = Find-NamedElement $window 'Menu' -ControlType ([Windows.Automation.ControlType]::List)
         $titleRow = Find-NamedElement $editor 'Title: Beacon'
@@ -511,6 +614,38 @@ try {
         Write-Output 'PASS: real-grid login, protected password, native item property list, title editing and value-only confirmation.'
         if ($PianoScenario) { . (Join-Path $PSScriptRoot 'piano-scenario.ps1') } else {
         if ($TestBuilder) {
+            function Control-History {
+                return $history.GetCurrentPattern([Windows.Automation.TextPattern]::Pattern).DocumentRange.GetText(-1)
+            }
+            function Wait-ControlValue([string]$Value,[int]$After) {
+                $deadline=[DateTime]::UtcNow.AddSeconds(10)
+                do {
+                    $text=Control-History
+                    if ($text.Length -gt $After -and ($text.Substring($After).Split("`n").Trim() -contains $Value)) {return}
+                    if ([DateTime]::UtcNow -ge $deadline) {throw "No accepted property value $Value after page key: $text"}
+                    Start-Sleep -Milliseconds 50
+                } while($true)
+            }
+            function Control-Key($List,[int]$Code) {
+                [void][ChatGridTestDesktop]::PostMessage([IntPtr]$List.Current.NativeWindowHandle,0x0100,[IntPtr]$Code,[IntPtr]0x01000001)
+                [void][ChatGridTestDesktop]::PostMessage([IntPtr]$List.Current.NativeWindowHandle,0x0101,[IntPtr]$Code,[IntPtr]0xC1000001)
+            }
+            $propertyList=Find-NamedElement $window 'Menu' -ControlType ([Windows.Automation.ControlType]::List)
+            $widthRow=Find-NamedElement $propertyList 'Width: 1'
+            $widthRow.SetFocus()
+            $deadline=[DateTime]::UtcNow.AddSeconds(5)
+            while (-not $widthRow.Current.HasKeyboardFocus) {
+                if ([DateTime]::UtcNow -ge $deadline) {throw 'Width row did not gain focus.'}
+                Start-Sleep -Milliseconds 50
+            }
+            # Quiet-list intentionally keeps the focused accessibility label stable; accepted feedback is value-only.
+            $before=(Control-History).Length
+            Control-Key $propertyList 33
+            Wait-ControlValue '11' $before
+            $before=(Control-History).Length
+            Control-Key $propertyList 34
+            Wait-ControlValue '1' $before
+            Write-Output 'PASS: real item Page Up increases ten steps and Page Down decreases ten.'
             function Edit-BuilderField([string]$Label,[string]$Current,[string]$New,$ExpectedDraft=$null) {
                 $list=Find-NamedElement $window 'Menu' -ControlType ([Windows.Automation.ControlType]::List)
                 Invoke-Element (Find-NamedElement $list "${Label}: $Current")
@@ -571,6 +706,13 @@ try {
                 if ([DateTime]::UtcNow -ge $deadline) {throw "Queued arrow adjustments did not reach the server: $text"}
                 Start-Sleep -Milliseconds 50
             } while($true)
+            $before=(Control-History).Length
+            Control-Key $list 33
+            Wait-ControlValue '122' $before
+            $before=(Control-History).Length
+            Control-Key $list 34
+            Wait-ControlValue '112' $before
+            Write-Output 'PASS: real platform Page Up increases ten steps and Page Down decreases ten.'
             Edit-BuilderField 'Start Y' '100' '0'
             Edit-BuilderField 'Start X' '100' '0'
             $deadline=[DateTime]::UtcNow.AddSeconds(10)

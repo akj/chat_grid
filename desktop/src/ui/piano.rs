@@ -238,9 +238,17 @@ impl App {
                 if let Some(value) = browser::adjust(
                     &current,
                     &definition["propertyMetadata"]["octave"],
-                    if command == "octaveUp" { 1 } else { -1 },
+                    if command == "octaveUp" {
+                        browser::PropertyKey::Right
+                    } else {
+                        browser::PropertyKey::Left
+                    },
                 ) {
-                    self.queue_property(&item_id, "octave", value);
+                    if value.hit_boundary {
+                        self.ui_cue(crate::sound::UiCue::Cancel);
+                    } else {
+                        self.queue_property(&item_id, "octave", value.value);
+                    }
                 }
             }
             _ if command.starts_with("instrumentPreset") => {

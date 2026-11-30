@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import catalog from './mainCommands.json';
+import { resolveMainModeCommand } from './mainCommandRouter';
 import { getAvailableMainModeCommands, type MainModeCommandAvailabilityContext } from './mainModeCommands';
 
 const empty: MainModeCommandAvailabilityContext = {
@@ -25,6 +26,18 @@ describe('shared main command catalog', () => {
     expect(ids({ ...empty, nearbyKeypad: true })).toContain('secondaryUseItem');
     expect(ids({ ...empty, hasCarriedItem: true })).toContain('pickupDropItem');
     expect(ids({ ...empty, squareItemCount: 1 })).toContain('pickupDropItem');
+  });
+
+  it('describes exactly the commands reachable through the existing keyboard router', () => {
+    const codes = [
+      ...Array.from({ length: 26 }, (_, index) => `Key${String.fromCharCode(65 + index)}`),
+      ...Array.from({ length: 10 }, (_, index) => `Digit${index}`),
+      'Enter', 'Escape', 'Slash', 'Quote', 'Comma', 'Period', 'Equal', 'Minus',
+      'NumpadAdd', 'NumpadSubtract',
+    ];
+    const routed = new Set(codes.flatMap((code) => [false, true]
+      .map((shift) => resolveMainModeCommand(code, shift)).filter((command) => command !== null)));
+    expect(new Set(catalog.map((entry) => entry.id))).toEqual(routed);
   });
 
   it('has unique IDs and only existing context flags', () => {

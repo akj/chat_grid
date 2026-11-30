@@ -11,6 +11,7 @@ mod doors;
 mod forms;
 mod history;
 mod listen;
+mod locate;
 mod mic_gain;
 mod navigation;
 mod piano;
@@ -434,12 +435,20 @@ impl App {
                         cues.retain(|cue| cue.layer != AudioLayer::Feedback);
                     }
                     let previous_items = browser::tile_indicators(&self.state);
+                    let previous_facing = self.state.player.as_ref().map(|p| p.facing_deg);
 
                     if let Err(error) = self.state.apply(&packet) {
                         self.say(&error, false);
                         continue;
                     }
                     self.update_audio_scene();
+                    if packet["type"] == "update_position"
+                        && let Some(player) = &self.state.player
+                        && packet["id"] == player.id
+                        && previous_facing != Some(player.facing_deg)
+                    {
+                        self.say(player.facing_direction(), true);
+                    }
                     if packet["type"] == "auth_permissions"
                         && could_send_voice != self.can_send_voice()
                     {
@@ -542,6 +551,12 @@ impl App {
         }
         let kind = packet["type"].as_str().unwrap_or_default();
         match kind {
+            "locate_result" => self.locate_result(packet),
+            "item_clock_announce" => {
+                if let Some(sounds) = &self.sounds {
+                    sounds.play_clock(packet);
+                }
+            }
             "pong" => {
                 if let Some(sent_at) = packet["clientSentAt"].as_u64() {
                     let elapsed = epoch_millis().saturating_sub(sent_at);
@@ -560,6 +575,17 @@ impl App {
                 if let Some(message) = packet["message"].as_str() {
                     self.say(message, false);
                 }
+            }
+            "nickname_result" if packet["accepted"] == false => {
+                self.chat_line(packet["reason"].as_str().unwrap_or("Nickname unavailable."));
+                self.ui_cue(crate::sound::UiCue::Cancel);
+            }
+            "teleport_target_result" if packet["ok"] == false => {
+                if let Some(message) = packet["message"].as_str() {
+                    self.status.set_label(message);
+                    self.say(message, true);
+                }
+                self.ui_cue(crate::sound::UiCue::Cancel);
             }
             "chat_submit_result" => match self
                 .chat_composer
@@ -783,6 +809,7 @@ impl App {
             event.skip(true);
             return;
         }
+        event.skip(false);
         let code = key.get_key_code().unwrap_or_default();
         let letter = char::from_u32(key.get_unicode_key().unwrap_or_default() as u32)
             .unwrap_or_default()
@@ -830,11 +857,19 @@ impl App {
             });
             return;
         }
-        if !key.shift_down() && matches!(letter, '1' | '2' | '3' | '4' | '-' | '=') {
+        let keypad_volume = match code {
+            WXK_NUMPAD_ADD | WXK_ADD => Some('='),
+            WXK_NUMPAD_SUBTRACT | WXK_SUBTRACT => Some('-'),
+            _ => None,
+        };
+        let audio_letter = keypad_volume.unwrap_or(letter);
+        if keypad_volume.is_some()
+            || (!key.shift_down() && matches!(letter, '1' | '2' | '3' | '4' | '-' | '='))
+        {
             if matches!(letter, '1' | '2' | '3' | '4') && !self.pressed_audio_keys.insert(code) {
                 return;
             }
-            let command = match letter {
+            let command = match audio_letter {
                 '1' => "toggleVoiceLayer",
                 '2' => "toggleItemLayer",
                 '3' => "toggleMediaLayer",
@@ -1212,6 +1247,7 @@ fn profile_path() -> PathBuf {
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 struct Preferences {
+    effect_levels: std::collections::BTreeMap<chatgrid::effects::EffectId, f32>,
     input_device: Option<String>,
     output_device: Option<String>,
     listen: listen::Listen,
@@ -1230,6 +1266,7 @@ struct Preferences {
 impl Default for Preferences {
     fn default() -> Self {
         Self {
+            effect_levels: Default::default(),
             input_device: None,
             output_device: None,
             listen: Default::default(),
