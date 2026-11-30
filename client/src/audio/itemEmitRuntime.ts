@@ -353,7 +353,7 @@ export class ItemEmitRuntime {
         }
       }
       const destination = this.audio.getOutputDestinationNode() ?? audioCtx.destination;
-      const panner = createSpatialPanner(audioCtx);
+      const panner = createSpatialPanner(audioCtx, 'item');
       gain.connect(occlusionFilter).connect(panner).connect(destination);
       this.outputs.set(item.id, {
         soundUrl,

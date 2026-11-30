@@ -314,7 +314,7 @@ export class AmbianceRuntime {
       occlusionFilter = context.createBiquadFilter();
       occlusionFilter.type = 'lowpass';
       occlusionFilter.frequency.value = OPEN_AIR_LOWPASS_HZ;
-      panner = createSpatialPanner(context);
+      panner = createSpatialPanner(context, 'ambiance');
       gain.connect(occlusionFilter);
       occlusionFilter.connect(panner);
       panner.connect(this.audio.getOutputDestinationNode() ?? context.destination);

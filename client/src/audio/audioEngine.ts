@@ -45,6 +45,8 @@ type SoundSpec = {
 type OutputMode = 'stereo' | 'mono';
 export type SpatialAudioPosition = { x: number; y: number; z: number; acousticZoneId: string };
 
+type SpatialSamplePosition = SpatialAudioPosition & { itemId?: string };
+
 export type SpatialSampleLoop = {
   updateSource: (position: SpatialAudioPosition) => void;
   stop: () => void;
@@ -479,7 +481,7 @@ export class AudioEngine {
 
   async playSpatialSample(
     url: string,
-    sourcePosition: SpatialAudioPosition,
+    sourcePosition: SpatialSamplePosition,
     playerPosition: SpatialAudioPosition,
     gain = 1,
     range = HEARING_RADIUS,
@@ -490,7 +492,7 @@ export class AudioEngine {
   /** Loop one world sample while allowing its source to follow a moving peer. */
   async startLoopingSpatialSample(
     url: string,
-    sourcePosition: SpatialAudioPosition,
+    sourcePosition: SpatialSamplePosition,
     playerPosition: SpatialAudioPosition,
     gain = 1,
     range = HEARING_RADIUS,
@@ -500,7 +502,7 @@ export class AudioEngine {
 
   private async startSpatialSample(
     url: string,
-    sourcePosition: SpatialAudioPosition,
+    sourcePosition: SpatialSamplePosition,
     playerPosition: SpatialAudioPosition,
     gain: number,
     range: number,
@@ -521,7 +523,7 @@ export class AudioEngine {
       occlusionFilter.frequency.value = 20_000;
       gainNode.gain.setValueAtTime(0, audioCtx.currentTime);
       source.connect(gainNode);
-      const pannerNode = createSpatialPanner(audioCtx);
+      const pannerNode = createSpatialPanner(audioCtx, sourcePosition.itemId ? 'item' : undefined);
       gainNode.connect(occlusionFilter).connect(pannerNode).connect(this.worldGainNode ?? sfxGainNode);
       const runtime: ActiveSpatialSampleRuntime = {
         sourceX: sourcePosition.x,

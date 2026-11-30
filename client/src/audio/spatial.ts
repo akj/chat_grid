@@ -37,6 +37,8 @@ type SpatialScene = {
 };
 const scenes = new WeakMap<BaseAudioContext, SpatialScene>();
 
+const preserveStereoAtSource = new WeakSet<PannerNode>();
+
 function sceneFor(context: BaseAudioContext): SpatialScene {
   let scene = scenes.get(context);
   if (!scene) {
@@ -47,8 +49,9 @@ function sceneFor(context: BaseAudioContext): SpatialScene {
 }
 
 /** One renderer for all world audio. Distance and transmission remain application-owned. */
-export function createSpatialPanner(context: AudioContext): PannerNode {
+export function createSpatialPanner(context: AudioContext, source?: 'item' | 'ambiance'): PannerNode {
   const panner = context.createPanner();
+  if (source) preserveStereoAtSource.add(panner);
   panner.rolloffFactor = 0;
   panner.coneInnerAngle = 360;
   panner.coneOuterAngle = 360;
@@ -68,7 +71,8 @@ export function disconnectSpatialPanner(panner: PannerNode | null | undefined): 
 export function updateSpatialPanner(panner: PannerNode, mix: SpatialMixResult | null): void {
   const scene = sceneFor(panner.context);
   scene.panners.set(panner, mix);
-  const model = scene.outputMode === 'stereo' && scene.mode === 'hrtf' ? 'HRTF' : 'equalpower';
+  const originalStereo = mix?.distance === 0 && preserveStereoAtSource.has(panner);
+  const model = !originalStereo && scene.outputMode === 'stereo' && scene.mode === 'hrtf' ? 'HRTF' : 'equalpower';
   if (panner.panningModel !== model) panner.panningModel = model;
   // Mono also downmixes stereo media before positioning, while retaining the HRTF preference.
   const channelCount = scene.outputMode === 'mono' ? 1 : 2;
