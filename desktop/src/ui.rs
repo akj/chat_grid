@@ -772,7 +772,14 @@ impl App {
             }
             return;
         }
-        if !key.shift_down() && self.audio_key(letter, code) {
+        let keypad_volume = match code {
+            WXK_NUMPAD_ADD | WXK_ADD => Some('='),
+            WXK_NUMPAD_SUBTRACT | WXK_SUBTRACT => Some('-'),
+            _ => None,
+        };
+        if (keypad_volume.is_some() || !key.shift_down())
+            && self.audio_key(keypad_volume.unwrap_or(letter), code)
+        {
             return;
         }
         if !key.shift_down() && navigation::is_walking_key(code) {
