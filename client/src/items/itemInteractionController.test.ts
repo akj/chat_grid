@@ -77,9 +77,9 @@ describe('item interaction controller', () => {
   it('opens an edit session for editing but not inspection', () => {
     const { controller, deps, ground } = createFixture();
     controller.beginItemProperties(ground);
-    expect(deps.onBeginProperties).toHaveBeenLastCalledWith(ground.id, false);
+    expect(deps.onBeginProperties).toHaveBeenCalledTimes(1);
     controller.beginItemProperties(ground, true);
-    expect(deps.onBeginProperties).toHaveBeenLastCalledWith(ground.id, true);
+    expect(deps.onBeginProperties).toHaveBeenCalledTimes(2);
   });
 
   it('duplicates another owner\'s item and returns to normal mode', () => {

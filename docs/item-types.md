@@ -340,4 +340,4 @@ A minimal new item type usually needs:
   - build self/others use messages
   - optionally return delayed result text
 
-Item editing opens a connection-scoped session while the item is on the player?s square or held by the player. The session permits property updates after movement. Each update still checks ownership, permissions and whether another person is carrying the item. Closing the editor ends the session.
+Select **Edit item** in the item list or on the map to edit a ground item from any square, or to edit one you are holding. Each update requires edit-all permission or ownership with edit-own permission. An item held by another player cannot be edited.

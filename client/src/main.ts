@@ -760,7 +760,7 @@ const worldBuilderController = createWorldBuilderController({
   openConfirmation: (request) => confirmationController.open(request),
 });
 const itemInteractionController = createItemInteractionController({
-  onBeginProperties: (itemId, inspect) => { if (inspect) itemPropertyEditor.reset(); else itemPropertyEditor.beginEditing(itemId); },
+  onBeginProperties: () => itemPropertyEditor.reset(),
   state,
   signalingSend: (message) => signaling.send(message),
   announceMenuEntry,
@@ -2692,15 +2692,25 @@ const mainModeCommandHandlers: Record<MainModeCommand, () => void> = {
 };
 
 function itemContextActions(itemId: string) {
-  const accessible = (item: WorldItem) => item.carrierId === state.player.id || (!item.carrierId && itemOccupiesPosition(item, state.player.x, state.player.y, state.player.z));
+  const accessible = (item: WorldItem) => item.carrierId
+    ? item.carrierId === state.player.id
+    : itemOccupiesPosition(item, state.player.x, state.player.y, state.player.z);
   const allowed = (item: WorldItem, action: 'edit' | 'delete' | 'pickup_drop') => authController.hasPermission(`item.${action}.any`)
     || (authController.hasPermission(`item.${action}.own`) && item.createdBy === authController.getAuthUserId());
   return getItemActions(itemId, {
     getItem: (id) => state.items.get(id), isAccessible: accessible,
-    canEdit: (item) => allowed(item, 'edit'), canPickup: (item) => allowed(item, 'pickup_drop'), canDelete: (item) => allowed(item, 'delete'),
+    canEdit: (item) => (!item.carrierId || item.carrierId === state.player.id) && allowed(item, 'edit'),
+    canPickup: (item) => allowed(item, 'pickup_drop'),
+    canDelete: (item) => allowed(item, 'delete'),
     edit: (item) => beginItemProperties(item), pickupDrop: pickupDropItem, announce: updateStatus,
     delete: (item) => confirmationController.open({ prompt: `Delete ${itemLabel(item)}?`,
-      onConfirm: () => { state.mode = 'normal'; if (accessible(item)) signaling.send({ type: 'item_delete', itemId: item.id }); else updateStatus('Item is no longer on your square.'); },
+      onConfirm: () => {
+        state.mode = 'normal';
+        const current = state.items.get(item.id);
+        if (!current) { updateStatus('Item no longer exists.'); return; }
+        if (!accessible(current)) { updateStatus('Item is no longer on your square.'); return; }
+        signaling.send({ type: 'item_delete', itemId: current.id });
+      },
       onCancel: () => { state.mode = 'normal'; updateStatus('Cancelled.'); },
     }),
   });

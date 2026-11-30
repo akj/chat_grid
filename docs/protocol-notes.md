@@ -251,4 +251,4 @@ A client sends `checkpoint_action` with `capture`, `list`, `preview`, or `restor
 
 After durable publication, `world_restored` replaces each connected client's items, structures (including doors), ambiances, and regions using the public welcome representation. Position updates reconcile affected players. Door PIN verification data and recorded song data stay server-side.
 
-- `item_edit` with `itemId` opens one connection-scoped editor after the server validates item access and editing permission. Sending `item_edit` without an item closes it. An active editor permits updates after moving away, with permissions rechecked on every update. Pickup by someone else, ownership transfer, deletion and world restore clear the session.
+- `item_update` applies to ground items regardless of the caller's position and to items held by the caller. Each request validates the item's current carrier and the caller's edit permissions, including ownership for `item.edit.own`.

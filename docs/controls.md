@@ -247,6 +247,6 @@ Applies to effect select, user/item list modes, item selection, item property li
 
 ### Item actions
 
-Right-click an item on the map to open its actions. In the item list (Shift+I), press Applications or Shift+F10, or use Commands on touch. Edit, pick up/drop and delete are offered according to your permissions and the item's capabilities. Move onto an item before starting these actions. Deletion uses the shared confirmation controls.
+Right-click an item on the map to open its actions. In the item list (Shift+I), press Applications or Shift+F10, or use Commands on touch. **Edit item** opens the selected item's editable properties from any square when you have edit permission and the item is on the ground or you are holding it. To pick up a ground item, move onto its square. To delete an item, move onto its square or hold it, then confirm the deletion.
 
 Once editable properties are open, you can continue changing that item if the player moves off it. Closing the editor ends that access. Permissions and ownership are checked for every edit.
