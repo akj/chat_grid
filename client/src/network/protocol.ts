@@ -568,6 +568,7 @@ export const structureRemoveSchema = z.object({
 export const structureActionResultSchema = z.object({
   type: z.literal('structure_action_result'),
   ok: z.boolean(),
+  requestId: z.string().optional(),
   action: z.enum(['add', 'resize', 'slide', 'rotate', 'update', 'delete']),
   message: z.string(),
   structureId: z.string().optional(),
@@ -584,6 +585,7 @@ export const ambianceRemoveSchema = z.object({
 export const ambianceActionResultSchema = z.object({
   type: z.literal('ambiance_action_result'),
   ok: z.boolean(),
+  requestId: z.string().optional(),
   action: z.enum(['add', 'resize', 'slide', 'update', 'delete']),
   message: z.string(),
   ambianceId: z.string().optional(),
@@ -612,6 +614,7 @@ export const regionRemoveSchema = z.object({
 export const regionActionResultSchema = z.object({
   type: z.literal('region_action_result'),
   ok: z.boolean(),
+  requestId: z.string().optional(),
   action: z.enum(['add', 'resize', 'slide', 'update', 'delete']),
   message: z.string(),
   regionId: z.string().optional(),
@@ -762,32 +765,33 @@ export type OutgoingMessage =
   | { type: 'travelator_add'; name: string; startX: number; startY: number; endX: number; endY: number; floorZ: number; secondsPerSquare?: number; requestId?: string }
   | { type: 'travelator_update'; travelatorId: string; name?: string; startX?: number; startY?: number; endX?: number; endY?: number; floorZ?: number; secondsPerSquare?: number; requestId?: string }
   | { type: 'travelator_delete'; travelatorId: string; requestId?: string }
-  | { type: 'region_add' }
+  | { type: 'region_add'; requestId?: string }
   | { type: 'platform_add'; requestId?: string; name: string; startX: number; startY: number; endX: number; endY: number; z: number; footstepSet?: string; teleportable?: boolean }
   | { type: 'platform_update'; platformId: string; requestId?: string; name?: string; startX?: number; startY?: number; endX?: number; endY?: number; z?: number; footstepSet?: string; teleportable?: boolean }
   | { type: 'platform_delete'; platformId: string; requestId?: string }
-  | { type: 'region_update'; regionId: string; name?: string }
-  | { type: 'region_resize'; regionId: string; edge: 'west' | 'east' | 'south' | 'north'; delta: -1 | 1 }
-  | { type: 'region_slide'; regionId: string; axis: 'x' | 'y'; delta: -1 | 1 }
-  | { type: 'region_delete'; regionId: string }
-  | { type: 'ambiance_add' }
-  | { type: 'ambiance_update'; ambianceId: string; name?: string; soundId?: string; volume?: number; fadeDistance?: number }
-  | { type: 'ambiance_resize'; ambianceId: string; edge: 'west' | 'east' | 'south' | 'north'; delta: -1 | 1 }
-  | { type: 'ambiance_slide'; ambianceId: string; axis: 'x' | 'y'; delta: -1 | 1 }
-  | { type: 'ambiance_delete'; ambianceId: string }
-  | { type: 'structure_add_wall'; preset: string; direction: 'north' | 'south' | 'east' | 'west' }
-  | { type: 'structure_resize_wall'; structureId: string; endpoint: 'start' | 'end'; delta: -1 | 1 }
-  | { type: 'structure_slide_wall'; structureId: string; delta: -1 | 1 }
-  | { type: 'structure_rotate_wall'; structureId: string; orientation: 'horizontal' | 'vertical' }
+  | { type: 'region_update'; regionId: string; name?: string; requestId?: string }
+  | { type: 'region_resize'; regionId: string; edge: 'west' | 'east' | 'south' | 'north'; delta: -1 | 1; requestId?: string }
+  | { type: 'region_slide'; regionId: string; axis: 'x' | 'y'; delta: -1 | 1; requestId?: string }
+  | { type: 'region_delete'; regionId: string; requestId?: string }
+  | { type: 'ambiance_add'; requestId?: string }
+  | { type: 'ambiance_update'; ambianceId: string; name?: string; soundId?: string; volume?: number; fadeDistance?: number; requestId?: string }
+  | { type: 'ambiance_resize'; ambianceId: string; edge: 'west' | 'east' | 'south' | 'north'; delta: -1 | 1; requestId?: string }
+  | { type: 'ambiance_slide'; ambianceId: string; axis: 'x' | 'y'; delta: -1 | 1; requestId?: string }
+  | { type: 'ambiance_delete'; ambianceId: string; requestId?: string }
+  | { type: 'structure_add_wall'; preset: string; direction: 'north' | 'south' | 'east' | 'west'; requestId?: string }
+  | { type: 'structure_resize_wall'; structureId: string; endpoint: 'start' | 'end'; delta: -1 | 1; requestId?: string }
+  | { type: 'structure_slide_wall'; structureId: string; delta: -1 | 1; requestId?: string }
+  | { type: 'structure_rotate_wall'; structureId: string; orientation: 'horizontal' | 'vertical'; requestId?: string }
   | {
       type: 'structure_update_wall';
+      requestId?: string;
       structureId: string;
       preset?: string;
       soundTransmission?: number;
       occlusionLowpassHz?: number;
       contactSound?: string;
     }
-  | { type: 'structure_delete'; structureId: string }
+  | { type: 'structure_delete'; structureId: string; requestId?: string }
   | { type: 'item_piano_note'; itemId: string; keyId: string; midi: number; on: boolean }
   | { type: 'item_piano_recording'; itemId: string; action: 'toggle_record' | 'playback' | 'stop_playback' | 'stop_record' }
   | {
