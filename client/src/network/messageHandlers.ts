@@ -10,6 +10,7 @@ import { worldItemAcousticZoneId } from '../audio/acousticZones';
  * Dependency contract for creating a message handler without hard-coupling to `main.ts`.
  */
 type MessageHandlerDeps = {
+  handlePrivateRecipientResult?: (message: Extract<IncomingMessage, { type: 'private_recipient_result' }>) => void;
   handleElevatorStatus?: (message: Extract<IncomingMessage, { type: 'item_elevator_status' }>) => void;
   getWorldGridSize: () => number;
   setWorldGridSize: (size: number) => void;
@@ -68,6 +69,8 @@ type MessageHandlerDeps = {
   pushChatMessage: (message: string) => void;
   classifySystemMessageSound: (message: string) => 'logon' | 'logout' | 'notify' | null;
   ACTION_SOUND_URL: string;
+  CHAT_SOUND_URL: string;
+  PRIVATE_SOUND_URL: string;
   SYSTEM_SOUND_URLS: { logon: string; logout: string; notify: string };
   playSample: (url: string, gain?: number) => void;
   updateStatus: (message: string) => void;
@@ -358,6 +361,16 @@ export function createOnMessageHandler(deps: MessageHandlerDeps): (message: Inco
         break;
       }
 
+      case 'private_recipient_result': {
+        deps.handlePrivateRecipientResult?.(message);
+        break;
+      }
+      case 'private_message': {
+        deps.pushChatMessage(`Private ${message.direction === 'incoming' ? 'from' : 'to'} ${message.peerNickname}: ${message.message}`);
+        deps.playSample(deps.PRIVATE_SOUND_URL, 1);
+        break;
+      }
+
       case 'chat_message': {
         if (message.action) {
           deps.pushChatMessage(message.message);
@@ -376,6 +389,7 @@ export function createOnMessageHandler(deps: MessageHandlerDeps): (message: Inco
         } else {
           const sender = message.senderNickname || 'Unknown';
           deps.pushChatMessage(`${sender}: ${message.message}`);
+          deps.playSample(deps.CHAT_SOUND_URL, 1);
         }
         break;
       }

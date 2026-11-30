@@ -16,6 +16,8 @@ import time
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
 
+from .names import normalize_username
+
 
 SESSION_TTL_MS = 14 * 24 * 60 * 60 * 1000
 ARGON2_TIME_COST = 3
@@ -441,7 +443,7 @@ class AuthService:
     ) -> str:
         """Assign one user's role by normalized role name."""
 
-        normalized_username = self._normalize_username(target_username)
+        normalized_username = normalize_username(target_username)
         normalized_role = self._normalize_role_name(role_name)
         role_row = self._db_fetchone(
             "SELECT id FROM roles WHERE name = ?", (normalized_role,)
@@ -485,7 +487,7 @@ class AuthService:
     def set_user_status(self, target_username: str, status: str) -> str:
         """Set one account status to active/disabled."""
 
-        normalized_username = self._normalize_username(target_username)
+        normalized_username = normalize_username(target_username)
         normalized_status = status.strip().lower()
         if normalized_status not in {"active", "disabled"}:
             raise AuthError("Invalid status.")
@@ -521,7 +523,7 @@ class AuthService:
     ) -> str:
         """Delete one account and related session/state rows."""
 
-        normalized_username = self._normalize_username(target_username)
+        normalized_username = normalize_username(target_username)
         user_row = self._db_fetchone(
             """
             SELECT u.id, u.status, r.name AS role_name
@@ -606,7 +608,7 @@ class AuthService:
     def get_user_id_by_username(self, username: str) -> str | None:
         """Return user id for one username, or None when missing."""
 
-        normalized = self._normalize_username(username)
+        normalized = normalize_username(username)
         row = self._db_fetchone(
             "SELECT id FROM users WHERE username = ?", (normalized,)
         )
@@ -624,7 +626,7 @@ class AuthService:
     ) -> AuthSession:
         """Register an account and issue a session token."""
 
-        normalized_username = self._normalize_username(username)
+        normalized_username = normalize_username(username)
         normalized_role = self._normalize_role_name(role)
         try:
             self._validate_username(normalized_username)
@@ -717,7 +719,7 @@ class AuthService:
     def login(self, username: str, password: str) -> AuthSession:
         """Authenticate credentials and issue a fresh session."""
 
-        normalized_username = self._normalize_username(username)
+        normalized_username = normalize_username(username)
         user_row = self._db_fetchone(
             """
             SELECT
@@ -1293,12 +1295,6 @@ class AuthService:
             if "last_facing_deg" in row.keys()
             else None,
         )
-
-    @staticmethod
-    def _normalize_username(username: str) -> str:
-        """Normalize username into canonical stored form."""
-
-        return username.strip().lower()
 
     @staticmethod
     def _normalize_role_name(role_name: str) -> str:

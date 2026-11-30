@@ -167,9 +167,10 @@ export class SignalingClient {
     return connectionPromise;
   }
 
-  send(payload: OutgoingMessage): void {
-    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+  send(payload: OutgoingMessage): boolean {
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return false;
     this.ws.send(JSON.stringify(payload));
+    return true;
   }
 
   disconnect(): void {

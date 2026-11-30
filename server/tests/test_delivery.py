@@ -100,10 +100,10 @@ def test_websocket_transport_swallows_failures_and_serializes_packets() -> None:
     raw_packet = {"type": "custom", "value": 42}
 
     async def scenario() -> None:
-        await delivery.send(failing, packet)
-        await delivery.send(missing, packet)
-        await delivery.send(successful, packet)
-        await delivery.send(successful, raw_packet)
+        assert await delivery.try_send(failing, packet) is False
+        assert await delivery.try_send(missing, packet) is False
+        assert await delivery.try_send(successful, packet) is True
+        assert await delivery.try_send(successful, raw_packet) is True
 
     asyncio.run(scenario())
 

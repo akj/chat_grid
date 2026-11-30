@@ -93,6 +93,7 @@ Core incoming message effects:
 - `teleport_complete`: route the peer landing sound from its final tile and acoustic zone through the shared world-audio path while preserving its `facingDeg`.
 - `update_nickname`: update peer display name.
 - `chat_message`: append/readable status; optional system sound class.
+- `private_message` appends a private line to the sender's and recipient's own chat histories and plays `private.ogg` on delivery.
 - `item_upsert`: replace item snapshot and resync item runtimes.
 - `item_remove`: remove item and cleanup runtimes.
 - `item_action_result`: success/error status for actions.

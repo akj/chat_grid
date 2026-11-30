@@ -57,6 +57,22 @@ class ChatMessagePacket(BasePacket):
     message: str = Field(min_length=1, max_length=500)
 
 
+class PrivateRecipientLookupPacket(BasePacket):
+    """Resolve a displayed nickname before submitting a targeted message."""
+
+    type: Literal["private_recipient_lookup"]
+    requestId: str = Field(min_length=1, max_length=128)
+    nickname: str = Field(min_length=1, max_length=128)
+
+
+class PrivateMessagePacket(BasePacket):
+    """Send text to one currently connected recipient."""
+
+    type: Literal["private_message"]
+    targetId: str = Field(min_length=1, max_length=128)
+    message: str = Field(min_length=1, max_length=500)
+
+
 class AuthRegisterPacket(BasePacket):
     type: Literal["auth_register"]
     username: str = Field(min_length=1, max_length=128)
@@ -487,6 +503,8 @@ ClientPacket = (
     | TeleportCompletePacket
     | UpdateNicknamePacket
     | ChatMessagePacket
+    | PrivateMessagePacket
+    | PrivateRecipientLookupPacket
     | AuthRegisterPacket
     | AuthLoginPacket
     | AuthResumePacket
@@ -661,6 +679,25 @@ class BroadcastChatMessagePacket(BasePacket):
     senderNickname: str | None = None
     system: bool = False
     action: bool = False
+
+
+class PrivateRecipientResultPacket(BasePacket):
+    """Report the matching connection or a lookup error only to the requester."""
+
+    type: Literal["private_recipient_result"] = "private_recipient_result"
+    requestId: str
+    targetId: str | None = None
+    peerNickname: str | None = None
+    error: str | None = None
+
+
+class PrivateMessageDeliveryPacket(BasePacket):
+    """Deliver one private line to its sender or intended recipient."""
+
+    type: Literal["private_message"]
+    direction: Literal["incoming", "outgoing"]
+    peerNickname: str
+    message: str
 
 
 class PongPacket(BasePacket):

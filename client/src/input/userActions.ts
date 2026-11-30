@@ -6,6 +6,7 @@ type UserActionsDeps = {
   isMuted: (peer: PeerState) => boolean;
   toggleMute: (peer: PeerState) => void;
   announce: (message: string) => void;
+  sendPrivateMessage?: (peer: PeerState) => void;
 };
 
 /** Capture the selected connection so roster changes cannot redirect an open menu. */
@@ -28,5 +29,19 @@ export function getUserActions(peerId: string, deps: UserActionsDeps): Array<Com
       if (deps.isMuted(current) !== shouldMute) deps.toggleMute(current);
       deps.announce(`${current.nickname} ${shouldMute ? 'muted' : 'unmuted'} for you.`);
     },
-  }];
+  }, ...deps.sendPrivateMessage ? [{
+    id: 'sendPrivateMessage',
+    label: 'Send private message',
+    section: 'User actions',
+    shortcut: '',
+    tooltip: `Send a message only to ${peer.nickname}.`,
+    run: () => {
+      const current = deps.getPeer(peerId);
+      if (!current) {
+        deps.announce(`${peer.nickname} has left.`);
+        return;
+      }
+      deps.sendPrivateMessage?.(current);
+    },
+  }] : []];
 }

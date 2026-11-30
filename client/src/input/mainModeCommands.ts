@@ -314,6 +314,14 @@ const MAIN_MODE_COMMANDS: MainModeCommandDescriptor[] = [
     isAvailable: () => true,
   },
   {
+    id: 'openPrivateChat',
+    label: 'Send private message',
+    shortcut: "'",
+    tooltip: 'Enter a full nickname and a message for that person.',
+    section: 'Chat',
+    isAvailable: () => true,
+  },
+  {
     id: 'openWorldBuilder',
     label: 'Open World Builder',
     shortcut: 'W',
