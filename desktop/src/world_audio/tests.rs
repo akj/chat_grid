@@ -159,7 +159,6 @@ fn only_real_confirmed_steps_play_and_platform_selects_the_recording() {
         json!({"x":7}),
         json!({"x":2,"z":40}),
         json!({"x":2,"travelatorId":"belt"}),
-        json!({"x":2,"acousticZoneId":"elevator:car"}),
     ] {
         let mut next = packet.clone();
         for (key, value) in changed.as_object().unwrap() {
@@ -281,4 +280,33 @@ fn a_voice_source_tracks_canonical_positions_and_leaving_the_world() {
         scene.mix_user("peer", 20.0, 1.0, AudioLayer::Voice).gain,
         0.0
     );
+}
+
+#[test]
+fn teleporting_to_an_entrance_plays_its_edge_without_an_extra_step() {
+    let mut state = world();
+    state
+        .travelators
+        .insert("belt".into(), json!({"startX":7,"startY":8,"floorZ":40}));
+    let packet = json!({"type":"update_position","id":"self","x":7,"y":8,"z":40,"acousticZoneId":"floor:40"});
+    let mut runtime = WorldAudioRuntime::default();
+    let cues = runtime.handle_packet(&state, &packet);
+    assert_eq!(cues.len(), 1);
+    assert_eq!(cues[0].sound, "/sounds/travelator_entrance.ogg");
+}
+
+#[test]
+fn bounded_item_use_plays_at_the_nearest_square_and_teleport_cues_are_explicit() {
+    let mut state = world();
+    state.items.insert(
+        "widget".into(),
+        json!({"id":"widget","type":"widget","x":-2,"y":-2,"z":0,"endX":2,"endY":2,"endZ":3}),
+    );
+    let mut runtime = WorldAudioRuntime::default();
+    let use_packet = json!({"type":"item_use_sound","itemId":"widget","sound":"/sounds/chat.ogg","x":-2,"y":-2,"z":0,"acousticZoneId":"floor:0"});
+    let cue = runtime.handle_packet(&state, &use_packet).pop().unwrap();
+    let position = cue.source.unwrap();
+    assert_eq!((position.x, position.y, position.z), (0.0, 0.0, 0.0));
+    let cue = runtime.handle_packet(&state,&json!({"type":"teleport_complete","id":"peer","x":4,"y":5,"z":40,"acousticZoneId":"floor:40"})).pop().unwrap();
+    assert_eq!(cue.sound, "/sounds/teleport.ogg");
 }
