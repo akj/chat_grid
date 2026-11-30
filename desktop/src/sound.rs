@@ -1,5 +1,6 @@
 mod loops;
 mod output;
+mod piano;
 pub use output::OutputCandidate;
 mod radios;
 
@@ -69,6 +70,7 @@ pub struct SoundPlayer {
     scene: SharedAudioScene,
     clips: RefCell<BTreeMap<String, (SamplesBuffer, bool)>>,
     emitters: RefCell<loops::EmitterPlayback>,
+    piano: RefCell<piano::Playback>,
     assets: RefCell<AssetCache>,
     auth_scope: Cell<Option<(u64, u64)>>,
     radios: RefCell<radios::RadioPlayback>,
@@ -134,6 +136,7 @@ impl SoundPlayer {
             scene,
             clips: RefCell::new(BTreeMap::new()),
             emitters,
+            piano: Default::default(),
         }
     }
     pub fn output_matches(&self, preferred: Option<&str>) -> bool {
@@ -280,11 +283,33 @@ impl SoundPlayer {
     }
 
     pub fn reset_world(&self) {
+        self.piano.borrow_mut().reset();
         self.emitters.borrow_mut().reset();
         self.radios.borrow_mut().reset();
         if let Ok(mut scene) = self.scene.write() {
             scene.reset_world();
         }
+    }
+
+    pub fn piano_note_on(&self, note: &crate::piano::PianoNote) {
+        self.piano
+            .borrow_mut()
+            .note_on(note, self.mixer(), self.scene());
+    }
+
+    pub fn piano_note_off(&self, sender: &str, item: &str, key: &str) {
+        self.piano.borrow().note_off(sender, item, key);
+    }
+
+    /// Play a local, self-releasing property audition in the item's sound layer.
+    pub fn piano_preview(&self, note: &crate::piano::PianoNote) {
+        self.piano
+            .borrow_mut()
+            .preview(note, self.mixer(), self.scene());
+    }
+
+    pub fn piano_stop_source(&self, sender: &str, item: &str) {
+        self.piano.borrow().stop_source(sender, item);
     }
 
     pub fn play_world(&self, cue: &WorldSoundCue) -> Result<(), String> {

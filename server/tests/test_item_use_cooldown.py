@@ -790,7 +790,7 @@ async def test_piano_playback_starts_task(
 
     playback_started: list[str] = []
 
-    async def fake_start_playback(current_item) -> None:
+    async def fake_start_playback(current_item, *, payload=None, owner_id=None) -> None:
         playback_started.append(current_item.id)
 
     monkeypatch.setattr(

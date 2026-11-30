@@ -7,6 +7,10 @@ use serde_json::{Value, json};
 pub(super) enum Screen {
     Admin(super::admin::Page),
     Grid,
+    PianoCommands {
+        item_id: String,
+        recording_state: String,
+    },
     ElevatorFloors {
         item_id: String,
     },
@@ -112,6 +116,13 @@ fn owned(state: &SessionState, item: &Value) -> bool {
         .as_ref()
         .and_then(|welcome| welcome["auth"]["userId"].as_str());
     user_id.is_some_and(|id| !id.is_empty() && item["createdBy"] == id)
+}
+
+/// Editing follows grants, capabilities and carrier state without requiring the item's square.
+pub(super) fn can_edit_item(state: &SessionState, item: &Value) -> bool {
+    capability(item, "editable")
+        && item_permitted(state, item, "edit")
+        && (item["carrierId"].is_null() || held(state, item))
 }
 
 pub(super) fn held(state: &SessionState, item: &Value) -> bool {
@@ -361,6 +372,45 @@ pub(super) fn adjust(current: &Value, metadata: &Value, delta: i32) -> Option<Va
 
 pub(super) fn rows(screen: &Screen, state: &SessionState) -> Vec<Row> {
     match screen {
+        Screen::PianoCommands {
+            item_id,
+            recording_state,
+        } => {
+            let Some(item) = state.items.get(item_id) else {
+                return vec![];
+            };
+            let instruments: Vec<String> = item_type(state, item)
+                .and_then(|definition| {
+                    definition["propertyMetadata"]["instrument"]["options"].as_array()
+                })
+                .map(|options| {
+                    options
+                        .iter()
+                        .filter_map(|option| option.as_str().map(str::to_owned))
+                        .collect()
+                })
+                .unwrap_or_default();
+            let demo = state
+                .welcome
+                .as_ref()
+                .and_then(|welcome| welcome["serverInfo"]["capabilities"].as_array())
+                .is_some_and(|capabilities| capabilities.iter().any(|value| value == "piano_demo"));
+            chatgrid::piano::command_descriptors(
+                recording_state,
+                &instruments,
+                can_edit_item(state, item),
+            )
+            .into_iter()
+            .filter(|command| command.id != "playDemo" || demo)
+            .map(|command| {
+                row(
+                    &command.id,
+                    format!("{}: {}", command.label, command.shortcut),
+                    &command.tooltip,
+                )
+            })
+            .collect()
+        }
         Screen::Grid
         | Screen::Builder
         | Screen::BuilderPlatforms
@@ -502,7 +552,7 @@ pub(super) fn rows(screen: &Screen, state: &SessionState) -> Vec<Row> {
                     ));
                 }
             }
-            if capability(item, "editable") && item_permitted(state, item, "edit") && own_carrier {
+            if can_edit_item(state, item) {
                 rows.push(row("edit", "Edit", "Edit this item's properties."));
             }
             rows.push(row("inspect", "Inspect", "Read all item properties."));
@@ -975,6 +1025,27 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec!["inspect"]
         );
+    }
+
+    #[test]
+    fn current_square_actions_hide_edit_and_pickup_without_their_grants() {
+        let mut state = state();
+        state.items.insert("item".into(), json!({"id":"item","title":"Widget","type":"widget","x":1,"y":1,"z":0,"createdBy":"owner","carrierId":null,"capabilities":["editable","carryable"]}));
+        let screen = Screen::ItemActions {
+            item_id: "item".into(),
+        };
+        let ids = |state: &SessionState| {
+            rows(&screen, state)
+                .into_iter()
+                .map(|row| row.id)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ids(&state), vec!["inspect"]);
+        state.permissions.push("item.pickup_drop.own".into());
+        assert!(ids(&state).contains(&"pickup".into()));
+        assert!(!ids(&state).contains(&"edit".into()));
+        state.permissions.push("item.edit.own".into());
+        assert!(ids(&state).contains(&"edit".into()));
     }
 
     #[test]
