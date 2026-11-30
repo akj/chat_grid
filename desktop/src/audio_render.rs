@@ -130,11 +130,8 @@ impl<I: Source> StandardSource<I> {
             scene.mix_user(user, self.range, self.base_gain, self.layer)
         } else if let Some(emitter) = &self.emitter {
             scene.mix_emitter(emitter)
-        } else if let Some(position) = self
-            .instrument
-            .as_deref()
-            .and_then(|id| scene.instrument_position(id))
-        {
+        } else if let Some(id) = self.instrument.as_deref() {
+            let position = scene.instrument_position(id)?;
             scene.mix(position, self.range, self.base_gain, self.layer)
         } else if let Some(position) = &self.position {
             scene.mix(position, self.range, self.base_gain, self.layer)

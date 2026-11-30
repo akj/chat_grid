@@ -250,4 +250,67 @@ mod tests {
         playback.reset();
         assert_eq!(gates[1].load(Ordering::Relaxed), STOP);
     }
+
+    #[test]
+    fn a_held_note_follows_its_carrier_across_the_listener_and_out_of_range() {
+        use crate::session::SessionState;
+        use crate::world_audio::AudioSettings;
+        use serde_json::json;
+        let mut state = SessionState::default();
+        state.apply(&json!({"type":"welcome","player":{"id":"self","x":0,"y":0,"z":0,"facingDeg":0,"acousticZoneId":"floor:0"},"items":[{"id":"keys","type":"piano","x":0,"y":0,"z":0,"carrierId":"other"}]})).unwrap();
+        let scene = SharedAudioScene::default();
+        let mut move_carrier = |x: i32, z: i32| {
+            state.users.insert(
+                "other".into(),
+                json!({"id":"other","x":x,"y":0,"z":z,"acousticZoneId":format!("floor:{z}")}),
+            );
+            scene.write().unwrap().update(
+                &state,
+                AudioSettings {
+                    hrtf: false,
+                    ..Default::default()
+                },
+            );
+        };
+        move_carrier(8, 0);
+        let n = note("organ");
+        let mut pcm = StandardSource::for_piano(
+            Voice::new(&n).unwrap(),
+            scene.clone(),
+            n.item_id.clone(),
+            n.position.clone(),
+            20.0,
+        );
+        let mut energy = || {
+            // Skip the positional gain/pan transition, then measure both channels.
+            pcm.by_ref().take(16000).for_each(drop);
+            let mut channels = [0.0f32; 2];
+            for (i, sample) in pcm.by_ref().take(4800).enumerate() {
+                channels[i % 2] += sample * sample;
+            }
+            channels
+        };
+        let [l, r] = energy();
+        assert!(r > l * 2.0 && r > 0.001, "east: {l}, {r}");
+        move_carrier(-8, 0);
+        let [l, r] = energy();
+        assert!(l > r * 2.0 && l > 0.001, "west: {l}, {r}");
+        move_carrier(0, 25);
+        // The global spatial layer fades an existing voice over 200 ms.
+        // Allow several time constants before measuring steady-state silence.
+        for _ in 0..3 {
+            energy();
+        }
+        let [l, r] = energy();
+        assert!(l + r < 0.00001, "above range: {l}, {r}");
+        state.items.remove("keys");
+        scene
+            .write()
+            .unwrap()
+            .update(&state, AudioSettings::default());
+        assert!(
+            pcm.take(300).count() < 300,
+            "a removed instrument must end its held voice"
+        );
+    }
 }
