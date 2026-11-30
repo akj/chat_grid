@@ -466,6 +466,38 @@ try {
         Write-Output 'PASS: real-grid login, protected password, native item property list, title editing and value-only confirmation.'
         if ($PianoScenario) { . (Join-Path $PSScriptRoot 'piano-scenario.ps1') } else {
         if ($TestBuilder) {
+            function Control-History {
+                return $history.GetCurrentPattern([Windows.Automation.TextPattern]::Pattern).DocumentRange.GetText(-1)
+            }
+            function Wait-ControlValue([string]$Value,[int]$After) {
+                $deadline=[DateTime]::UtcNow.AddSeconds(10)
+                do {
+                    $text=Control-History
+                    if ($text.Length -gt $After -and ($text.Substring($After).Split("`n").Trim() -contains $Value)) {return}
+                    if ([DateTime]::UtcNow -ge $deadline) {throw "No accepted property value $Value after page key: $text"}
+                    Start-Sleep -Milliseconds 50
+                } while($true)
+            }
+            function Control-Key($List,[int]$Code) {
+                [void][ChatGridTestDesktop]::PostMessage([IntPtr]$List.Current.NativeWindowHandle,0x0100,[IntPtr]$Code,[IntPtr]0x01000001)
+                [void][ChatGridTestDesktop]::PostMessage([IntPtr]$List.Current.NativeWindowHandle,0x0101,[IntPtr]$Code,[IntPtr]0xC1000001)
+            }
+            $propertyList=Find-NamedElement $window 'Menu' -ControlType ([Windows.Automation.ControlType]::List)
+            $widthRow=Find-NamedElement $propertyList 'Width: 1'
+            $widthRow.SetFocus()
+            $deadline=[DateTime]::UtcNow.AddSeconds(5)
+            while (-not $widthRow.Current.HasKeyboardFocus) {
+                if ([DateTime]::UtcNow -ge $deadline) {throw 'Width row did not gain focus.'}
+                Start-Sleep -Milliseconds 50
+            }
+            # Quiet-list intentionally keeps the focused accessibility label stable; accepted feedback is value-only.
+            $before=(Control-History).Length
+            Control-Key $propertyList 33
+            Wait-ControlValue '11' $before
+            $before=(Control-History).Length
+            Control-Key $propertyList 34
+            Wait-ControlValue '1' $before
+            Write-Output 'PASS: real item Page Up increases ten steps and Page Down decreases ten.'
             function Edit-BuilderField([string]$Label,[string]$Current,[string]$New,$ExpectedDraft=$null) {
                 $list=Find-NamedElement $window 'Menu' -ControlType ([Windows.Automation.ControlType]::List)
                 Invoke-Element (Find-NamedElement $list "${Label}: $Current")
@@ -510,6 +542,13 @@ try {
                 if ([DateTime]::UtcNow -ge $deadline) {throw "Queued arrow adjustments did not reach the server: $text"}
                 Start-Sleep -Milliseconds 50
             } while($true)
+            $before=(Control-History).Length
+            Control-Key $list 33
+            Wait-ControlValue '122' $before
+            $before=(Control-History).Length
+            Control-Key $list 34
+            Wait-ControlValue '112' $before
+            Write-Output 'PASS: real platform Page Up increases ten steps and Page Down decreases ten.'
             Edit-BuilderField 'Start Y' '100' '0'
             Edit-BuilderField 'Start X' '100' '0'
             $deadline=[DateTime]::UtcNow.AddSeconds(10)
