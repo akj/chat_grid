@@ -82,7 +82,7 @@ Radio metadata polling is limited to stations near a listener, deduplicated by s
 - `Shift+4` switches active and future sources immediately and saves the listener's preference in browser storage. Standard mode is the default. Mono centers and downmixes positional sources while preserving the HRTF preference for a return to stereo.
 - `Shift+E` opens effect selection in both standard and HRTF modes.
 - Sustained piano notes and release tails update their source position and transmission as the listener or item moves. The shared world transmission resolver also serves voice, sampled world sounds, radio, and emit audio.
-- Co-located held sounds and interior elevator ambience stay centered. Multi-floor item sounds use the appropriate landing height. Elevator landing cues retain their floor source ownership and door transmission rules; HRTF does not connect otherwise isolated floors or cabins.
+- Co-located held sounds and interior elevator ambience stay centered. Multi-floor item sounds use the appropriate landing height. Elevator landing cues retain their floor source ownership and door transmission rules in both spatial modes.
 - Locate tones provide directional navigation feedback and bypass wall and acoustic-zone attenuation in both modes. UI cues, local footsteps, and microphone monitoring remain non-positional.
 
 ## Message Handling
@@ -165,7 +165,7 @@ Exiting a fully open car clears cabin membership only when a supported landing c
 - Cross-floor user teleport is blocked in the client, and the server rejects any packet that attempts to change `z` directly.
 - User-list and item-list teleports travel at 20 squares per second, up to three seconds. Crossing between platforms at the same elevation plays the travel cue for that interval and sends the destination to the server at the end.
 - Presence snapshots and position updates include a server-authoritative `acousticZoneId`. A user belongs to a floor zone while outside and to an elevator-cabin zone after boarding, including during travel.
-- Floors remain acoustically isolated. LiveKit subscriptions use coarse zone connectivity, while local gain continuously mixes voice across a connected elevator doorway.
+- Outdoor voices can be heard across elevations within their 3D hearing range. LiveKit subscriptions follow range and cabin connectivity, while local gain follows distance and continuously mixes voice across a connected elevator doorway. Occupants of the same cabin remain connected during travel.
 - Each elevator is one independent single-square shaft object at the same X/Y on every configured stop. Calls, doors, queueing, travel, rider movement, and carried-item movement are server-owned.
 - Opening and closing are explicit server-owned, non-traversable states whose durations match their sound assets. After opening finishes, the fully open dwell uses the elevator's editable `doorOpenSeconds`; after closing finishes, travel takes the elevation difference divided by editable `speed`, default 10 Z units per second. The default open dwell is five seconds. During travel, riders are broadcast at progressively changing intermediate heights and belong to neither floor.
 - The elevator object's own `z` remains canonical while rider and car travel heights change separately.
