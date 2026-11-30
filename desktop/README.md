@@ -47,7 +47,7 @@ The desktop client uses the existing grid WebSocket under the selected URL, incl
 
 Web parity work includes the full item and builder menus, travelator and elevator controls, continuous item and ambiance playback, radio streams, HRTF, and device calibration. Keep the server authoritative for actions in both clients. Where the browser predicts movement for responsiveness, native input should consume a confirmed outcome before reporting it.
 
-The native window routes world and item one-shot cues through the shared positional renderer. The listener and acoustic scene follow confirmed server updates, including platform footsteps and elevator zones. Settings contains master volume and separate interface, world, item and voice switches. The grid uses the web commands `1`, `2`, `4`, `-` and `=` for these layers and master volume. Number toggles act once per keypress.
+The native window routes world and item one-shot cues through the shared positional renderer. The listener and acoustic scene follow confirmed server updates, including platform footsteps and elevator zones. Settings contains master volume and separate interface, world, item, media and voice switches. The grid uses the web commands `1`, `2`, `3`, `4`, `-` and `=` for these layers and master volume. Number toggles act once per keypress.
 
 ### Media loading boundary
 
@@ -62,6 +62,11 @@ Missing custom event/step/loop assets download in background (32 MiB/file,
 64 MiB compressed cache, four pending assets). An unavailable event is skipped,
 never replayed as a late footstep. Decoded event cues and active compressed loops
 also have memory limits. Streaming decoders use bounded background workers,
-128 KiB read-ahead and six PCM chunks; render callbacks never wait for HTTP or
+128 KiB read-ahead and six PCM chunks; radio render callbacks never wait for HTTP or
 compressed decoding. Shared PCM buffering preserves stereo frame alignment during
 starvation and retains the existing six-frame voice queue behavior.
+
+Radios sharing a stream URL use one live decoder and clock, with separate positional
+station outputs and stereo/mono/left/right routing. `3` toggles media independently
+of item/world sound. This milestone supports Ogg Vorbis and MP3; other codecs and
+per-item DSP effect/tempo controls remain follow-up parity work.

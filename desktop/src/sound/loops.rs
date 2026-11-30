@@ -50,6 +50,7 @@ impl EmitterPlayback {
             .map(|scene| scene.playback_specs(&active_ids))
             .unwrap_or_default()
             .into_iter()
+            .filter(|spec| !spec.stream)
             .map(|spec| (spec.id.clone(), spec))
             .collect();
         self.active.retain(|id, active| {

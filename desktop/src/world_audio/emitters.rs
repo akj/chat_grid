@@ -8,6 +8,8 @@ use std::time::{Duration, Instant};
 
 #[derive(Clone)]
 pub(super) struct EmitterSpec {
+    stream: bool,
+    channel: String,
     pub sound: String,
     pub layer: AudioLayer,
     pub initial_delay: Duration,
@@ -37,6 +39,8 @@ enum Geometry {
 
 #[derive(Clone, PartialEq)]
 pub(crate) struct PlaybackSpec {
+    pub stream: bool,
+    pub channel: String,
     pub id: String,
     pub sound: String,
     pub layer: AudioLayer,
@@ -68,12 +72,19 @@ pub(super) fn collect_emitters(state: &SessionState) -> BTreeMap<String, Emitter
         .and_then(|welcome| welcome["uiDefinitions"]["itemTypes"].as_array());
     let mut emitters = BTreeMap::new();
     for (id, item) in &state.items {
-        if item["type"] == "radio_station" || item["params"]["enabled"] == false {
+        if item["params"]["enabled"] == false {
             continue;
         }
-        let raw = item["params"]["emitSound"]
+        let radio = item["type"] == "radio_station";
+        let raw = item["params"][if radio { "streamUrl" } else { "emitSound" }]
             .as_str()
-            .or_else(|| item["emitSound"].as_str())
+            .or_else(|| {
+                if radio {
+                    None
+                } else {
+                    item["emitSound"].as_str()
+                }
+            })
             .unwrap_or_default()
             .trim();
         if raw.is_empty()
@@ -107,8 +118,17 @@ pub(super) fn collect_emitters(state: &SessionState) -> BTreeMap<String, Emitter
         emitters.insert(
             format!("item:{id}"),
             EmitterSpec {
+                stream: radio,
+                channel: item["params"]["mediaChannel"]
+                    .as_str()
+                    .unwrap_or("stereo")
+                    .into(),
                 sound: raw.into(),
-                layer: AudioLayer::Item,
+                layer: if radio {
+                    AudioLayer::Media
+                } else {
+                    AudioLayer::Item
+                },
                 initial_delay: delay(params, defaults, "emitInitialDelay"),
                 loop_delay: delay(params, defaults, "emitLoopDelay"),
                 geometry: Geometry::Item {
@@ -117,8 +137,14 @@ pub(super) fn collect_emitters(state: &SessionState) -> BTreeMap<String, Emitter
                     carrier: item["carrierId"].as_str().map(str::to_owned),
                     floors,
                 },
-                volume: (parameter(params, defaults, "emitVolume", 100.0).clamp(0.0, 100.0) / 100.0)
-                    as f32,
+                volume: (parameter(
+                    params,
+                    defaults,
+                    if radio { "mediaVolume" } else { "emitVolume" },
+                    if radio { 50.0 } else { 100.0 },
+                )
+                .clamp(0.0, 100.0)
+                    / 100.0) as f32,
                 range: if range > 0.0 { range } else { 15.0 },
                 directional: params["directional"]
                     .as_bool()
@@ -152,6 +178,8 @@ pub(super) fn collect_emitters(state: &SessionState) -> BTreeMap<String, Emitter
         emitters.insert(
             format!("ambiance:{id}"),
             EmitterSpec {
+                stream: false,
+                channel: "stereo".into(),
                 sound: sound.into(),
                 layer: AudioLayer::World,
                 initial_delay: Duration::ZERO,
@@ -337,6 +365,8 @@ impl AudioScene {
                     return None;
                 }
                 Some(PlaybackSpec {
+                    stream: spec.stream,
+                    channel: spec.channel.clone(),
                     id: id.clone(),
                     sound: spec.sound.clone(),
                     layer: spec.layer,

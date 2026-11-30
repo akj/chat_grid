@@ -30,6 +30,7 @@ impl AssetCache {
             .map(|snapshot| snapshot.scope);
         let changed = scope != self.scope;
         if changed {
+            self.client.clear_auth_cache();
             self.pending.clear();
             self.ready.clear();
             self.failed.clear();

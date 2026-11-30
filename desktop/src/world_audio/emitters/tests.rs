@@ -261,3 +261,30 @@ fn hrtf_tracks_the_nearest_footprint_and_preserves_inside_stereo_pcm() {
             .all(|frame| (frame[0] - frame[1]).abs() < 0.00001)
     );
 }
+
+#[test]
+fn radios_use_media_volume_and_layer_with_the_shared_three_dimensional_range() {
+    let mut state = world();
+    state.items.clear();
+    state.items.insert("radio".into(),json!({"id":"radio","type":"radio_station","x":1,"y":1,"z":1,"params":{"streamUrl":"https://example.test/live","mediaVolume":60,"mediaChannel":"left","emitRange":10}}));
+    let mut scene = scene(&state);
+    let plan = scene.playback_specs(&BTreeSet::new());
+    assert_eq!(plan.len(), 1);
+    assert!(plan[0].stream);
+    assert_eq!(plan[0].channel, "left");
+    assert_eq!(plan[0].layer, AudioLayer::Media);
+    assert_eq!(scene.mix_emitter("item:radio").gain, 0.6);
+    state.player.as_mut().unwrap().z = 11;
+    state.player.as_mut().unwrap().acoustic_zone_id = "floor:11".into();
+    scene.update(&state, AudioSettings::default());
+    assert_eq!(scene.mix_emitter("item:radio").gain, 0.0);
+    state.player.as_mut().unwrap().z = 1;
+    scene.update(
+        &state,
+        AudioSettings {
+            media_enabled: false,
+            ..Default::default()
+        },
+    );
+    assert!(scene.playback_specs(&BTreeSet::new()).is_empty());
+}

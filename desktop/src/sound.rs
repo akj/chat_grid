@@ -1,4 +1,5 @@
 mod loops;
+mod radios;
 
 use crate::audio_render::StandardSource;
 use crate::media::AssetCache;
@@ -54,6 +55,7 @@ pub struct SoundPlayer {
     clips: RefCell<BTreeMap<String, (SamplesBuffer, bool)>>,
     emitters: RefCell<loops::EmitterPlayback>,
     assets: RefCell<AssetCache>,
+    radios: RefCell<radios::RadioPlayback>,
 }
 
 impl SoundPlayer {
@@ -65,7 +67,12 @@ impl SoundPlayer {
             sink.mixer().clone(),
             scene.clone(),
         ));
+        let radios = RefCell::new(radios::RadioPlayback::new(
+            sink.mixer().clone(),
+            scene.clone(),
+        ));
         Ok(Self {
+            radios,
             output: sink,
             scene,
             clips: RefCell::new(BTreeMap::new()),
@@ -92,6 +99,7 @@ impl SoundPlayer {
     }
 
     pub fn set_http_context(&self, context: Option<HttpContext>) {
+        self.radios.borrow_mut().set_context(context.clone());
         if self.assets.borrow_mut().set_context(context) {
             self.clips.borrow_mut().clear();
             self.emitters.borrow_mut().reset();
@@ -126,10 +134,12 @@ impl SoundPlayer {
         self.emitters
             .borrow_mut()
             .sync(&mut self.assets.borrow_mut());
+        self.radios.borrow_mut().sync();
     }
 
     pub fn reset_world(&self) {
         self.emitters.borrow_mut().reset();
+        self.radios.borrow_mut().reset();
         if let Ok(mut scene) = self.scene.write() {
             scene.reset_world();
         }

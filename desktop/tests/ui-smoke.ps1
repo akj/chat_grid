@@ -36,6 +36,12 @@ public sealed class ChatGridTestDesktop : IDisposable {
     [DllImport("user32.dll")] public static extern uint GetMenuItemID(IntPtr menu, int position);
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetMenuString(IntPtr menu, uint item, StringBuilder text, int maximum, uint flags);
     [DllImport("user32.dll", SetLastError=true)] public static extern bool PostMessage(IntPtr window, uint message, IntPtr wparam, IntPtr lparam);
+    [DllImport("user32.dll", SetLastError=true)]
+    static extern IntPtr SendMessageTimeout(IntPtr window, uint message, IntPtr wparam, IntPtr lparam, uint flags, uint timeout, out IntPtr result);
+    public static bool IsResponsive(IntPtr window) {
+        IntPtr result;
+        return SendMessageTimeout(window, 0, IntPtr.Zero, IntPtr.Zero, 2, 10000, out result) != IntPtr.Zero;
+    }
     [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
     [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
     static extern bool CreateProcess(string application, StringBuilder command, IntPtr processAttributes,
@@ -145,6 +151,18 @@ function Invoke-Element($Element) {
 }
 
 try {
+    # Discover the frame through Win32 first. A WM_NULL roundtrip waits for the
+    # startup callback to finish before UIA can cache fallback HWND proxies.
+    $startupDeadline=[DateTime]::UtcNow.AddSeconds(20)
+    do {
+        $process.Refresh()
+        $nativeFrame=$process.MainWindowHandle
+        if ($nativeFrame -ne [IntPtr]::Zero) { break }
+        if ($process.HasExited) { throw "ChatGrid exited with code $($process.ExitCode)." }
+        if ([DateTime]::UtcNow -ge $startupDeadline) { throw 'ChatGrid did not create its native frame.' }
+        Start-Sleep -Milliseconds 50
+    } while ($true)
+    if (-not [ChatGridTestDesktop]::IsResponsive($nativeFrame)) { throw 'ChatGrid did not finish native startup within 10 seconds.' }
     $processCondition = New-Object Windows.Automation.PropertyCondition(
         [Windows.Automation.AutomationElement]::ProcessIdProperty, $process.Id
     )
@@ -224,11 +242,20 @@ try {
     }
     $preferences = Get-Content -LiteralPath $preferencesFile -Raw | ConvertFrom-Json
     if ($preferences.item_enabled) { throw 'Holding an audio toggle key must toggle only once.' }
+    [void][ChatGridTestDesktop]::PostMessage($gridHandle, 0x0100, [IntPtr]51, [IntPtr]::Zero)
+    [void][ChatGridTestDesktop]::PostMessage($gridHandle, 0x0100, [IntPtr]51, [IntPtr]::Zero)
+    [void][ChatGridTestDesktop]::PostMessage($gridHandle, 0x0101, [IntPtr]51, [IntPtr]::Zero)
+    $deadline = [DateTime]::UtcNow.AddSeconds(5)
+    do {
+        Start-Sleep -Milliseconds 50
+        $preferences = Get-Content -LiteralPath $preferencesFile -Raw | ConvertFrom-Json
+    } while ($preferences.media_enabled -and [DateTime]::UtcNow -lt $deadline)
+    if ($preferences.media_enabled) { throw 'Holding the media key must toggle only once.' }
     $gridMenu = [ChatGridTestDesktop]::GetSubMenu([ChatGridTestDesktop]::GetMenu($mainHandle), 0)
     $settingsId = [ChatGridTestDesktop]::GetMenuItemID($gridMenu, 5)
     [void][ChatGridTestDesktop]::PostMessage($mainHandle, 0x0111, [IntPtr]$settingsId, [IntPtr]::Zero)
     $settings = Find-NamedElement $root 'Settings'
-    foreach ($name in @('World sounds', 'Item sounds', 'Voice', 'HRTF directional audio', 'Mono output')) {
+    foreach ($name in @('World sounds', 'Item sounds', 'Media', 'Voice', 'HRTF directional audio', 'Mono output')) {
         Find-NamedElement $settings $name -ControlType ([Windows.Automation.ControlType]::CheckBox) | Out-Null
     }
     $volume = Find-NamedElement $settings 'Master volume' -ControlType ([Windows.Automation.ControlType]::Slider)

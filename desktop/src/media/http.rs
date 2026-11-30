@@ -151,6 +151,11 @@ fn checked(
 }
 
 impl MediaClient {
+    pub(crate) fn clear_auth_cache(&self) {
+        if let Ok(mut cookies) = self.cookies.lock() {
+            cookies.clear();
+        }
+    }
     fn cookie(&self, snapshot: &HttpSnapshot) -> Result<String, MediaError> {
         if !snapshot.context.is_current(snapshot.scope) {
             return Err(MediaError::Cancelled);

@@ -151,7 +151,12 @@ impl MediaClient {
                     builder = builder.with_mime_type(mime);
                 }
                 let mut decoder = match builder.build() {
-                    Ok(decoder) if decoder.channels().get() <= 2 => decoder,
+                    Ok(decoder)
+                        if decoder.channels().get() <= 2
+                            && (8_000..=192_000).contains(&decoder.sample_rate().get()) =>
+                    {
+                        decoder
+                    }
                     _ => {
                         let _ = ready.send(Err(MediaError::Request));
                         return;
