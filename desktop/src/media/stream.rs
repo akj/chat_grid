@@ -197,6 +197,66 @@ mod tests {
     use super::super::http::tests::{authenticated_context, cookie_response, serve};
     use super::*;
     #[test]
+    fn encoded_media_codecs_stream_over_http_and_match_curl_bytes() {
+        use crate::media::{
+            codec_fixtures::SUPPORTED,
+            test_grid::{Grid, NETWORK},
+        };
+        use std::time::Instant;
+        let _lock = NETWORK.lock().unwrap_or_else(|e| e.into_inner());
+        for &(name, bytes) in SUPPORTED {
+            // Non-faststart MP4 requires seeking to trailing metadata. Cached/event
+            // paths cover it; a nonseekable network stream requires a front-loaded moov.
+            if name == "aac.m4a" || name == "alac.m4a" {
+                continue;
+            }
+            let grid = Grid::new(bytes, Duration::ZERO);
+            let context = grid.context();
+            let base = context.snapshot().unwrap().base;
+            let response = std::process::Command::new("curl.exe")
+                .args([
+                    "--fail",
+                    "--silent",
+                    "--show-error",
+                    "--max-time",
+                    "5",
+                    &format!("{base}sounds/{name}"),
+                ])
+                .output()
+                .expect("Windows curl fixture probe");
+            assert!(
+                response.status.success(),
+                "{name}: {}",
+                String::from_utf8_lossy(&response.stderr)
+            );
+            assert_eq!(response.stdout, bytes, "{name}: curl payload");
+            let stream = MediaClient::default()
+                .stream(&context, &format!("sounds/{name}"))
+                .unwrap();
+            let deadline = Instant::now() + Duration::from_secs(5);
+            let mut source = loop {
+                if let Some(result) = stream.poll() {
+                    break result.unwrap_or_else(|e| panic!("{name}: {e}"));
+                }
+                assert!(Instant::now() < deadline, "{name}: decoder did not start");
+                std::thread::sleep(Duration::from_millis(2));
+            };
+            assert_eq!(source.sample_rate().get(), 48_000, "{name}");
+            assert_eq!(source.channels().get(), 2, "{name}");
+            let mut audible = 0;
+            while Instant::now() < deadline && audible < 1024 {
+                audible += source
+                    .by_ref()
+                    .take(2048)
+                    .filter(|s| s.abs() > 0.001)
+                    .count();
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            assert!(audible >= 1024, "{name}: stream did not decode audible PCM");
+            drop(stream);
+        }
+    }
+    #[test]
     fn worker_decodes_ogg_and_cancels_without_waiting_on_the_audio_thread() {
         let bytes = include_bytes!("../../../client/public/sounds/chat.ogg");
         use std::{io::Write, net::TcpListener, time::Instant};

@@ -102,8 +102,21 @@ starvation and retains the existing six-frame voice queue behavior.
 
 Radios sharing a stream URL use one live decoder and clock, with separate positional
 station outputs and stereo/mono/left/right routing. `3` toggles media independently
-of item/world sound. This milestone supports Ogg Vorbis and MP3; other codecs and
-per-item DSP effect/tempo controls remain follow-up parity work.
+of item/world sound. Bundled and cached recordings support PCM WAV, FLAC, MP3,
+AAC-LC (ADTS AAC and MP4/M4A), ALAC in M4A, and Vorbis in Ogg or WebM. The same
+bundled decoders serve custom item/use/ambiance sounds and network media; no system
+codec installation is needed. Network MP4/M4A must have its metadata before the
+audio data (often called faststart), because live streams are not randomly seekable.
+Ordinary downloaded/cached M4A files can keep their metadata at the end.
+
+Ogg and WebM identify containers, not codecs: Vorbis works, while **Opus in Ogg or
+WebM is not supported by the current recording/media decoder**. Live voice uses
+LiveKit's independent WebRTC decoder. Files/streams using other codecs, encrypted
+media, and per-item DSP effect/tempo controls remain follow-up parity work.
+`cargo test --lib encoded_media_codecs` checks actual encoded fixture PCM, cached
+loop repetition, and HTTP playback with byte-for-byte Windows curl verification.
+The small synthetic fixtures and reproduction commands are in
+[`tests/fixtures/media`](tests/fixtures/media).
 
 Server teleport phases drive the same start loop and arrival recording as the web client. Item teleporters fade location audio out and back in. List travel animates the listening position while retained coordinates continue to reflect the server. Completion, cancellation, disconnection and world restores clear the listening override and stop the loop.
 
