@@ -40,6 +40,13 @@ fn real_server_registration_login_movement_and_chat() {
     wait_for(&session, &mut state, "welcome");
     session.send(json!({"type":"welcome_ready"})).unwrap();
     let initial = state.player.as_ref().unwrap().clone();
+    session
+        .send(json!({"type":"ping","clientSentAt":12345}))
+        .unwrap();
+    assert_eq!(
+        wait_for(&session, &mut state, "pong")["clientSentAt"],
+        12345
+    );
     session.move_by(1, 0, 0, &state).unwrap();
     wait_for(&session, &mut state, "update_position");
     assert_eq!(state.player.as_ref().unwrap().x, initial.x + 1);

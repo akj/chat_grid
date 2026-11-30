@@ -45,6 +45,13 @@ struct App {
     update_install: Option<mpsc::Receiver<Result<(), String>>>,
 }
 
+fn epoch_millis() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
+
 impl App {
     fn say(&self, text: &str, interrupt: bool) {
         self.history.append_text(&format!("{text}\n"));
@@ -86,7 +93,7 @@ impl App {
         let (text, cue) = match self.messages.review(target) {
             Some((line, boundary)) => (
                 line.to_owned(),
-                boundary.then_some(crate::sound::UiCue::Boundary),
+                boundary.then_some(crate::sound::UiCue::Blip),
             ),
             None => (
                 "No chat messages.".to_owned(),
@@ -95,8 +102,14 @@ impl App {
         };
         self.status.set_label(&text);
         self.speak(&text, true);
+        if let Some(cue) = cue {
+            self.ui_cue(cue);
+        }
+    }
+
+    fn ui_cue(&self, cue: crate::sound::UiCue) {
         if self.preferences.sounds_enabled
-            && let (Some(sounds), Some(cue)) = (&self.sounds, cue)
+            && let Some(sounds) = &self.sounds
         {
             sounds.play_ui_cue(cue, self.preferences.master_gain);
         }
@@ -262,6 +275,15 @@ impl App {
     fn present(&mut self, packet: &Value) {
         let kind = packet["type"].as_str().unwrap_or_default();
         match kind {
+            "pong" => {
+                if let Some(sent_at) = packet["clientSentAt"].as_u64() {
+                    let elapsed = epoch_millis().saturating_sub(sent_at);
+                    let message = format!("Ping {elapsed} ms");
+                    self.status.set_label(&message);
+                    self.say(&message, true);
+                    self.ui_cue(crate::sound::UiCue::Blip);
+                }
+            }
             "chat_submit_result" => match self
                 .chat_composer
                 .acknowledge(packet, &self.chat.get_value())
@@ -464,6 +486,9 @@ impl App {
                 }
             }
             (_, 'c', false) => self.coordinates(),
+            (_, 'p', false) => {
+                self.send(json!({"type":"ping", "clientSentAt":epoch_millis()}));
+            }
             (_, 'f', false) => {
                 if let Some(player) = &self.state.player {
                     let names = [

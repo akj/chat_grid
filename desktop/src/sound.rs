@@ -20,7 +20,7 @@ fn asset(name: &str) -> Option<&'static [u8]> {
 
 #[derive(Clone, Copy)]
 pub enum UiCue {
-    Boundary,
+    Blip,
     Cancel,
 }
 
@@ -57,7 +57,7 @@ impl SoundPlayer {
     pub fn play_ui_cue(&self, cue: UiCue, master: f32) {
         use rodio::source::{SawtoothWave, TriangleWave};
         let (wave, duration, gain): (Box<dyn Source + Send>, f32, f32) = match cue {
-            UiCue::Boundary => (Box::new(TriangleWave::new(660.0)), 0.05, 0.35),
+            UiCue::Blip => (Box::new(TriangleWave::new(660.0)), 0.05, 0.35),
             UiCue::Cancel => (Box::new(SawtoothWave::new(440.0)), 0.1, 0.3),
         };
         let rate = wave.sample_rate();
