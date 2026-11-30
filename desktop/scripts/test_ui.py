@@ -31,6 +31,7 @@ def main() -> None:
     parser.add_argument("--doors", action="store_true")
 
     parser.add_argument("--dialog-packets", action="store_true")
+    parser.add_argument("--peer-elevator", action="store_true")
     parser.add_argument("--builder", action="store_true")
     parser.add_argument("--regions", action="store_true")
     args = parser.parse_args()
@@ -123,8 +124,10 @@ def main() -> None:
             ).hash("0042")
             structures.save_state()
 
-        if args.dialog_packets:
-            auth.register("Observer", "Native-Test-Password")
+        if args.dialog_packets or args.peer_elevator:
+            observer = auth.register("Observer", "Native-Test-Password")
+            if args.peer_elevator:
+                auth.set_last_position(observer.user.id, 1, 0, 40)
         auth.close()
         config = runtime / "config.toml"
         config.write_text(
@@ -149,6 +152,9 @@ def main() -> None:
         marker = runtime / "dialog-open"
         if args.dialog_packets:
             environment["CHGRID_UI_DIALOG_MARKER"] = str(marker)
+        elevator_marker = runtime / "elevator-peer"
+        if args.peer_elevator:
+            environment["CHGRID_UI_ELEVATOR_MARKER"] = str(elevator_marker)
         stop = threading.Event()
         failures: queue.Queue[BaseException] = queue.Queue()
 
@@ -173,21 +179,56 @@ def main() -> None:
                         if time.monotonic() > deadline:
                             raise RuntimeError("Observer login timed out")
                     peer.send(json.dumps({"type": "welcome_ready"}))
-                    while not marker.exists():
-                        if stop.wait(0.05):
-                            return
-                        if time.monotonic() > deadline:
-                            raise RuntimeError("Native edit form never opened")
-                    peer.send(
-                        json.dumps(
-                            {
-                                "type": "chat_submit",
-                                "requestId": "dialog-packet",
-                                "message": "World packets continue while editing",
-                            }
+
+                    def drain_peer() -> None:
+                        # A synchronous peer must keep consuming broadcasts while
+                        # it waits for UI markers, or its bounded receive queue
+                        # also prevents protocol ping/pong progress.
+                        try:
+                            peer.recv(timeout=0.05)
+                        except TimeoutError:
+                            pass
+
+                    if args.dialog_packets:
+                        while not marker.exists():
+                            if stop.is_set():
+                                return
+                            drain_peer()
+                            if time.monotonic() > deadline:
+                                raise RuntimeError("Native edit form never opened")
+                        peer.send(
+                            json.dumps(
+                                {
+                                    "type": "chat_submit",
+                                    "requestId": "dialog-packet",
+                                    "message": "World packets continue while editing",
+                                }
+                            )
                         )
-                    )
-                    stop.wait()
+                    if args.peer_elevator:
+                        deadline = time.monotonic() + 90
+                        while not elevator_marker.exists():
+                            if stop.is_set():
+                                return
+                            drain_peer()
+                            if time.monotonic() > deadline:
+                                raise RuntimeError("Native elevator test never boarded")
+                        peer.send(
+                            json.dumps({"type": "item_use", "itemId": elevator.id})
+                        )
+                        while elevator_marker.read_text() != "leave":
+                            if stop.is_set():
+                                return
+                            drain_peer()
+                            if time.monotonic() > deadline:
+                                raise RuntimeError(
+                                    "Native elevator peer test never requested exit"
+                                )
+                        peer.send(
+                            json.dumps({"type": "item_use", "itemId": elevator.id})
+                        )
+                    while not stop.is_set():
+                        drain_peer()
             except BaseException as error:
                 failures.put(error)
 
@@ -280,7 +321,7 @@ def main() -> None:
                             f"Piano observer did not connect: {observer_errors}"
                         )
                 peer_thread = threading.Thread(target=send_during_dialog, daemon=True)
-                if args.dialog_packets:
+                if args.dialog_packets or args.peer_elevator:
                     peer_thread.start()
                 result = subprocess.run(
                     [

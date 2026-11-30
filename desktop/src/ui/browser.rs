@@ -822,8 +822,51 @@ pub(super) fn elevator_floors(state: &SessionState, id: &str) -> Option<(String,
     Some((title, rows))
 }
 
+#[derive(Clone, Copy)]
+enum TileFeatureKind {
+    Item,
+    Door,
+}
+
+pub(super) struct TileDiscovery {
+    pub has_item: bool,
+    pub has_door: bool,
+    pub labels: Vec<String>,
+}
+
+pub(super) fn tile_discovery(
+    state: &SessionState,
+    previous: &std::collections::BTreeMap<String, String>,
+) -> TileDiscovery {
+    let mut discovery = TileDiscovery {
+        has_item: false,
+        has_door: false,
+        labels: Vec::new(),
+    };
+    for (id, (kind, label)) in tile_features(state) {
+        if previous.contains_key(&id) {
+            continue;
+        }
+        match kind {
+            TileFeatureKind::Item => discovery.has_item = true,
+            TileFeatureKind::Door => discovery.has_door = true,
+        }
+        discovery.labels.push(label);
+    }
+    discovery
+}
+
 /// Names on arrival are derived from one canonical snapshot, including adjacent doors.
 pub(super) fn tile_indicators(state: &SessionState) -> std::collections::BTreeMap<String, String> {
+    tile_features(state)
+        .into_iter()
+        .map(|(id, (_, label))| (id, label))
+        .collect()
+}
+
+fn tile_features(
+    state: &SessionState,
+) -> std::collections::BTreeMap<String, (TileFeatureKind, String)> {
     let mut indicators = std::collections::BTreeMap::new();
     let Some(player) = &state.player else {
         return indicators;
@@ -831,7 +874,7 @@ pub(super) fn tile_indicators(state: &SessionState) -> std::collections::BTreeMa
     for item in state.items.values().filter(|item| on_item(player, item)) {
         indicators.insert(
             format!("item/{}", text(item, "id")),
-            text(item, "title").into(),
+            (TileFeatureKind::Item, text(item, "title").into()),
         );
     }
     for door in adjacent_doors(state) {
@@ -842,7 +885,7 @@ pub(super) fn tile_indicators(state: &SessionState) -> std::collections::BTreeMa
             &door.label,
         ])
         .unwrap();
-        indicators.insert(key, door.label);
+        indicators.insert(key, (TileFeatureKind::Door, door.label));
     }
 
     indicators
@@ -1067,6 +1110,28 @@ mod tests {
             location_description(&state).unwrap(),
             "Closet, Studio, Ground, 1, 1, 0"
         );
+    }
+
+    #[test]
+    fn discovery_keeps_item_and_door_and_does_not_repeat_within_a_footprint() {
+        let mut state = state();
+        state.items.insert(
+            "item".into(),
+            json!({"id":"item","title":"Cabinet","x":1,"endX":2,"y":1,"z":0,"carrierId":null}),
+        );
+        state.structures.insert("wall".into(),json!({"id":"wall","floorZ":0,"startX":1,"startY":2,"orientation":"horizontal","doors":[{"id":"door","offset":0,"title":"Door"}]}));
+        let found = tile_discovery(&state, &Default::default());
+        assert!(found.has_item && found.has_door);
+        assert_eq!(found.labels.len(), 2);
+        let previous = tile_indicators(&state);
+        state.player.as_mut().unwrap().x = 2;
+        let moved = tile_discovery(&state, &previous);
+        assert!(!moved.has_item && !moved.has_door);
+        state.player.as_mut().unwrap().x = 3;
+        let outside = tile_indicators(&state);
+        state.player.as_mut().unwrap().x = 2;
+        let returned = tile_discovery(&state, &outside);
+        assert!(returned.has_item && !returned.has_door);
     }
 
     #[test]
