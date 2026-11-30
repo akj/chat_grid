@@ -34,7 +34,7 @@ This is a behavior guide for packet semantics beyond raw schemas.
 - `update_position`: client movement intent with `x`, `y`, and `z`; server enforces bounds, wall crossings, rate policy, and an unchanged floor. Movement does not change the server-owned facing.
 - `turn`: request a validated 45-degree relative turn in either audio mode with `{ "type": "turn", "direction": "left" | "right" }`; the server persists the resulting facing and republishes the canonical position.
 - `update_facing`: retained absolute-facing packet for one of the eight headings with `facingDeg` in 45-degree steps. The server validates the heading and republishes the canonical position.
-- `teleport_complete`: client signals an `x`, `y`, `z` teleport landing; server rejects direct floor changes and rebroadcasts the spatial cue.
+- `teleport_complete` requests a landing at `x`, `y`, `z`, including across elevations. The server validates the destination platform's Teleportable setting and broadcasts the spatial cue on success.
 - `update_nickname`: nickname change request (server enforces uniqueness).
 - `chat_message`: player chat.
 - `private_recipient_lookup` sends a typed nickname and a `requestId`. The server uses the same Unicode case-folded key as nickname uniqueness checks. Lookup has its own rate counter with the chat limit so a lookup and its message consume one message slot. Account usernames retain their stored lowercase keys. Both rules live in `server/app/names.py`.
@@ -251,4 +251,4 @@ A client sends `checkpoint_action` with `capture`, `list`, `preview`, or `restor
 
 After durable publication, `world_restored` replaces each connected client's items, structures (including doors), ambiances, and regions using the public welcome representation. Position updates reconcile affected players. Door PIN verification data and recorded song data stay server-side.
 
-- `item_edit` with `itemId` opens one connection-scoped editor after the server validates item access and editing permission. Sending `item_edit` without an item closes it. An active editor permits updates after moving away, with permissions rechecked on every update. Pickup by someone else, ownership transfer, deletion and world restore clear the session.
+- `item_update` applies to ground items regardless of the caller's position and to items held by the caller. Each request validates the item's current carrier and the caller's edit permissions, including ownership for `item.edit.own`.

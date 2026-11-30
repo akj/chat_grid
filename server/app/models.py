@@ -272,13 +272,6 @@ class ItemPianoRecordingPacket(BasePacket):
     action: Literal["toggle_record", "playback", "stop_playback", "stop_record"]
 
 
-class ItemEditPacket(BasePacket):
-    """Open or close one connection-scoped item editor."""
-
-    type: Literal["item_edit"]
-    itemId: str | None = None
-
-
 class ItemUpdatePacket(BasePacket):
     type: Literal["item_update"]
     itemId: str
@@ -587,7 +580,6 @@ ClientPacket = (
     | ElevatorSelectFloorPacket
     | ItemPianoNotePacket
     | ItemPianoRecordingPacket
-    | ItemEditPacket
     | ItemUpdatePacket
     | StructureAddWallPacket
     | StructureResizeWallPacket

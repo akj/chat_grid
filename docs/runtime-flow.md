@@ -143,6 +143,7 @@ Core incoming message effects:
 - `L` and `Shift+L` append carried item titles after the user’s location, only when carrying something. These descriptions use the current server-synchronized `carrierId` on items.
 - Pickup enforces `items.max_carried_items` from server config, default `2`. Every held item follows walking, teleport, and elevator travel. Disconnect drops all of them at the last tile (or the elevator’s last completed landing); reconnect does not restore carrying.
 - Item action menus combine held items with ground items on the current square. `Shift+D` selects a pickup or drop action by item; use, secondary use, edit, inspect, and management likewise select one target when there are several.
+- The item list and map actions can open the property editor for a selected ground item from any square. The server checks edit permission and the carrier on every update. Pickup and deletion of ground items require the player to be on the item's square.
 
 - Selecting “Hand to user” requests eligible recipients from the server: online, on the same floor within five grid squares (Chebyshev distance), with pickup permission and a free carrying slot. Selecting a name sends the hand request; the server rechecks eligibility before moving the item into that user’s hands, leaving ownership unchanged.
 - “Transfer ownership” works for items on your square or in your hands, including offline recipients and confirmation. Only ownership changes; carrier and position stay unchanged, with no recipient range or capacity requirement.
@@ -164,8 +165,8 @@ Exiting a fully open car clears cabin membership only when a supported landing c
 - Player facing uses eight headings in degrees: `0` north (`+y`), `45` northeast, `90` east (`+x`), `135` southeast, `180` south, `225` southwest, `270` west, and `315` northwest. Turns in either audio mode change facing; movement, blocked movement, teleports, and elevator travel preserve it.
 - Normal movement and client-requested teleport packets must keep the server-owned `z`. Elevators and server-authorized item teleport transitions can change floors.
 - The client renders only the current floor. Item lists and interactions are current-floor only; the user list remains global and names each floor.
-- Cross-floor user teleport is blocked in the client, and the server rejects any packet that attempts to change `z` directly.
-- User-list and item-list teleports travel at 20 squares per second, up to three seconds. Crossing between platforms at the same elevation plays the travel cue for that interval and sends the destination to the server at the end.
+- User-list teleports can cross elevations. The server checks the platform at the requested X, Y, and Z before placing the player and their carried items. Ordinary walking stays on the current elevation.
+- List teleports take one second per 20 squares of 3D distance, up to three seconds. Travel between platforms plays the travel cue and sends one landing request at the end.
 - Presence snapshots and position updates include a server-authoritative `acousticZoneId`. A user belongs to a floor zone while outside and to an elevator-cabin zone after boarding, including during travel.
 - Other passengers and people within hearing range on the same landing hear who entered or left the elevator. When someone exits over a gap, the announcement comes from the departure landing.
 - Outdoor voices can be heard across elevations within their 3D hearing range. LiveKit subscriptions follow range and cabin connectivity, while local gain follows distance and continuously mixes voice across a connected elevator doorway. Occupants of the same cabin remain connected during travel.

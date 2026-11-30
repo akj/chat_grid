@@ -9,7 +9,7 @@ from app.models import ItemActionResultPacket
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "outcome", ["accepted", "missing", "denied", "unsupported", "limited"]
+    "outcome", ["accepted", "missing", "denied", "carried", "unsupported", "limited"]
 )
 async def test_item_update_returns_request_id_on_every_outcome(
     world, monkeypatch, outcome
@@ -27,6 +27,8 @@ async def test_item_update_returns_request_id_on_every_outcome(
         packet["itemId"] = "missing"
     elif outcome == "denied":
         owner.permissions = set()
+    elif outcome == "carried":
+        item.carrierId = world.join("Other", x=40, y=40).id
     elif outcome == "unsupported":
         packet["params"] = {"endX": 41}
     elif outcome == "limited":
@@ -39,59 +41,42 @@ async def test_item_update_returns_request_id_on_every_outcome(
     assert result.ok == (outcome == "accepted")
 
 
-@pytest.mark.asyncio
-async def test_open_editor_can_continue_after_player_moves(world):
-    owner = world.join("Builder", x=20, y=20)
+@pytest.mark.parametrize(
+    ("permission", "is_owner", "allowed"),
+    [
+        ("item.edit.own", True, True),
+        ("item.edit.own", False, False),
+        ("item.edit.any", False, True),
+    ],
+)
+async def test_update_from_another_floor_checks_edit_permission(
+    world, permission, is_owner, allowed
+):
+    owner = world.join("Builder")
     item = world.server.item_service.default_item(owner, "widget")
     world.server.item_service.add_item(item)
-
-    async def send(packet):
-        await world.server._handle_message(owner, json.dumps(packet))
-
-    await send(dict(type="item_edit", itemId=item.id))
-    owner.x = 21
-    await send(dict(type="item_update", itemId=item.id, title="Away", requestId="edit"))
-    assert world.transport.last_packet_of_type(owner, ItemActionResultPacket).ok
-    assert world.server.item_service.items[item.id].title == "Away"
-    await send(dict(type="item_edit"))
-    await send(dict(type="item_update", itemId=item.id, title="Closed"))
-    assert not world.transport.last_packet_of_type(owner, ItemActionResultPacket).ok
-
-
-@pytest.mark.asyncio
-async def test_editor_requires_access_and_rechecks_permissions(world):
-    owner = world.join("Builder", x=20, y=20)
-    item = world.server.item_service.default_item(owner, "widget")
-    world.server.item_service.add_item(item)
-    owner.x = 21
+    editor = owner if is_owner else world.join("Editor")
+    editor.x, editor.y, editor.z = 10, 11, 5
+    editor.permissions = {permission}
     await world.server._handle_message(
-        owner, json.dumps(dict(type="item_edit", itemId=item.id))
+        editor, json.dumps(dict(type="item_update", itemId=item.id, title="Away"))
     )
-    assert owner.editing_item_id is None
-    owner.x = 20
-    await world.server._handle_message(
-        owner, json.dumps(dict(type="item_edit", itemId=item.id))
+    result = world.transport.last_packet_of_type(editor, ItemActionResultPacket)
+    assert result.ok is allowed
+    assert world.server.item_service.items[item.id].title == (
+        "Away" if allowed else item.title
     )
-    owner.x = 21
-    owner.permissions = set()
-    await world.server._handle_message(
-        owner, json.dumps(dict(type="item_update", itemId=item.id, title="Forbidden"))
-    )
-    assert not world.transport.last_packet_of_type(owner, ItemActionResultPacket).ok
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize("action", ["pickup", "delete"])
-async def test_item_changes_revoke_editor_access(world, action):
-    editor = world.join("Builder", x=20, y=20)
-    other = world.join("Other", x=20, y=20)
-    item = world.server.item_service.default_item(editor, "widget")
+async def test_pickup_and_delete_still_require_proximity(world, action):
+    owner = world.join("Builder")
+    item = world.server.item_service.default_item(owner, "widget")
     world.server.item_service.add_item(item)
+    owner.x += 1
     await world.server._handle_message(
-        editor, json.dumps(dict(type="item_edit", itemId=item.id))
+        owner, json.dumps(dict(type=f"item_{action}", itemId=item.id))
     )
-    assert editor.editing_item_id == item.id
-    await world.server._handle_message(
-        other, json.dumps(dict(type="item_" + action, itemId=item.id))
-    )
-    assert editor.editing_item_id is None
+    result = world.transport.last_packet_of_type(owner, ItemActionResultPacket)
+    assert not result.ok
+    assert result.message == "Item is not on your square."

@@ -33,11 +33,12 @@ export function listTeleportTravel(
   from: { x: number; y: number; z: number },
   toX: number,
   toY: number,
+  toZ = from.z,
 ) {
-  const destination = platformAt(platforms, toX, toY, from.z);
+  const destination = platformAt(platforms, toX, toY, toZ);
   if (!destination) return { error: 'No platform at that destination.' } as const;
   if (destination.teleportable === false) return { error: 'Teleporting to this platform is disabled.' } as const;
-  const distance = Math.hypot(toX - from.x, toY - from.y);
+  const distance = Math.hypot(toX - from.x, toY - from.y, toZ - from.z);
   const squaresPerSecond = 20;
   return {
     durationMs: Math.min(3000, Math.max(1, distance / squaresPerSecond * 1000)),

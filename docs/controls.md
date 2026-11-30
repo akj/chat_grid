@@ -34,7 +34,7 @@ For saved platforms and items, you can press adjustment keys again or move to an
 
 ### Users, Nickname, Chat
 - `L`: Locate nearest user
-- `Shift+L`: List users alphabetically with current presence; `Enter` teleports to selected user; `ArrowLeft`/`ArrowRight` adjust selected user volume
+- `Shift+L` lists users alphabetically. Press `Enter` to teleport to the selected user's location on any elevation if the destination platform has **Teleportable** turned on. Left/Right adjusts that user's volume.
 - In the user list, press `Applications` or `Shift+F10` to open actions for the selected person. You can also right-click their displayed row or use **Actions** on the touch dock. **Mute voice for me** silences only their incoming voice. Choose **Unmute voice for me** to hear them again at their selected volume. Muted rows announce “voice muted for you.” Signed-in listeners' choices are remembered for this grid and account on this device.
 - `U`: Speak connected users
 - `N`: Edit nickname
@@ -247,6 +247,6 @@ Applies to effect select, user/item list modes, item selection, item property li
 
 ### Item actions
 
-Right-click an item on the map to open its actions. In the item list (Shift+I), press Applications or Shift+F10, or use Commands on touch. Edit, pick up/drop and delete are offered according to your permissions and the item's capabilities. Move onto an item before starting these actions. Deletion uses the shared confirmation controls.
+Right-click an item on the map to open its actions. In the item list (Shift+I), press Applications or Shift+F10, or use Commands on touch. The menu shows the actions you have permission to use on the selected item. **Edit item** opens its editable properties from any square when the item is on the ground or you are holding it. Choose **Pick up item** while standing on a carryable item and **Drop item** while holding it. **Delete item**, **Transfer ownership**, and **Duplicate here** require the item to be on your square or held by you. Confirm deletion, or select a recipient and confirm to transfer ownership. **Duplicate here** creates an independent copy you own on your current square.
 
 Once editable properties are open, you can continue changing that item if the player moves off it. Closing the editor ends that access. Permissions and ownership are checked for every edit.

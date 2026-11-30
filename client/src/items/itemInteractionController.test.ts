@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
+import { getItemActions } from '../input/itemActions';
 import type { GameMode, SelectionContext, WorldItem } from '../state/gameState';
 import { createItemInteractionController } from './itemInteractionController';
+import { isItemAccessible } from './itemTargets';
 
 const PLAYER_ID = 'player-1';
 const ITEM_TITLE = 'Test item (test)';
@@ -43,7 +45,8 @@ function createFixture() {
     editingPropertyKey: null as string | null,
     items,
     peers: new Map<string, unknown>(),
-    player: { id: PLAYER_ID },
+    player: { id: PLAYER_ID, x: 1, y: 1, z: 0 },
+    elevatorItemId: null as string | null,
   };
   const deps = {
     state,
@@ -55,6 +58,7 @@ function createFixture() {
     sfxUiCancel: vi.fn(),
     hasPermission: vi.fn((permission: string) => permission.length > 0),
     getAuthUserId: vi.fn(() => PLAYER_ID),
+    isItemAccessible: (item: WorldItem) => isItemAccessible(item, state.player, state.elevatorItemId),
     getItemManagementActionMetadata: vi.fn((action: 'delete' | 'transfer' | 'hand' | 'duplicate') => ({
       label: action === 'duplicate' ? 'Duplicate here' : action === 'delete' ? 'Delete item' : action === 'transfer' ? 'Transfer ownership' : 'Hand to user',
       anyPermission: action === 'hand' ? 'item.pickup_drop.any' : undefined,
@@ -70,16 +74,28 @@ function createFixture() {
     pickupDropItem: vi.fn(),
     openConfirmation: vi.fn(),
   };
-  return { controller: createItemInteractionController(deps), deps, held, ground };
+  const controller = createItemInteractionController(deps);
+  const contextActions = (id: string) => getItemActions(id, {
+    getItem: (itemId) => items.get(itemId),
+    isAccessible: deps.isItemAccessible,
+    canEdit: () => false,
+    canPickup: () => false,
+    getManagementOptions: controller.getManagementOptions,
+    runManagementAction: controller.runManagementAction,
+    edit: vi.fn(),
+    pickupDrop: deps.pickupDropItem,
+    announce: deps.updateStatus,
+  });
+  return { controller, deps, held, ground, contextActions };
 }
 
 describe('item interaction controller', () => {
   it('opens an edit session for editing but not inspection', () => {
     const { controller, deps, ground } = createFixture();
     controller.beginItemProperties(ground);
-    expect(deps.onBeginProperties).toHaveBeenLastCalledWith(ground.id, false);
+    expect(deps.onBeginProperties).toHaveBeenCalledTimes(1);
     controller.beginItemProperties(ground, true);
-    expect(deps.onBeginProperties).toHaveBeenLastCalledWith(ground.id, true);
+    expect(deps.onBeginProperties).toHaveBeenCalledTimes(2);
   });
 
   it('duplicates another owner\'s item and returns to normal mode', () => {
@@ -172,12 +188,89 @@ describe('item interaction controller', () => {
       { action: 'duplicate', label: 'Duplicate here', tooltip: 'Create an independent copy on your square. You own the copy.' },
     ]);
     const otherHeld = item('other-held', 'other-player');
-    expect(fixture.controller.getManagementOptions(otherHeld).map((option) => option.action)).toEqual(['delete', 'duplicate']);
+    expect(fixture.controller.getManagementOptions(otherHeld)).toEqual([]);
     expect(fixture.controller.getManagementOptions(fixture.ground)).toEqual([
       { action: 'transfer', label: 'Transfer ownership', tooltip: undefined },
       { action: 'delete', label: 'Delete item', tooltip: undefined },
       { action: 'duplicate', label: 'Duplicate here', tooltip: 'Create an independent copy on your square. You own the copy.' },
     ]);
+  });
+
+  it('uses the same proximity, ownership permissions and metadata for contextual management actions', () => {
+    const { deps, contextActions, held, ground } = createFixture();
+    expect(contextActions(held.id).map((action) => action.label)).toEqual(['Transfer ownership', 'Delete item', 'Duplicate here']);
+    expect(contextActions(ground.id).map((action) => action.id)).toEqual(['transferItem', 'deleteItem', 'duplicateItem']);
+    deps.state.player.x += 1;
+    expect(contextActions(ground.id)).toEqual([]);
+    held.createdBy = 'another-owner';
+    expect(contextActions(held.id).map((action) => action.id)).toEqual(['duplicateItem']);
+    deps.hasPermission.mockReturnValue(false);
+    expect(contextActions(held.id)).toEqual([]);
+  });
+
+  it('reuses the existing transfer and duplication flows from contextual entries', () => {
+    const { controller, deps, contextActions, ground } = createFixture();
+    const [transfer, , duplicate] = contextActions(ground.id);
+    transfer.run();
+    expect(deps.signalingSend).toHaveBeenLastCalledWith({ type: 'item_transfer_targets', itemId: ground.id });
+    controller.handleItemTransferTargets({
+      type: 'item_transfer_targets', itemId: ground.id, targets: [{ userId: 'target', username: 'Target', online: false }],
+    });
+    controller.handleItemManageTransferUserModeInput('Enter', 'Enter');
+    deps.openConfirmation.mock.calls[0][0].onConfirm();
+    expect(deps.signalingSend).toHaveBeenLastCalledWith({ type: 'item_transfer', itemId: ground.id, targetUserId: 'target' });
+    duplicate.run();
+    expect(deps.signalingSend).toHaveBeenLastCalledWith({ type: 'item_duplicate', itemId: ground.id });
+    expect(deps.state.mode).toBe('normal');
+  });
+
+  it('rejects stale management actions before requesting recipients or confirming deletion', () => {
+    const { deps, contextActions, ground } = createFixture();
+    const [transfer, remove, duplicate] = contextActions(ground.id);
+    deps.state.player.x += 1;
+    transfer.run();
+    duplicate.run();
+    expect(deps.signalingSend).not.toHaveBeenCalled();
+    expect(deps.updateStatus).toHaveBeenLastCalledWith('This item action is no longer available.');
+    deps.state.player.x -= 1;
+    remove.run();
+    deps.hasPermission.mockReturnValue(false);
+    deps.openConfirmation.mock.calls[0][0].onConfirm();
+    expect(deps.signalingSend).not.toHaveBeenCalled();
+  });
+
+  it('rejects transfer at confirmation when the item has moved out of reach', () => {
+    const { controller, deps, contextActions, ground } = createFixture();
+    deps.state.mode = 'listItems';
+    contextActions(ground.id)[0].run();
+    controller.handleItemTransferTargets({
+      type: 'item_transfer_targets', itemId: ground.id, targets: [{ userId: 'target', username: 'Target', online: false }],
+    });
+    controller.handleItemManageTransferUserModeInput('Enter', 'Enter');
+    deps.state.player.z += 1;
+    deps.openConfirmation.mock.calls[0][0].onConfirm();
+    expect(deps.signalingSend).toHaveBeenCalledTimes(1);
+    expect(deps.state.mode).toBe('listItems');
+  });
+
+  it('returns to the item list when contextual transfer is cancelled while loading users', () => {
+    const { controller, deps, contextActions, ground } = createFixture();
+    deps.state.mode = 'listItems';
+    contextActions(ground.id)[0].run();
+    controller.handleItemManageOptionsModeInput('Enter', 'Enter');
+    expect(deps.signalingSend).toHaveBeenCalledTimes(1);
+    controller.handleItemManageOptionsModeInput('Escape', 'Escape');
+    expect(deps.state.mode).toBe('listItems');
+  });
+
+  it('hides deletion for an elevator known to be moving or occupied', () => {
+    const { deps, contextActions, ground } = createFixture();
+    ground.type = 'elevator';
+    ground.params.state = 'moving';
+    expect(contextActions(ground.id).map((action) => action.id)).not.toContain('deleteItem');
+    ground.params.state = 'idle';
+    deps.state.elevatorItemId = ground.id;
+    expect(contextActions(ground.id).map((action) => action.id)).not.toContain('deleteItem');
   });
 
   it('allows handoff based on pickup permission even when the holder is not the owner', () => {

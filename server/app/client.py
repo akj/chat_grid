@@ -47,7 +47,6 @@ class ClientConnection:
     )
     world_ready: bool = False
     elevator_id: str | None = None
-    editing_item_id: str | None = None
     trusted_proxy: bool = False
 
     def summary(self) -> dict[str, str | int]:
