@@ -279,3 +279,7 @@ Door property labels, options, limits and Space help come from the shared server
 In the native grid, right-click or the Applications menu opens the current-square
 item actions outside piano mode. Edit and pickup actions follow the same ownership,
 carrier and permission checks as the item list.
+
+On the Windows floor map, right-click any occupied square to open the item's actions.
+If items overlap there, select one first. Editing follows the item's permissions.
+Pick up appears when your character stands on a square the item occupies.
