@@ -5,7 +5,7 @@ use serde_json::Value;
 use wxdragon::prelude::*;
 
 const MAX_CELLS: u64 = 41;
-type Bounds = (f64, f64, f64, f64);
+pub(super) type Bounds = (f64, f64, f64, f64);
 
 #[derive(serde::Deserialize)]
 struct Marker {
@@ -147,7 +147,7 @@ fn fill(dc: &AutoBufferedPaintDC, view: Viewport, bounds: Bounds, color: Colour)
         dc.draw_rectangle(x, y, width, height);
     }
 }
-fn item_shapes(item: &Value) -> Vec<Bounds> {
+pub(super) fn item_shapes(item: &Value) -> Vec<Bounds> {
     let (Some(x), Some(y)) = (number(item, "x"), number(item, "y")) else {
         return vec![];
     };

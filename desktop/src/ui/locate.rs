@@ -24,11 +24,7 @@ impl App {
             .and_then(|target| {
                 let label = if item {
                     let object = self.state.items.get(&target.id)?;
-                    let definition = browser::item_type(&self.state, object);
-                    let kind = definition
-                        .and_then(|d| d["label"].as_str())
-                        .unwrap_or_else(|| browser::text(object, "type"));
-                    format!("{} ({kind})", browser::text(object, "title"))
+                    browser::item_label(&self.state, object)
                 } else {
                     browser::text(self.state.users.get(&target.id)?, "nickname").to_owned()
                 };
@@ -60,23 +56,16 @@ impl App {
             f64::from(target.y) - f64::from(player.y),
         );
         let place = browser::location_at(&self.state, target.x, target.y, target.z);
-        let titles: Vec<_> = self
-            .state
-            .items
-            .values()
-            .filter(|i| !item && i["carrierId"] == target.id)
-            .filter_map(|i| i["title"].as_str())
-            .collect();
-        let carrying = if titles.is_empty() {
+        let carrying = if item {
             String::new()
         } else {
-            format!(", carrying {}", browser::format_titles(&titles))
+            browser::carrying_suffix(&self.state, &target.id)
         };
         self.say(&format!("{label}, {direction}, {place}{carrying}"), true);
     }
 }
 
-fn distance_direction(dx: f64, dy: f64) -> String {
+pub(super) fn distance_direction(dx: f64, dy: f64) -> String {
     let distance = dx.hypot(dy).round();
     let direction = if dx == 0.0 && dy == 0.0 {
         return "here".into();

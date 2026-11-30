@@ -45,11 +45,12 @@ impl App {
             let (grid, listener) = self.listen_scope();
             for row in &mut rows {
                 if let Some(user) = self.state.users.get(&row.id) {
-                    if self.preferences.listen.muted(grid, listener, user) {
-                        row.label.push_str(", voice muted for you");
-                    }
-                    row.label
-                        .push_str(&format!(", volume {}", self.preferences.listen.gain(user)));
+                    row.label = browser::user_list_label(
+                        &self.state,
+                        user,
+                        self.preferences.listen.gain(user),
+                        self.preferences.listen.muted(grid, listener, user),
+                    );
                 }
             }
         }
@@ -163,7 +164,17 @@ impl App {
         let rows = self.rows_for(&screen);
         if rows.is_empty() {
             self.close_screen();
-            self.say("No available entries.", true);
+            self.say(
+                match screen {
+                    Screen::Users => "No users to list.",
+                    Screen::Items => "No items to list.",
+                    _ => "No available entries.",
+                },
+                true,
+            );
+            if matches!(screen, Screen::Users | Screen::Items) {
+                self.ui_cue(crate::sound::UiCue::Cancel);
+            }
             return;
         }
         self.screen = screen;
