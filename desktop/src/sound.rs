@@ -1,5 +1,7 @@
 mod loops;
+mod output;
 mod piano;
+pub use output::OutputCandidate;
 mod radios;
 
 use crate::audio_render::StandardSource;
@@ -9,7 +11,7 @@ use crate::world_audio::{
     AudioLayer, AudioScene, AudioSettings, HEARING_RADIUS, SharedAudioScene, WorldSoundCue,
 };
 use rodio::buffer::SamplesBuffer;
-use rodio::{Decoder, DeviceSinkBuilder, MixerDeviceSink, Source};
+use rodio::{Decoder, Source};
 use std::{
     cell::{Cell, RefCell},
     collections::BTreeMap,
@@ -59,7 +61,7 @@ pub enum UiCue {
 }
 
 pub struct SoundPlayer {
-    output: MixerDeviceSink,
+    output: RefCell<output::Output>,
     scene: SharedAudioScene,
     clips: RefCell<BTreeMap<String, (SamplesBuffer, bool)>>,
     emitters: RefCell<loops::EmitterPlayback>,
@@ -71,43 +73,69 @@ pub struct SoundPlayer {
 
 impl SoundPlayer {
     pub fn new() -> Result<Self, String> {
-        let mut sink = DeviceSinkBuilder::open_default_sink().map_err(|e| e.to_string())?;
-        sink.log_on_drop(false);
-        let scene = Arc::new(RwLock::new(AudioScene::default()));
-        let emitters = RefCell::new(loops::EmitterPlayback::new(
-            sink.mixer().clone(),
-            scene.clone(),
-        ));
-        let radios = RefCell::new(radios::RadioPlayback::new(
-            sink.mixer().clone(),
-            scene.clone(),
-        ));
-        Ok(Self {
-            radios,
-            output: sink,
-            scene,
-            clips: RefCell::new(BTreeMap::new()),
-            emitters,
-            piano: Default::default(),
-            assets: RefCell::new(AssetCache::default()),
-            auth_scope: Cell::new(None),
-        })
+        Self::with_output(None)
+    }
+
+    pub fn with_output(preferred: Option<&str>) -> Result<Self, String> {
+        Ok(Self::with_engine(output::Output::new(preferred)?))
     }
 
     pub fn play(&self, name: &str, gain: f32) -> Result<(), String> {
+        if !self.output.borrow().available() {
+            return Ok(());
+        }
         let bytes = asset(name).ok_or_else(|| format!("Unknown bundled sound: {name}"))?;
         let decoder = Decoder::new(Cursor::new(bytes)).map_err(|e| e.to_string())?;
-        self.output
-            .mixer()
-            .add(decoder.amplify(gain.clamp(0.0, 1.0)));
+        self.mixer().add(decoder.amplify(gain.clamp(0.0, 1.0)));
         Ok(())
     }
 
     pub fn mixer(&self) -> rodio::mixer::Mixer {
-        self.output.mixer().clone()
+        self.output.borrow().mixer.clone()
+    }
+
+    pub fn from_output(candidate: OutputCandidate) -> Self {
+        Self::with_engine(output::Output::from_candidate(candidate))
+    }
+    fn with_engine(output: output::Output) -> Self {
+        let scene = Arc::new(RwLock::new(AudioScene::default()));
+        let emitters = RefCell::new(loops::EmitterPlayback::new(
+            output.mixer.clone(),
+            scene.clone(),
+        ));
+        let radios = RefCell::new(radios::RadioPlayback::new(
+            output.mixer.clone(),
+            scene.clone(),
+        ));
+        Self {
+            radios,
+            assets: RefCell::new(AssetCache::default()),
+            auth_scope: Cell::new(None),
+            output: RefCell::new(output),
+            scene,
+            clips: RefCell::new(BTreeMap::new()),
+            emitters,
+            piano: Default::default(),
+        }
+    }
+    pub fn output_matches(&self, preferred: Option<&str>) -> bool {
+        self.output.borrow().matches(preferred)
+    }
+
+    pub fn apply_output(&self, candidate: OutputCandidate) {
+        self.output.borrow_mut().apply(candidate);
+    }
+    pub fn set_mono(&self, mono: bool) {
+        self.output.borrow().set_mono(mono);
+    }
+    pub fn recover_output(&self) {
+        self.output.borrow_mut().recover();
     }
 
     pub fn play_ui_cue(&self, cue: UiCue, master: f32) {
+        if !self.output.borrow().available() {
+            return;
+        }
         use rodio::source::{SawtoothWave, TriangleWave};
         let (wave, duration, gain): (Box<dyn Source + Send>, f32, f32) = match cue {
             UiCue::Blip => (Box::new(TriangleWave::new(660.0)), 0.05, 0.35),
@@ -122,13 +150,15 @@ impl SoundPlayer {
                 sample * gain * (0.001 / gain).powf(i as f32 / count as f32) * master
             })
             .collect();
-        self.output
-            .mixer()
+        self.mixer()
             .add(SamplesBuffer::new(1.try_into().unwrap(), rate, samples));
     }
 
     /// Return a stoppable handle for interface loops that bypass world fades.
     pub fn loop_ui(&self, name: &str, gain: f32) -> Result<rodio::Player, String> {
+        if !self.output.borrow().available() {
+            return Err("Playback output is unavailable.".into());
+        }
         let bytes = asset(name).ok_or_else(|| format!("Unknown bundled sound: {name}"))?;
         let decoder = Decoder::new(Cursor::new(bytes)).map_err(|error| error.to_string())?;
         if decoder.channels().get() > 2 {
@@ -177,6 +207,7 @@ impl SoundPlayer {
         volumes: BTreeMap<String, f32>,
         settings: AudioSettings,
     ) {
+        self.set_mono(settings.mono);
         if let Ok(mut scene) = self.scene.write() {
             scene.update(state, settings);
             scene.set_voice_gains(volumes);
@@ -240,6 +271,9 @@ impl SoundPlayer {
     }
 
     pub fn play_world(&self, cue: &WorldSoundCue) -> Result<(), String> {
+        if !self.output.borrow().available() {
+            return Ok(());
+        }
         self.sync_auth_scope();
         let mut clips = self.clips.borrow_mut();
         if !clips.contains_key(&cue.sound) {
@@ -290,7 +324,7 @@ impl SoundPlayer {
             gain,
             cue.layer,
         );
-        self.output.mixer().add(
+        self.mixer().add(
             source.preserve_stereo_at_source(cue.source.is_none() || cue.preserve_stereo_at_source),
         );
         Ok(())

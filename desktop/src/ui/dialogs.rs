@@ -110,11 +110,7 @@ fn dispatch(state: &Rc<RefCell<App>>) {
             let mut app = state.borrow_mut();
             app.dialog_active = false;
             if let Some(preferences) = value {
-                app.preferences = preferences;
-                app.update_audio_scene();
-                if let Err(error) = app.preferences.save() {
-                    app.say(&format!("Could not save settings. {error}"), true);
-                }
+                app.apply_settings(preferences);
             }
         }
         Request::Credentials(register) => {

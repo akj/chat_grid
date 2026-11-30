@@ -11,6 +11,7 @@ mod biquad;
 
 pub mod sound;
 
+pub mod audio_devices;
 pub mod media;
 
 pub mod pcm;

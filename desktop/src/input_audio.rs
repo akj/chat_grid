@@ -3,7 +3,7 @@ mod monitor;
 pub use monitor::Monitor;
 use rodio::cpal::{
     self,
-    traits::{DeviceTrait, HostTrait, StreamTrait},
+    traits::{DeviceTrait, StreamTrait},
 };
 use std::sync::{
     Arc, Mutex, Weak,
@@ -13,8 +13,22 @@ use tokio::sync::broadcast;
 
 #[derive(Clone)]
 pub struct InputAudio {
-    device: Arc<Mutex<Weak<Capture>>>,
+    device: Arc<Mutex<InputState>>,
     gain: Arc<AtomicU32>,
+}
+
+#[derive(Default)]
+struct InputState {
+    capture: Weak<Capture>,
+    preferred: Option<String>,
+    revision: u64,
+}
+pub struct InputCandidate {
+    preferred: Option<String>,
+    capture: Option<Arc<Capture>>,
+    revision: u64,
+    pub changed: bool,
+    pub fallback: bool,
 }
 
 #[derive(Clone)]
@@ -27,6 +41,7 @@ pub struct Capture {
     _stream: Option<cpal::Stream>,
     lost: Arc<AtomicBool>,
     pub rate: u32,
+    device_id: String,
     frames: broadcast::Sender<InputEvent>,
 }
 
@@ -52,32 +67,99 @@ impl InputAudio {
             .device
             .lock()
             .map_err(|_| "Microphone is unavailable.")?;
-        if let Some(capture) = slot.upgrade().filter(|c| !c.lost()) {
+        if let Some(capture) = slot.capture.upgrade().filter(|capture| !capture.lost()) {
             return Ok(capture);
         }
-        let device = cpal::default_host()
-            .default_input_device()
-            .ok_or("No microphone is available.")?;
-        let config = device.default_input_config().map_err(|e| e.to_string())?;
-        let rate = config.sample_rate();
-        let (frames, _) = broadcast::channel(16);
-        let lost = Arc::new(AtomicBool::new(false));
-        let stream = match config.sample_format() {
-            cpal::SampleFormat::F32 => open::<f32>(&device, config.into(), &frames, lost.clone()),
-            cpal::SampleFormat::I16 => open::<i16>(&device, config.into(), &frames, lost.clone()),
-            cpal::SampleFormat::I32 => open::<i32>(&device, config.into(), &frames, lost.clone()),
-            cpal::SampleFormat::U16 => open::<u16>(&device, config.into(), &frames, lost.clone()),
-            format => Err(format!("Unsupported microphone format: {format}")),
-        }?;
-        stream.play().map_err(|e| e.to_string())?;
-        let capture = Arc::new(Capture {
-            _stream: Some(stream),
-            lost,
-            rate,
-            frames,
-        });
-        *slot = Arc::downgrade(&capture);
+        let (device, _) = chatgrid::audio_devices::resolve(
+            chatgrid::audio_devices::Flow::Input,
+            slot.preferred.as_deref(),
+        )?;
+        let capture = open_capture(&device).or_else(|error| {
+            if slot.preferred.is_none() {
+                return Err(error);
+            }
+            let (fallback, _) =
+                chatgrid::audio_devices::resolve(chatgrid::audio_devices::Flow::Input, None)?;
+            open_capture(&fallback)
+        })?;
+        slot.capture = Arc::downgrade(&capture);
         Ok(capture)
+    }
+
+    pub fn set_initial_device(&self, preferred: Option<String>) {
+        if let Ok(mut state) = self.device.lock() {
+            state.preferred = preferred;
+        }
+    }
+    pub fn prepare_device(&self, preferred: Option<&str>) -> Result<InputCandidate, String> {
+        let state = self
+            .device
+            .lock()
+            .map_err(|_| "Microphone is unavailable.")?;
+        let capture = state.capture.upgrade().filter(|capture| !capture.lost());
+        let changed = state.preferred.as_deref() != preferred
+            || capture
+                .as_ref()
+                .is_some_and(|capture| preferred.is_some_and(|id| id != capture.device_id));
+        let revision = state.revision;
+        if !changed {
+            return Ok(InputCandidate {
+                preferred: preferred.map(str::to_owned),
+                capture: None,
+                revision,
+                changed: false,
+                fallback: false,
+            });
+        }
+        drop(state);
+        let (device, mut fallback) =
+            chatgrid::audio_devices::resolve(chatgrid::audio_devices::Flow::Input, preferred)?;
+        let replacement = if capture.is_some() {
+            Some(open_capture(&device).or_else(|error| {
+                if preferred.is_none() {
+                    return Err(error);
+                }
+                let (device, _) =
+                    chatgrid::audio_devices::resolve(chatgrid::audio_devices::Flow::Input, None)?;
+                fallback = true;
+                open_capture(&device)
+            })?)
+        } else {
+            None
+        };
+        Ok(InputCandidate {
+            preferred: preferred.map(str::to_owned),
+            capture: replacement,
+            revision,
+            changed: true,
+            fallback,
+        })
+    }
+    pub fn apply_device(&self, candidate: InputCandidate) -> Result<Option<Arc<Capture>>, String> {
+        if !candidate.changed {
+            return Ok(None);
+        }
+        let mut state = self
+            .device
+            .lock()
+            .map_err(|_| "Microphone is unavailable.")?;
+        if state.revision != candidate.revision {
+            return Err("The microphone selection changed. Try again.".into());
+        }
+        let previous = state.capture.upgrade();
+        state.preferred = candidate.preferred;
+        state.capture = candidate
+            .capture
+            .as_ref()
+            .map_or_else(Weak::new, Arc::downgrade);
+        state.revision = state.revision.wrapping_add(1);
+        drop(state);
+        if let Some(previous) = previous {
+            previous.interrupt();
+        }
+        // The caller retains this short handoff only while restarting current consumers.
+        // The hub itself remains weak so muted/unmonitored capture never stays open.
+        Ok(candidate.capture)
     }
 
     #[cfg(test)]
@@ -92,11 +174,12 @@ impl InputAudio {
         let (frames, _) = broadcast::channel(16);
         let capture = Arc::new(Capture {
             _stream: None,
+            device_id: "simulated".into(),
             lost: Default::default(),
             rate,
             frames: frames.clone(),
         });
-        *self.device.lock().unwrap() = Arc::downgrade(&capture);
+        self.device.lock().unwrap().capture = Arc::downgrade(&capture);
         (capture, frames)
     }
 }
@@ -104,6 +187,10 @@ impl InputAudio {
 impl Capture {
     #[cfg(test)]
     pub fn disconnect_device(&self) {
+        self.interrupt();
+    }
+
+    fn interrupt(&self) {
         self.lost.store(true, Ordering::Release);
         let _ = self.frames.send(InputEvent::DeviceLost);
     }
@@ -114,6 +201,30 @@ impl Capture {
     pub fn subscribe(&self) -> broadcast::Receiver<InputEvent> {
         self.frames.subscribe()
     }
+}
+
+fn open_capture(device: &cpal::Device) -> Result<Arc<Capture>, String> {
+    let config = device
+        .default_input_config()
+        .map_err(|error| error.to_string())?;
+    let rate = config.sample_rate();
+    let (frames, _) = broadcast::channel(16);
+    let lost = Arc::new(AtomicBool::new(false));
+    let stream = match config.sample_format() {
+        cpal::SampleFormat::F32 => open::<f32>(device, config.into(), &frames, lost.clone()),
+        cpal::SampleFormat::I16 => open::<i16>(device, config.into(), &frames, lost.clone()),
+        cpal::SampleFormat::I32 => open::<i32>(device, config.into(), &frames, lost.clone()),
+        cpal::SampleFormat::U16 => open::<u16>(device, config.into(), &frames, lost.clone()),
+        format => Err(format!("Unsupported microphone format: {format}")),
+    }?;
+    stream.play().map_err(|error| error.to_string())?;
+    Ok(Arc::new(Capture {
+        _stream: Some(stream),
+        lost,
+        rate,
+        frames,
+        device_id: device.id().map_err(|error| error.to_string())?.to_string(),
+    }))
 }
 
 fn open<T: cpal::SizedSample>(
@@ -136,9 +247,11 @@ where
                     let _ = samples.send(InputEvent::Samples(downmix(data, channels)));
                 }
             },
-            move |_| {
-                lost.store(true, Ordering::Release);
-                let _ = errors.send(InputEvent::DeviceLost);
+            move |error| {
+                if chatgrid::audio_devices::stream_needs_reopen(error.kind()) {
+                    lost.store(true, Ordering::Release);
+                    let _ = errors.send(InputEvent::DeviceLost);
+                }
             },
             None,
         )
@@ -258,6 +371,8 @@ impl Levels {
 
 #[cfg(test)]
 mod tests {
+    use super::{InputAudio, InputCandidate, InputEvent};
+    use std::sync::Arc;
     #[test]
     fn calibration_uses_active_speech_and_the_web_gain_step() {
         let mut levels = super::Levels::new(48000);
@@ -273,5 +388,103 @@ mod tests {
             super::scale(&[-20000, 20000, 500], 2.0),
             [i16::MIN, i16::MAX, 1000]
         );
+    }
+    #[test]
+    fn cancelling_a_prepared_input_keeps_capture_gain_and_subscriptions() {
+        let (input, capture, _) = InputAudio::simulated(48000);
+        input.set_gain(2.0);
+        let candidate = InputCandidate {
+            preferred: Some("another".into()),
+            capture: None,
+            revision: 0,
+            changed: true,
+            fallback: false,
+        };
+        drop(candidate);
+        assert!(!capture.lost());
+        assert_eq!(input.gain(), 2.0);
+        assert!(Arc::ptr_eq(&input.capture().unwrap(), &capture));
+    }
+    #[test]
+    fn input_handoff_notifies_old_consumers_then_shares_the_prepared_capture() {
+        let (input, old, _) = InputAudio::simulated(44100);
+        let mut events = old.subscribe();
+        let (temporary, replacement, _) = InputAudio::simulated(48000);
+        drop(temporary);
+        input
+            .apply_device(InputCandidate {
+                preferred: Some("replacement".into()),
+                capture: Some(replacement.clone()),
+                revision: 0,
+                changed: true,
+                fallback: false,
+            })
+            .unwrap();
+        assert!(old.lost());
+        assert!(matches!(events.try_recv(), Ok(InputEvent::DeviceLost)));
+        let voice = input.capture().unwrap();
+        let monitor = input.capture().unwrap();
+        assert!(Arc::ptr_eq(&voice, &replacement));
+        assert!(Arc::ptr_eq(&monitor, &replacement));
+        assert!(
+            input
+                .apply_device(InputCandidate {
+                    preferred: None,
+                    capture: None,
+                    revision: 0,
+                    changed: true,
+                    fallback: false
+                })
+                .is_err()
+        );
+        assert!(!replacement.lost());
+    }
+    #[test]
+    #[ignore = "requires available Windows capture devices"]
+    fn real_input_selection_and_unavailable_identity_fallback() {
+        let choices = chatgrid::audio_devices::choices(chatgrid::audio_devices::Flow::Input, None);
+        eprintln!("Capture devices: {:?}", choices);
+        let selected = choices
+            .iter()
+            .find_map(|choice| choice.id.as_deref())
+            .expect("test input required");
+        let input = InputAudio::new(1.0);
+        input.set_initial_device(Some(selected.into()));
+        let old = input.capture().unwrap();
+        assert_eq!(old.device_id, selected);
+        input
+            .apply_device(
+                input
+                    .prepare_device(Some("missing-device-for-test"))
+                    .unwrap(),
+            )
+            .unwrap();
+        assert!(old.lost());
+        let fallback = input.capture().unwrap();
+        assert_ne!(fallback.device_id, "missing-device-for-test");
+        input
+            .apply_device(input.prepare_device(Some(selected)).unwrap())
+            .unwrap();
+        assert_eq!(input.capture().unwrap().device_id, selected);
+    }
+    #[test]
+    fn dropping_the_short_handoff_does_not_retain_an_unused_microphone() {
+        let (input, old, _) = InputAudio::simulated(44100);
+        let (temporary, replacement, _) = InputAudio::simulated(48000);
+        drop(temporary);
+        let weak = Arc::downgrade(&replacement);
+        let lease = input
+            .apply_device(InputCandidate {
+                preferred: Some("replacement".into()),
+                capture: Some(replacement),
+                revision: 0,
+                changed: true,
+                fallback: false,
+            })
+            .unwrap();
+        assert!(old.lost());
+        assert!(weak.upgrade().is_some());
+        drop(lease);
+        assert!(weak.upgrade().is_none());
     }
 }
