@@ -1,3 +1,4 @@
+mod clock;
 mod loops;
 mod output;
 mod piano;
