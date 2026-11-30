@@ -89,3 +89,18 @@ def test_admin_user_delete_packet_validates() -> None:
     adapter: TypeAdapter[ClientPacket] = TypeAdapter(ClientPacket)
     packet = adapter.validate_python({"type": "admin_user_delete", "username": "alpha"})
     assert packet.type == "admin_user_delete"
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"dx": 2, "dy": 0},
+        {"dx": True, "dy": 0},
+        {"dx": 0.5, "dy": 0},
+        {"dx": 0, "dy": -2},
+        {"dx": 0, "dy": 1, "relativeToFacing": "false"},
+    ],
+)
+def test_move_intent_rejects_invalid_input(fields) -> None:
+    with pytest.raises(ValidationError):
+        TypeAdapter(ClientPacket).validate_python({"type": "move", **fields})
