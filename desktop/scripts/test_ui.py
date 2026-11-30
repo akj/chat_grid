@@ -18,6 +18,11 @@ from typing import cast
 def main() -> None:
     """Seed one owned widget and test the normal login and editing entry points."""
     parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "--admin",
+        action="store_true",
+        help="Exercise administration in the temporary account database.",
+    )
     parser.add_argument("--executable", required=True, type=Path)
     args = parser.parse_args()
     desktop = Path(__file__).resolve().parents[1]
@@ -41,6 +46,9 @@ def main() -> None:
         secret = secrets.token_urlsafe(32)
         auth = AuthService(data / "chatgrid.db", secret, 8, 32, 2, 32)
         account = auth.register("NativeUi", "Native-Test-Password")
+        if args.admin:
+            auth.set_user_role("NativeUi", "admin")
+            auth.register("TestTarget", "Native-Test-Password")
         owner = ClientConnection(
             websocket=cast(ServerConnection, None),
             id="fixture",
@@ -65,6 +73,7 @@ def main() -> None:
             encoding="utf-8",
         )
         environment = os.environ.copy()
+        environment["CHATGRID_TEST_ADMIN"] = "1" if args.admin else "0"
         environment.update(
             CHGRID_AUTH_SECRET=secret,
             CHGRID_HOST_ORIGIN=f"http://127.0.0.1:{port}",

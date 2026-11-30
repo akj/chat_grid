@@ -1,5 +1,6 @@
 //! Native accessible windows and input presentation for ChatGrid.
 
+mod admin;
 mod browser;
 mod forms;
 mod navigation;
@@ -23,6 +24,7 @@ const LOGIN: i32 = 6011;
 const REGISTER: i32 = 6012;
 const DISCONNECT: i32 = 6013;
 const SETTINGS: i32 = 6014;
+const ADMIN: i32 = 6090;
 const QUIT: i32 = 6015;
 const ABOUT: i32 = 6020;
 const COMMANDS: i32 = 6021;
@@ -35,6 +37,7 @@ struct App {
     menu_label: StaticText,
     menu: Rc<QuietList<String>>,
     screen: Screen,
+    admin_request: Option<admin::Pending>,
     menu_rows: Vec<browser::Row>,
     property_requests: BTreeMap<u64, navigation::PropertyRequest>,
     property_drafts: BTreeMap<(String, String), String>,
@@ -112,6 +115,7 @@ impl App {
                 if let Some(previous) = self.session.take() {
                     previous.disconnect();
                 }
+                self.admin_request = None;
                 self.state = SessionState::default();
                 self.property_requests.clear();
                 self.property_drafts.clear();
@@ -165,6 +169,7 @@ impl App {
         if let Some(session) = self.session.take() {
             session.disconnect();
         }
+        self.admin_request = None;
         self.state = SessionState::default();
         self.property_requests.clear();
         self.property_drafts.clear();
@@ -212,6 +217,7 @@ impl App {
                 SessionEvent::Disconnected(reason) => {
                     self.voice = None;
                     self.status.set_label("Disconnected");
+                    self.admin_request = None;
                     self.state = SessionState::default();
                     self.chat_composer.reset();
                     self.chat_target = None;
@@ -336,6 +342,7 @@ impl App {
     }
 
     fn present(&mut self, packet: &Value) {
+        self.admin_packet(packet);
         let kind = packet["type"].as_str().unwrap_or_default();
         match kind {
             "chat_submit_result" => match self
@@ -592,6 +599,7 @@ impl App {
             (_, 'a', true) => self.open_screen(Screen::AddItems),
             (_, 'o', false) => self.select_here(ItemPurpose::Edit),
             (_, 'o', true) => self.select_here(ItemPurpose::Inspect),
+            (_, 'z', true) => self.open_admin(),
             (_, 'z', false) => self.select_here(ItemPurpose::Manage),
             (_, 'd', true) => self.select_here(ItemPurpose::Pickup),
             (_, 'h', false) => {
@@ -702,6 +710,11 @@ pub fn run() {
             .append_item(DISCONNECT, "&Disconnect", "Leave this grid")
             .append_separator()
             .append_item(SETTINGS, "&Settings", "Open settings")
+            .append_item(
+                ADMIN,
+                "User administration",
+                "Manage registered accounts and roles",
+            )
             .append_item(QUIT, "E&xit", "Close ChatGrid")
             .build();
         let help_menu = wxdragon::menus::Menu::builder()
@@ -771,6 +784,7 @@ pub fn run() {
             menu_label,
             menu: menu.clone(),
             screen: Screen::Grid,
+            admin_request: None,
             menu_rows: vec![],
             property_requests: BTreeMap::new(),
             property_drafts: BTreeMap::new(),
@@ -801,6 +815,15 @@ pub fn run() {
             update_check: None,
             update_install: None,
         }));
+        let state = app.clone();
+        frame.on_menu_opened(move |event| {
+            if let Ok(app) = state.try_borrow()
+                && let Some(bar) = app.frame.get_menu_bar()
+            {
+                bar.enable_item(ADMIN, !app.state.admin_actions.is_empty());
+            }
+            event.skip(true);
+        });
         let state = app.clone();
         connect.on_click(move |_| state.borrow_mut().connect());
         let state = app.clone();
@@ -918,7 +941,7 @@ pub fn run() {
                     let mut app = state.borrow_mut();
                     match command {
                         CONNECT => app.connect(), LOGIN => app.authenticate(false), REGISTER => app.authenticate(true),
-                        DISCONNECT => app.disconnect(), SETTINGS => app.settings(),
+                        DISCONNECT => app.disconnect(), SETTINGS => app.settings(), ADMIN => app.open_admin(),
                         UPDATES if app.update_check.is_none() => {
                             let (tx, rx) = mpsc::channel(); app.update_check = Some(rx);
                             app.say("Checking for updates.", false);
