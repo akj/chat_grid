@@ -4,12 +4,14 @@ mod admin;
 mod audio_settings;
 mod browser;
 mod builder;
+mod checkpoints;
 mod dialogs;
 mod doors;
 mod forms;
 mod history;
 mod listen;
 mod locate;
+mod mic_gain;
 mod navigation;
 mod piano;
 mod teleport;
@@ -71,6 +73,7 @@ struct App {
     dialog_active: bool,
     world_generation: u64,
     builder: builder::Builder,
+    checkpoint_request: Option<checkpoints::Pending>,
     builder_option_parent: Option<Option<String>>,
     history: TextCtrl,
     messages: history::Messages,
@@ -237,6 +240,7 @@ impl App {
                 }
                 self.admin_request = None;
                 self.world_generation = self.world_generation.wrapping_add(1);
+                self.checkpoint_request = None;
                 self.builder = builder::Builder::default();
                 self.builder_option_parent = None;
                 self.clear_history();
@@ -310,6 +314,7 @@ impl App {
         }
         self.admin_request = None;
         self.world_generation = self.world_generation.wrapping_add(1);
+        self.checkpoint_request = None;
         self.builder = builder::Builder::default();
         self.builder_option_parent = None;
         self.clear_history();
@@ -373,6 +378,7 @@ impl App {
                     self.status.set_label("Disconnected");
                     self.admin_request = None;
                     self.world_generation = self.world_generation.wrapping_add(1);
+                    self.checkpoint_request = None;
                     self.builder = builder::Builder::default();
                     self.builder_option_parent = None;
                     self.clear_history();
@@ -400,6 +406,7 @@ impl App {
                         Some("welcome" | "world_restored" | "auth_required")
                     ) {
                         self.world_generation = self.world_generation.wrapping_add(1);
+                        self.checkpoint_world_restored();
                         self.builder = builder::Builder::default();
                         self.builder_option_parent = None;
                     }
@@ -458,7 +465,7 @@ impl App {
                     self.present_piano(&packet);
                     if let Some(effects) = self.door_input.result(&packet) {
                         self.apply_door_effects(effects);
-                    } else if !self.builder_result(&packet) {
+                    } else if !self.checkpoint_result(&packet) && !self.builder_result(&packet) {
                         self.present(&packet);
                     }
                     if let Some(notice) = crossing {
@@ -867,6 +874,15 @@ impl App {
         }
         match (code, letter, key.shift_down()) {
             (_, 'v', true) => self.start_calibration(),
+            (_, 'v', false) => {
+                if !self.can_send_voice() {
+                    self.say("Voice send is disabled for this account.", true);
+                } else if self.calibration.is_some() {
+                    self.say("Mic calibration already running.", true);
+                } else {
+                    self.request_dialog(dialogs::Request::MicrophoneGain);
+                }
+            }
             (_, 'm', false) => {
                 if !self.can_send_voice() {
                     self.say("Voice send is disabled for this account.", true);
@@ -1121,6 +1137,7 @@ pub fn run() {
             dialog_active: false,
             world_generation: 0,
             builder: builder::Builder::default(),
+            checkpoint_request: None,
             builder_option_parent: None,
             history,
             messages: history::Messages::default(),
