@@ -3,14 +3,26 @@ import { getItemActions } from './itemActions';
 import type { WorldItem } from '../state/gameState';
 const item = { id: 'one', capabilities: ['carryable'], carrierId: null } as WorldItem;
 function setup() {
-  const deps = { getItem: vi.fn(() => item as WorldItem | undefined), isAccessible: vi.fn(() => true), canEdit: vi.fn(() => true), canDelete: () => true, canPickup: () => true, edit: vi.fn(), pickupDrop: vi.fn(), delete: vi.fn(), announce: vi.fn() };
+  const deps = {
+    getItem: vi.fn(() => item as WorldItem | undefined),
+    isAccessible: vi.fn(() => true),
+    canEdit: vi.fn(() => true),
+    canPickup: vi.fn(() => true),
+    getManagementOptions: vi.fn(() => []),
+    runManagementAction: vi.fn(),
+    edit: vi.fn(),
+    pickupDrop: vi.fn(),
+    announce: vi.fn(),
+  };
   return { deps, commands: getItemActions('one', deps) };
 }
 describe('item context actions', () => {
-  it('opens the editor for the selected item without checking proximity', () => {
-    const { deps, commands } = setup();
+  it('shows remote edit and omits remote pickup when building the menu', () => {
+    const { deps } = setup();
     deps.isAccessible.mockReturnValue(false);
-    expect(commands.map((entry) => entry.label)).toEqual(['Edit item', 'Pick up item', 'Delete item']);
+    const commands = getItemActions('one', deps);
+    expect(commands.map((entry) => entry.label)).toEqual(['Edit item']);
+    deps.isAccessible.mockClear();
     commands[0].run();
     expect(deps.edit).toHaveBeenCalledWith(item);
     expect(deps.isAccessible).not.toHaveBeenCalled();
@@ -19,9 +31,7 @@ describe('item context actions', () => {
     const { deps, commands } = setup();
     deps.isAccessible.mockReturnValue(false);
     commands[1].run();
-    commands[2].run();
     expect(deps.pickupDrop).not.toHaveBeenCalled();
-    expect(deps.delete).not.toHaveBeenCalled();
     expect(deps.announce).toHaveBeenLastCalledWith('Move onto the item before using this action.');
     deps.getItem.mockReturnValue(undefined);
     commands[0].run();
@@ -38,8 +48,23 @@ describe('item context actions', () => {
     expect(deps.edit).not.toHaveBeenCalled();
     expect(deps.announce).toHaveBeenLastCalledWith('This item action is no longer available.');
   });
-  it('honors edit and delete permission when constructing actions', () => {
+  it('hides actions when edit and pickup permissions are missing', () => {
     const { deps } = setup();
-    expect(getItemActions('one', { ...deps, canEdit: () => false, canDelete: () => false }).map((entry) => entry.id)).toEqual(['pickupDropItem']);
+    deps.canEdit.mockReturnValue(false);
+    deps.canPickup.mockReturnValue(false);
+    expect(getItemActions('one', deps)).toEqual([]);
+  });
+  it('checks carryability and preserves the selected pickup or drop intent', () => {
+    const { deps, commands } = setup();
+    const held = { ...item, carrierId: 'self' };
+    deps.getItem.mockReturnValue(held);
+    commands[1].run();
+    expect(deps.pickupDrop).not.toHaveBeenCalled();
+    const drop = getItemActions('one', deps)[1];
+    expect(drop.label).toBe('Drop item');
+    drop.run();
+    expect(deps.pickupDrop).toHaveBeenCalledWith(held);
+    deps.getItem.mockReturnValue({ ...item, capabilities: [] });
+    expect(getItemActions('one', deps).map((entry) => entry.label)).toEqual(['Edit item']);
   });
 });

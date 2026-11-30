@@ -35,7 +35,7 @@ import {
 import { formatCommandMenuLabel, type CommandDescriptor, type ModeInput } from './input/commandTypes';
 import { getAvailableMainModeCommands } from './input/mainModeCommands';
 import { describeHeldItems, formatCarryingSuffix, getCarriedItems } from './items/carriedItems';
-import { getInteractionItems } from './items/itemTargets';
+import { getInteractionItems, isItemAccessible } from './items/itemTargets';
 import { resolveMainModeCommand, type MainModeCommand } from './input/mainCommandRouter';
 import { dispatchModeInput } from './input/modeDispatcher';
 import { handleListControlKey, handleMenuRowKey } from './input/listController';
@@ -770,6 +770,7 @@ const itemInteractionController = createItemInteractionController({
   hasPermission: (key) => authController.hasPermission(key),
   getAuthUserId: () => authController.getAuthUserId(),
   getItemManagementActionMetadata,
+  isItemAccessible: (item) => isItemAccessible(item, state.player, state.elevatorItemId),
   itemLabel,
   getEditableItemPropertyKeys,
   getInspectItemPropertyKeys,
@@ -2692,27 +2693,17 @@ const mainModeCommandHandlers: Record<MainModeCommand, () => void> = {
 };
 
 function itemContextActions(itemId: string) {
-  const accessible = (item: WorldItem) => item.carrierId
-    ? item.carrierId === state.player.id
-    : itemOccupiesPosition(item, state.player.x, state.player.y, state.player.z);
-  const allowed = (item: WorldItem, action: 'edit' | 'delete' | 'pickup_drop') => authController.hasPermission(`item.${action}.any`)
-    || (authController.hasPermission(`item.${action}.own`) && item.createdBy === authController.getAuthUserId());
+  const allowed = (item: WorldItem, action: 'edit' | 'pickup_drop') => authController.hasPermission(`item.${action}.any`)
+    || (Boolean(item.createdBy) && item.createdBy === authController.getAuthUserId() && authController.hasPermission(`item.${action}.own`));
   return getItemActions(itemId, {
-    getItem: (id) => state.items.get(id), isAccessible: accessible,
-    canEdit: (item) => (!item.carrierId || item.carrierId === state.player.id) && allowed(item, 'edit'),
+    getItem: (id) => state.items.get(id),
+    isAccessible: (item) => isItemAccessible(item, state.player, state.elevatorItemId),
+    canEdit: (item) => (!item.carrierId || item.carrierId === state.player.id)
+      && allowed(item, 'edit') && getEditableItemPropertyKeys(item).length > 0,
     canPickup: (item) => allowed(item, 'pickup_drop'),
-    canDelete: (item) => allowed(item, 'delete'),
     edit: (item) => beginItemProperties(item), pickupDrop: pickupDropItem, announce: updateStatus,
-    delete: (item) => confirmationController.open({ prompt: `Delete ${itemLabel(item)}?`,
-      onConfirm: () => {
-        state.mode = 'normal';
-        const current = state.items.get(item.id);
-        if (!current) { updateStatus('Item no longer exists.'); return; }
-        if (!accessible(current)) { updateStatus('Item is no longer on your square.'); return; }
-        signaling.send({ type: 'item_delete', itemId: current.id });
-      },
-      onCancel: () => { state.mode = 'normal'; updateStatus('Cancelled.'); },
-    }),
+    getManagementOptions: itemInteractionController.getManagementOptions,
+    runManagementAction: itemInteractionController.runManagementAction,
   });
 }
 
