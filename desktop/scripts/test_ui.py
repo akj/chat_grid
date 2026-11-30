@@ -25,6 +25,7 @@ def main() -> None:
     parser.add_argument("--dialog-packets", action="store_true")
     parser.add_argument("--builder", action="store_true")
     parser.add_argument("--regions", action="store_true")
+    parser.add_argument("--travelators", action="store_true")
     args = parser.parse_args()
     desktop = Path(__file__).resolve().parents[1]
     server = desktop.parent / "server"
@@ -47,7 +48,7 @@ def main() -> None:
         secret = secrets.token_urlsafe(32)
         auth = AuthService(data / "chatgrid.db", secret, 8, 32, 2, 32)
         account = auth.register("NativeUi", "Native-Test-Password")
-        if args.builder or args.regions:
+        if args.builder or args.regions or args.travelators:
             auth.set_user_role("NativeUi", "admin")
         owner = ClientConnection(
             websocket=cast(ServerConnection, None),
@@ -178,6 +179,7 @@ def main() -> None:
                         f"http://127.0.0.1:{port}/native-ui/",
                         *(["-TestBuilder"] if args.builder else []),
                         *(["-TestRegions"] if args.regions else []),
+                        *(["-TestTravelators"] if args.travelators else []),
                     ],
                     cwd=desktop,
                     env=environment,

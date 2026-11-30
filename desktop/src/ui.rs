@@ -6,6 +6,7 @@ mod dialogs;
 mod forms;
 mod navigation;
 mod region_builder;
+mod travelator_builder;
 
 use browser::{ItemPurpose, Screen};
 use quiet_list::QuietList;
@@ -60,6 +61,7 @@ struct App {
     world_generation: u64,
     builder: builder::Builder,
     region_builder: region_builder::RegionBuilder,
+    travelator_builder: travelator_builder::TravelatorBuilder,
     builder_option_parent: Option<Option<String>>,
     history: TextCtrl,
     status: StaticText,
@@ -172,6 +174,7 @@ impl App {
                 self.world_generation = self.world_generation.wrapping_add(1);
                 self.builder = builder::Builder::default();
                 self.region_builder = region_builder::RegionBuilder::default();
+                self.travelator_builder = travelator_builder::TravelatorBuilder::default();
                 self.builder_option_parent = None;
                 self.state = SessionState::default();
                 self.property_requests.clear();
@@ -238,6 +241,7 @@ impl App {
         self.world_generation = self.world_generation.wrapping_add(1);
         self.builder = builder::Builder::default();
         self.region_builder = region_builder::RegionBuilder::default();
+        self.travelator_builder = travelator_builder::TravelatorBuilder::default();
         self.builder_option_parent = None;
         self.state = SessionState::default();
         self.property_requests.clear();
@@ -291,6 +295,7 @@ impl App {
                     self.world_generation = self.world_generation.wrapping_add(1);
                     self.builder = builder::Builder::default();
                     self.region_builder = region_builder::RegionBuilder::default();
+                    self.travelator_builder = travelator_builder::TravelatorBuilder::default();
                     self.builder_option_parent = None;
                     self.state = SessionState::default();
                     self.chat_composer.reset();
@@ -311,6 +316,7 @@ impl App {
                         self.world_generation = self.world_generation.wrapping_add(1);
                         self.builder = builder::Builder::default();
                         self.region_builder = region_builder::RegionBuilder::default();
+                        self.travelator_builder = travelator_builder::TravelatorBuilder::default();
                         self.builder_option_parent = None;
                     }
 
@@ -351,7 +357,10 @@ impl App {
                             let _ = sounds.play_world(cue);
                         }
                     }
-                    if !self.region_result(&packet) && !self.builder_result(&packet) {
+                    if !self.travelator_result(&packet)
+                        && !self.region_result(&packet)
+                        && !self.builder_result(&packet)
+                    {
                         self.present(&packet);
                     }
                     self.present_navigation(&packet, &previous_items);
@@ -913,6 +922,7 @@ pub fn run() {
             world_generation: 0,
             builder: builder::Builder::default(),
             region_builder: region_builder::RegionBuilder::default(),
+            travelator_builder: travelator_builder::TravelatorBuilder::default(),
             builder_option_parent: None,
             history,
             status,

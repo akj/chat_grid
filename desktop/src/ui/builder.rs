@@ -57,18 +57,6 @@ fn current(app: &App) -> Option<&Value> {
     }
 }
 
-fn metadata(mut value: Value) -> Value {
-    if let Some(options) = value["options"].as_array() {
-        value["options"] = json!(
-            options
-                .iter()
-                .map(|option| option.get("id").unwrap_or(option).clone())
-                .collect::<Vec<_>>()
-        );
-    }
-    value
-}
-
 fn display(value: &Value, descriptor: &Value) -> String {
     descriptor["options"]
         .as_array()
@@ -104,6 +92,15 @@ pub(super) fn rows(app: &App, screen: &Screen) -> Option<Vec<Row>> {
                     "region",
                     "Regions",
                     "Name and edit areas on every elevation.",
+                ));
+            }
+            if browser::permitted(&app.state, "world.structure.edit")
+                && browser::server_supports(&app.state, "travelator_authoring")
+            {
+                entries.push(browser::row(
+                    "travelator",
+                    "Travelators",
+                    "Create or edit moving sidewalks on every elevation.",
                 ));
             }
             Some(entries)
@@ -214,7 +211,8 @@ pub(super) fn rows(app: &App, screen: &Screen) -> Option<Vec<Row>> {
 
 impl App {
     pub(super) fn navigation_rows(&self, screen: &Screen) -> Vec<Row> {
-        super::region_builder::rows(self, screen)
+        super::travelator_builder::rows(self, screen)
+            .or_else(|| super::region_builder::rows(self, screen))
             .or_else(|| rows(self, screen))
             .unwrap_or_else(|| browser::rows(screen, &self.state))
     }
@@ -232,7 +230,9 @@ impl App {
 
     pub(super) fn builder_select(&mut self, screen: Screen, selected: &str) -> bool {
         match screen {
-            Screen::Builder => self.open_screen(if selected == "region" {
+            Screen::Builder => self.open_screen(if selected == "travelator" {
+                Screen::BuilderTravelators
+            } else if selected == "region" {
                 Screen::BuilderRegions
             } else {
                 Screen::BuilderPlatforms
@@ -403,8 +403,11 @@ impl App {
 
     fn step_builder(&mut self, key: &str, delta: i32) {
         if let Some(platform) = current(self)
-            && let Some(value) =
-                browser::adjust(&platform[key], &metadata(descriptor(self, key)), delta)
+            && let Some(value) = browser::adjust(
+                &platform[key],
+                &browser::control_metadata(descriptor(self, key)),
+                delta,
+            )
         {
             self.set_builder_property(key, value);
         }
