@@ -214,7 +214,7 @@ Radio retains its stream, volume, effects, range, and facing controls; it has no
 - `enabled`: boolean or on/off style input
 - `directional`: boolean or on/off style input
 - `facing`: number `0..360` with step `1`
-- `emitRange`: integer `1..20`
+- `emitRange`: integer `1..20`, default `15`. Shown as **Sound range** even when no looping sound is set. It applies to both emitted and use sounds, measured from the widget's nearest edge.
 - `emitVolume`: integer `0..100`
 - `emitSoundSpeed`: integer `0..100` (`0=0.5x`, `50=1.0x`, `100=2.0x`) for speed/pitch
 - `emitSoundTempo`: integer `0..100` (`0=0.5x`, `50=1.0x`, `100=2.0x`) for tempo
@@ -224,6 +224,8 @@ Radio retains its stream, volume, effects, range, and facing controls; it has no
 - `emitEffectValue`: number `0..100` with `0.1` precision
 - `useSound`: empty, filename (assumed under `sounds/`), or full URL
 - `emitSound`: empty, filename (assumed under `sounds/`), or full URL
+
+Ogg files work in both sound fields. Put server-hosted files under `client/public/sounds/` and enter the filename, or provide a public audio URL. Radio stream URLs also accept Ogg file URLs.
 
 ## `piano`
 

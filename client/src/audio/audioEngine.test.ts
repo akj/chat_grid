@@ -32,6 +32,31 @@ class FakeAudioContext {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('AudioEngine output device', () => {
+  it.each(['subscription ended', 'audio suspended'])('abandons pending remote playback after %s', async (reason) => {
+    vi.stubGlobal('window', { AudioContext: FakeAudioContext });
+    let finishPlay = () => {};
+    const pause = vi.fn();
+    const element = { srcObject: null as MediaStream | null, muted: false, pause, play: vi.fn(() => new Promise<void>((resolve) => { finishPlay = resolve; })) };
+    vi.stubGlobal('Audio', class { constructor() { return element; } });
+    const appendChild = vi.fn();
+    vi.stubGlobal('document', { body: { appendChild } });
+    const audio = new AudioEngine();
+    await audio.ensureContext();
+    const peer: SpatialPeerRuntime = { nickname: 'Rider', x: 0, y: 0, z: 0 };
+    let attached = true;
+    const pending = audio.attachRemoteStream(peer, {} as MediaStream, () => attached);
+    await Promise.resolve();
+    expect(element.play).toHaveBeenCalledOnce();
+    if (reason === 'subscription ended') attached = false;
+    else audio.cleanupPeerAudio(peer);
+    finishPlay();
+    await pending;
+    expect(pause).toHaveBeenCalledOnce();
+    expect(element.srcObject).toBeNull();
+    expect(appendChild).not.toHaveBeenCalled();
+    expect(peer.gain).toBeUndefined();
+  });
+
   it('routes an existing context to the selected device and back to default', async () => {
     vi.stubGlobal('window', { AudioContext: FakeAudioContext });
     const audio = new AudioEngine();
