@@ -43,6 +43,15 @@ jobs:
           $compiler = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
           if (!(Test-Path -LiteralPath $compiler)) { choco install nsis --yes --no-progress }
           ./installer/package.ps1 -MakeNsis $compiler
+      - name: Verify per-user install and uninstall on the runner
+        run: |
+          $setup = (Get-Item dist/ChatGrid-*-windows-x64.exe).FullName
+          $app = Join-Path $env:LOCALAPPDATA Programs/ChatGrid
+          if (Test-Path $app) { throw 'Expected a fresh runner' }
+          $install = Start-Process $setup -ArgumentList /S -WindowStyle Hidden -Wait -PassThru
+          if ($install.ExitCode -or !(Test-Path "$app/chatgrid.exe")) { throw 'Install failed' }
+          $uninstall = Start-Process "$app/Uninstall.exe" -ArgumentList '/S',("_?=" + $app) -WindowStyle Hidden -Wait -PassThru
+          if ($uninstall.ExitCode -or (Test-Path "$app/chatgrid.exe")) { throw 'Uninstall failed' }
       - uses: actions/upload-artifact@v4
         with:
           name: ChatGrid-Windows-x64
