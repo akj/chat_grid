@@ -40,6 +40,7 @@ class ClientConnection:
     last_seen_at_ms: int = 0
     movement_window_index: int = -1
     movement_window_steps_used: int = 0
+    travelator_window_index: int = -1
     # Fixed-window state per limit: (window index, actions used in that window).
     rate_limit_windows: dict[RateLimitName, tuple[int, int]] = field(
         default_factory=dict

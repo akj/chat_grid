@@ -224,6 +224,12 @@ Applies to effect select, user/item list modes, item selection, item property li
 - **Footsteps** selects the platform's walking sounds, starting with **Default**. Use Left/Right to change the sound set or Enter to open the shared options list. Space reads help. After the server accepts a change, only the selected sound set's name is announced.
 - **Delete platform** uses the shared confirmation controls. Deleting or shrinking a platform moves anyone whose square loses support to `0, 0, 0` if it is supported, or to the lowest X/Y corner of the first remaining platform. People on retained squares stay in place. Placed items and required landings can block the change, and at least one platform must remain. A rejected edit announces the server's reason. `Escape` returns to the previous menu or cancels text entry.
 
+### Travelators (World Builder)
+
+- In World Builder, choose **Travelators**, then **Add travelator** or an existing belt. Set the name, entrance (Start X/Y), exit (End X/Y), and elevation. Choose **Create travelator** to save a new belt. Its endpoints must form a straight line of at least two supported squares. A wall or door may cross it.
+- Use the same arrow, page, Enter, Escape and Space help controls as the platform editor. **Reverse direction** swaps the entrance and exit. **Rotate direction** turns the belt between horizontal and vertical while keeping its entrance and length. **Delete travelator** asks for confirmation.
+- During play, the entrance has its own step sound. Walk one square toward the exit to board. Landing farther along the belt starts the ride immediately. Use the normal movement keys to step off or walk against the belt. Doors, keypads and teleporters still work while riding.
+
 ### Ambiance editor (World Builder)
 
 - `Add ambiance` / `Edit ambiances`: Create at your current square or select a region on this floor. Both open the same editor, with Type first.

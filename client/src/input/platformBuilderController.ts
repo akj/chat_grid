@@ -1,3 +1,4 @@
+import { createAuthoringRequests } from './authoringRequests';
 import type { FootstepSet, Platform } from '../state/platformGeometry';
 import type { WorldBuilderDeps } from './worldBuilderController';
 import { handleMenuRowKey } from './listController';
@@ -24,17 +25,12 @@ export function createPlatformBuilderController(deps: WorldBuilderDeps, back: ()
   let selectedId: string | null = null;
   let draft: PlatformDraft | null = null;
   let editing: Property = 'name';
-  let requestSequence = 0;
-  let session = 0;
-  let pending: { kind: 'add' | 'update' | 'delete'; requestId: string; session: number; platformId?: string; property?: Property; value?: string | number } | null = null;
-  let queuedSteps: { property: Property; code: string }[] = [];
+  const requests = createAuthoringRequests<Property>('platform');
   let platforms: Platform[] = [];
   let footstepSets: FootstepSet[] = [{ id: 'default', title: 'Default', urls: [] }];
 
   function reset(): void {
-    session += 1;
-    pending = null;
-    queuedSteps.length = 0;
+    requests.reset();
     draft = null;
     selectedId = null;
     platforms = [];
@@ -43,9 +39,7 @@ export function createPlatformBuilderController(deps: WorldBuilderDeps, back: ()
   }
 
   function beginRequest(kind: 'add' | 'update' | 'delete', property?: Property, value?: string | number): string {
-    const requestId = `platform-${++requestSequence}`;
-    pending = { kind, requestId, session, platformId: selectedId ?? undefined, property, value };
-    return requestId;
+    return requests.begin(kind, selectedId, property, value);
   }
 
   function allowed(): boolean {
@@ -147,14 +141,14 @@ export function createPlatformBuilderController(deps: WorldBuilderDeps, back: ()
       deps.blip();
       return;
     }
-    if (!selectedId || pending) return;
+    if (!selectedId || requests.pending) return;
     const requestId = beginRequest('update', property, value);
     deps.send({ type: 'platform_update', platformId: selectedId, requestId, [property]: value });
   }
 
   function sendQueuedStep(): void {
-    while (queuedSteps.length > 0) {
-      const { property, code } = queuedSteps.shift()!;
+    while (requests.hasSteps) {
+      const { property, code } = requests.nextStep()!;
       const platform = current();
       if (!platform) return;
       const adjustment = adjustPropertyValue(code, propertyValue(platform, property), metadata(property));
@@ -176,8 +170,8 @@ export function createPlatformBuilderController(deps: WorldBuilderDeps, back: ()
     if (property) {
       const adjustment = adjustPropertyValue(code, propertyValue(platform, property), metadata(property));
       if (adjustment) {
-        if (pending) {
-          if (pending.kind === 'update') queuedSteps.push({ property, code });
+        if (requests.pending) {
+          if (requests.pending.kind === 'update') requests.queueStep(property, code);
         } else if (adjustment.hitBoundary) deps.cancel();
         else setProperty(property, adjustment.value as string | number);
         return;
@@ -192,22 +186,22 @@ export function createPlatformBuilderController(deps: WorldBuilderDeps, back: ()
     }
     else if (control.type === 'cancel') { openList(); deps.cancel(); }
     else if (control.type === 'select') {
-      if (pending) return;
+      if (requests.pending) return;
       if (property) {
         if (property === 'footstepSet') {
-          const selectorSession = session;
+          const selectorSession = requests.session;
           deps.openOptionSelector({
             title: 'Footsteps',
             options: getPropertyOptions(metadata(property)),
             selectedId: String(propertyValue(platform, property)),
             propertyHelp: () => describePropertyHelp('Footsteps', metadata(property), true),
             onSelect: (value) => {
-              if (selectorSession !== session || !allowed()) return;
+              if (selectorSession !== requests.session || !allowed()) return;
               deps.state.mode = 'worldBuilderPlatformActions';
               setProperty(property, value);
             },
             onCancel: () => {
-              if (selectorSession === session) openActions();
+              if (selectorSession === requests.session) openActions();
             },
           });
           return;
@@ -223,9 +217,9 @@ export function createPlatformBuilderController(deps: WorldBuilderDeps, back: ()
         deps.send({ type: 'platform_add', ...draft, requestId });
       } else if (selectedId) {
         const id = selectedId;
-        const confirmationSession = session;
+        const confirmationSession = requests.session;
         deps.openConfirmation({ prompt: `Delete ${platform.name}? People on it move to 0, 0, 0, or the lowest corner of the first remaining platform.`, onConfirm: () => {
-          if (confirmationSession !== session || !allowed() || pending) return;
+          if (confirmationSession !== requests.session || !allowed() || requests.pending) return;
           if (!deps.state.platforms.has(id)) {
             openList();
             deps.updateStatus('Platform no longer exists.');
@@ -235,7 +229,7 @@ export function createPlatformBuilderController(deps: WorldBuilderDeps, back: ()
           deps.state.mode = 'worldBuilderPlatformActions';
           const requestId = beginRequest('delete');
           deps.send({ type: 'platform_delete', platformId: id, requestId });
-        }, onCancel: () => { if (confirmationSession === session) openActions(); } });
+        }, onCancel: () => { if (confirmationSession === requests.session) openActions(); } });
       }
     }
   }
@@ -279,22 +273,21 @@ export function createPlatformBuilderController(deps: WorldBuilderDeps, back: ()
       submitLabel: 'Save',
     }),
     handleActionResult(message: { ok: boolean; message: string; platformId?: string; requestId?: string }) {
-      const operation = pending;
-      if (!operation || message.requestId !== operation.requestId) return;
-      pending = null;
+      const operation = requests.takeResult(message.requestId);
+      if (!operation) return;
       const inEditor = deps.state.mode === 'worldBuilderPlatformActions' || deps.state.mode === 'worldBuilderPlatformEdit';
-      if (operation.session !== session || !inEditor) { queuedSteps.length = 0; return; }
+      if (operation.session !== requests.session || !inEditor) { requests.clearSteps(); return; }
       if (!message.ok) {
-        queuedSteps = operation.kind === 'update'
-          ? queuedSteps.filter((step) => step.property !== operation.property) : [];
+        if (operation.kind === 'update') requests.discardProperty(operation.property);
+        else requests.clearSteps();
         deps.updateStatus(message.message);
         deps.cancel();
         sendQueuedStep();
         return;
       }
       if (operation?.kind === 'update' && operation.property) {
-        if (operation.platformId !== selectedId) { queuedSteps.length = 0; return; }
-        const platform = operation.platformId ? deps.state.platforms.get(operation.platformId) : undefined;
+        if (operation.objectId !== selectedId) { requests.clearSteps(); return; }
+        const platform = operation.objectId ? deps.state.platforms.get(operation.objectId) : undefined;
         const value = platform?.[operation.property];
         if (value !== undefined && platform && PROPERTIES[index]?.id === operation.property) {
           const boundsChanged = value !== operation.value && ['startX', 'startY', 'endX', 'endY'].includes(operation.property);

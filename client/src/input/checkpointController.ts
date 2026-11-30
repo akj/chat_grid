@@ -34,7 +34,7 @@ export function createCheckpointController(deps: WorldBuilderDeps, back: () => v
   const allowed = (action: 'capture' | 'view' | 'restore') => deps.hasPermission(`world.checkpoint.${action}`);
   function menuRows(): Row[] {
     const rows: Row[] = [];
-    if (allowed('capture')) rows.push({ id: 'save', label: 'Save checkpoint', tooltip: 'Save the current items, saved songs, walls, doors, ambiances and named regions together.' });
+    if (allowed('capture')) rows.push({ id: 'save', label: 'Save checkpoint', tooltip: 'Save the current world layout, items and recorded songs together.' });
     if (allowed('view')) rows.push({ id: 'browse', label: 'Browse checkpoints', tooltip: 'Browse saved checkpoints and preview their changes before restoring.' });
     return rows;
   }

@@ -54,6 +54,9 @@ export type NamedRegion = {
   endY: number;
 };
 
+/** Ordered endpoints of a one-square-wide moving sidewalk. */
+export type Travelator = NamedRegion;
+
 export type AmbianceType = { id: string; title: string; url: string };
 
 export type WallDoor = import('zod').infer<typeof import('../network/protocol').doorSchema>;
@@ -127,6 +130,9 @@ export type GameMode =
   | 'worldBuilderRegionList'
   | 'worldBuilderRegionActions'
   | 'worldBuilderRegionEdit'
+  | 'worldBuilderTravelatorList'
+  | 'worldBuilderTravelatorActions'
+  | 'worldBuilderTravelatorEdit'
   | 'worldBuilderPlatformList'
   | 'worldBuilderPlatformActions'
   | 'worldBuilderPlatformEdit'
@@ -185,6 +191,7 @@ export type GameState = {
   platforms: Map<string, Platform>;
   ambiances: Map<string, AmbianceRegion>;
   regions: Map<string, NamedRegion>;
+  travelators: Map<string, Travelator>;
   elevatorItemId: string | null;
 };
 
@@ -226,6 +233,7 @@ export function createInitialState(): GameState {
     platforms: new Map(),
     ambiances: new Map(),
     regions: new Map(),
+    travelators: new Map(),
     elevatorItemId: null,
   };
 }

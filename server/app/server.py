@@ -36,6 +36,15 @@ from .acoustic_zones import (
     floor_acoustic_zone_id,
 )
 from .region_service import RegionError, RegionService
+from .travelator_service import TravelatorError, TravelatorService
+from .models import (
+    TravelatorAddPacket,
+    TravelatorUpdatePacket,
+    TravelatorDeletePacket,
+    TravelatorUpsertPacket,
+    TravelatorRemovePacket,
+    TravelatorActionResultPacket,
+)
 from .platform_service import PlatformError, PlatformService
 from .elevator_geometry import validate_shaft_support
 from .items.types.teleporter.validator import parse_destination
@@ -332,12 +341,17 @@ class SignalingServer:
             floor_elevations=FLOOR_ELEVATIONS,
             geometry=self.platform_service,
         )
+        self.travelator_service = TravelatorService(
+            state_file=state_file.with_name("travelators.json") if state_file else None,
+            geometry=self.platform_service,
+        )
         self.world_store.bind_services(
             self.item_service,
             self.structure_service,
             self.ambiance_service,
             self.region_service,
             self.platform_service,
+            self.travelator_service,
         )
         self.item_runtime = ItemRuntime(self)
         self.movement_tick_ms = MOVEMENT_TICK_MS
@@ -1064,6 +1078,23 @@ class SignalingServer:
         if requested_delta > remaining:
             return False
         client.movement_window_steps_used += requested_delta
+        return True
+
+    def _consume_travelator_step(
+        self, client: ClientConnection, packet: UpdatePositionPacket, now_ms: int
+    ) -> bool:
+        """Validate one belt-directed step against its independent movement cadence."""
+
+        travelator = self.travelator_service.at(client.x, client.y, client.z)
+        if travelator is None or travelator.id != packet.travelatorId:
+            return False
+        dx, dy = travelator.direction
+        if (packet.x - client.x, packet.y - client.y) != (dx, dy):
+            return False
+        window = now_ms // max(1, self.movement_tick_ms // 2)
+        if window == client.travelator_window_index:
+            return False
+        client.travelator_window_index = window
         return True
 
     def _consume_rate_limit(
@@ -1927,6 +1958,15 @@ class SignalingServer:
             geometry=geometry,
         )
         staged.restore_state(self.structure_service.dump_state())
+        for belt in self.travelator_service.travelators.values():
+            if not geometry.covers_rectangle(
+                min(belt.startX, belt.endX),
+                min(belt.startY, belt.endY),
+                max(belt.startX, belt.endX),
+                max(belt.startY, belt.endY),
+                belt.floorZ,
+            ):
+                raise PlatformError(f"{belt.name} needs platform support.")
         for region in self.region_service.regions.values():
             if region.floorZ not in geometry.elevations:
                 raise PlatformError(
@@ -2068,6 +2108,84 @@ class SignalingServer:
                     platformId=getattr(packet, "platformId", None),
                 ),
             )
+        return True
+
+    async def _handle_travelator_packet(
+        self, client: ClientConnection, packet: ClientPacket
+    ) -> bool:
+        """Apply authorized belt edits through the shared world save schedule."""
+        if not isinstance(
+            packet,
+            (TravelatorAddPacket, TravelatorUpdatePacket, TravelatorDeletePacket),
+        ):
+            return False
+        action: Literal["add", "update", "delete"] = (
+            "add"
+            if isinstance(packet, TravelatorAddPacket)
+            else "update"
+            if isinstance(packet, TravelatorUpdatePacket)
+            else "delete"
+        )
+        belt_id = getattr(packet, "travelatorId", None)
+        try:
+            if not self._client_has_permission(client, "world.structure.edit"):
+                raise TravelatorError("Not authorized to edit world travelators.")
+            budget: RateLimitName = (
+                "item_updates"
+                if isinstance(packet, TravelatorUpdatePacket)
+                else "item_changes"
+            )
+            if not self._consume_rate_limit(client, budget):
+                raise TravelatorError(
+                    "You are changing travelators too quickly. Please wait a moment."
+                )
+            change: TravelatorRemovePacket | TravelatorUpsertPacket
+            if isinstance(packet, TravelatorDeletePacket):
+                belt = self.travelator_service.remove(packet.travelatorId)
+                change = TravelatorRemovePacket(
+                    type="travelator_remove", travelatorId=belt.id
+                )
+                message = f"Deleted {belt.name}."
+            else:
+                values = packet.model_dump(
+                    exclude_none=True, exclude={"type", "requestId", "travelatorId"}
+                )
+                belt = (
+                    self.travelator_service.add(values)
+                    if isinstance(packet, TravelatorAddPacket)
+                    else self.travelator_service.update(packet.travelatorId, values)
+                )
+                change = TravelatorUpsertPacket(
+                    type="travelator_upsert", travelator=belt
+                )
+                message = f"Added {belt.name}." if action == "add" else belt.name
+            belt_id = belt.id
+            self._request_state_save()
+            await self.delivery.broadcast(change)
+        except TravelatorError as exc:
+            await self.delivery.send(
+                client,
+                TravelatorActionResultPacket(
+                    type="travelator_action_result",
+                    ok=False,
+                    action=action,
+                    message=str(exc),
+                    travelatorId=belt_id,
+                    requestId=packet.requestId,
+                ),
+            )
+            return True
+        await self.delivery.send(
+            client,
+            TravelatorActionResultPacket(
+                type="travelator_action_result",
+                ok=True,
+                action=action,
+                message=message,
+                travelatorId=belt_id,
+                requestId=packet.requestId,
+            ),
+        )
         return True
 
     async def _handle_region_packet(
@@ -2962,6 +3080,9 @@ class SignalingServer:
         if await self._handle_region_packet(client, packet):
             return
 
+        if await self._handle_travelator_packet(client, packet):
+            return
+
         if await self._handle_platform_packet(client, packet):
             return
 
@@ -2995,7 +3116,12 @@ class SignalingServer:
                 return
             now_ms = self.item_service.now_ms()
             requested_delta = max(abs(packet.x - client.x), abs(packet.y - client.y))
-            if not self._consume_movement_budget(client, now_ms, requested_delta):
+            movement_allowed = (
+                self._consume_travelator_step(client, packet, now_ms)
+                if packet.travelatorId is not None
+                else self._consume_movement_budget(client, now_ms, requested_delta)
+            )
+            if not movement_allowed:
                 remaining = max(
                     0,
                     self.movement_max_steps_per_tick
@@ -3045,12 +3171,14 @@ class SignalingServer:
             client.y = packet.y
             client.last_position_update_ms = now_ms
             self._persist_client_position(client)
+            position_packet = client_position_packet(client)
+            position_packet.travelatorId = packet.travelatorId
             await self.delivery.send(
                 client,
-                client_position_packet(client),
+                position_packet,
             )
             await self.delivery.broadcast(
-                client_position_packet(client),
+                position_packet,
                 exclude=client,
             )
             for crossed_wall in crossed_walls:
