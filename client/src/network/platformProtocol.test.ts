@@ -6,9 +6,14 @@ import { createOnMessageHandler } from './messageHandlers';
 describe('signed platform world coordinates', () => {
   it('accepts a platform at negative coordinates and its action result', () => {
     const platform = { id: 'island', name: 'Island', startX: -10, startY: -9, endX: -1, endY: -2, z: -40 };
-    expect(incomingMessageSchema.parse({ type: 'platform_upsert', platform })).toEqual({ type: 'platform_upsert', platform });
+    expect(incomingMessageSchema.parse({ type: 'platform_upsert', platform })).toMatchObject({ type: 'platform_upsert', platform: { ...platform, teleportable: true } });
     expect(incomingMessageSchema.parse({ type: 'platform_remove', platformId: 'island' })).toEqual({ type: 'platform_remove', platformId: 'island' });
     expect(incomingMessageSchema.parse({ type: 'platform_action_result', ok: false, message: 'Platform overlaps Island.' })).toMatchObject({ ok: false });
+  });
+
+  it('defaults teleportable to true for older platform payloads', () => {
+    const platform = { id: 'legacy', name: 'Legacy', startX: 0, startY: 0, endX: 1, endY: 1, z: 0 };
+    expect(incomingMessageSchema.parse({ type: 'platform_upsert', platform })).toMatchObject({ platform: { teleportable: true } });
   });
 
   it('accepts named and sounding regions on negative-coordinate platforms', () => {

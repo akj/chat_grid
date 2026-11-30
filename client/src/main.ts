@@ -1463,8 +1463,8 @@ function startTeleportTo(targetX: number, targetY: number, completionStatus: str
   const startX = state.player.x;
   const startY = state.player.y;
   const travel = listTeleportTravel(state.platforms, state.player, targetX, targetY);
-  if (!travel) {
-    updateStatus('No platform at that destination.');
+  if (travel.error) {
+    updateStatus(travel.error);
     audio.sfxUiCancel();
     return;
   }
@@ -2104,13 +2104,14 @@ const onAppMessage = createOnMessageHandler({
     if (!activeTeleport) return;
     const originSupported = platformAt(state.platforms, activeTeleport.startX, activeTeleport.startY, state.player.z);
     const targetSupported = platformAt(state.platforms, activeTeleport.targetX, activeTeleport.targetY, state.player.z);
-    if (originSupported && targetSupported) return;
+    if (originSupported && targetSupported && targetSupported.teleportable !== false) return;
     state.player.x = activeTeleport.lastSentX;
     state.player.y = activeTeleport.lastSentY;
     activeTeleport = null;
     activeTeleportLoopToken += 1;
     stopTeleportLoopAudio();
     state.keysPressed = {};
+    if (targetSupported?.teleportable === false) updateStatus('Teleporting to this platform is disabled.');
     void refreshAudioSubscriptions(true);
   },
   handleAmbianceActionResult: (message) => worldBuilderController.handleAmbianceActionResult(message),
@@ -3103,7 +3104,7 @@ function handleListItemsModeInput(code: string, key: string): void {
       ? nearestLanding(state.platforms, itemBounds(item), state.player.z, state.player.x, state.player.y)
       : position;
     if (!landing) {
-      updateStatus('No platform beside this item at your elevation.');
+      updateStatus('No platform that allows teleporting to this item at your elevation.');
       audio.sfxUiCancel();
       return;
     }

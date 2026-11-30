@@ -496,6 +496,7 @@ class PlatformAddPacket(BasePacket):
         max_length=100,
         pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]*$",
     )
+    teleportable: bool = True
 
 
 class PlatformUpdatePacket(BasePacket):
@@ -516,6 +517,7 @@ class PlatformUpdatePacket(BasePacket):
         max_length=100,
         pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]*$",
     )
+    teleportable: bool | None = None
 
 
 class PlatformDeletePacket(BasePacket):
@@ -861,6 +863,7 @@ class Platform(BaseModel):
         max_length=100,
         pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]*$",
     )
+    teleportable: bool = True
 
     def contains(self, x: int, y: int, z: int) -> bool:
         """Return whether the cell lies on this platform, including its edges."""

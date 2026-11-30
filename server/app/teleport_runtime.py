@@ -34,11 +34,11 @@ class TeleportRuntimeCallbacks:
     delivery: Delivery
     is_in_bounds: Callable[[int, int], bool]
     is_supported_floor: Callable[[int], bool]
+    landing_error: Callable[[int, int, int], str | None]
     persist_client_position: Callable[[ClientConnection], None]
     sync_carried_items: Callable[[ClientConnection], Awaitable[None]]
     now_ms: Callable[[], int]
     is_client_connected: Callable[[ClientConnection], bool] = lambda _client: True
-    is_valid_destination: Callable[[int, int, int], bool] | None = None
 
 
 @dataclass
@@ -92,12 +92,7 @@ class TeleportRuntime:
             return "Teleport destination is out of bounds."
         if not self.callbacks.is_supported_floor(z):
             return "Teleport destination is not a configured floor."
-        if (
-            self.callbacks.is_valid_destination is not None
-            and not self.callbacks.is_valid_destination(x, y, z)
-        ):
-            return "Teleport destination needs a platform."
-        return None
+        return self.callbacks.landing_error(x, y, z)
 
     async def begin(
         self, client: ClientConnection, destination: TeleportDestination
@@ -160,6 +155,12 @@ class TeleportRuntime:
         try:
             await self._sleep(TELEPORT_HALF_DURATION_SECONDS)
             if not self.callbacks.is_client_connected(client):
+                return
+
+            # A platform may have been made non-teleportable while the
+            # transition was in flight. Re-check at arrival, before moving.
+            if self.destination_error(destination) is not None:
+                await self._send_cancel(state)
                 return
 
             # The destination is copied into the task state at activation. No

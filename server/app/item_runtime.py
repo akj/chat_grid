@@ -129,8 +129,8 @@ class ItemRuntime:
                 delivery=self.delivery,
                 is_in_bounds=self.host._is_in_bounds,
                 is_supported_floor=self.host._is_supported_floor,
-                is_valid_destination=lambda x, y, z: (
-                    self.host.platform_service.contains(x, y, z)
+                landing_error=lambda x, y, z: (
+                    self.host.platform_service.teleport_landing_error(x, y, z)
                 ),
                 persist_client_position=lambda client: (
                     self.host._persist_client_position(client, force=True)
