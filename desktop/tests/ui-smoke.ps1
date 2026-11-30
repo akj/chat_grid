@@ -3,7 +3,8 @@ param(
     [switch]$OnTestDesktop,
     [string]$Report,
     [string]$ServerUrl,
-    [switch]$TestBuilder
+    [switch]$TestBuilder,
+    [switch]$TestRegions
 )
 
 $ErrorActionPreference = 'Stop'
@@ -73,6 +74,7 @@ if (-not $OnTestDesktop) {
     $reportPath = Join-Path $profilePath 'ui-smoke.log'
     $hostExecutable = (Get-Process -Id $PID).Path
     $arguments = '-NoLogo -NoProfile -ExecutionPolicy Bypass -File "' + $PSCommandPath + '" -Executable "' + $executablePath + '" -OnTestDesktop -Report "' + $reportPath + '"'
+    if ($TestRegions) { $arguments += ' -TestRegions' }
     if ($TestBuilder) { $arguments += ' -TestBuilder' }
     if ($ServerUrl) { $arguments += ' -ServerUrl "' + $ServerUrl + '"' }
     $harness = $testDesktop.Start($hostExecutable, $arguments, $profilePath)
@@ -301,7 +303,7 @@ try {
         [void][ChatGridTestDesktop]::PostMessage([IntPtr]$editor.Current.NativeWindowHandle, 0x0100, [IntPtr]38, [IntPtr]::Zero)
         Find-NamedElement $editor 'Title: Renamed Beacon' | Out-Null
         Write-Output 'PASS: real-grid login, protected password, native item property list, title editing and value-only confirmation.'
-        if ($TestBuilder) {
+        if ($TestBuilder -or $TestRegions) {
             function Edit-BuilderField([string]$Label,[string]$Current,[string]$New,$ExpectedDraft=$null) {
                 $list=Find-NamedElement $window 'Menu' -ControlType ([Windows.Automation.ControlType]::List)
                 Invoke-Element (Find-NamedElement $list "${Label}: $Current")
@@ -313,6 +315,8 @@ try {
                 Invoke-Element (Find-NamedElement $dialog 'Save' -ControlType ([Windows.Automation.ControlType]::Button))
                 Wait-DialogClosed $Label
             }
+        }
+        if ($TestBuilder) {
             $builderId=[ChatGridTestDesktop]::GetMenuItemID($gridMenu,6)
             [void][ChatGridTestDesktop]::PostMessage($mainHandle,0x0111,[IntPtr]$builderId,[IntPtr]::Zero)
             $list=Find-NamedElement $window 'Menu' -ControlType ([Windows.Automation.ControlType]::List)
@@ -357,6 +361,47 @@ try {
             } while($true)
             Write-Output 'PASS: server-authored platform controls, disconnected platform creation and authoritative overlap validation.'
         }
+        if ($TestRegions) {
+            function Wait-RegionFeedback([string]$Expected,[switch]$Contains) {
+                $deadline=[DateTime]::UtcNow.AddSeconds(10)
+                do {
+                    $text=$history.GetCurrentPattern([Windows.Automation.TextPattern]::Pattern).DocumentRange.GetText(-1)
+                    $lastLine=($text.TrimEnd() -split '\r?\n')[-1]
+                    if (($Contains -and $lastLine.Contains($Expected)) -or (!$Contains -and $text.TrimEnd().EndsWith($Expected))) {return}
+                    if ([DateTime]::UtcNow -ge $deadline) {throw "Expected region feedback '$Expected', got: $text"}
+                    Start-Sleep -Milliseconds 50
+                } while($true)
+            }
+            $builderId=[ChatGridTestDesktop]::GetMenuItemID($gridMenu,6)
+            [void][ChatGridTestDesktop]::PostMessage($mainHandle,0x0111,[IntPtr]$builderId,[IntPtr]::Zero)
+            $list=Find-NamedElement $window 'Menu' -ControlType ([Windows.Automation.ControlType]::List)
+            Invoke-Element (Find-NamedElement $list 'Regions')
+            Invoke-Element (Find-NamedElement $list 'Add region')
+            Wait-RegionFeedback 'Region created.'
+            Edit-BuilderField 'Name' 'Region' 'Native room'
+            Wait-RegionFeedback 'Native room'
+            foreach ($move in 1..3) {[void][ChatGridTestDesktop]::PostMessage([IntPtr]$list.Current.NativeWindowHandle,0x0100,[IntPtr]40,[IntPtr]::Zero)}
+            foreach ($adjust in 1..12) {[void][ChatGridTestDesktop]::PostMessage([IntPtr]$list.Current.NativeWindowHandle,0x0100,[IntPtr]39,[IntPtr]::Zero)}
+            Wait-RegionFeedback '12'
+            foreach ($escape in 1..3) {
+                [void][ChatGridTestDesktop]::PostMessage([IntPtr]$list.Current.NativeWindowHandle,0x0100,[IntPtr]27,[IntPtr]::Zero)
+                Start-Sleep -Milliseconds 100
+            }
+            [void][ChatGridTestDesktop]::PostMessage($gridHandle,0x0100,[IntPtr]67,[IntPtr]::Zero)
+            Wait-RegionFeedback 'Native room' -Contains
+            [void][ChatGridTestDesktop]::PostMessage($mainHandle,0x0111,[IntPtr]$builderId,[IntPtr]::Zero)
+            $list=Find-NamedElement $window 'Menu' -ControlType ([Windows.Automation.ControlType]::List)
+            Invoke-Element (Find-NamedElement $list 'Regions')
+            Invoke-Element (Find-NamedElement $list 'Native room, 0, 0 to 12, 0, elevation 0')
+            Invoke-Element (Find-NamedElement $list 'Delete region')
+            $confirmation=Find-NamedElement $root 'Delete region?' -ControlType ([Windows.Automation.ControlType]::Window)
+            Invoke-Element (Find-NamedElement $confirmation 'Yes' -ControlType ([Windows.Automation.ControlType]::Button))
+            Wait-DialogClosed 'Delete region?'
+            Wait-RegionFeedback 'Region deleted.'
+            Find-NamedElement $list 'Add region' | Out-Null
+            Write-Output 'PASS: server-authored region controls, creation, queued edge editing, location feedback and confirmed deletion.'
+        }
+
 
     }
     Write-Output 'PASS: native accessibility, Connect validation/cancellation, Help documents, audio settings and repeat-safe layer toggle.'

@@ -1,0 +1,313 @@
+//! Named-region controls adapt shared rows to the server's unit-edge intents.
+use super::{
+    App,
+    browser::{self, Row, Screen},
+    builder, dialogs,
+};
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, VecDeque};
+use wxdragon::WxWidget;
+
+#[derive(Default)]
+pub(super) struct RegionBuilder {
+    pending: Option<Pending>,
+    steps: VecDeque<(String, String, i32)>,
+    drafts: BTreeMap<String, String>,
+}
+
+struct Pending {
+    request_id: String,
+    operation: String,
+    region_id: Option<String>,
+    property: Option<String>,
+    draft: Option<String>,
+}
+
+fn descriptor(app: &App, key: &str) -> Value {
+    builder::catalog_for(app, "region")
+        .iter()
+        .find(|entry| entry["id"] == key)
+        .cloned()
+        .unwrap_or(Value::Null)
+}
+
+fn value(region: &Value, key: &str) -> String {
+    match key {
+        "slideX" => format!("{} to {}", region["startX"], region["endX"]),
+        "slideY" => format!("{} to {}", region["startY"], region["endY"]),
+        _ => browser::value_label(&region[key]),
+    }
+}
+
+pub(super) fn rows(app: &App, screen: &Screen) -> Option<Vec<Row>> {
+    if matches!(
+        screen,
+        Screen::BuilderRegions | Screen::BuilderRegion { .. }
+    ) && !browser::permitted(&app.state, "world.structure.edit")
+    {
+        return Some(vec![]);
+    }
+    match screen {
+        Screen::BuilderRegions => {
+            let mut rows = builder::catalog_for(app, "region")
+                .iter()
+                .filter(|entry| entry["context"] == "list")
+                .map(|entry| {
+                    browser::row(
+                        browser::text(entry, "id"),
+                        browser::text(entry, "label"),
+                        browser::text(entry, "tooltip"),
+                    )
+                })
+                .collect::<Vec<_>>();
+            let mut regions = app.state.regions.values().collect::<Vec<_>>();
+            regions.sort_by(|a, b| {
+                a["floorZ"]
+                    .as_i64()
+                    .cmp(&b["floorZ"].as_i64())
+                    .then_with(|| {
+                        browser::text(a, "name")
+                            .to_lowercase()
+                            .cmp(&browser::text(b, "name").to_lowercase())
+                    })
+                    .then_with(|| browser::text(a, "id").cmp(browser::text(b, "id")))
+            });
+            rows.extend(regions.into_iter().map(|region| {
+                browser::row(
+                    &format!("region:{}", browser::text(region, "id")),
+                    format!(
+                        "{}, {}, {} to {}, {}, elevation {}",
+                        browser::text(region, "name"),
+                        region["startX"],
+                        region["startY"],
+                        region["endX"],
+                        region["endY"],
+                        region["floorZ"]
+                    ),
+                    "Enter edits this region.",
+                )
+            }));
+            Some(rows)
+        }
+        Screen::BuilderRegion { id } => {
+            Some(app.state.regions.get(id).map_or_else(Vec::new, |region| {
+                builder::catalog_for(app, "region")
+                    .iter()
+                    .filter(|entry| entry["context"] != "list")
+                    .map(|entry| {
+                        let key = browser::text(entry, "id");
+                        let label = browser::text(entry, "label");
+                        if entry["valueType"].is_string() && entry["valueType"] != "action" {
+                            let help = if key == "name" {
+                                browser::property_help(entry, true)
+                            } else {
+                                browser::property_help_for(entry, true, false)
+                            };
+                            browser::row(key, format!("{label}: {}", value(region, key)), &help)
+                        } else {
+                            browser::row(key, label, browser::text(entry, "tooltip"))
+                        }
+                    })
+                    .collect()
+            }))
+        }
+        _ => None,
+    }
+}
+
+impl App {
+    pub(super) fn region_select(&mut self, screen: Screen, selected: &str) -> bool {
+        match screen {
+            Screen::BuilderRegions => {
+                if self.region_builder.pending.is_some() {
+                    return true;
+                }
+                if selected == "add" {
+                    self.send_region(json!({"type":"region_add"}), "add", None, None, None);
+                } else if let Some(id) = selected.strip_prefix("region:") {
+                    self.open_screen(Screen::BuilderRegion { id: id.into() });
+                }
+            }
+            Screen::BuilderRegion { id } => {
+                if self.region_builder.pending.is_some() {
+                    return true;
+                }
+                if selected == "name" {
+                    let Some(region) = self.state.regions.get(&id) else {
+                        return true;
+                    };
+                    let entry = descriptor(self, "name");
+                    self.request_dialog(dialogs::Request::Text {
+                        title: browser::text(&entry, "label").into(),
+                        label: browser::text(&entry, "label").into(),
+                        initial: self
+                            .region_builder
+                            .drafts
+                            .get(&id)
+                            .cloned()
+                            .unwrap_or_else(|| browser::text(region, "name").into()),
+                        maximum: entry["maxLength"].as_u64().unwrap_or_default() as usize,
+                        action: dialogs::TextAction::RegionName { id },
+                    });
+                } else if selected == "delete" {
+                    self.request_dialog(dialogs::Request::ConfirmRegionDelete { id });
+                } else if let Some(region) = self.state.regions.get(&id) {
+                    self.say(&value(region, selected), true);
+                }
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    fn send_region(
+        &mut self,
+        mut packet: Value,
+        operation: &str,
+        region_id: Option<String>,
+        property: Option<String>,
+        draft: Option<String>,
+    ) {
+        let request_id = self.next_request_id("region");
+        packet["requestId"] = json!(request_id);
+        if self.send(packet) {
+            self.region_builder.pending = Some(Pending {
+                request_id,
+                operation: operation.into(),
+                region_id,
+                property,
+                draft,
+            });
+        }
+    }
+
+    pub(super) fn rename_region(&mut self, id: &str, name: String) {
+        self.region_builder.drafts.insert(id.into(), name.clone());
+        if !browser::permitted(&self.state, "world.structure.edit") {
+            self.say("World Builder permission required.", true);
+            return;
+        }
+        if self.region_builder.pending.is_none() {
+            self.send_region(
+                json!({"type":"region_update","regionId":id,"name":name}),
+                "update",
+                Some(id.into()),
+                Some("name".into()),
+                Some(name),
+            );
+        }
+    }
+
+    pub(super) fn delete_region(&mut self, id: &str) {
+        if self.region_builder.pending.is_none() {
+            self.send_region(
+                json!({"type":"region_delete","regionId":id}),
+                "delete",
+                Some(id.into()),
+                None,
+                None,
+            );
+        }
+    }
+
+    pub(super) fn adjust_region(&mut self, delta: i32, count: usize) {
+        let Screen::BuilderRegion { id } = &self.screen else {
+            return;
+        };
+        let Some(key) = self.menu.selected() else {
+            return;
+        };
+        if !matches!(
+            key.as_str(),
+            "startX" | "startY" | "endX" | "endY" | "slideX" | "slideY"
+        ) {
+            return;
+        }
+        for _ in 0..count {
+            self.region_builder
+                .steps
+                .push_back((id.clone(), key.clone(), delta));
+        }
+        self.next_region_step();
+    }
+
+    fn next_region_step(&mut self) {
+        if self.region_builder.pending.is_some() {
+            return;
+        }
+        let Some((id, key, delta)) = self.region_builder.steps.pop_front() else {
+            return;
+        };
+        if self.screen != (Screen::BuilderRegion { id: id.clone() }) {
+            self.region_builder.steps.clear();
+            return;
+        }
+        let packet = if let Some(axis) = key.strip_prefix("slide") {
+            json!({"type":"region_slide","regionId":id,"axis":axis.to_ascii_lowercase(),"delta":delta})
+        } else {
+            let edge = match key.as_str() {
+                "startX" => "west",
+                "endX" => "east",
+                "startY" => "south",
+                "endY" => "north",
+                _ => return,
+            };
+            json!({"type":"region_resize","regionId":id,"edge":edge,"delta":delta})
+        };
+        let operation = if key.starts_with("slide") {
+            "slide"
+        } else {
+            "resize"
+        };
+        self.send_region(packet, operation, Some(id), Some(key), None);
+    }
+
+    pub(super) fn region_result(&mut self, packet: &Value) -> bool {
+        if packet["type"] != "region_action_result"
+            || self
+                .region_builder
+                .pending
+                .as_ref()
+                .is_none_or(|pending| packet["requestId"] != pending.request_id)
+        {
+            return false;
+        }
+        let pending = self.region_builder.pending.take().unwrap();
+        if packet["ok"] == true {
+            if pending.operation == "add" {
+                if self.screen == Screen::BuilderRegions
+                    && let Some(id) = packet["regionId"].as_str()
+                {
+                    self.open_screen(Screen::BuilderRegion { id: id.into() });
+                }
+                self.say("Region created.", true);
+            } else if pending.operation == "delete" {
+                if matches!(self.screen, Screen::Grid | Screen::BuilderRegion { .. })
+                    && self.grid.has_focus()
+                {
+                    self.open_screen(Screen::BuilderRegions);
+                }
+                self.say("Region deleted.", true);
+            } else if let (Some(id), Some(key)) = (pending.region_id, pending.property) {
+                if pending
+                    .draft
+                    .as_ref()
+                    .is_some_and(|draft| self.region_builder.drafts.get(&id) == Some(draft))
+                {
+                    self.region_builder.drafts.remove(&id);
+                }
+                if let Some(region) = self.state.regions.get(&id) {
+                    self.say(&value(region, &key), true);
+                }
+            }
+        } else {
+            self.region_builder.steps.clear();
+            if let Some(message) = packet["message"].as_str() {
+                self.say(message, true);
+            }
+        }
+        self.next_region_step();
+        self.refresh_screen();
+        true
+    }
+}

@@ -37,6 +37,10 @@ pub(super) enum Screen {
     },
     Builder,
     BuilderPlatforms,
+    BuilderRegions,
+    BuilderRegion {
+        id: String,
+    },
     BuilderPlatform {
         id: Option<String>,
     },
@@ -247,6 +251,10 @@ pub(super) fn property_label(key: &str, metadata: &Value) -> String {
 }
 
 pub(super) fn property_help(metadata: &Value, editable: bool) -> String {
+    property_help_for(metadata, editable, true)
+}
+
+pub(super) fn property_help_for(metadata: &Value, editable: bool, enter_edits: bool) -> String {
     let mut parts = vec![text(metadata, "tooltip").to_owned()];
     if let Some(value_type) = metadata["valueType"].as_str() {
         parts.push(format!("Type: {value_type}."));
@@ -276,7 +284,9 @@ pub(super) fn property_help(metadata: &Value, editable: bool) -> String {
         ));
     }
     parts.push(
-        if editable {
+        if editable && !enter_edits {
+            "Left and Right adjust; Page Up and Page Down adjust ten squares."
+        } else if editable {
             "Left and Right adjust; Enter edits."
         } else {
             "Read only."
@@ -314,7 +324,8 @@ pub(super) fn adjust(current: &Value, metadata: &Value, delta: i32) -> Option<Va
             }
             let value = (current.as_f64()? + step * f64::from(delta)).clamp(minimum, maximum);
             let anchor = range["anchor"].as_f64().unwrap_or(minimum);
-            let value = (((value - anchor) / step).round() * step + anchor).clamp(minimum, maximum);
+            let value =
+                ((((value - anchor) / step + 0.5).floor()) * step + anchor).clamp(minimum, maximum);
             let value = (value * 1e9).round() / 1e9;
             Some(number_value(value))
         }
@@ -327,6 +338,8 @@ pub(super) fn rows(screen: &Screen, state: &SessionState) -> Vec<Row> {
         Screen::Grid
         | Screen::Builder
         | Screen::BuilderPlatforms
+        | Screen::BuilderRegions
+        | Screen::BuilderRegion { .. }
         | Screen::BuilderPlatform { .. }
         | Screen::BuilderOptions { .. } => vec![],
         Screen::Users => {
@@ -710,6 +723,8 @@ mod tests {
         let metadata = json!({"valueType":"number","tooltip":"Choose the cutoff.","range":{"min":20,"max":20000,"step":100,"anchor":0}});
         assert_eq!(adjust(&json!(20), &metadata, 1), Some(json!(100)));
         assert_eq!(adjust(&json!(100), &metadata, -1), Some(json!(20)));
+        let centered = json!({"valueType":"number","range":{"min":-2,"max":2,"step":1,"anchor":0}});
+        assert_eq!(adjust(&json!(-1.5), &centered, 1), Some(json!(0)));
         let help = property_help(&metadata, false);
         assert!(help.contains("Choose the cutoff."));
         assert!(help.contains("20 to 20000, step 100"));
