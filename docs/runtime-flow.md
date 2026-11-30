@@ -102,6 +102,7 @@ Core incoming message effects:
 - `update_position`: update peer position and authoritative `facingDeg`; movement may route a footstep through the shared world-audio path.
 - `teleport_complete`: route the peer landing sound from its final tile and acoustic zone through the shared world-audio path while preserving its `facingDeg`.
 - `update_nickname`: update peer display name.
+- Chat compose submits raw text through `chat_submit`; the server owns public/private syntax, nickname lookup, permission checks and delivery. The client keeps its draft until the matching `chat_submit_result`, preserving edits if an older result arrives.
 - `chat_message`: append/readable status; optional system sound class.
 - `private_message` appends a private line to the sender's and recipient's own chat histories and plays `private.ogg` on delivery.
 - `item_upsert`: replace item snapshot and resync item runtimes.
