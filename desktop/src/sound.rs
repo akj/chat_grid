@@ -41,6 +41,9 @@ impl SoundPlayer {
     }
 
     pub fn play(&self, name: &str, gain: f32) -> Result<(), String> {
+        if !self.output.borrow().available() {
+            return Ok(());
+        }
         let bytes = asset(name).ok_or_else(|| format!("Unknown bundled sound: {name}"))?;
         let decoder = Decoder::new(Cursor::new(bytes)).map_err(|e| e.to_string())?;
         self.mixer().add(decoder.amplify(gain.clamp(0.0, 1.0)));
@@ -105,6 +108,9 @@ impl SoundPlayer {
     }
 
     pub fn play_world(&self, cue: &WorldSoundCue) -> Result<(), String> {
+        if !self.output.borrow().available() {
+            return Ok(());
+        }
         let mut clips = self.clips.borrow_mut();
         if !clips.contains_key(&cue.sound) {
             let bytes =

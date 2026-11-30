@@ -1,5 +1,7 @@
 //! Keep one application mixer while physical output devices are replaced.
+mod drain;
 use crate::audio_devices::{self, Flow};
+use drain::NullDrain;
 use rodio::{
     DeviceSinkBuilder, MixerDeviceSink, Source,
     mixer::{Mixer, MixerSource},
@@ -8,7 +10,7 @@ use std::{
     num::{NonZeroU16, NonZeroU32},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -22,6 +24,8 @@ pub(super) struct Output {
     lost: Arc<AtomicBool>,
     mono: Arc<AtomicBool>,
     retry: Instant,
+    drain: Option<NullDrain>,
+    consumers: Arc<AtomicUsize>,
 }
 pub struct OutputCandidate {
     sink: MixerDeviceSink,
@@ -73,33 +77,45 @@ impl Output {
         Ok(Self::from_candidate(OutputCandidate::prepare(preferred)?))
     }
     pub fn from_candidate(candidate: OutputCandidate) -> Self {
+        let mut output = Self::detached();
+        output.apply(candidate);
+        output
+    }
+    fn detached() -> Self {
         let (mixer, source) =
             rodio::mixer::mixer(NonZeroU16::new(2).unwrap(), NonZeroU32::new(48000).unwrap());
-        let mut output = Self {
+        Self {
             mixer,
             source: Arc::new(Mutex::new(source)),
             sink: None,
             preferred: None,
             effective_id: String::new(),
-            lost: Default::default(),
+            lost: Arc::new(AtomicBool::new(true)),
             mono: Default::default(),
             retry: Instant::now(),
-        };
-        output.apply(candidate);
-        output
+            drain: None,
+            consumers: Default::default(),
+        }
     }
     pub fn apply(&mut self, candidate: OutputCandidate) {
         // Stop the old callback before the replacement consumes the shared source.
-        self.sink.take();
-        candidate.sink.mixer().add(SharedOutput {
-            source: self.source.clone(),
-            mono: self.mono.clone(),
-            right: None,
-        });
+        drop(self.sink.take());
+        drop(self.drain.take());
+        candidate.sink.mixer().add(self.shared_source());
         self.preferred = candidate.preferred;
         self.effective_id = candidate.effective_id;
         self.lost = candidate.lost;
         self.sink = Some(candidate.sink);
+    }
+    fn shared_source(&self) -> SharedOutput {
+        SharedOutput::new(
+            self.source.clone(),
+            self.mono.clone(),
+            self.consumers.clone(),
+        )
+    }
+    pub fn available(&self) -> bool {
+        self.sink.is_some() && !self.lost.load(Ordering::Acquire)
     }
     pub fn set_mono(&self, mono: bool) {
         self.mono.store(mono, Ordering::Release);
@@ -109,7 +125,15 @@ impl Output {
     }
     pub fn recover(&mut self) {
         let now = Instant::now();
-        if !self.lost.load(Ordering::Acquire) || now < self.retry {
+        if !self.lost.load(Ordering::Acquire) {
+            return;
+        }
+        if self.drain.is_none() {
+            // WASAPI Stream::drop joins its callback thread before a new consumer starts.
+            drop(self.sink.take());
+            self.drain = NullDrain::start(self.shared_source()).ok();
+        }
+        if now < self.retry {
             return;
         }
         self.retry = now + Duration::from_secs(2);
@@ -119,11 +143,43 @@ impl Output {
     }
 }
 
+impl Drop for Output {
+    fn drop(&mut self) {
+        drop(self.sink.take());
+        drop(self.drain.take());
+    }
+}
+
 // Pull complete stereo frames so swapping a physical sink mid-frame cannot exchange ears.
 struct SharedOutput {
     source: Arc<Mutex<MixerSource>>,
     mono: Arc<AtomicBool>,
     right: Option<f32>,
+    consumers: Arc<AtomicUsize>,
+}
+impl SharedOutput {
+    fn new(
+        source: Arc<Mutex<MixerSource>>,
+        mono: Arc<AtomicBool>,
+        consumers: Arc<AtomicUsize>,
+    ) -> Self {
+        let previous = consumers.fetch_add(1, Ordering::AcqRel);
+        #[cfg(test)]
+        assert_eq!(previous, 0, "output mixer must have one consumer");
+        #[cfg(not(test))]
+        debug_assert_eq!(previous, 0, "output mixer must have one consumer");
+        Self {
+            source,
+            mono,
+            right: None,
+            consumers,
+        }
+    }
+}
+impl Drop for SharedOutput {
+    fn drop(&mut self) {
+        self.consumers.fetch_sub(1, Ordering::AcqRel);
+    }
 }
 impl Iterator for SharedOutput {
     type Item = f32;
@@ -167,11 +223,7 @@ mod tests {
         let (mixer, source) =
             rodio::mixer::mixer(NonZeroU16::new(2).unwrap(), NonZeroU32::new(48000).unwrap());
         let source = Arc::new(Mutex::new(source));
-        let mut old = SharedOutput {
-            source: source.clone(),
-            mono: Default::default(),
-            right: None,
-        };
+        let mut old = SharedOutput::new(source.clone(), Default::default(), Default::default());
         assert_eq!(old.next(), Some(0.0));
         assert_eq!(old.next(), Some(0.0));
         mixer.add(rodio::buffer::SamplesBuffer::new(
@@ -181,11 +233,7 @@ mod tests {
         ));
         assert_eq!(old.next(), Some(0.1));
         drop(old);
-        let mut replacement = SharedOutput {
-            source,
-            mono: Default::default(),
-            right: None,
-        };
+        let mut replacement = SharedOutput::new(source, Default::default(), Default::default());
         assert_eq!(replacement.next(), Some(0.3));
         assert_eq!(replacement.next(), Some(0.4));
         assert_eq!(replacement.next(), Some(0.0));
@@ -218,6 +266,16 @@ mod tests {
         output.apply(unavailable);
         assert!(Arc::ptr_eq(&source, &output.source));
         assert!(!output.matches(Some("missing-device-for-test")));
+        // Simulate the backend loss notification without changing OS device settings.
+        output.lost.store(true, Ordering::Release);
+        output.retry = Instant::now() + Duration::from_secs(60);
+        output.recover();
+        assert!(output.drain.is_some());
+        assert_eq!(output.consumers.load(Ordering::Acquire), 1);
+        output.apply(OutputCandidate::prepare(Some(selected)).unwrap());
+        assert!(output.drain.is_none());
+        assert_eq!(output.consumers.load(Ordering::Acquire), 1);
+        assert!(Arc::ptr_eq(&source, &output.source));
     }
     #[test]
     fn mono_folds_the_complete_application_mix_and_survives_a_sink_swap() {
@@ -230,20 +288,77 @@ mod tests {
             NonZeroU32::new(48000).unwrap(),
             vec![0.25, 0.75, 0.2, 0.6],
         ));
-        let mut old = SharedOutput {
-            source: source.clone(),
-            mono: mono.clone(),
-            right: None,
-        };
+        let mut old = SharedOutput::new(source.clone(), mono.clone(), Default::default());
         assert_eq!(old.next(), Some(0.5));
         assert_eq!(old.next(), Some(0.5));
         drop(old);
-        let mut replacement = SharedOutput {
-            source,
-            mono,
-            right: None,
-        };
+        let mut replacement = SharedOutput::new(source, mono, Default::default());
         assert_eq!(replacement.next(), Some(0.4));
         assert_eq!(replacement.next(), Some(0.4));
+    }
+    #[test]
+    fn null_output_drains_old_cues_then_hands_back_one_consumer_without_replay() {
+        struct Finished {
+            samples: std::vec::IntoIter<f32>,
+            done: std::sync::mpsc::SyncSender<()>,
+        }
+        impl Iterator for Finished {
+            type Item = f32;
+            fn next(&mut self) -> Option<f32> {
+                self.samples.next()
+            }
+        }
+        impl Drop for Finished {
+            fn drop(&mut self) {
+                let _ = self.done.try_send(());
+            }
+        }
+        impl Source for Finished {
+            fn current_span_len(&self) -> Option<usize> {
+                None
+            }
+            fn channels(&self) -> NonZeroU16 {
+                NonZeroU16::new(2).unwrap()
+            }
+            fn sample_rate(&self) -> NonZeroU32 {
+                NonZeroU32::new(48000).unwrap()
+            }
+            fn total_duration(&self) -> Option<Duration> {
+                None
+            }
+        }
+        let output = Output::detached();
+        let (done, finished) = std::sync::mpsc::sync_channel(1);
+        output.mixer.add(Finished {
+            samples: vec![0.75; 960].into_iter(),
+            done,
+        });
+        let drain = NullDrain::start(output.shared_source()).unwrap();
+        assert_eq!(output.consumers.load(Ordering::Acquire), 1);
+        finished.recv_timeout(Duration::from_secs(2)).unwrap();
+        drop(drain);
+        assert_eq!(output.consumers.load(Ordering::Acquire), 0);
+        let mut recovered = output.shared_source();
+        assert_eq!(output.consumers.load(Ordering::Acquire), 1);
+        assert_eq!(recovered.next(), Some(0.0));
+        assert_eq!(recovered.next(), Some(0.0));
+        output.mixer.add(rodio::buffer::SamplesBuffer::new(
+            NonZeroU16::new(2).unwrap(),
+            NonZeroU32::new(48000).unwrap(),
+            vec![0.1, 0.2],
+        ));
+        assert_eq!(recovered.next(), Some(0.1));
+        assert_eq!(recovered.next(), Some(0.2));
+        drop(recovered);
+        assert_eq!(output.consumers.load(Ordering::Acquire), 0);
+    }
+    #[test]
+    fn shutdown_joins_the_null_consumer_even_if_the_device_never_recovers() {
+        let mut output = Output::detached();
+        let consumers = output.consumers.clone();
+        output.drain = Some(NullDrain::start(output.shared_source()).unwrap());
+        assert_eq!(consumers.load(Ordering::Acquire), 1);
+        drop(output);
+        assert_eq!(consumers.load(Ordering::Acquire), 0);
     }
 }

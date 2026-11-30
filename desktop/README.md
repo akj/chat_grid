@@ -79,3 +79,9 @@ replaces that landing's ordinary step. Leaving, teleporting, muting the world la
 and removing the belt stop its loop. Elevator cabin ambience uses item sound layer2:
 centered for occupants, and positional through the timed open/close door fade outside.
 Cabin loops start at a random nonzero recording offset, matching the browser.
+
+If every playback device is lost, one paced background null output keeps the same
+mixer clock moving. It prevents old event cues or stopped streams from building up
+for later replay, and is stopped/joined before a recovered device consumes the mix.
+New one-shot cues are skipped while output is unavailable. Shutdown also joins this
+consumer; it never competes with the physical sink.
