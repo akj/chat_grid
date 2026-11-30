@@ -1492,6 +1492,7 @@ class SignalingServer:
                     "travelator_authoring",
                     "builder_action_ids",
                     "piano_demo",
+                    "door_interact",
                 ],
                 "releaseVersion": self.release_version,
                 "serverVersion": self.server_version,
@@ -3389,6 +3390,8 @@ class SignalingServer:
                     message=str(exc),
                     structureId=packet.structureId,
                     doorId=packet.doorId,
+                    requestId=packet.requestId,
+                    keypadSessionId=packet.keypadSessionId,
                 )
             await self.delivery.send(client, result)
             return

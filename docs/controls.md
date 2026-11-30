@@ -271,6 +271,8 @@ In the native client, `Alt+1` focuses the current grid or menu, and `Alt+S` focu
 
 `Shift+L`, `Shift+I` and `Shift+A` open the shared native list for users, items and item types. The Applications key, Shift+F10 or right-click opens actions from a selected user or item. Item editors use the server's property labels, visibility rules, value ranges, options and Space help. Left/Right adjusts a value, Enter opens text/number entry or an option list, and Escape backs out. Successful adjustments announce the value alone.
 
+In the Windows grid, Enter includes adjacent doors alongside usable items. Shift+Enter requests the door's lock/unlock action. PIN entry stays on the grid and plays one beep per digit, then waits 0.3 seconds after the fourth beep before the result tone. Escape cancels entry. The server owns keypad exclusivity, inactivity expiry and unlock deadlines.
+
 Moving sidewalks use the server's belt clock in web and Windows clients. The entrance waits for one walking step onto the path; other belt squares board automatically, including teleport arrivals. Arrows/WASD remain normal walking controls, so walking against the belt is possible and a sideways step leaves it. A wall or closed door keeps the belt running underneath the rider until passage opens.
 
 In the native grid, right-click or the Applications menu opens the current-square

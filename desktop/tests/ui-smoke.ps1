@@ -3,7 +3,8 @@ param(
     [switch]$OnTestDesktop,
     [string]$Report,
     [string]$ServerUrl,
-    [switch]$PianoScenario
+    [switch]$PianoScenario,
+    [switch]$TestDoors
 )
 
 $ErrorActionPreference = 'Stop'
@@ -80,6 +81,7 @@ if (-not $OnTestDesktop) {
     $reportPath = Join-Path $profilePath 'ui-smoke.log'
     $hostExecutable = (Get-Process -Id $PID).Path
     $arguments = '-NoLogo -NoProfile -ExecutionPolicy Bypass -File "' + $PSCommandPath + '" -Executable "' + $executablePath + '" -OnTestDesktop -Report "' + $reportPath + '"'
+    if ($TestDoors) { $arguments += ' -TestDoors' }
     if ($ServerUrl) { $arguments += ' -ServerUrl "' + $ServerUrl + '"' }
     if ($PianoScenario) { $arguments += ' -PianoScenario' }
     $harness = $testDesktop.Start($hostExecutable, $arguments, $profilePath)
@@ -414,6 +416,47 @@ try {
         }
         Write-Output 'PASS: real-grid login, protected password, native item property list, title editing and value-only confirmation.'
         if ($PianoScenario) { . (Join-Path $PSScriptRoot 'piano-scenario.ps1') } else {
+        if ($TestDoors) {
+            function Wait-HistoryLine([string]$Expected) {
+                $deadline = [DateTime]::UtcNow.AddSeconds(10)
+                do {
+                    $history = $window.FindFirst([Windows.Automation.TreeScope]::Descendants, $documentCondition)
+                    $text = $history.GetCurrentPattern([Windows.Automation.TextPattern]::Pattern).DocumentRange.GetText(-1)
+                    if ($text.TrimEnd().EndsWith($Expected)) { return }
+                    if ([DateTime]::UtcNow -ge $deadline) { throw "Expected final history line '$Expected', got: $text" }
+                    Start-Sleep -Milliseconds 50
+                } while ($true)
+            }
+            # Close properties, choose the adjacent door among the usable widget and door.
+            foreach ($escape in 1..2) {
+                [void][ChatGridTestDesktop]::PostMessage([IntPtr]$editor.Current.NativeWindowHandle, 0x0100, [IntPtr]27, [IntPtr]::Zero)
+                Start-Sleep -Milliseconds 100
+            }
+            [void][ChatGridTestDesktop]::PostMessage($gridHandle, 0x0100, [IntPtr]13, [IntPtr]::Zero)
+            $choices = Find-NamedElement $window 'Menu' -ControlType ([Windows.Automation.ControlType]::List)
+            Invoke-Element (Find-NamedElement $choices 'Door north')
+            Wait-HistoryLine 'Enter four-digit PIN.'
+            $history = $window.FindFirst([Windows.Automation.TreeScope]::Descendants, $documentCondition)
+            $beforeDigits = $history.GetCurrentPattern([Windows.Automation.TextPattern]::Pattern).DocumentRange.GetText(-1)
+            foreach ($digit in @(48,48,52,50)) {
+                [void][ChatGridTestDesktop]::PostMessage($gridHandle, 0x0100, [IntPtr]$digit, [IntPtr]::Zero)
+                Start-Sleep -Milliseconds 80
+            }
+            Start-Sleep -Milliseconds 600
+            $afterDigits = $history.GetCurrentPattern([Windows.Automation.TextPattern]::Pattern).DocumentRange.GetText(-1)
+            if ($afterDigits -ne $beforeDigits) { throw 'Keypad digits or result were announced instead of beep-only feedback.' }
+            [void][ChatGridTestDesktop]::PostMessage($gridHandle, 0x0100, [IntPtr]13, [IntPtr]::Zero)
+            $choices = Find-NamedElement $window 'Menu' -ControlType ([Windows.Automation.ControlType]::List)
+            Invoke-Element (Find-NamedElement $choices 'Door north')
+            Wait-HistoryLine 'Door open.'
+            [void][ChatGridTestDesktop]::PostMessage($gridHandle, 0x0100, [IntPtr]13, [IntPtr]::Zero)
+            $choices = Find-NamedElement $window 'Menu' -ControlType ([Windows.Automation.ControlType]::List)
+            Invoke-Element (Find-NamedElement $choices 'Door north')
+            Wait-HistoryLine 'Door closed.'
+            Write-Output 'PASS: mixed door/item selection, inline PIN beep-only feedback, unlock then open and close.'
+        }
+
+
         foreach ($escape in 1..2) {
             [void][ChatGridTestDesktop]::PostMessage([IntPtr]$editor.Current.NativeWindowHandle, 0x0100, [IntPtr]27, [IntPtr]::Zero)
             Start-Sleep -Milliseconds 100
