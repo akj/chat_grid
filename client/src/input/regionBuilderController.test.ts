@@ -5,6 +5,7 @@ import { createWorldBuilderController } from './worldBuilderController';
 
 function setup() {
   const state = createInitialState();
+  state.builderActionIds = true;
   state.builderCatalog.region = JSON.parse(readFileSync(new URL('../../../server/app/builder_fields/region.json', import.meta.url), 'utf8'));
   const send = vi.fn();
   const updateStatus = vi.fn();
@@ -16,7 +17,14 @@ function setup() {
     applyTextInputEdit: vi.fn(), setReplaceTextOnNextType: vi.fn(), openOptionSelector: vi.fn(),
   });
   controller.open();
-  return { announceMenuEntry, controller, state, send, openConfirmation, updateStatus };
+  const acknowledged = new Set<string>();
+  function acknowledge(result: Parameters<typeof controller.handleRegionActionResult>[0]) {
+    const packet = send.mock.calls.map((call) => call[0]).find((entry) => !acknowledged.has(entry.requestId) && entry.type === `region_${result.action}`);
+    expect(packet?.requestId).toEqual(expect.any(String));
+    acknowledged.add(packet.requestId);
+    controller.handleRegionActionResult({ ...result, requestId: packet.requestId });
+  }
+  return { acknowledge, announceMenuEntry, controller, state, send, openConfirmation, updateStatus };
 }
 
 function openRegionList(controller: ReturnType<typeof createWorldBuilderController>) {
@@ -53,7 +61,7 @@ describe('named region builder', () => {
   });
 
   it('announces only the canonical name once after saving a rename', () => {
-    const { controller, state, updateStatus } = setup();
+    const { acknowledge, controller, state, updateStatus } = setup();
     const region: NamedRegion = { id: 'new', name: 'Studio', floorZ: 0, startX: 1, startY: 1, endX: 2, endY: 2 };
     state.regions.set(region.id, region);
     editFirstRegion(controller);
@@ -63,29 +71,29 @@ describe('named region builder', () => {
     controller.handleRegionEdit('Enter', '');
     expect(updateStatus).not.toHaveBeenCalled();
     state.regions.set(region.id, { ...region, name: 'Closet' });
-    controller.handleRegionActionResult({ ok: true, action: 'update', regionId: region.id, message: 'Closet' });
+    acknowledge({ ok: true, action: 'update', regionId: region.id, message: 'Closet' });
     expect(updateStatus.mock.calls).toEqual([['Closet']]);
   });
 
   it('creates, renames and adjusts canonical geometry through the existing builder', () => {
-    const { announceMenuEntry, controller, state, send, updateStatus } = setup();
+    const { acknowledge, announceMenuEntry, controller, state, send, updateStatus } = setup();
     openRegionList(controller);
     expect(announceMenuEntry).toHaveBeenLastCalledWith('Regions', 'Add region');
     controller.handleRegionList('Space', ' ');
     expect(updateStatus).toHaveBeenLastCalledWith('Create a one-square named region at your current position.');
     controller.handleRegionList('Enter', 'Enter');
-    expect(send).toHaveBeenLastCalledWith({ type: 'region_add' });
+    expect(send).toHaveBeenLastCalledWith({ requestId: expect.any(String), type: 'region_add' });
     const region: NamedRegion = { id: 'new', name: 'Region', floorZ: 0, startX: 1, startY: 1, endX: 1, endY: 1 };
     state.regions.set(region.id, region);
-    controller.handleRegionActionResult({ ok: true, action: 'add', regionId: region.id, message: 'Added Region.' });
+    acknowledge({ ok: true, action: 'add', regionId: region.id, message: 'Added Region.' });
     expect(state.mode).toBe('worldBuilderRegionActions');
     controller.handleRegionActions('Enter', 'Enter');
     state.nicknameInput = 'Studio';
     controller.handleRegionEdit('Enter', 'Enter');
-    expect(send).toHaveBeenLastCalledWith({ type: 'region_update', regionId: region.id, name: 'Studio' });
+    expect(send).toHaveBeenLastCalledWith({ requestId: expect.any(String), type: 'region_update', regionId: region.id, name: 'Studio' });
     controller.handleRegionActions('ArrowDown', 'ArrowDown');
     controller.handleRegionActions('ArrowRight', 'ArrowRight');
-    expect(send).toHaveBeenLastCalledWith({ type: 'region_resize', regionId: region.id, edge: 'west', delta: 1 });
+    expect(send).toHaveBeenLastCalledWith({ requestId: expect.any(String), type: 'region_resize', regionId: region.id, edge: 'west', delta: 1 });
     expect(state.regions.get(region.id)).toEqual(region);
   });
 
@@ -125,18 +133,18 @@ describe('named region builder', () => {
   });
 
   it('returns to Add region after deleting the only region', () => {
-    const { announceMenuEntry, controller, state, send, openConfirmation } = setup();
+    const { acknowledge, announceMenuEntry, controller, state, send, openConfirmation } = setup();
     const region: NamedRegion = { id: 'new', name: 'Studio', floorZ: 0, startX: 1, startY: 1, endX: 1, endY: 1 };
     state.regions.set(region.id, region);
     editFirstRegion(controller);
     controller.handleRegionActions('KeyD', 'd');
     controller.handleRegionActions('Enter', 'Enter');
     openConfirmation.mock.calls[0][0].onConfirm();
-    expect(send).toHaveBeenLastCalledWith({ type: 'region_delete', regionId: region.id });
+    expect(send).toHaveBeenLastCalledWith({ requestId: expect.any(String), type: 'region_delete', regionId: region.id });
 
     state.regions.delete(region.id);
     controller.reconcileRegions();
-    controller.handleRegionActionResult({ ok: true, action: 'delete', regionId: region.id, message: 'Deleted Studio.' });
+    acknowledge({ ok: true, action: 'delete', regionId: region.id, message: 'Deleted Studio.' });
     expect(state.mode).toBe('worldBuilderRegionList');
     expect(announceMenuEntry).toHaveBeenLastCalledWith('Regions', 'Add region');
   });
@@ -168,7 +176,7 @@ describe('server region descriptors', () => {
     editFirstRegion(controller);
     expect(announceMenuEntry).toHaveBeenLastCalledWith('Den', 'End Y: 2');
     controller.handleRegionActions('ArrowRight', 'ArrowRight');
-    expect(send).toHaveBeenLastCalledWith({ type: 'region_resize', regionId: 'region', edge: 'north', delta: 1 });
+    expect(send).toHaveBeenLastCalledWith({ requestId: expect.any(String), type: 'region_resize', regionId: 'region', edge: 'north', delta: 1 });
   });
 
   it('reports unavailable definitions without opening an empty editor', () => {
@@ -178,5 +186,35 @@ describe('server region descriptors', () => {
     expect(state.mode).toBe('normal');
     expect(updateStatus).toHaveBeenLastCalledWith('Region builder definitions are unavailable. Reconnect to update them.');
     expect(send).not.toHaveBeenCalled();
+  });
+});
+
+describe('region authoring sessions', () => {
+  it('ignores a late add after leaving and a late reply from an older rename', () => {
+    const { controller, state, send, updateStatus } = setup();
+    openRegionList(controller);
+    controller.handleRegionList('Enter', '');
+    const add = send.mock.lastCall![0];
+    controller.handleRegionList('Escape', '');
+    updateStatus.mockClear();
+    controller.handleRegionActionResult({ ok: true, action: 'add', requestId: add.requestId, regionId: 'region', message: 'Added' });
+    expect(state.mode).toBe('worldBuilder');
+    expect(updateStatus).not.toHaveBeenCalled();
+    state.regions.set('region', { id: 'region', name: 'Den', floorZ: 0, startX: 1, startY: 1, endX: 2, endY: 2 });
+    editFirstRegion(controller);
+    controller.handleRegionActions('Enter', '');
+    state.nicknameInput = 'Studio';
+    controller.handleRegionEdit('Enter', '');
+    const first = send.mock.lastCall![0];
+    controller.handleRegionActions('Enter', '');
+    state.nicknameInput = 'Lounge';
+    controller.handleRegionEdit('Enter', '');
+    const second = send.mock.lastCall![0];
+    state.regions.set('region', { ...state.regions.get('region')!, name: 'Lounge' });
+    controller.handleRegionActionResult({ ok: true, action: 'update', requestId: second.requestId, regionId: 'region', message: 'Lounge' });
+    updateStatus.mockClear();
+    controller.handleRegionActionResult({ ok: false, action: 'update', requestId: first.requestId, message: 'Old failure' });
+    expect(updateStatus).not.toHaveBeenCalled();
+    expect(state.regions.get('region')!.name).toBe('Lounge');
   });
 });

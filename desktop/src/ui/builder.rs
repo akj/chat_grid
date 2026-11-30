@@ -97,6 +97,7 @@ pub(super) fn rows(app: &App, screen: &Screen) -> Option<Vec<Row>> {
                 ));
             }
             if browser::permitted(&app.state, "world.structure.edit")
+                && browser::server_supports(&app.state,"builder_action_ids")
                 && !catalog_for(app, "region").is_empty()
             {
                 entries.push(browser::row(

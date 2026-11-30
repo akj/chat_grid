@@ -43,7 +43,7 @@ pub(super) fn rows(app: &App, screen: &Screen) -> Option<Vec<Row>> {
     if matches!(
         screen,
         Screen::BuilderRegions | Screen::BuilderRegion { .. }
-    ) && !browser::permitted(&app.state, "world.structure.edit")
+    ) && (!browser::permitted(&app.state, "world.structure.edit") || !browser::server_supports(&app.state,"builder_action_ids"))
     {
         return Some(vec![]);
     }
@@ -168,6 +168,7 @@ impl App {
         property: Option<String>,
         draft: Option<String>,
     ) {
+        if !browser::server_supports(&self.state,"builder_action_ids"){self.say("This grid needs an update to support correlated World Builder controls.",true);return;}
         let request_id = self.next_request_id("region");
         packet["requestId"] = json!(request_id);
         if self.send(packet) {

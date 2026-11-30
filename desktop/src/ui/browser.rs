@@ -83,6 +83,10 @@ pub(super) fn text<'a>(value: &'a Value, key: &str) -> &'a str {
     value[key].as_str().unwrap_or_default()
 }
 
+pub(super) fn server_supports(state:&SessionState,capability:&str)->bool {
+    state.welcome.as_ref().and_then(|welcome|welcome["serverInfo"]["capabilities"].as_array()).is_some_and(|capabilities|capabilities.iter().any(|value|value==capability))
+}
+
 pub(super) fn permitted(state: &SessionState, permission: &str) -> bool {
     !permission.is_empty() && state.permissions.iter().any(|value| value == permission)
 }
@@ -707,6 +711,7 @@ mod tests {
             z: 0,
             facing_deg: 0,
             acoustic_zone_id: "floor:0".into(),
+            ..Player::default()
         });
         let welcome = Some(
             json!({"auth":{"userId":"owner"},"uiDefinitions":{"itemTypes":[{"type":"widget","editableProperties":["title","emitSound","emitRange"],"propertyMetadata":{"emitRange":{"visibleWhen":{"emitSound":"!"}}}},{"type":"whiteboard","interactionMetadata":{"maxEntries":2,"maxMessageLength":17}}],"itemManagement":{"actions":[{"id":"duplicate","label":"Duplicate here","anyPermission":"item.create","ownPermission":"item.create"},{"id":"transfer","label":"Transfer ownership","anyPermission":"item.transfer.any","ownPermission":"item.transfer.own"},{"id":"delete","label":"Delete","anyPermission":"item.delete.any","ownPermission":"item.delete.own"}]}}}),

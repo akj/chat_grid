@@ -113,3 +113,13 @@ def test_catalog_uses_the_current_grids_wall_and_ambiance_choices(make_world, tm
     ambiance_type = next(row for row in catalog["ambiance"] if row["id"] == "type")
     assert wall_type["options"] == [{"id": "brick", "label": "Brick"}]
     assert ambiance_type["options"] == [{"id": "rain", "label": "Rain"}]
+
+
+async def test_welcome_advertises_correlated_builder_results(make_world, tmp_path):
+    from app.models import WelcomePacket
+
+    world = setup(make_world, tmp_path)
+    actor = world.join("Builder")
+    await world.server._send_welcome(actor)
+    welcome = world.transport.last_packet_of_type(actor, WelcomePacket)
+    assert "builder_action_ids" in welcome.serverInfo["capabilities"]
