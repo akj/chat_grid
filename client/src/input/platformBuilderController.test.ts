@@ -304,7 +304,7 @@ describe('platform coordinate editing', () => {
     controller.handleActionResult({ ok: false, requestId: send.mock.lastCall![0].requestId, message: 'Would strand an item.' });
     expect(updateStatus).toHaveBeenLastCalledWith('Would strand an item.');
     expect(send).toHaveBeenCalledTimes(2);
-    expect(send.mock.lastCall![0]).toMatchObject({ startY: -1 });
+    expect(send.mock.lastCall![0]).toMatchObject({ field: 'startY', value: -1 });
     state.platforms.set('ground', { ...state.platforms.get('ground')!, startY: -1 });
     controller.handleActionResult({ ok: true, requestId: send.mock.lastCall![0].requestId, platformId: 'ground', message: '' });
     expect(send).toHaveBeenCalledTimes(2);
@@ -326,7 +326,7 @@ describe('platform coordinate editing', () => {
     state.platforms.set('ground', { ...state.platforms.get('ground')!, startX: -1000000 });
     controller.handleActionResult({ ok: true, requestId: send.mock.lastCall![0].requestId, platformId: 'ground', message: '' });
     expect(cancel).not.toHaveBeenCalled();
-    expect(send.mock.lastCall![0]).toMatchObject({ startY: -1 });
+    expect(send.mock.lastCall![0]).toMatchObject({ field: 'startY', value: -1 });
   });
 
   it('calculates a queued property adjustment from the normalized server bounds', () => {
