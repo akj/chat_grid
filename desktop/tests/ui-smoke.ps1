@@ -6,6 +6,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'Native UI checks require PowerShell 7. Run this script with pwsh.' }
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
 
@@ -184,6 +185,12 @@ try {
     )
     $windowCondition = New-Object Windows.Automation.AndCondition($processCondition, $titleCondition)
     $root = [Windows.Automation.AutomationElement]::RootElement
+    # Standard Win32 controls require the managed client's default proxy table.
+    # Its exported namespace uses "side", even when the assembly's name uses "Side".
+    [Windows.Automation.ClientSettings]::RegisterClientSideProviderAssembly([Reflection.AssemblyName]::new('UIAutomationClientsideProviders'))
+    Write-Output ("UIA host: PowerShell " + $PSVersionTable.PSVersion + "; " + [Windows.Automation.AutomationElement].Assembly.FullName + "; " + [Windows.Automation.AutomationElement].Assembly.Location)
+    $proxyAssembly=[Reflection.Assembly]::Load('UIAutomationClientsideProviders')
+    Write-Output ("UIA proxies: " + $proxyAssembly.FullName + "; " + $proxyAssembly.Location)
     $deadline = [DateTime]::UtcNow.AddSeconds(20)
     do {
         $window = $root.FindFirst([Windows.Automation.TreeScope]::Children, $windowCondition)
