@@ -375,6 +375,7 @@ impl App {
                     });
                     self.close_screen();
                     self.say(&preset.label, true);
+                    self.ui_cue(crate::sound::UiCue::Blip);
                 }
             }
             Screen::PianoCommands { .. } => {

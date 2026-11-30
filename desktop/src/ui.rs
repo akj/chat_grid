@@ -890,6 +890,9 @@ impl App {
                         .find(|p| p.id == effect.id)
                     {
                         self.say(&format!("{} {}", preset.label, effect.level), true);
+                        self.ui_cue(crate::sound::UiCue::EffectLevel {
+                            at_default: effect.level == preset.default_value,
+                        });
                     }
                     if let Err(error) = self.preferences.save() {
                         self.say(&error, true);
