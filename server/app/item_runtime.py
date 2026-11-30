@@ -23,6 +23,7 @@ from .item_catalog import (
     is_known_item_type,
 )
 from .item_service import ItemService
+from .item_editor import editor_fields, resolve_edit
 from .item_geometry import (
     END_COORDINATES,
     ITEM_DIMENSIONS,
@@ -1486,6 +1487,17 @@ class ItemRuntime:
             )
             return
         current_item = update_item
+        if packet.fieldEdit is not None:
+            try:
+                if packet.title is not None or packet.params is not None:
+                    raise ValueError("Submit one field edit at a time.")
+                value = resolve_edit(current_item, packet.fieldEdit)
+                key = packet.fieldEdit.field
+                patch = {"title": value} if key == "title" else {"params": {key: value}}
+                packet = packet.model_copy(update=patch)
+            except ValueError as exc:
+                await send_result(client, False, "update", str(exc), current_item.id)
+                return
         previous_stop = (
             int(update_item.params["currentZ"])
             if update_item.type == "elevator"
@@ -1602,15 +1614,38 @@ class ItemRuntime:
         update_item.updatedBy = actor_id
         update_item.updatedByName = actor_name
         update_item.version += 1
-        await self.broadcast_item(update_item)
-        self.request_state_save()
+        accepted_field = None
+        if packet.fieldEdit:
+            key = packet.fieldEdit.field
+            accepted_field = next(
+                (row for row in editor_fields(update_item) if row["id"] == key), None
+            )
+            if accepted_field:
+                display = self._build_item_display_values(update_item)
+                raw = accepted_field["value"]
+                if isinstance(raw, bool):
+                    formatted = "on" if raw else "off"
+                elif isinstance(raw, float) and raw.is_integer():
+                    formatted = str(int(raw))
+                else:
+                    formatted = str(raw)
+                accepted_field["displayValue"] = display.get(key, formatted)
         result_message = f"Updated {update_item.title}."
         if (
             previous_stop is not None
             and previous_stop != update_item.params["currentZ"]
         ):
             result_message += f" Car parked at height {update_item.params['currentZ']}."
-        await send_result(client, True, "update", result_message, update_item.id)
+        await self.broadcast_item(update_item)
+        self.request_state_save()
+        await send_result(
+            client,
+            True,
+            "update",
+            result_message,
+            update_item.id,
+            accepted_field=accepted_field,
+        )
         return
 
     @staticmethod
@@ -1718,7 +1753,10 @@ class ItemRuntime:
         """Return one outbound item snapshot enriched with server-owned display values."""
 
         return item.model_copy(
-            update={"display": self._build_item_display_values(item)}
+            update={
+                "display": self._build_item_display_values(item),
+                "editorFields": editor_fields(item),
+            }
         )
 
     @staticmethod
@@ -1891,6 +1929,7 @@ class ItemRuntime:
         item_id: str | None = None,
         *,
         request_id: str | None = None,
+        accepted_field: dict | None = None,
     ) -> None:
         """Send a structured item action result to one client."""
 
@@ -1903,6 +1942,7 @@ class ItemRuntime:
                 message=message,
                 itemId=item_id,
                 requestId=request_id,
+                acceptedField=accepted_field,
             ),
         )
 

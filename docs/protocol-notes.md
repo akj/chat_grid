@@ -348,3 +348,4 @@ notes after forced movement. New recording/playback/demo runs consume the existi
 piano rate budget; cleanup actions remain available. Browser and native clients
 release held notes on focus loss and exit and preserve the MIDI captured at key
 press even if the octave subsequently changes.
+Public item snapshots carry ordered `editorFields` with field IDs and raw current values. The welcome catalog supplies their control metadata. To edit, send `item_update.fieldEdit` with a field and operation. Absolute `set` requests include the observed item version and a value. Relative `next`, `previous`, `pageUp`, and `pageDown` operations adjust the current authoritative value. The server checks edit permission, field visibility and validation again when applying the change.

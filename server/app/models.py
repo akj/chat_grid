@@ -337,12 +337,22 @@ class ItemPianoRecordingPacket(BasePacket):
     ]
 
 
+class ItemFieldEdit(BaseModel):
+    """An absolute edit of a revision, or a relative edit of the current value."""
+
+    field: str = Field(min_length=1, max_length=80)
+    operation: Literal["set", "previous", "next", "pageUp", "pageDown"]
+    value: str | int | float | bool | None = None
+    expectedVersion: int | None = Field(default=None, ge=0)
+
+
 class ItemUpdatePacket(BasePacket):
     type: Literal["item_update"]
     itemId: str
     requestId: str | None = Field(default=None, max_length=128)
     title: str | None = Field(default=None, max_length=80)
     params: dict | None = None
+    fieldEdit: ItemFieldEdit | None = None
 
 
 class StructureAddWallPacket(BasePacket):
@@ -932,6 +942,7 @@ class WorldItem(BaseModel):
     params: dict
     carrierId: str | None = None
     display: dict[str, str] | None = None
+    editorFields: list[dict] | None = None
     occupiedOffsets: list[dict[str, int]] = Field(
         default_factory=lambda: [{"x": 0, "y": 0}]
     )
@@ -1195,6 +1206,7 @@ class AmbianceActionResultPacket(BasePacket):
 
 class ItemActionResultPacket(BasePacket):
     type: Literal["item_action_result"]
+    acceptedField: dict | None = None
     ok: bool
     action: Literal[
         "add",

@@ -207,6 +207,10 @@ export function itemPropertyLabel(key: string): string {
 
 /** Returns editable properties for one item instance/type. */
 export function getEditableItemPropertyKeys(item: WorldItem): string[] {
+  if (item.editorFields) {
+    const known = itemTypeEditableProperties[item.type] ?? [];
+    return item.editorFields.map(row => row.id).filter(key => known.includes(key));
+  }
   const rawKeys = itemTypeEditableProperties[item.type];
   if (!rawKeys || rawKeys.length === 0) {
     return [];

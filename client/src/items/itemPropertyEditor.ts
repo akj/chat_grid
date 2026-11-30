@@ -11,6 +11,7 @@ export type ItemPropertyChange = {
   key: string;
   code?: string;
   value?: string | number | boolean;
+  expectedVersion?: number;
   context?: {
     isCurrent: () => boolean;
     onAccepted: (item: WorldItem, value: string) => void;
@@ -76,11 +77,13 @@ export function createItemPropertyEditor(deps: EditorDeps): {
   let pending: (Change & { requestId: string; previousStop: unknown }) | null = null;
   let requestSequence = 0;
   let session = 0;
+  let draftVersion: number | undefined;
 
   function reset(): void {
     session += 1;
     queued.length = 0;
     pending = null;
+    draftVersion = undefined;
   }
 
   function isEditing(itemId: string): boolean {
@@ -102,6 +105,20 @@ export function createItemPropertyEditor(deps: EditorDeps): {
         deps.updateStatus(`${deps.itemPropertyLabel(change.key)} is not editable.`);
         deps.sfxUiCancel();
         continue;
+      }
+      if (item.editorFields) {
+        const operations: Record<string, 'previous' | 'next' | 'pageUp' | 'pageDown'> = {
+          ArrowLeft: 'previous', ArrowRight: 'next', PageUp: 'pageUp', PageDown: 'pageDown',
+        };
+        const operation = change.code ? operations[change.code] : 'set';
+        if (!operation) continue;
+        pending = { ...change, requestId: `item-property-${++requestSequence}`, previousStop: item.params.currentZ };
+        deps.signalingSend({
+          type: 'item_update', itemId: item.id, requestId: pending.requestId,
+          fieldEdit: { field: change.key, operation, ...(operation === 'set'
+            ? { value: change.value, expectedVersion: change.expectedVersion ?? item.version } : {}) },
+        });
+        return;
       }
       let value = change.value;
       if (change.code) {
@@ -151,13 +168,14 @@ export function createItemPropertyEditor(deps: EditorDeps): {
       sendNext();
       return true;
     }
-    deps.onPreviewPropertyChange?.(item, change.key, item.params[change.key] ?? deps.getItemPropertyValue(item, change.key));
+    const accepted = message.acceptedField?.id === change.key ? message.acceptedField : undefined;
+    const value = accepted?.displayValue ?? deps.getItemPropertyValue(item, change.key);
+    deps.onPreviewPropertyChange?.(item, change.key, accepted?.value ?? item.params[change.key] ?? value);
     const selectedKey = deps.state.itemPropertyKeys[deps.state.itemPropertyIndex];
     if (change.context) {
-      change.context.onAccepted(item, deps.getItemPropertyValue(item, change.key));
+      change.context.onAccepted(item, value);
       deps.sfxUiBlip();
     } else if (deps.state.mode === 'itemProperties' && selectedKey === change.key) {
-      const value = deps.getItemPropertyValue(item, change.key);
       const parked = item.type === 'elevator' && change.key === 'floorZs'
         && item.params.currentZ !== change.previousStop;
       const metadata = {
@@ -241,7 +259,7 @@ export function createItemPropertyEditor(deps: EditorDeps): {
             if (selectorSession !== session || deps.state.selectedItemId !== itemId || !deps.state.items.has(itemId)) return;
             deps.state.mode = 'itemProperties';
             deps.state.editingPropertyKey = null;
-            enqueue({ itemId, key: selectedKey, value: selectedValue });
+            enqueue({ itemId, key: selectedKey, value: selectedValue, expectedVersion: item.version });
           },
           onCancel: () => {
             if (selectorSession !== session) return;
@@ -253,6 +271,7 @@ export function createItemPropertyEditor(deps: EditorDeps): {
         return;
       }
       deps.state.mode = 'itemPropertyEdit';
+      draftVersion = item.version;
       deps.state.editingPropertyKey = selectedKey;
       const selectedMetadata = deps.getItemPropertyMetadata(item.type, selectedKey);
       deps.state.nicknameInput =
@@ -262,7 +281,7 @@ export function createItemPropertyEditor(deps: EditorDeps): {
             ? deps.getItemPropertyValue(item, selectedKey).toLowerCase() === 'on'
               ? 'on'
               : 'off'
-            : String(item.params[selectedKey] ?? deps.getItemPropertyValue(item, selectedKey));
+            : String(item.editorFields?.find(row => row.id === selectedKey)?.value ?? item.params[selectedKey] ?? deps.getItemPropertyValue(item, selectedKey));
       deps.state.cursorPos = deps.state.nicknameInput.length;
       deps.setReplaceTextOnNextType(true);
       deps.updateStatus(`Edit ${deps.itemPropertyLabel(selectedKey)}: ${deps.state.nicknameInput}`);
@@ -318,7 +337,7 @@ export function createItemPropertyEditor(deps: EditorDeps): {
       const valueType = metadata?.valueType;
       const sendItemParams = (params: Record<string, unknown>): void => {
         for (const [key, nextValue] of Object.entries(params)) {
-          enqueue({ itemId, key, value: nextValue as string | number | boolean });
+          enqueue({ itemId, key, value: nextValue as string | number | boolean, expectedVersion: draftVersion });
         }
       };
       const parseToggleValue = (raw: string, field: string): { ok: true; value: boolean } | { ok: false } => {
@@ -346,7 +365,7 @@ export function createItemPropertyEditor(deps: EditorDeps): {
           deps.sfxUiCancel();
           return;
         }
-        enqueue({ itemId, key: 'title', value });
+        enqueue({ itemId, key: 'title', value, expectedVersion: draftVersion });
       } else if (valueType === 'boolean') {
         const toggle = parseToggleValue(value, propertyKey);
         if (!toggle.ok) return;

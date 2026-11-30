@@ -67,6 +67,14 @@ function setup() {
 }
 
 describe('accepted item property feedback', () => {
+  it('sends relative edits for projected fields without predicting the new value', () => {
+    const { editor, item, signalingSend } = setup();
+    item.editorFields = [{ id: 'speed', value: 10 }];
+    editor.handleItemPropertiesModeInput('ArrowRight', 'ArrowRight');
+    expect(signalingSend).toHaveBeenCalledWith(expect.objectContaining({
+      type: 'item_update', fieldEdit: { field: 'speed', operation: 'next' },
+    }));
+  });
   it('ignores an earlier edit result and discards queued adjustments after reset', () => {
     const { editor, signalingSend, updateStatus, reply } = setup();
     editor.handleItemPropertiesModeInput('ArrowRight', 'ArrowRight');

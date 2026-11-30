@@ -27,6 +27,7 @@ export type WorldItem = {
   params: Record<string, unknown>;
   carrierId?: string | null;
   display?: Record<string, string>;
+  editorFields?: Array<{ id: string; value: string | number | boolean }> | null;
   occupiedOffsets: Array<{ x: number; y: number }>;
 };
 

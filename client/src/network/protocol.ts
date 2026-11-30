@@ -42,6 +42,7 @@ export const itemSchema = z.object({
   params: z.record(z.string(), z.unknown()),
   carrierId: z.string().nullable().optional(),
   display: z.record(z.string(), z.string()).optional(),
+  editorFields: z.array(z.object({ id: z.string(), value: z.union([z.string(), z.boolean(), z.number()]) })).nullish(),
   occupiedOffsets: z.array(
     z.object({ x: z.number().int(), y: z.number().int() }),
   ),
@@ -428,6 +429,7 @@ export const itemRemoveSchema = z.object({
 
 export const itemActionResultSchema = z.object({
   type: z.literal('item_action_result'),
+  acceptedField: z.object({ id: z.string(), value: z.union([z.string(), z.number(), z.boolean()]), displayValue: z.string().optional() }).nullish(),
   ok: z.boolean(),
   action: z.enum(['add', 'duplicate', 'pickup', 'drop', 'delete', 'transfer', 'hand', 'use', 'secondary_use', 'update']),
   message: z.string(),
@@ -842,6 +844,7 @@ export type OutgoingMessage =
       type: 'item_update';
       itemId: string;
       requestId?: string;
+      fieldEdit?: {field: string; operation: 'set' | 'previous' | 'next' | 'pageUp' | 'pageDown'; value?: string | number | boolean; expectedVersion?: number};
       title?: string;
       params?: Record<string, unknown>;
     };
