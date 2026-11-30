@@ -47,9 +47,8 @@ jobs:
           Expand-Archive -LiteralPath $archive -DestinationPath $fixture
           # Native WebRTC gathers adapter addresses on hosted runners. Select the
           # default IPv4 adapter so both peers and the SFU have a matching ICE path.
-          $nic = Get-NetIPConfiguration | Where-Object IPv4DefaultGateway | Select-Object -First 1
-          $mediaIp = $nic.IPv4Address.IPAddress | Select-Object -First 1
-          if (!$mediaIp) { throw 'No IPv4 adapter for the local RTC fixture' }
+          pwsh -NoProfile -File tests/rtc-ip.ps1
+          $mediaIp = & ./scripts/rtc-ip.ps1
           python scripts/test_voice.py --release --rtc-ip "$mediaIp" "$fixture/livekit-server.exe"
       - name: Build installer
         run: |

@@ -770,6 +770,10 @@ impl App {
             label,
             initial,
             maximum,
+            controls: chatgrid::property_controls::NumericEntry::from_field(
+                metadata,
+                current.clone(),
+            ),
             action: dialogs::TextAction::Property {
                 item_id: item_id.into(),
                 key: key.into(),
@@ -820,6 +824,7 @@ impl App {
             label: "Message".into(),
             initial,
             maximum,
+            controls: None,
             action: dialogs::TextAction::Whiteboard {
                 item_id: item_id.into(),
                 entry_id: entry_id.map(str::to_owned),
