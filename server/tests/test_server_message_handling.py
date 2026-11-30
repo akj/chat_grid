@@ -805,7 +805,7 @@ async def test_auth_login_uses_hash_offload(
         ),
     )
 
-    assert "login" in offload_calls
+    assert "verify_login" in offload_calls
     auth_results = transport.packets_of_type(client, AuthResultPacket)
     assert auth_results
     assert auth_results[-1].ok is True
@@ -827,7 +827,7 @@ async def test_auth_rate_limit_blocks_before_hash(
         raise RuntimeError("unexpected login call")
 
     monkeypatch.setattr(server, "_sleep_auth_failure_jitter", lambda: asyncio.sleep(0))
-    monkeypatch.setattr(server.auth_service, "login", fake_login)
+    monkeypatch.setattr(server.auth_service, "verify_login", fake_login)
     monkeypatch.setattr(server, "_is_auth_rate_limited", lambda _client, _packet: True)
 
     await server._handle_message(
@@ -857,7 +857,7 @@ async def test_auth_login_failure_message_is_generic(
     def fake_login(_username: str, _password: str):
         raise AuthError("Account is disabled.")
 
-    monkeypatch.setattr(server.auth_service, "login", fake_login)
+    monkeypatch.setattr(server.auth_service, "verify_login", fake_login)
 
     await server._handle_message(
         client,
