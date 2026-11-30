@@ -68,7 +68,7 @@ enum Operation {
     Delete(Target),
 }
 enum Edit {
-    Step(Target, String, i32),
+    Step(Target, String, browser::PropertyKey),
     Value(Target, String, Value, UiCue),
 }
 pub(super) enum Confirmation {
@@ -602,7 +602,7 @@ impl App {
             Err(message)=>{self.ui_cue(UiCue::Cancel);self.say(message,true);}
         }
     }
-    pub(super) fn adjust_entity(&mut self, delta: i32) {
+    pub(super) fn adjust_entity(&mut self, delta: browser::PropertyKey) {
         let Some(key) = self.menu.selected() else {
             return;
         };
@@ -616,9 +616,14 @@ impl App {
                     .get(&key)
                     .cloned()
                     .unwrap_or_default();
-                if let Some(value) =
+                if let Some(change) =
                     browser::adjust(&value, &browser::control_metadata(entry.clone()), delta)
                 {
+                    if change.hit_boundary {
+                        self.ui_cue(UiCue::Cancel);
+                        return;
+                    }
+                    let value = change.value;
                     self.entity_builder
                         .wall_draft
                         .insert(key.clone(), value.clone());
@@ -645,17 +650,18 @@ impl App {
                 Edit::Value(target, key, value, feedback) => (target, key, value, feedback),
                 Edit::Step(target, key, delta) => {
                     let entry = field(self, &key);
-                    let Some(value) = browser::adjust(
+                    let Some(change) = browser::adjust(
                         &entry["value"],
                         &browser::control_metadata(entry.clone()),
                         delta,
                     ) else {
                         continue;
                     };
-                    if value == entry["value"] {
+                    if change.hit_boundary {
+                        self.ui_cue(UiCue::Cancel);
                         continue;
                     }
-                    (target, key, value, UiCue::Blip)
+                    (target, key, change.value, UiCue::Blip)
                 }
             };
             if !matches!(&self.screen,Screen::WorldObject{target:selected,..} if *selected==target)

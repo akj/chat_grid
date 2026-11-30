@@ -8,6 +8,10 @@ use serde_json::{Value, json};
 pub(super) enum Screen {
     Admin(super::admin::Page),
     Grid,
+    PianoCommands {
+        item_id: String,
+        recording_state: String,
+    },
     ElevatorFloors {
         item_id: String,
     },
@@ -138,6 +142,13 @@ fn owned(state: &SessionState, item: &Value) -> bool {
         .as_ref()
         .and_then(|welcome| welcome["auth"]["userId"].as_str());
     user_id.is_some_and(|id| !id.is_empty() && item["createdBy"] == id)
+}
+
+/// Editing follows grants, capabilities and carrier state without requiring the item's square.
+pub(super) fn can_edit_item(state: &SessionState, item: &Value) -> bool {
+    capability(item, "editable")
+        && item_permitted(state, item, "edit")
+        && (item["carrierId"].is_null() || held(state, item))
 }
 
 pub(super) fn held(state: &SessionState, item: &Value) -> bool {
@@ -365,40 +376,49 @@ pub(super) fn property_help(metadata: &Value, editable: bool) -> String {
         .join(" ")
 }
 
-pub(super) fn adjust(current: &Value, metadata: &Value, delta: i32) -> Option<Value> {
-    if let Some(options) = metadata["options"]
-        .as_array()
-        .filter(|values| !values.is_empty())
-    {
-        let current = options
-            .iter()
-            .position(|value| value == current)
-            .unwrap_or_default() as i32;
-        let index = (current + delta).rem_euclid(options.len() as i32) as usize;
-        return Some(options[index].clone());
-    }
-    match metadata["valueType"].as_str()? {
-        "boolean" => Some(json!(!current.as_bool().unwrap_or_default())),
-        "number" => {
-            let range = &metadata["range"];
-            let step = range["step"].as_f64().unwrap_or(1.0);
-            let minimum = range["min"].as_f64()?;
-            let maximum = range["max"].as_f64()?;
-            if !step.is_finite() || step <= 0.0 || minimum > maximum {
-                return None;
-            }
-            let value = (current.as_f64()? + step * f64::from(delta)).clamp(minimum, maximum);
-            let anchor = range["anchor"].as_f64().unwrap_or(minimum);
-            let value = (((value - anchor) / step).round() * step + anchor).clamp(minimum, maximum);
-            let value = (value * 1e9).round() / 1e9;
-            Some(number_value(value))
-        }
-        _ => None,
-    }
-}
+pub(super) use chatgrid::property_controls::{PropertyKey, adjust};
 
 pub(super) fn rows(screen: &Screen, state: &SessionState) -> Vec<Row> {
     match screen {
+        Screen::PianoCommands {
+            item_id,
+            recording_state,
+        } => {
+            let Some(item) = state.items.get(item_id) else {
+                return vec![];
+            };
+            let instruments: Vec<String> = item_type(state, item)
+                .and_then(|definition| {
+                    definition["propertyMetadata"]["instrument"]["options"].as_array()
+                })
+                .map(|options| {
+                    options
+                        .iter()
+                        .filter_map(|option| option.as_str().map(str::to_owned))
+                        .collect()
+                })
+                .unwrap_or_default();
+            let demo = state
+                .welcome
+                .as_ref()
+                .and_then(|welcome| welcome["serverInfo"]["capabilities"].as_array())
+                .is_some_and(|capabilities| capabilities.iter().any(|value| value == "piano_demo"));
+            chatgrid::piano::command_descriptors(
+                recording_state,
+                &instruments,
+                can_edit_item(state, item),
+            )
+            .into_iter()
+            .filter(|command| command.id != "playDemo" || demo)
+            .map(|command| {
+                row(
+                    &command.id,
+                    format!("{}: {}", command.label, command.shortcut),
+                    &command.tooltip,
+                )
+            })
+            .collect()
+        }
         Screen::Grid
         | Screen::WorldObjects { .. }
         | Screen::WorldObject { .. }
@@ -545,7 +565,7 @@ pub(super) fn rows(screen: &Screen, state: &SessionState) -> Vec<Row> {
                     ));
                 }
             }
-            if capability(item, "editable") && item_permitted(state, item, "edit") && own_carrier {
+            if can_edit_item(state, item) {
                 rows.push(row("edit", "Edit", "Edit this item's properties."));
             }
             rows.push(row("inspect", "Inspect", "Read all item properties."));
@@ -1019,8 +1039,14 @@ mod tests {
     #[test]
     fn property_controls_honor_server_anchor_and_describe_limits() {
         let metadata = json!({"valueType":"number","tooltip":"Choose the cutoff.","range":{"min":20,"max":20000,"step":100,"anchor":0}});
-        assert_eq!(adjust(&json!(20), &metadata, 1), Some(json!(100)));
-        assert_eq!(adjust(&json!(100), &metadata, -1), Some(json!(20)));
+        assert_eq!(
+            adjust(&json!(20), &metadata, PropertyKey::Right).map(|change| change.value),
+            Some(json!(100))
+        );
+        assert_eq!(
+            adjust(&json!(100), &metadata, PropertyKey::Left).map(|change| change.value),
+            Some(json!(20))
+        );
         let help = property_help(&metadata, false);
         assert!(help.contains("Choose the cutoff."));
         assert!(help.contains("20 to 20000, step 100"));
@@ -1061,6 +1087,27 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec!["inspect"]
         );
+    }
+
+    #[test]
+    fn current_square_actions_hide_edit_and_pickup_without_their_grants() {
+        let mut state = state();
+        state.items.insert("item".into(), json!({"id":"item","title":"Widget","type":"widget","x":1,"y":1,"z":0,"createdBy":"owner","carrierId":null,"capabilities":["editable","carryable"]}));
+        let screen = Screen::ItemActions {
+            item_id: "item".into(),
+        };
+        let ids = |state: &SessionState| {
+            rows(&screen, state)
+                .into_iter()
+                .map(|row| row.id)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ids(&state), vec!["inspect"]);
+        state.permissions.push("item.pickup_drop.own".into());
+        assert!(ids(&state).contains(&"pickup".into()));
+        assert!(!ids(&state).contains(&"edit".into()));
+        state.permissions.push("item.edit.own".into());
+        assert!(ids(&state).contains(&"edit".into()));
     }
 
     #[test]
@@ -1150,14 +1197,21 @@ mod tests {
         item["params"]["emitSound"] = json!("beacon.ogg");
         assert!(properties(&state, &item, false).contains(&"emitRange".into()));
         let metadata = json!({"valueType":"number","range":{"min":0.05,"max":1,"step":0.01}});
-        assert_eq!(adjust(&json!(0.1), &metadata, 1), Some(json!(0.11)));
-        assert_eq!(adjust(&json!(0.99), &metadata, 10), Some(json!(1)));
+        assert_eq!(
+            adjust(&json!(0.1), &metadata, PropertyKey::Right).map(|change| change.value),
+            Some(json!(0.11))
+        );
+        assert_eq!(
+            adjust(&json!(0.99), &metadata, PropertyKey::PageUp).map(|change| change.value),
+            Some(json!(1))
+        );
         assert_eq!(
             adjust(
                 &json!(1),
                 &json!({"valueType":"number","range":{"min":1,"max":100,"step":1}}),
-                1
+                PropertyKey::Right
             )
+            .map(|change| change.value)
             .unwrap()
             .as_i64(),
             Some(2)

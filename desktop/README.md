@@ -1,6 +1,6 @@
 # ChatGrid for Windows
 
-The native x64 Windows client is in development. Open **Connect to server** and enter the same grid URL you would visit in your browser, including its path. Each new installation starts with an empty list. After connecting, choose **Register** for a new account or **Log in** for an existing account on that grid.
+The native x64 Windows client is in development. Open **Connect to server** and enter the same grid URL you would visit in your browser, including its path. Each new installation starts with an empty list. After connecting, choose **Register** for a new account or **Log in** for an existing account on that grid. Registration shows the grid's username and password limits and asks you to enter your password twice.
 
 The first milestone covers connecting, registration, login, movement, facing, public and private chat, speech announcements, and focus shortcuts. The Help menu uses the web client's command reference and changelog. The command reference describes the full game. Individual Windows features are being brought online in stages.
 
@@ -106,13 +106,12 @@ that mode when the playback device changes.
 
 Native user/item lists and property editors share the upstream `quiet-list` control. Stable server entity IDs retain the selected row through updates. The server catalog supplies the item types, property metadata and whiteboard interaction limits, while the server validates every action. Failed property and whiteboard text edits retain their drafts for another attempt. `C` reads overlapping region names from smallest to largest before the platform and coordinates.
 
+Interface cues use the same tones as the browser. Moving in a native list or selector and accepted arrow adjustments blip; accepted text or option changes confirm, and rejected changes or leaving a menu use the cancel tone. Tile discovery plays one item note and one door note in sequence when both share a square; moving within the same item footprint keeps it quiet until you leave and return. Interface sounds and master volume apply to every cue.
 ## Native World Builder
 
 Walls, embedded doors, and ambiances use the grid-provided property catalog and authoritative editor projections. Lists include every elevation. Property arrows adjust one step, Page Up and Page Down adjust ten, Enter edits a value or chooses an option, and Space reads its help. Rejected typed values remain available for correction. Door placement and stale concurrent edits are resolved by the server. Setting a door PIN uses inline, beep-only four-digit entry followed by confirmation.
 
 Press Shift+W on the grid, or choose Grid > World Builder, to open the available authoring tools. Platform lists include all elevations. Add platform opens a draft at your current position; enter its coordinates and choose Create platform. Existing platforms use the same editor. Up and Down select a property, Left and Right adjust it, Enter edits text or opens choices, and Space reads the server-provided help, limits, and options. Changes remain subject to server permissions, overlap rules, and item support checks. Other native builder tools are being added in stages.
-
-Interface cues use the same tones as the browser. Moving in a native list or selector and accepted arrow adjustments blip; accepted text or option changes confirm, and rejected changes or leaving a menu use the cancel tone. Tile discovery plays one item note and one door note in sequence when both share a square; moving within the same item footprint keeps it quiet until you leave and return. Interface sounds and master volume apply to every cue.
 
 Native travelator presentation follows the server's canonical `ridingTravelatorId`.
 The rider and nearby listeners hear its start and moving slide loop; automatic belt
@@ -122,6 +121,14 @@ and removing the belt stop its loop. Elevator cabin ambience uses item sound lay
 centered for occupants, and positional through the timed open/close door fade outside.
 Cabin loops start at a random nonzero recording offset, matching the browser.
 
+
+Using a piano enters the same keyboard layout as the browser. Instrument and octave
+shortcuts use canonical property updates; note and session controls use the shared
+server protocol. Piano help reuses the existing command document. Local and remote
+notes share the item audio layer, HRTF, wall/cabin transmission and moving-carrier
+positions. Recording, saved playback and demo playback run on the server. The
+optional `scripts/test_ui.py --piano` scenario exercises normal keyboard entry
+against a real grid and verifies notes from a second connected listener.
 If every playback device is lost, one paced background null output keeps the same
 mixer clock moving. It prevents old event cues or stopped streams from building up
 for later replay, and is stopped/joined before a recovered device consumes the mix.
@@ -134,3 +141,9 @@ at most 8 shared URL decoders and 64 positional outputs. Out-of-range and depart
 sources release their playback slots. Failed radio starts in cooldown do not reserve
 a decoder choice. Relative asset caches are separated by grid connection and live
 login scope, even when two grids expose the same path.
+
+Native property rows share one key helper with item and builder controls. Numeric
+Page Up adds ten steps and Page Down subtracts ten. Option pages move backward or
+forward by at most ten entries (wrapping); either page key toggles a boolean.
+Boundary attempts play the standard cancel cue without sending an unchanged or
+partially clamped setting. Labels and numeric limits still come from the server.

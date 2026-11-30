@@ -229,6 +229,14 @@ Native Windows forms are dispatched after the initiating UI callback returns. Th
 Travelator transport uses a server task rather than the render loop. The task and packet-driven walking share platform validation, wall/door collision, canonical position delivery, saved position updates and carried-item synchronization. Automatic transport is separate from held-arrow timing, but both mutate the same confirmed player position. The world mutation gate prevents a belt tick from racing an exclusive checkpoint restore; shutdown and restore drain the task before replacing transient boarding state.
 
 
+Piano item use enters a dedicated keyboard mode in web and Windows clients. Shared
+presentation bindings map keys to final MIDI notes and command IDs. Native input
+owns held-key ordering and mono fallback, while canonical item updates supply
+instrument and envelope settings. Local note presentation is immediate; peer and
+server-playback packets use the same note DTO and spatial item renderer. The
+server owns recording, saved playback and bundled demo scheduling. Runtime cleanup
+emits final note-offs even if the item was removed; canonical source removal also
+terminates native voices.
 Travelator authoring uses server-projected fields for both browsers and native
 clients. Draft edits are validated stateless previews; persisted edits include the
 last opaque revision so concurrent turns cannot reinterpret an endpoint on a new

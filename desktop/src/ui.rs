@@ -11,6 +11,7 @@ mod forms;
 mod history;
 mod listen;
 mod navigation;
+mod piano;
 mod pin_entry;
 mod teleport;
 
@@ -81,6 +82,7 @@ struct App {
     disconnect_armed: bool,
     state: SessionState,
     world_audio: WorldAudioRuntime,
+    piano: Option<piano::ActivePiano>,
     door_input: chatgrid::door_input::DoorInput,
     keypad_audio: Option<rodio::Player>,
     teleport: TeleportPresentation,
@@ -231,6 +233,7 @@ impl App {
             Ok(session) => {
                 self.reconnect = Default::default();
                 self.voice = None;
+                self.stop_piano(true, false);
                 if let Some(previous) = self.session.take() {
                     previous.disconnect();
                 }
@@ -300,6 +303,7 @@ impl App {
     }
 
     fn disconnect(&mut self) {
+        self.stop_piano(true, false);
         self.monitor = None;
         self.calibration = None;
         self.reconnect = Default::default();
@@ -366,6 +370,7 @@ impl App {
                     self.say("Connected. Choose Log in or Register.", true);
                 }
                 SessionEvent::Disconnected(reason) => {
+                    self.stop_piano(false, false);
                     self.monitor = None;
                     self.calibration = None;
                     self.voice = None;
@@ -408,6 +413,7 @@ impl App {
                         packet["type"].as_str(),
                         Some("welcome" | "world_restored" | "auth_required")
                     ) {
+                        self.stop_piano(false, false);
                         self.reset_door_context();
                     }
                     if matches!(
@@ -455,6 +461,7 @@ impl App {
                             let _ = sounds.play_world(cue);
                         }
                     }
+                    self.present_piano(&packet);
                     if let Some(effects) = self.door_input.result(&packet) {
                         self.apply_door_effects(effects);
                     } else if !self.entity_result(&packet) && !self.builder_result(&packet) {
@@ -798,6 +805,9 @@ impl App {
             self.apply_door_effects(effects);
             return;
         }
+        if self.piano_key(key) {
+            return;
+        }
         if let Some(target) = history::Review::from_key(letter, key.shift_down()) {
             self.review_chat(target);
             return;
@@ -1126,6 +1136,7 @@ pub fn run() {
             disconnect_armed: false,
             state: SessionState::default(),
             world_audio: WorldAudioRuntime::default(),
+            piano: None,
             door_input: chatgrid::door_input::DoorInput::default(),
             keypad_audio: None,
             teleport: TeleportPresentation::default(),
@@ -1188,6 +1199,16 @@ pub fn run() {
             }
         });
         let state = app.clone();
+        wxdragon::event::WxEvtHandler::bind_internal(
+            &grid,
+            wxdragon::event::EventType::CONTEXT_MENU,
+            move |_event| {
+                if let Ok(mut app) = state.try_borrow_mut() {
+                    app.grid_context();
+                }
+            },
+        );
+        let state = app.clone();
         grid.on_key_down(move |event| {
             if let Ok(mut app) = state.try_borrow_mut() {
                 app.grid_key(&event);
@@ -1198,6 +1219,10 @@ pub fn run() {
             if let WindowEventData::Keyboard(key) = &event
                 && let Ok(mut app) = state.try_borrow_mut()
             {
+                app.piano_key_up(
+                    key.get_key_code().unwrap_or_default(),
+                    key.get_unicode_key().unwrap_or_default(),
+                );
                 app.pressed_audio_keys
                     .remove(&key.get_key_code().unwrap_or_default());
                 app.walking_keys
@@ -1208,6 +1233,7 @@ pub fn run() {
         let state = app.clone();
         grid.on_kill_focus(move |event| {
             if let Ok(mut app) = state.try_borrow_mut() {
+                app.release_piano_keys();
                 app.pressed_audio_keys.clear();
                 app.walking_keys.clear();
             }
@@ -1279,7 +1305,7 @@ pub fn run() {
                 ABOUT => {
                     state.borrow_mut().request_dialog(dialogs::Request::Document { title:"About ChatGrid".into(), body:format!("ChatGrid\nAn Audio-first, Multiplayer Interactive Playground\nWindows version {}\nBy jage9\nBridge footsteps by Zapsplat (www.zapsplat.com). See Third-party notices.txt in the installation folder for credits.", env!("CARGO_PKG_VERSION")) });
                 }
-                COMMANDS => state.borrow_mut().request_dialog(dialogs::Request::Document {title:"Commands".into(), body:crate::resources::commands()}),
+                COMMANDS => { let mut app = state.borrow_mut(); let body = if app.piano.is_some() { crate::resources::piano_commands() } else { crate::resources::commands() }; app.request_dialog(dialogs::Request::Document {title:"Commands".into(), body}); },
                 CHANGELOG => state.borrow_mut().request_dialog(dialogs::Request::Document {title:"Changelog".into(), body:crate::resources::changelog()}),
                 QUIT => { frame.close(false); }
                 command => {

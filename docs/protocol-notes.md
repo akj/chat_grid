@@ -317,3 +317,28 @@ A wall inspection also returns `placement`, sourced from the door catalog, descr
 Door fields hide keypad-only controls until keypad mode is enabled. `field: "pin"` carries the confirmed four-digit PIN in the dedicated private `pin` field, never in `value`; `field: "clearPin"` removes it. Projections expose only `hasPin`, never a PIN or verifier. PIN writes reuse the existing hashing, permission/revision recheck, keypad-session cleanup and lock defaults. Malformed builder packets receive secret-safe diagnostics. The browser door editor now reads labels, help, limits and option IDs from the same door catalog, preserving its existing private PIN confirmation controls.
 
 Door names are trimmed and must remain nonblank in DoorRuntime for every editing route, matching the existing browser rule.
+
+### Shared piano performance and demo lifecycle
+
+`item_piano_recording` also accepts `demo` and `stop_demo` on servers advertising
+`piano_demo`. `demo` runs the bundled `client/public/piano_demo.json` through the
+same authoritative playback scheduler as a saved recording. It broadcasts note-on
+and note-off packets to the performer and nearby listeners, without replacing the
+item's `songId` or durable recorded song. The server Docker image includes this
+shared resource. Deploy the matching browser and server together.
+
+Demo and saved playback are rejected during recording or paused recording. The
+shared browser/native keyboard definition supplies the same command availability
+hints. Entering a piano returns the actual recording/playback state. Demo stop is
+restricted to the actor who started that run and remains available after movement
+or a permission change. Exiting piano mode stops only that actor's demo; C retains
+its existing shared stop-playback/stop-record behavior. Disconnect, deletion and
+world restore cancel runtime demos. Every run uses a distinct synthetic sender ID,
+so delayed cleanup cannot release the replacement run's same-named notes.
+
+Live keys are tracked by actor, item and key identity. Accepted note releases are
+not subject to placement, permission or note-rate restrictions, preventing stuck
+notes after forced movement. New recording/playback/demo runs consume the existing
+piano rate budget; cleanup actions remain available. Browser and native clients
+release held notes on focus loss and exit and preserve the MIDI captured at key
+press even if the octave subsequently changes.

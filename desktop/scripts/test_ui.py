@@ -27,6 +27,7 @@ def main() -> None:
         help="Exercise administration in the temporary account database.",
     )
     parser.add_argument("--executable", required=True, type=Path)
+    parser.add_argument("--piano", action="store_true")
     parser.add_argument("--doors", action="store_true")
     parser.add_argument("--world-builders", action="store_true")
 
@@ -78,6 +79,11 @@ def main() -> None:
         if args.doors:
             widget.params["useSound"] = "/sounds/chat.ogg"
         items.add_item(widget)
+        if args.piano:
+            instrument = items.default_item(owner, "piano")
+            instrument.title = "Piano fixture"
+            instrument.x = 2
+            items.add_item(instrument)
         owner.x = 1
         owner.z = 0
         elevator = items.default_item(owner, "elevator")
@@ -85,6 +91,9 @@ def main() -> None:
         elevator.params.update(floorZs=[0, 20, 40], doorOpenSeconds=10)
         items.add_item(elevator)
         items.save_state()
+        if args.piano:
+            listener = auth.register("PianoObserver", "Native-Test-Password")
+            auth.set_last_position(listener.user.id, 0, 0, 40)
         if args.doors:
             from argon2 import PasswordHasher
             from app.models import WallDoor
@@ -135,6 +144,11 @@ def main() -> None:
             LIVEKIT_API_KEY="native-ui-test",
             LIVEKIT_API_SECRET=secrets.token_urlsafe(32),
         )
+        playback_marker = runtime / "piano-playback-observed"
+        if args.piano:
+            environment["CHGRID_UI_PIANO_PLAYBACK_MARKER"] = str(playback_marker)
+        observer = None
+        observer_stop = threading.Event()
         marker = runtime / "dialog-open"
         if args.dialog_packets:
             environment["CHGRID_UI_DIALOG_MARKER"] = str(marker)
@@ -165,10 +179,21 @@ def main() -> None:
                         if time.monotonic() > deadline:
                             raise RuntimeError("Observer login timed out")
                     peer.send(json.dumps({"type": "welcome_ready"}))
+
+                    def drain_peer() -> None:
+                        # A synchronous peer must keep consuming broadcasts while
+                        # it waits for UI markers, or its bounded receive queue
+                        # also prevents protocol ping/pong progress.
+                        try:
+                            peer.recv(timeout=0.05)
+                        except TimeoutError:
+                            pass
+
                     if args.dialog_packets:
                         while not marker.exists():
-                            if stop.wait(0.05):
+                            if stop.is_set():
                                 return
+                            drain_peer()
                             if time.monotonic() > deadline:
                                 raise RuntimeError("Native edit form never opened")
                         peer.send(
@@ -183,16 +208,18 @@ def main() -> None:
                     if args.peer_elevator:
                         deadline = time.monotonic() + 90
                         while not elevator_marker.exists():
-                            if stop.wait(0.05):
+                            if stop.is_set():
                                 return
+                            drain_peer()
                             if time.monotonic() > deadline:
                                 raise RuntimeError("Native elevator test never boarded")
                         peer.send(
                             json.dumps({"type": "item_use", "itemId": elevator.id})
                         )
                         while elevator_marker.read_text() != "leave":
-                            if stop.wait(0.05):
+                            if stop.is_set():
                                 return
+                            drain_peer()
                             if time.monotonic() > deadline:
                                 raise RuntimeError(
                                     "Native elevator peer test never requested exit"
@@ -200,7 +227,8 @@ def main() -> None:
                         peer.send(
                             json.dumps({"type": "item_use", "itemId": elevator.id})
                         )
-                    stop.wait()
+                    while not stop.is_set():
+                        drain_peer()
             except BaseException as error:
                 failures.put(error)
 
@@ -237,6 +265,61 @@ def main() -> None:
                     raise RuntimeError(
                         "PowerShell 7 is required for the native UI smoke test."
                     )
+                notes = []
+                observer_stop = threading.Event()
+                observer_ready = threading.Event()
+                observer_errors = []
+
+                def observe_piano():
+                    try:
+                        with connect(
+                            f"ws://127.0.0.1:{port}/native-ui/ws",
+                            origin=f"http://127.0.0.1:{port}",
+                        ) as socket:
+                            import json
+
+                            socket.send(
+                                json.dumps(
+                                    dict(
+                                        type="auth_login",
+                                        username="PianoObserver",
+                                        password="Native-Test-Password",
+                                    )
+                                )
+                            )
+                            while not observer_stop.is_set():
+                                try:
+                                    packet = json.loads(socket.recv(timeout=0.2))
+                                except TimeoutError:
+                                    continue
+                                if packet["type"] == "welcome":
+                                    socket.send(json.dumps(dict(type="welcome_ready")))
+                                    observer_ready.set()
+                                if packet["type"] == "item_piano_note":
+                                    notes.append(packet)
+                                    if (
+                                        packet["on"]
+                                        and packet["instrument"] == "electric_piano"
+                                        and packet["senderId"].startswith("item:")
+                                    ):
+                                        playback_marker.write_text(
+                                            "observed", encoding="utf-8"
+                                        )
+                    except Exception as error:
+                        observer_errors.append(str(error))
+                        observer_ready.set()
+
+                observer = (
+                    threading.Thread(target=observe_piano, daemon=True)
+                    if args.piano
+                    else None
+                )
+                if observer is not None:
+                    observer.start()
+                    if not observer_ready.wait(10) or observer_errors:
+                        raise RuntimeError(
+                            f"Piano observer did not connect: {observer_errors}"
+                        )
                 peer_thread = threading.Thread(target=send_during_dialog, daemon=True)
                 if args.dialog_packets or args.peer_elevator:
                     peer_thread.start()
@@ -253,6 +336,7 @@ def main() -> None:
                         str(args.executable.resolve()),
                         "-ServerUrl",
                         f"http://127.0.0.1:{port}/native-ui/",
+                        *(["-PianoScenario"] if args.piano else []),
                         *(["-TestBuilder"] if args.builder else []),
                         *(["-TestDoors"] if args.doors else []),
                         *(["-TestWorldBuilders"] if args.world_builders else []),
@@ -270,6 +354,59 @@ def main() -> None:
                 if not failures.empty():
                     raise failures.get()
                 print(result.stdout)
+                if observer is not None:
+                    deadline = time.monotonic() + 2
+                    while time.monotonic() < deadline:
+                        started = {
+                            (note["senderId"], note["keyId"])
+                            for note in notes
+                            if note["on"]
+                        }
+                        stopped = {
+                            (note["senderId"], note["keyId"])
+                            for note in notes
+                            if not note["on"]
+                        }
+                        if started <= stopped:
+                            break
+                        time.sleep(0.01)
+                    registry = json.loads(
+                        (data / "piano_songs.json").read_text(encoding="utf-8")
+                    )
+                    first_note_times = [
+                        min(event[0] for event in song["events"] if event[3])
+                        for song in registry.values()
+                        if any(event[3] for event in song["events"])
+                    ]
+                    print(f"Recorded first note offsets: {first_note_times} ms.")
+                    observer_stop.set()
+                    observer.join(timeout=2)
+                    assert not observer_errors, observer_errors
+                    live = [
+                        note
+                        for note in notes
+                        if not note["senderId"].startswith("item:")
+                    ]
+                    playback = [
+                        note for note in notes if note["senderId"].startswith("item:")
+                    ]
+                    assert any(
+                        note["on"]
+                        and note["midi"] == 60
+                        and note["instrument"] == "electric_piano"
+                        for note in live
+                    ), live
+                    assert any(not note["on"] for note in live), live
+                    assert all(note["keyId"] == "KeyA" for note in live), live
+                    assert len({note["senderId"] for note in playback}) >= 2, playback
+                    assert any(not note["on"] for note in playback), playback
+                    assert {note["instrument"] for note in playback if note["on"]} >= {
+                        "electric_piano",
+                        "piano",
+                    }, playback
+                    print(
+                        "PASS: native piano keyboard sends canonical notes, recording playback and demo to another real client."
+                    )
             except BaseException as error:
                 if isinstance(error, subprocess.CalledProcessError):
                     print(error.stdout or "", file=sys.stderr)
@@ -278,6 +415,9 @@ def main() -> None:
                 print(log.read()[-12000:], file=sys.stderr)
                 raise
             finally:
+                observer_stop.set()
+                if observer is not None:
+                    observer.join(timeout=2)
                 stop.set()
                 process.terminate()
                 try:

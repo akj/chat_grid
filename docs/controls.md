@@ -217,6 +217,14 @@ Applies to effect select, user/item list modes, item selection, item property li
 - `C`: Stop demo, recording playback, and active recording
 - `Escape`: Exit piano mode
 
+Piano keyboard and command bindings are shared by browser and Windows clients.
+Shift+K, Applications, Shift+F10 or right-click opens the piano command list.
+Enter requests the server's demo; X requests the saved recording. Neither starts
+while recording or paused. Z starts, pauses or resumes recording; C stops playback
+and recording. Session commands act once per held key, while Minus and Equals can
+repeat octave steps. Escape exits piano mode and stops a demo started by that user.
+Focus loss releases held notes while retaining the active piano mode.
+
 ## Help Viewer Mode
 
 - `ArrowUp` / `ArrowDown`: Previous/next help line
@@ -270,3 +278,6 @@ Moving sidewalks use the server's belt clock in web and Windows clients. The ent
 Door property labels, options, limits and Space help come from the shared server builder catalog. The private four-digit PIN entry and confirmation interaction remains separate from ordinary text properties; existing PINs are never displayed.
 
 In Windows, nearby elevator entry and exit notices share chat history, so the chat review keys can repeat them without adding another history line.
+In the native grid, right-click or the Applications menu opens the current-square
+item actions outside piano mode. Edit and pickup actions follow the same ownership,
+carrier and permission checks as the item list.

@@ -6,6 +6,13 @@ function World-WaitLine([string]$Line) {
         Start-Sleep -Milliseconds 50
     }
 }
+function World-WaitValue([string]$Value) {
+    $deadline=[DateTime]::UtcNow.AddSeconds(10)
+    while (-not $transcript.DocumentRange.GetText(-1).TrimEnd().EndsWith($Value)) {
+        if ([DateTime]::UtcNow -ge $deadline) {throw "Missing property value feedback: $Value"}
+        Start-Sleep -Milliseconds 50
+    }
+}
 function World-Menu { Find-NamedElement $window 'Menu' -ControlType ([Windows.Automation.ControlType]::List) }
 function World-Row([string]$Prefix) {
     $deadline=[DateTime]::UtcNow.AddSeconds(10)
@@ -81,6 +88,28 @@ World-WaitLine 'South'
 World-Key 40
 World-Key 38
 World-Row 'Keypad sides: South' | Out-Null
+World-Key 34
+World-WaitValue 'Both'
+World-Key 40
+World-Key 38
+World-Row 'Keypad sides: Both' | Out-Null
+World-Key 33
+World-WaitValue 'South'
+World-Key 40
+World-Key 38
+World-Row 'Keypad sides: South' | Out-Null
+World-Key 40
+World-Key 40
+World-Key 33
+World-WaitValue '20'
+World-Key 40
+World-Key 38
+World-Row 'Unlock timeout: 20' | Out-Null
+World-Key 34
+World-WaitValue '10'
+World-Key 40
+World-Key 38
+World-Row 'Unlock timeout: 10' | Out-Null
 World-Use 'Clear PIN'
 $confirm=Find-NamedElement $root 'Clear PIN?' -ControlType ([Windows.Automation.ControlType]::Window)
 Invoke-Element (Find-NamedElement $confirm 'Yes')
