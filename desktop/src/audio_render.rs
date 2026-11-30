@@ -13,6 +13,8 @@ pub struct StandardSource<I: Source> {
     scene: SharedAudioScene,
     position: Option<AudioPosition>,
     user: Option<String>,
+    emitter: Option<String>,
+    world_generation: u64,
     filters: [Lowpass; 2],
     binaural: Option<Binaural>,
     wet: f32,
@@ -26,6 +28,7 @@ pub struct StandardSource<I: Source> {
     frames: usize,
     target: SpatialMix,
     gain: f32,
+    transition_gain: f32,
     pan: f32,
 }
 
@@ -42,13 +45,16 @@ impl<I: Source> StandardSource<I> {
             input.channels().get() <= 2,
             "StandardSource requires mono or stereo PCM"
         );
-        let target = scene
+        let (target, world_generation) = scene
             .read()
-            .map(|scene| match &position {
-                Some(position) => scene.mix(position, range, base_gain, layer),
-                None => scene.local_mix(base_gain, layer),
+            .map(|scene| {
+                let mix = match &position {
+                    Some(position) => scene.mix(position, range, base_gain, layer),
+                    None => scene.local_mix(base_gain, layer),
+                };
+                (mix, scene.world_generation())
             })
-            .unwrap_or_default();
+            .unwrap_or((SpatialMix::default(), 0));
         let gain = if position.is_none() { target.gain } else { 0.0 };
         Self {
             input,
@@ -56,6 +62,8 @@ impl<I: Source> StandardSource<I> {
             preserve_at_source: position.is_none() || matches!(layer, AudioLayer::Item),
             position,
             user: None,
+            emitter: None,
+            world_generation,
             filters: [Lowpass::default(); 2],
             binaural: None,
             wet: 0.0,
@@ -68,6 +76,7 @@ impl<I: Source> StandardSource<I> {
             frames: 0,
             target,
             gain,
+            transition_gain: 1.0,
             pan: target.pan,
         }
     }
@@ -91,19 +100,28 @@ impl<I: Source> StandardSource<I> {
         source
     }
 
-    fn resolve_mix(&self) -> SpatialMix {
-        self.scene
-            .read()
-            .map(|scene| {
-                if let Some(user) = &self.user {
-                    scene.mix_user(user, self.range, self.base_gain, self.layer)
-                } else if let Some(position) = &self.position {
-                    scene.mix(position, self.range, self.base_gain, self.layer)
-                } else {
-                    scene.local_mix(self.base_gain, self.layer)
-                }
-            })
-            .unwrap_or_default()
+    pub fn for_emitter(input: I, scene: SharedAudioScene, id: String, layer: AudioLayer) -> Self {
+        let mut source = Self::new(input, scene, None, 20.0, 1.0, layer);
+        source.emitter = Some(id);
+        source.gain = 0.0;
+        source
+    }
+
+    fn resolve_mix(&self) -> Option<(SpatialMix, f32)> {
+        let scene = self.scene.read().ok()?;
+        if self.user.is_none() && self.world_generation != scene.world_generation() {
+            return None;
+        }
+        let mix = if let Some(user) = &self.user {
+            scene.mix_user(user, self.range, self.base_gain, self.layer)
+        } else if let Some(emitter) = &self.emitter {
+            scene.mix_emitter(emitter)
+        } else if let Some(position) = &self.position {
+            scene.mix(position, self.range, self.base_gain, self.layer)
+        } else {
+            scene.local_mix(self.base_gain, self.layer)
+        };
+        Some((mix, scene.transition_gain(self.layer)))
     }
 }
 
@@ -130,7 +148,7 @@ impl<I: Source> Iterator for StandardSource<I> {
             (sample, self.input.next().unwrap_or(0.0))
         };
         if self.frames.is_multiple_of(128) {
-            self.target = self.resolve_mix();
+            (self.target, self.transition_gain) = self.resolve_mix()?;
             let smoothing = 1.0 - (-128.0 / (self.input.sample_rate().get() as f32 * 0.02)).exp();
             self.cutoff += (self.target.lowpass_hz - self.cutoff) * smoothing;
             for filter in &mut self.filters {
@@ -187,8 +205,8 @@ impl<I: Source> Iterator for StandardSource<I> {
             self.tail_left = 0;
         }
         let [left, right] = dry;
-        self.right = Some(right * self.gain);
-        Some(left * self.gain)
+        self.right = Some(right * self.gain * self.transition_gain);
+        Some(left * self.gain * self.transition_gain)
     }
 }
 
@@ -322,6 +340,49 @@ mod tests {
     }
 
     #[test]
+    fn teleport_fade_silences_binaural_world_audio_but_keeps_feedback() {
+        let mut state = SessionState::default();
+        state.apply(&json!({"type":"welcome","player":{"id":"me","x":0,"y":0,"z":0,"facingDeg":0,"acousticZoneId":"floor:0"}})).unwrap();
+        let scene = Arc::new(RwLock::new(AudioScene::default()));
+        scene.write().unwrap().update(
+            &state,
+            AudioSettings {
+                hrtf: true,
+                ..Default::default()
+            },
+        );
+        let position = AudioPosition {
+            x: 3.0,
+            ..AudioPosition::from(state.player.as_ref().unwrap())
+        };
+        let energy = |layer| {
+            let input = SamplesBuffer::new(
+                NonZero::new(1).unwrap(),
+                NonZero::new(44100).unwrap(),
+                vec![0.5; 1000],
+            );
+            StandardSource::new(
+                input,
+                scene.clone(),
+                Some(position.clone()),
+                20.0,
+                1.0,
+                layer,
+            )
+            .map(f32::abs)
+            .sum::<f32>()
+        };
+        assert!(energy(AudioLayer::World) > 1.0);
+        scene
+            .write()
+            .unwrap()
+            .set_transition_gain(0.0, std::time::Duration::ZERO);
+        for layer in [AudioLayer::World, AudioLayer::Item, AudioLayer::Voice] {
+            assert_eq!(energy(layer), 0.0);
+        }
+        assert!(energy(AudioLayer::Feedback) > 1.0);
+    }
+    #[test]
     fn stereo_balance_keeps_original_channels_at_center_and_folds_at_edges() {
         for (pan, expected) in [(0.0, [1.0, 2.0]), (-1.0, [3.0, 0.0]), (1.0, [0.0, 3.0])] {
             let actual = stereo_balance(1.0, 2.0, pan);
@@ -383,6 +444,34 @@ mod tests {
         let final_right = source.next().unwrap();
         assert!((final_right - std::f32::consts::FRAC_1_SQRT_2 * 0.5).abs() < 0.0001);
         assert!(source.next().is_none());
+    }
+
+    #[test]
+    fn restore_invalidates_recorded_cues_without_dropping_live_voice_sources() {
+        let mut state = SessionState::default();
+        state.apply(&json!({"type":"welcome","player":{"id":"self","x":0,"y":0,"z":0,"facingDeg":0,"acousticZoneId":"floor:0"},"users":[{"id":"peer","x":1,"y":0,"z":0,"acousticZoneId":"floor:0"}]})).unwrap();
+        let scene = Arc::new(RwLock::new(AudioScene::default()));
+        scene
+            .write()
+            .unwrap()
+            .update(&state, AudioSettings::default());
+        let input = SamplesBuffer::new(
+            NonZero::new(2).unwrap(),
+            NonZero::new(48_000).unwrap(),
+            vec![1.0; 10_000],
+        );
+        let mut cue = StandardSource::new(
+            input.clone(),
+            scene.clone(),
+            None,
+            20.0,
+            1.0,
+            AudioLayer::World,
+        );
+        let mut voice = StandardSource::for_user(input, scene.clone(), "peer".into(), 20.0, 1.0);
+        scene.write().unwrap().reset_world();
+        assert!(cue.next().is_none());
+        assert_eq!(voice.by_ref().take(1_000).count(), 1_000);
     }
 
     #[test]

@@ -1,24 +1,15 @@
 import { createAuthoringRequests } from './authoringRequests';
-import type { FootstepSet, Platform } from '../state/platformGeometry';
+import { builderField, builderRows } from './builderDefinitions';
+import type { Platform } from '../state/platformGeometry';
 import type { WorldBuilderDeps } from './worldBuilderController';
 import { handleMenuRowKey } from './listController';
 import { getEditSessionAction } from './editSession';
-import { coordinateMetadata, parseCoordinate } from './coordinateControls';
+import { parseCoordinate } from './coordinateControls';
 import type { MobileTextEntry } from './mobileController';
 import { adjustPropertyValue, announcePropertyValue, applyNumericPropertyKey, describePropertyHelp, formatPropertyRow, formatPropertyValue, getPropertyOptions } from './propertyControls';
 
-const PROPERTIES = [
-  { id: 'name', label: 'Name', tooltip: 'Name this platform.' },
-  { id: 'startX', label: 'Start X', tooltip: 'Set the west corner coordinate.' },
-  { id: 'startY', label: 'Start Y', tooltip: 'Set the south corner coordinate.' },
-  { id: 'endX', label: 'End X', tooltip: 'Set the east corner coordinate.' },
-  { id: 'endY', label: 'End Y', tooltip: 'Set the north corner coordinate.' },
-  { id: 'z', label: 'Elevation', tooltip: 'Set the height of this flat platform.' },
-  { id: 'footstepSet', label: 'Footsteps', tooltip: 'Choose the footstep sounds heard when someone walks on this platform.' },
-  { id: 'teleportable', label: 'Teleportable', tooltip: 'Whether list travel and item teleports may land on this platform.' },
-] as const;
-type Property = typeof PROPERTIES[number]['id'];
 type PlatformDraft = Omit<Platform, 'id'>;
+type Property = keyof PlatformDraft;
 
 /** Edit flat platforms through the shared property, text, menu and confirmation controls. */
 export function createPlatformBuilderController(deps: WorldBuilderDeps, back: () => void) {
@@ -28,7 +19,17 @@ export function createPlatformBuilderController(deps: WorldBuilderDeps, back: ()
   let editing: Property = 'name';
   const requests = createAuthoringRequests<Property>('platform');
   let platforms: Platform[] = [];
-  let footstepSets: FootstepSet[] = [{ id: 'default', title: 'Default', urls: [] }];
+  const metadata = (property: Property) => builderField(deps.state.builderCatalog, 'platform', property)!;
+  const editRows = () => builderRows(deps.state.builderCatalog, 'platform', draft ? 'draft' : 'existing');
+  function propertyAtIndex(): Property | undefined {
+    const row = editRows()[index];
+    return row && !row.context ? row.id as Property : undefined;
+  }
+  function editingMaxLength(): number {
+    const row = metadata(editing);
+    if (row.maxLength) return row.maxLength;
+    return Math.max(String(row.range?.min).length, String(row.range?.max).length);
+  }
 
   function reset(): void {
     requests.reset();
@@ -55,28 +56,18 @@ export function createPlatformBuilderController(deps: WorldBuilderDeps, back: ()
     return draft ?? (selectedId ? deps.state.platforms.get(selectedId) : undefined);
   }
 
-  function metadata(property: Property) {
-    const entry = PROPERTIES.find((row) => row.id === property)!;
-    if (property === 'footstepSet') return {
-      valueType: 'list', tooltip: entry.tooltip,
-      options: footstepSets.map((set) => ({ id: set.id, label: set.title })),
-    };
-    if (property === 'teleportable') return { valueType: 'boolean', tooltip: entry.tooltip };
-    return property === 'name' ? { valueType: 'text', tooltip: entry.tooltip, maxLength: 100 }
-      : coordinateMetadata(`${entry.tooltip} Enter a signed integer. Opposite corners are normalized when saved.`);
-  }
-
   function entries() {
     const platform = current();
-    return [
-      ...PROPERTIES.map((entry) => ({ ...entry, label: platform ? formatPropertyRow(entry.label, formatPropertyValue(propertyValue(platform, entry.id), metadata(entry.id))) : entry.label })),
-      draft ? { id: 'create', label: 'Create platform', tooltip: 'Validate these coordinates and add the platform.' }
-        : { id: 'delete', label: 'Delete platform', tooltip: 'Delete this platform after confirmation. People move to 0, 0, 0, or the lowest corner of the first remaining platform. Required item support and a remaining platform are needed.' },
-    ];
+    return editRows().map((row) => ({
+      ...row,
+      label: platform && !row.context
+        ? formatPropertyRow(row.label, formatPropertyValue(propertyValue(platform, row.id as Property), row))
+        : row.label,
+    }));
   }
 
   function propertyValue(platform: PlatformDraft, property: Property): string | number | boolean {
-    return platform[property] ?? (property === 'teleportable' ? true : 'default');
+    return platform[property] ?? metadata(property).default ?? '';
   }
 
   function openActions(): void {
@@ -89,6 +80,11 @@ export function createPlatformBuilderController(deps: WorldBuilderDeps, back: ()
   function openList(): void {
     if (!allowed()) return;
     reset();
+    if (!builderField(deps.state.builderCatalog, 'platform', 'add') || !editRows().length) {
+      deps.updateStatus('Platform controls unavailable.');
+      deps.cancel();
+      return;
+    }
     platforms = [...deps.state.platforms.values()].sort((a, b) => a.z - b.z || a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
     index = 0;
     deps.state.mode = 'worldBuilderPlatformList';
@@ -97,7 +93,7 @@ export function createPlatformBuilderController(deps: WorldBuilderDeps, back: ()
 
   function listEntries() {
     return [
-      { id: 'add', label: 'Add platform', tooltip: 'Enter the name, two corners and elevation for a new platform.' },
+      ...builderRows(deps.state.builderCatalog, 'platform', 'list'),
       ...platforms.map((platform) => ({ id: platform.id, label: `${platform.name}, ${platform.startX}, ${platform.startY} to ${platform.endX}, ${platform.endY}, elevation ${platform.z}`, tooltip: 'Press Enter to edit this platform.' })),
     ];
   }
@@ -128,7 +124,7 @@ export function createPlatformBuilderController(deps: WorldBuilderDeps, back: ()
         const player = deps.state.player;
         const x = Math.round(player.x);
         const y = Math.round(player.y);
-        draft = { name: 'Platform', startX: x, startY: y, endX: x, endY: y, z: player.z, footstepSet: 'default', teleportable: true };
+        draft = { name: String(metadata('name').default), startX: x, startY: y, endX: x, endY: y, z: player.z, footstepSet: String(metadata('footstepSet').default), teleportable: Boolean(metadata('teleportable').default) };
         selectedId = null;
       } else selectedId = rows[index].id;
       index = 0;
@@ -155,7 +151,7 @@ export function createPlatformBuilderController(deps: WorldBuilderDeps, back: ()
       if (!platform) return;
       const adjustment = adjustPropertyValue(code, propertyValue(platform, property), metadata(property));
       if (!adjustment || adjustment.hitBoundary) {
-        if (PROPERTIES[index]?.id === property) deps.cancel();
+        if (propertyAtIndex() === property) deps.cancel();
         continue;
       }
       setProperty(property, adjustment.value as string | number | boolean);
@@ -168,7 +164,7 @@ export function createPlatformBuilderController(deps: WorldBuilderDeps, back: ()
     const platform = current();
     if (!platform) { openList(); deps.updateStatus('Platform no longer exists.'); return; }
     const rows = entries();
-    const property = PROPERTIES[index]?.id;
+    const property = propertyAtIndex();
     if (property) {
       const adjustment = adjustPropertyValue(code, propertyValue(platform, property), metadata(property));
       if (adjustment) {
@@ -180,7 +176,7 @@ export function createPlatformBuilderController(deps: WorldBuilderDeps, back: ()
       }
     }
     const control = handleMenuRowKey(code, key, rows, index, {
-      label: (row) => row.label, tooltip: (row) => property && row.id === property ? describePropertyHelp(PROPERTIES[index].label, metadata(property), true) : row.tooltip,
+      label: (row) => row.label, tooltip: (row) => property && row.id === property ? describePropertyHelp(editRows()[index].label, metadata(property), true) : row.tooltip,
       updateStatus: deps.updateStatus, blip: deps.blip,
     });
     if (control.type === 'move') {
@@ -197,10 +193,10 @@ export function createPlatformBuilderController(deps: WorldBuilderDeps, back: ()
         if (property === 'footstepSet') {
           const selectorSession = requests.session;
           deps.openOptionSelector({
-            title: 'Footsteps',
+            title: metadata(property).label,
             options: getPropertyOptions(metadata(property)),
             selectedId: String(propertyValue(platform, property)),
-            propertyHelp: () => describePropertyHelp('Footsteps', metadata(property), true),
+            propertyHelp: () => describePropertyHelp(metadata(property).label, metadata(property), true),
             onSelect: (value) => {
               if (selectorSession !== requests.session || !allowed()) return;
               deps.state.mode = 'worldBuilderPlatformActions';
@@ -217,7 +213,7 @@ export function createPlatformBuilderController(deps: WorldBuilderDeps, back: ()
         deps.state.cursorPos = deps.state.nicknameInput.length;
         deps.setReplaceTextOnNextType(true);
         deps.state.mode = 'worldBuilderPlatformEdit';
-        deps.updateStatus(`Edit ${PROPERTIES[index].label}: ${deps.state.nicknameInput}`);
+        deps.updateStatus(`Edit ${editRows()[index].label}: ${deps.state.nicknameInput}`);
       } else if (draft) {
         const requestId = beginRequest('add');
         deps.send({ type: 'platform_add', ...draft, requestId });
@@ -256,25 +252,22 @@ export function createPlatformBuilderController(deps: WorldBuilderDeps, back: ()
       deps.cancel();
     } else if (action === 'submit') {
       const raw = deps.state.nicknameInput.trim();
-      const parsed = editing === 'name' ? (raw.length > 0 && raw.length <= 100 ? { ok: true as const, value: raw } : { ok: false as const, message: 'Name must contain 1 to 100 characters.' })
-        : parseCoordinate(PROPERTIES[index].label, raw);
+      const parsed = editing === 'name' ? (raw.length > 0 && raw.length <= editingMaxLength() ? { ok: true as const, value: raw } : { ok: false as const, message: `Name must contain 1 to ${editingMaxLength()} characters.` })
+        : parseCoordinate(metadata(editing).label, raw, metadata(editing));
       if (!parsed.ok) { deps.updateStatus(parsed.message); deps.cancel(); return; }
       setProperty(editing, parsed.value);
       deps.setReplaceTextOnNextType(false);
       deps.state.mode = 'worldBuilderPlatformActions';
-    } else deps.applyTextInputEdit(code, key, editing === 'name' ? 100 : 8, ctrlKey, true);
+    } else deps.applyTextInputEdit(code, key, editingMaxLength(), ctrlKey, true);
   }
 
   return {
     openList, handleList, handleActions, handleEdit, reset, reconcileWorld,
-    setFootstepSets(next: FootstepSet[]) {
-      footstepSets = next.length ? next : [{ id: 'default', title: 'Default', urls: [] }];
-    },
-    getEditingMaxLength: () => editing === 'name' ? 100 : 8,
+    getEditingMaxLength: editingMaxLength,
     getTextEntry: (): MobileTextEntry => ({
-      label: PROPERTIES.find((entry) => entry.id === editing)!.label,
+      label: metadata(editing).label,
       value: deps.state.nicknameInput,
-      maxLength: editing === 'name' ? 100 : 8,
+      maxLength: editingMaxLength(),
       inputMode: 'text',
       submitLabel: 'Save',
     }),
@@ -295,7 +288,7 @@ export function createPlatformBuilderController(deps: WorldBuilderDeps, back: ()
         if (operation.objectId !== selectedId) { requests.clearSteps(); return; }
         const platform = operation.objectId ? deps.state.platforms.get(operation.objectId) : undefined;
         const value = platform?.[operation.property];
-        if (value !== undefined && platform && PROPERTIES[index]?.id === operation.property) {
+        if (value !== undefined && platform && propertyAtIndex() === operation.property) {
           const boundsChanged = value !== operation.value && ['startX', 'startY', 'endX', 'endY'].includes(operation.property);
           const axis = operation.property.endsWith('X') ? 'X' : 'Y';
           announcePropertyValue(deps.updateStatus, boundsChanged ? `${platform[`start${axis}`]} to ${platform[`end${axis}`]}` : value, metadata(operation.property));

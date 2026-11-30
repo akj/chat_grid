@@ -1,0 +1,118 @@
+[
+  {
+    "id": "add",
+    "label": "Add travelator",
+    "tooltip": "Enter the name, ordered entrance and exit coordinates, and elevation for a new travelator.",
+    "context": "list"
+  },
+  {
+    "id": "name",
+    "label": "Name",
+    "tooltip": "Name this travelator.",
+    "valueType": "text",
+    "maxLength": 100,
+    "default": "Travelator"
+  },
+  {
+    "id": "setStart",
+    "label": "Set start edge",
+    "tooltip": "Move the entrance along the current travel direction. The other coordinate stays fixed. Keep at least two squares and the selected direction.",
+    "valueType": "number",
+    "range": {
+      "min": -1000000,
+      "max": 1000000,
+      "step": 1,
+      "anchor": 0
+    },
+    "maxLength": 8
+  },
+  {
+    "id": "setEnd",
+    "label": "Set end edge",
+    "tooltip": "Move the exit along the current travel direction. The other coordinate stays fixed. Keep at least two squares and the selected direction.",
+    "valueType": "number",
+    "range": {
+      "min": -1000000,
+      "max": 1000000,
+      "step": 1,
+      "anchor": 0
+    },
+    "maxLength": 8
+  },
+  {
+    "id": "slide",
+    "label": "Slide",
+    "tooltip": "Move the complete travelator perpendicular to its run.",
+    "valueType": "number",
+    "range": {
+      "min": -1000000,
+      "max": 1000000,
+      "step": 1,
+      "anchor": 0
+    },
+    "maxLength": 8
+  },
+  {
+    "id": "direction",
+    "label": "Direction",
+    "tooltip": "Choose the travel direction. Reversing swaps the entrance and exit. Turning keeps the entrance and length.",
+    "valueType": "list",
+    "options": [
+      {
+        "id": "north",
+        "label": "North"
+      },
+      {
+        "id": "east",
+        "label": "East"
+      },
+      {
+        "id": "south",
+        "label": "South"
+      },
+      {
+        "id": "west",
+        "label": "West"
+      }
+    ]
+  },
+  {
+    "id": "floorZ",
+    "label": "Elevation",
+    "tooltip": "Set the height of this flat travelator. Every occupied square needs a platform at this elevation.",
+    "valueType": "number",
+    "range": {
+      "min": -1000000,
+      "max": 1000000,
+      "step": 1,
+      "anchor": 0
+    },
+    "maxLength": 8
+  },
+  {
+    "id": "secondsPerSquare",
+    "label": "Speed (seconds per square)",
+    "tooltip": "Set the time to move one square. Lower values move faster. Default is 0.1 seconds per square.",
+    "valueType": "number",
+    "range": {
+      "min": 0.05,
+      "max": 1,
+      "step": 0.01,
+      "anchor": 0
+    },
+    "default": 0.1,
+    "maxLength": 8
+  },
+  {
+    "id": "create",
+    "label": "Create travelator",
+    "tooltip": "Validate these coordinates and add the travelator.",
+    "context": "draft"
+  },
+  {
+    "id": "delete",
+    "label": "Delete travelator",
+    "tooltip": "Delete this travelator after confirmation. People keep their current positions.",
+    "context": "existing"
+  }
+]

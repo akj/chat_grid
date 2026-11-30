@@ -10,7 +10,7 @@ export function coordinateMetadata(tooltip: string): PropertyControlMetadata {
 }
 
 /** Require a complete integer so an empty field never becomes coordinate zero. */
-export function parseCoordinate(label: string, raw: string) {
+export function parseCoordinate(label: string, raw: string, metadata = coordinateMetadata('')) {
   if (!/^[+-]?\d+$/.test(raw.trim())) return { ok: false as const, message: `${label} must be an integer.` };
-  return validateNumericPropertyInput(label, raw.trim(), coordinateMetadata(''), true);
+  return validateNumericPropertyInput(label, raw.trim(), metadata, true);
 }
