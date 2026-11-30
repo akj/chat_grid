@@ -8,13 +8,13 @@ pub use output::OutputCandidate;
 mod radios;
 
 use crate::audio_render::StandardSource;
-use crate::media::AssetCache;
+use crate::media::{AssetCache, decoder::Decoder};
 use crate::session::{HttpContext, SessionState};
 use crate::world_audio::{
     AudioLayer, AudioScene, AudioSettings, HEARING_RADIUS, SharedAudioScene, WorldSoundCue,
 };
+use rodio::Source;
 use rodio::buffer::SamplesBuffer;
-use rodio::{Decoder, Source};
 use std::{
     cell::{Cell, RefCell},
     collections::BTreeMap,
@@ -35,7 +35,7 @@ fn asset(name: &str) -> Option<&'static [u8]> {
 
 fn decode_sample(name: &str) -> Result<Decoder<Cursor<&'static [u8]>>, String> {
     let bytes = asset(name).ok_or_else(|| format!("Unknown bundled sound: {name}"))?;
-    Decoder::new(Cursor::new(bytes)).map_err(|error| error.to_string())
+    Decoder::new(Cursor::new(bytes), Some(bytes.len() as u64), true, None)
 }
 
 #[derive(Clone)]
@@ -205,8 +205,7 @@ impl SoundPlayer {
         if !self.output.borrow().available() {
             return Err("Playback output is unavailable.".into());
         }
-        let bytes = asset(name).ok_or_else(|| format!("Unknown bundled sound: {name}"))?;
-        let decoder = Decoder::new(Cursor::new(bytes)).map_err(|error| error.to_string())?;
+        let decoder = decode_sample(name)?;
         if decoder.channels().get() > 2 {
             return Err("Interface recordings must be mono or stereo.".into());
         }
@@ -376,11 +375,8 @@ mod tests {
         assert_eq!(asset("chat.ogg"), asset("/sounds/chat.ogg"));
         assert_eq!(asset("chat.ogg"), asset("sounds/chat.ogg"));
         assert!(asset("../chat.ogg").is_none());
-        for (name, bytes) in SOUNDS {
-            assert!(
-                Decoder::new(Cursor::new(*bytes)).unwrap().next().is_some(),
-                "{name}"
-            );
+        for (name, _) in SOUNDS {
+            assert!(decode_sample(name).unwrap().next().is_some(), "{name}");
         }
     }
 }
