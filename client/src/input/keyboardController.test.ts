@@ -5,13 +5,104 @@ import type { GameMode } from '../state/gameState';
 
 afterEach(() => vi.restoreAllMocks());
 
+function setUpKeyboardDom() {
+  document.body.innerHTML = `
+    <button id="settings">Settings</button>
+    <div class="hidden" role="dialog"><button>Close</button></div>
+    <dialog><button>Close</button></dialog>
+    <canvas tabindex="0"></canvas>
+    <input aria-label="Username">
+  `;
+  return {
+    settingsButton: document.querySelector<HTMLButtonElement>('#settings')!,
+    settingsModal: document.querySelector('div')!,
+    mobileCommandDialog: document.querySelector('dialog')!,
+    canvas: document.querySelector('canvas')!,
+  };
+}
+
+describe('page focus shortcuts', () => {
+  it('focuses the connected grid or Settings without forwarding game keys or activating the button', () => {
+    const dom = setUpKeyboardDom();
+    const input = document.querySelector('input')!;
+    const state = {
+      running: false, mode: 'chat' as GameMode, keysPressed: {}, nicknameInput: '', cursorPos: 0,
+    };
+    const handleModeInput = vi.fn();
+    const onModeKeyUp = vi.fn();
+    const openSettings = vi.fn();
+    dom.settingsButton.addEventListener('click', openSettings);
+    const listeners = vi.spyOn(document, 'addEventListener');
+    const windowListeners = vi.spyOn(window, 'addEventListener');
+    setupKeyboardInputHandlers({
+      dom, state, handleModeInput, onModeKeyUp,
+      isTextEditingMode: () => true,
+      closeSettings: vi.fn(), hasBlockedArrowTeleport: () => false,
+      canOpenCommandPaletteInMode: () => false, openCommandPalette: vi.fn(),
+      onPointerContextMenu: vi.fn(), getModeKeyUpTarget: () => 'pianoUse', onReleaseAllKeys: vi.fn(),
+      pasteIntoActiveTextInput: () => false, updateStatus: vi.fn(), setReplaceTextOnNextType: vi.fn(),
+    });
+
+    const key = (type: 'keydown' | 'keyup', code: string, options: KeyboardEventInit = {}) =>
+      document.activeElement!.dispatchEvent(new KeyboardEvent(type, {
+        bubbles: true, cancelable: true, code, altKey: true, ...options,
+      }));
+
+    try {
+      input.focus();
+      expect(key('keydown', 'Digit1')).toBe(true);
+      expect(document.activeElement).toBe(input);
+      expect(key('keydown', 'KeyS')).toBe(false);
+      expect(document.activeElement).toBe(dom.settingsButton);
+      key('keyup', 'KeyS');
+
+      state.running = true;
+      expect(key('keydown', 'Digit1')).toBe(false);
+      expect(document.activeElement).toBe(dom.canvas);
+      expect(key('keydown', 'Digit1', { altKey: false, repeat: true })).toBe(false);
+      key('keyup', 'Digit1', { altKey: false });
+      expect(key('keydown', 'KeyS')).toBe(false);
+      expect(document.activeElement).toBe(dom.settingsButton);
+      key('keyup', 'KeyS', { altKey: false });
+
+      for (const modal of [dom.settingsModal, dom.mobileCommandDialog]) {
+        dom.settingsModal.classList.toggle('hidden', modal !== dom.settingsModal);
+        dom.mobileCommandDialog.open = modal === dom.mobileCommandDialog;
+        const close = modal.querySelector('button')!;
+        close.focus();
+        expect(key('keydown', 'Digit1')).toBe(true);
+        expect(key('keydown', 'KeyS')).toBe(true);
+        expect(document.activeElement).toBe(close);
+      }
+      dom.mobileCommandDialog.open = false;
+
+      input.focus();
+      for (const options of [{ ctrlKey: true }, { metaKey: true }, { shiftKey: true }, { modifierAltGraph: true }, { isComposing: true }]) {
+        expect(key('keydown', 'Digit1', options)).toBe(true);
+        expect(key('keydown', 'KeyS', options)).toBe(true);
+        expect(document.activeElement).toBe(input);
+      }
+      expect(handleModeInput).not.toHaveBeenCalled();
+      expect(onModeKeyUp).not.toHaveBeenCalled();
+      expect(openSettings).not.toHaveBeenCalled();
+    } finally {
+      for (const [type, listener, options] of listeners.mock.calls) {
+        document.removeEventListener(type, listener, options);
+      }
+      for (const [type, listener, options] of windowListeners.mock.calls) {
+        window.removeEventListener(type, listener, options);
+      }
+    }
+  });
+});
+
 describe('keyboard context menu requests', () => {
   it.each([
     ['ContextMenu', false],
     ['F10', true],
   ])('handles %s while preserving the next pointer gesture', (code, shiftKey) => {
-    document.body.innerHTML = '<div class="hidden"></div><canvas tabindex="0"></canvas>';
-    const canvas = document.querySelector('canvas')!;
+    const dom = setUpKeyboardDom();
+    const { canvas } = dom;
     canvas.focus();
     const state = {
       running: true, mode: 'normal' as GameMode, keysPressed: {}, nicknameInput: '', cursorPos: 0,
@@ -21,7 +112,7 @@ describe('keyboard context menu requests', () => {
     const listeners = vi.spyOn(document, 'addEventListener');
     const windowListeners = vi.spyOn(window, 'addEventListener');
     setupKeyboardInputHandlers({
-      dom: { canvas, settingsModal: document.querySelector('div')! },
+      dom,
       state, openCommandPalette, onPointerContextMenu,
       handleModeInput: vi.fn(), isTextEditingMode: () => false,
       closeSettings: vi.fn(), hasBlockedArrowTeleport: () => false,
@@ -54,8 +145,8 @@ describe('keyboard context menu requests', () => {
 
 describe('audio shortcut key repeat', () => {
   it('toggles once per press while preserving arrows and numeric text repeat', () => {
-    document.body.innerHTML = '<div class="hidden"></div><canvas tabindex="0"></canvas>';
-    const canvas = document.querySelector('canvas')!;
+    const dom = setUpKeyboardDom();
+    const { canvas } = dom;
     canvas.focus();
     const state = {
       running: true, mode: 'normal' as GameMode, keysPressed: {}, nicknameInput: '', cursorPos: 0,
@@ -64,7 +155,7 @@ describe('audio shortcut key repeat', () => {
     const listeners = vi.spyOn(document, 'addEventListener');
     const windowListeners = vi.spyOn(window, 'addEventListener');
     setupKeyboardInputHandlers({
-      dom: { canvas, settingsModal: document.querySelector('div')! },
+      dom,
       state, handleModeInput,
       isTextEditingMode: (mode) => mode === 'chat',
       closeSettings: vi.fn(), hasBlockedArrowTeleport: () => false,
@@ -120,8 +211,8 @@ describe('audio shortcut key repeat', () => {
 
 describe('held keys after focus loss', () => {
   it('releases held keys when the window blurs or the tab is hidden', () => {
-    document.body.innerHTML = '<div class="hidden"></div><canvas tabindex="0"></canvas>';
-    const canvas = document.querySelector('canvas')!;
+    const dom = setUpKeyboardDom();
+    const { canvas } = dom;
     canvas.focus();
     const state = {
       running: true, mode: 'normal' as GameMode, keysPressed: {} as Record<string, boolean>, nicknameInput: '', cursorPos: 0,
@@ -130,7 +221,7 @@ describe('held keys after focus loss', () => {
     const listeners = vi.spyOn(document, 'addEventListener');
     const windowListeners = vi.spyOn(window, 'addEventListener');
     setupKeyboardInputHandlers({
-      dom: { canvas, settingsModal: document.querySelector('div')! },
+      dom,
       state, handleModeInput: vi.fn(),
       isTextEditingMode: () => false,
       closeSettings: vi.fn(), hasBlockedArrowTeleport: () => false,

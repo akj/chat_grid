@@ -50,7 +50,7 @@
         <span id="authModeSeparator" aria-hidden="true">or</span>
         <button id="showRegisterButton" type="button">Register</button>
         <button id="logoutButton" class="hidden">Log out</button>
-        <button id="settingsButton">Settings</button>
+        <button id="settingsButton" aria-keyshortcuts="Alt+S">Settings</button>
         <button id="disconnectButton" class="hidden">Disconnect</button>
         <button id="focusGridButton" class="hidden" aria-controls="gameCanvas">Chat Grid</button>
       </div>
@@ -67,6 +67,7 @@
           tabindex="0"
           class="hidden"
           aria-label="Chat Grid, press question mark for help."
+          aria-keyshortcuts="Alt+1"
         ></canvas>
         <section id="mobileControls" class="mobile-controls hidden" aria-label="Touch controls">
           <button

@@ -3465,6 +3465,8 @@ function getMobileCommands(): MobileCommand[] {
 setupKeyboardInputHandlers({
   dom: {
     settingsModal: dom.settingsModal,
+    settingsButton: dom.settingsButton,
+    mobileCommandDialog: dom.mobileCommandDialog,
     canvas: dom.canvas,
   },
   state,

@@ -4,6 +4,14 @@
       "title": "Chat Grid Help",
       "items": [
         {
+          "keys": "Alt+1",
+          "description": "Move focus to the Chat Grid when connected"
+        },
+        {
+          "keys": "Alt+S",
+          "description": "Move focus to the Settings button. Press Enter to open Settings."
+        },
+        {
           "keys": "Arrow keys or W/A/S/D",
           "description": "Move on the grid"
         },
