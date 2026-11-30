@@ -3,6 +3,7 @@
 mod admin;
 mod audio_settings;
 mod browser;
+mod builder;
 mod dialogs;
 mod doors;
 mod forms;
@@ -36,6 +37,7 @@ const SETTINGS: i32 = 6014;
 const ADMIN: i32 = 6090;
 const CHOOSE_FLOOR: i32 = 6016;
 const QUIT: i32 = 6015;
+const BUILDER: i32 = 6017;
 const ABOUT: i32 = 6020;
 const COMMANDS: i32 = 6021;
 const CHANGELOG: i32 = 6022;
@@ -67,6 +69,8 @@ struct App {
     pending_dialog: Option<dialogs::Pending>,
     dialog_active: bool,
     world_generation: u64,
+    builder: builder::Builder,
+    builder_option_parent: Option<Option<String>>,
     history: TextCtrl,
     messages: history::Messages,
     status: StaticText,
@@ -232,6 +236,8 @@ impl App {
                 }
                 self.admin_request = None;
                 self.world_generation = self.world_generation.wrapping_add(1);
+                self.builder = builder::Builder::default();
+                self.builder_option_parent = None;
                 self.clear_history();
                 self.state = SessionState::default();
                 self.reset_door_context();
@@ -303,6 +309,8 @@ impl App {
         }
         self.admin_request = None;
         self.world_generation = self.world_generation.wrapping_add(1);
+        self.builder = builder::Builder::default();
+        self.builder_option_parent = None;
         self.clear_history();
         self.state = SessionState::default();
         self.reset_door_context();
@@ -364,6 +372,8 @@ impl App {
                     self.status.set_label("Disconnected");
                     self.admin_request = None;
                     self.world_generation = self.world_generation.wrapping_add(1);
+                    self.builder = builder::Builder::default();
+                    self.builder_option_parent = None;
                     self.clear_history();
                     self.state = SessionState::default();
                     self.preferences.listen.clear_sessions();
@@ -389,6 +399,8 @@ impl App {
                         Some("welcome" | "world_restored" | "auth_required")
                     ) {
                         self.world_generation = self.world_generation.wrapping_add(1);
+                        self.builder = builder::Builder::default();
+                        self.builder_option_parent = None;
                     }
                     if matches!(
                         packet["type"].as_str(),
@@ -445,7 +457,7 @@ impl App {
                     self.present_piano(&packet);
                     if let Some(effects) = self.door_input.result(&packet) {
                         self.apply_door_effects(effects);
-                    } else {
+                    } else if !self.builder_result(&packet) {
                         self.present(&packet);
                     }
                     if let Some(notice) = crossing {
@@ -870,6 +882,7 @@ impl App {
             (_, 'l', true) => self.open_screen(Screen::Users),
             (_, 'i', true) => self.open_screen(Screen::Items),
             (_, 'a', true) => self.open_screen(Screen::AddItems),
+            (_, 'w', true) => self.open_builder(),
             (_, 'o', false) => self.select_here(ItemPurpose::Edit),
             (_, 'o', true) => self.select_here(ItemPurpose::Inspect),
             (_, 'z', true) => self.open_admin(),
@@ -989,6 +1002,7 @@ pub fn run() {
             .append_item(DISCONNECT, "&Disconnect", "Leave this grid")
             .append_separator()
             .append_item(SETTINGS, "&Settings", "Open settings")
+            .append_item(BUILDER, "World &Builder", "Build and edit the world")
             .append_item(
                 ADMIN,
                 "User administration",
@@ -1099,6 +1113,8 @@ pub fn run() {
             pending_dialog: None,
             dialog_active: false,
             world_generation: 0,
+            builder: builder::Builder::default(),
+            builder_option_parent: None,
             history,
             messages: history::Messages::default(),
             status,
@@ -1275,8 +1291,8 @@ pub fn run() {
                     let mut app = state.borrow_mut();
                     match command {
                         CONNECT => app.connect(), LOGIN => app.authenticate(false), REGISTER => app.authenticate(true),
+                        DISCONNECT => app.disconnect(), SETTINGS => app.settings(), BUILDER => app.open_builder(),
                         ADMIN => app.open_admin(),
-                        DISCONNECT => app.disconnect(), SETTINGS => app.settings(),
                         CHOOSE_FLOOR => app.choose_floor(),
                         UPDATES if app.update_check.is_none() => {
                             let (tx, rx) = mpsc::channel(); app.update_check = Some(rx);
