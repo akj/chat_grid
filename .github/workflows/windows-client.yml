@@ -1,0 +1,50 @@
+name: Windows client
+
+on:
+  pull_request:
+    paths:
+      - "desktop/**"
+      - "client/public/**"
+      - "server/**"
+      - ".github/workflows/windows-client.yml"
+  push:
+    tags: ["windows-v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-2025
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry
+            desktop/target
+          key: chatgrid-msvc-${{ hashFiles('desktop/Cargo.lock', 'desktop/rust-toolchain.toml') }}-${{ github.sha }}
+          restore-keys: |
+            chatgrid-msvc-${{ hashFiles('desktop/Cargo.lock', 'desktop/rust-toolchain.toml') }}-
+      - uses: astral-sh/setup-uv@v8.1.0
+      - uses: actions/setup-python@v6
+        with:
+          python-version-file: server/.python-version
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+      - run: uv run --project ../server --frozen --all-groups python scripts/test_session.py
+      - name: Build installer
+        run: |
+          $compiler = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
+          if (!(Test-Path -LiteralPath $compiler)) { choco install nsis --yes --no-progress }
+          ./installer/package.ps1 -MakeNsis $compiler
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ChatGrid-Windows-x64
+          path: desktop/dist/ChatGrid-*-windows-x64.exe
+          if-no-files-found: error

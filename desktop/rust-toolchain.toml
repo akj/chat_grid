@@ -1,0 +1,5 @@
+# Pins the compiler for everyone building desktop/; rustup installs it on first use.
+[toolchain]
+channel = "1.100.0"
+components = ["rustfmt", "clippy"]
+profile = "minimal"

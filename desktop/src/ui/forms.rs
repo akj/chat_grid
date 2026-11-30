@@ -1,0 +1,247 @@
+//! Native forms only collect user input; the server validates account and world rules.
+use chatgrid::session::SavedServers;
+use std::{cell::RefCell, rc::Rc};
+use wxdragon::prelude::*;
+
+pub(super) struct Credentials {
+    pub username: String,
+    pub password: String,
+    pub email: Option<String>,
+}
+
+pub(super) fn server(parent: &Frame, servers: &SavedServers) -> Option<String> {
+    let dialog = Dialog::builder(parent, "Connect to server")
+        .with_size(580, 230)
+        .build();
+    let layout = BoxSizer::builder(Orientation::Vertical).build();
+    let label = StaticText::builder(&dialog).with_label("Grid URL").build();
+    layout.add(&label, 0, SizerFlag::All, 8);
+    let address = ComboBox::builder(&dialog).build();
+    address.set_name("Grid URL");
+    for server in &servers.entries {
+        address.append(&server.url);
+    }
+    if !servers.entries.is_empty() {
+        address.set_selection(0);
+    }
+    layout.add(&address, 0, SizerFlag::Expand | SizerFlag::All, 8);
+    let help = StaticText::builder(&dialog)
+        .with_label("Enter the grid's web address, including its path.")
+        .build();
+    layout.add(&help, 0, SizerFlag::All, 8);
+    let feedback = StaticText::builder(&dialog).with_label("").build();
+    layout.add(&feedback, 0, SizerFlag::All, 8);
+    let buttons = BoxSizer::builder(Orientation::Horizontal).build();
+    let connect = Button::builder(&dialog)
+        .with_id(ID_OK)
+        .with_label("Connect")
+        .build();
+    let cancel = Button::builder(&dialog)
+        .with_id(ID_CANCEL)
+        .with_label("Cancel")
+        .build();
+    let result = Rc::new(RefCell::new(None));
+    let submitted = result.clone();
+    connect.on_click(move |event| {
+        event.event.skip(false);
+        let value = address.get_value().trim().to_owned();
+        if value.is_empty() {
+            feedback.set_label("Enter a grid URL.");
+            feedback.set_name("Enter a grid URL.");
+            dialog.layout();
+            dialog.fit();
+            address.set_focus();
+            return;
+        }
+        *submitted.borrow_mut() = Some(value);
+        dialog.end_modal(ID_OK);
+    });
+    cancel.on_click(move |_| dialog.end_modal(ID_CANCEL));
+    buttons.add(&connect, 0, SizerFlag::All, 8);
+    buttons.add(&cancel, 0, SizerFlag::All, 8);
+    layout.add_sizer(&buttons, 0, SizerFlag::All, 0);
+    dialog.set_sizer_and_fit(layout, true);
+    connect.set_default();
+    address.set_focus();
+    let accepted = dialog.show_modal() == ID_OK;
+    dialog.destroy();
+    if accepted {
+        result.borrow_mut().take()
+    } else {
+        None
+    }
+}
+
+pub(super) fn credentials(parent: &Frame, register: bool) -> Option<Credentials> {
+    let title = if register { "Register" } else { "Log in" };
+    let dialog = Dialog::builder(parent, title).with_size(520, 320).build();
+    let layout = BoxSizer::builder(Orientation::Vertical).build();
+    let username = input(&dialog, &layout, "Username", false);
+    let password = input(&dialog, &layout, "Password", true);
+    let email = register.then(|| input(&dialog, &layout, "Email (optional)", false));
+    let feedback = StaticText::builder(&dialog).with_label("").build();
+    layout.add(&feedback, 0, SizerFlag::All, 8);
+    let buttons = BoxSizer::builder(Orientation::Horizontal).build();
+    let submit = Button::builder(&dialog)
+        .with_id(ID_OK)
+        .with_label(title)
+        .build();
+    let cancel = Button::builder(&dialog)
+        .with_id(ID_CANCEL)
+        .with_label("Cancel")
+        .build();
+    let result = Rc::new(RefCell::new(None));
+    let submitted = result.clone();
+    submit.on_click(move |event| {
+        event.event.skip(false);
+        let name = username.get_value().trim().to_owned();
+        let secret = password.get_value();
+        if name.is_empty() || secret.is_empty() {
+            feedback.set_label("Enter a username and password.");
+            feedback.set_name("Enter a username and password.");
+            dialog.layout();
+            dialog.fit();
+            if name.is_empty() {
+                username.set_focus();
+            } else {
+                password.set_focus();
+            }
+            return;
+        }
+        let email = email
+            .map(|value| value.get_value().trim().to_owned())
+            .filter(|value| !value.is_empty());
+        password.change_value("");
+        *submitted.borrow_mut() = Some(Credentials {
+            username: name,
+            password: secret,
+            email,
+        });
+        dialog.end_modal(ID_OK);
+    });
+    cancel.on_click(move |_| dialog.end_modal(ID_CANCEL));
+    buttons.add(&submit, 0, SizerFlag::All, 8);
+    buttons.add(&cancel, 0, SizerFlag::All, 8);
+    layout.add_sizer(&buttons, 0, SizerFlag::All, 0);
+    dialog.set_sizer_and_fit(layout, true);
+    submit.set_default();
+    username.set_focus();
+    let accepted = dialog.show_modal() == ID_OK;
+    dialog.destroy();
+    if accepted {
+        result.borrow_mut().take()
+    } else {
+        None
+    }
+}
+
+fn input(dialog: &Dialog, layout: &BoxSizer, name: &str, secret: bool) -> TextCtrl {
+    let label = StaticText::builder(dialog).with_label(name).build();
+    layout.add(&label, 0, SizerFlag::All, 8);
+    let field = TextCtrl::builder(dialog)
+        .with_style(if secret {
+            TextCtrlStyle::Password
+        } else {
+            TextCtrlStyle::empty()
+        })
+        .build();
+    field.set_name(name);
+    layout.add(&field, 0, SizerFlag::Expand | SizerFlag::All, 8);
+    field
+}
+
+pub(super) fn document(parent: &Frame, title: &str, contents: &str) {
+    let dialog = Dialog::builder(parent, title).with_size(680, 560).build();
+    let layout = BoxSizer::builder(Orientation::Vertical).build();
+    let text = TextCtrl::builder(&dialog)
+        .with_style(TextCtrlStyle::MultiLine | TextCtrlStyle::ReadOnly)
+        .build();
+    text.set_name(title);
+    text.change_value(contents);
+    text.set_insertion_point(0);
+    layout.add(&text, 1, SizerFlag::Expand | SizerFlag::All, 8);
+    let close = Button::builder(&dialog)
+        .with_id(ID_CANCEL)
+        .with_label("Close")
+        .build();
+    close.on_click(move |_| dialog.end_modal(ID_CANCEL));
+    layout.add(&close, 0, SizerFlag::All, 8);
+    dialog.set_sizer(layout, true);
+    text.set_focus();
+    dialog.show_modal();
+    dialog.destroy();
+}
+
+pub(super) fn settings(parent: &Frame, current: &super::Preferences) -> Option<super::Preferences> {
+    let dialog = Dialog::builder(parent, "Settings")
+        .with_size(480, 260)
+        .build();
+    let layout = BoxSizer::builder(Orientation::Vertical).build();
+    let speech = CheckBox::builder(&dialog)
+        .with_label("Speak world events with screen reader")
+        .build();
+    speech.set_value(current.speech_enabled);
+    layout.add(&speech, 0, SizerFlag::All, 8);
+    let sounds = CheckBox::builder(&dialog)
+        .with_label("Play interface sounds")
+        .build();
+    sounds.set_value(current.sounds_enabled);
+    layout.add(&sounds, 0, SizerFlag::All, 8);
+    let buttons = BoxSizer::builder(Orientation::Horizontal).build();
+    let save = Button::builder(&dialog)
+        .with_id(ID_OK)
+        .with_label("Save")
+        .build();
+    let cancel = Button::builder(&dialog)
+        .with_id(ID_CANCEL)
+        .with_label("Cancel")
+        .build();
+    save.on_click(move |_| dialog.end_modal(ID_OK));
+    cancel.on_click(move |_| dialog.end_modal(ID_CANCEL));
+    buttons.add(&save, 0, SizerFlag::All, 8);
+    buttons.add(&cancel, 0, SizerFlag::All, 8);
+    layout.add_sizer(&buttons, 0, SizerFlag::All, 0);
+    dialog.set_sizer_and_fit(layout, true);
+    speech.set_focus();
+    let result = (dialog.show_modal() == ID_OK).then(|| super::Preferences {
+        speech_enabled: speech.get_value(),
+        sounds_enabled: sounds.get_value(),
+    });
+    dialog.destroy();
+    result
+}
+
+pub(super) fn text(
+    parent: &Frame,
+    title: &str,
+    label: &str,
+    initial: &str,
+    max_length: usize,
+) -> Option<String> {
+    let dialog = Dialog::builder(parent, title).with_size(520, 220).build();
+    let layout = BoxSizer::builder(Orientation::Vertical).build();
+    let field = input(&dialog, &layout, label, false);
+    field.change_value(initial);
+    field.set_max_length(max_length);
+    let buttons = BoxSizer::builder(Orientation::Horizontal).build();
+    let save = Button::builder(&dialog)
+        .with_id(ID_OK)
+        .with_label("Save")
+        .build();
+    let cancel = Button::builder(&dialog)
+        .with_id(ID_CANCEL)
+        .with_label("Cancel")
+        .build();
+    save.on_click(move |_| dialog.end_modal(ID_OK));
+    cancel.on_click(move |_| dialog.end_modal(ID_CANCEL));
+    buttons.add(&save, 0, SizerFlag::All, 8);
+    buttons.add(&cancel, 0, SizerFlag::All, 8);
+    layout.add_sizer(&buttons, 0, SizerFlag::All, 0);
+    dialog.set_sizer_and_fit(layout, true);
+    save.set_default();
+    field.set_focus();
+    field.set_selection(0, -1);
+    let result = (dialog.show_modal() == ID_OK).then(|| field.get_value());
+    dialog.destroy();
+    result
+}

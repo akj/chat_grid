@@ -1,0 +1,170 @@
+//! Desktop releases come from ChatGrid's distribution channel, independent of the connected grid.
+use semver::Version;
+use serde::Deserialize;
+use sha2::{Digest, Sha256};
+use std::{
+    io::{Read, Write},
+    process::Command,
+    time::Duration,
+};
+
+const REPO: &str = "https://github.com/jage9/chat_grid";
+const FEED: &str = "https://api.github.com/repos/jage9/chat_grid/releases?per_page=100";
+const MAX_BYTES: u64 = 128 * 1024 * 1024;
+
+#[derive(Deserialize)]
+struct Entry {
+    tag_name: String,
+    prerelease: bool,
+    draft: bool,
+    assets: Vec<Asset>,
+}
+
+#[derive(Deserialize)]
+struct Asset {
+    name: String,
+    digest: Option<String>,
+    size: u64,
+}
+
+pub struct Release {
+    pub version: String,
+    digest: [u8; 32],
+    size: u64,
+}
+
+fn latest(entries: Vec<Entry>, current: &Version) -> Result<Option<Release>, String> {
+    let Some((version, entry)) = entries
+        .into_iter()
+        .filter(|e| !e.prerelease && !e.draft)
+        .filter_map(|e| {
+            Some((
+                Version::parse(e.tag_name.strip_prefix("windows-v")?).ok()?,
+                e,
+            ))
+        })
+        .filter(|(v, _)| v > current && v.pre.is_empty() && v.build.is_empty())
+        .max_by(|a, b| a.0.cmp(&b.0))
+    else {
+        return Ok(None);
+    };
+    let asset = entry
+        .assets
+        .into_iter()
+        .find(|a| a.name == filename(&version.to_string()))
+        .ok_or("The Windows release has no installer.")?;
+    let digest = asset
+        .digest
+        .as_deref()
+        .and_then(|s| s.strip_prefix("sha256:"))
+        .filter(|s| s.len() == 64 && s.bytes().all(|c| c.is_ascii_hexdigit()))
+        .ok_or("The installer has no valid SHA-256 digest.")?;
+    if !(1..=MAX_BYTES).contains(&asset.size) {
+        return Err("Unexpected installer size.".into());
+    }
+    let digest =
+        std::array::from_fn(|i| u8::from_str_radix(&digest[2 * i..2 * i + 2], 16).unwrap());
+    Ok(Some(Release {
+        version: version.to_string(),
+        digest,
+        size: asset.size,
+    }))
+}
+
+fn filename(version: &str) -> String {
+    format!("ChatGrid-{version}-windows-x64.exe")
+}
+
+fn agent() -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(120)))
+        .user_agent(concat!("ChatGrid/", env!("CARGO_PKG_VERSION")))
+        .build()
+        .into()
+}
+
+pub fn check() -> Result<Option<Release>, String> {
+    let entries = agent()
+        .get(FEED)
+        .call()
+        .map_err(|e| e.to_string())?
+        .body_mut()
+        .with_config()
+        .limit(4 * 1024 * 1024)
+        .read_json()
+        .map_err(|e| e.to_string())?;
+    latest(entries, &Version::parse(env!("CARGO_PKG_VERSION")).unwrap())
+}
+
+impl Release {
+    pub fn install(&self) -> Result<(), String> {
+        let name = filename(&self.version);
+        let url = format!("{REPO}/releases/download/windows-v{}/{name}", self.version);
+        let dir = tempfile::Builder::new()
+            .prefix("ChatGrid-update-")
+            .tempdir()
+            .map_err(|e| e.to_string())?;
+        let path = dir.path().join(name);
+        let mut response = agent().get(url).call().map_err(|e| e.to_string())?;
+        let mut reader = response.body_mut().as_reader().take(self.size + 1);
+        let mut file = std::fs::File::create_new(&path).map_err(|e| e.to_string())?;
+        let mut hash = Sha256::new();
+        let mut buf = [0; 65536];
+        let mut len = 0;
+        loop {
+            let n = reader.read(&mut buf).map_err(|e| e.to_string())?;
+            if n == 0 {
+                break;
+            }
+            file.write_all(&buf[..n]).map_err(|e| e.to_string())?;
+            hash.update(&buf[..n]);
+            len += n as u64;
+        }
+        if len != self.size || hash.finalize().as_slice() != self.digest {
+            return Err("Installer verification failed.".into());
+        }
+        file.sync_all().map_err(|e| e.to_string())?;
+        drop(file);
+        Command::new(path).spawn().map_err(|e| e.to_string())?;
+        let _ = dir.keep();
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn selects_verified_newer_desktop_channel_only() {
+        let entry = |tag: &str, digest: Option<String>| Entry {
+            tag_name: tag.into(),
+            draft: false,
+            prerelease: false,
+            assets: vec![Asset {
+                name: filename("0.2.0"),
+                size: 100,
+                digest,
+            }],
+        };
+        let current = Version::new(0, 1, 0);
+        assert!(
+            latest(
+                vec![entry("v4.0.0", None), entry("windows-v0.1.0", None)],
+                &current
+            )
+            .unwrap()
+            .is_none()
+        );
+        assert!(latest(vec![entry("windows-v0.2.0", None)], &current).is_err());
+        let release = latest(
+            vec![entry(
+                "windows-v0.2.0",
+                Some(format!("sha256:{}", "ac".repeat(32))),
+            )],
+            &current,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(release.version, "0.2.0");
+    }
+}

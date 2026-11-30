@@ -7,6 +7,8 @@ Chat Grid is designed to be run on a secure server with users connecting via a w
 
 ## Local Run
 
+A native Windows client is also in development. Its build instructions and current feature coverage are in the [Windows client guide](desktop/README.md).
+
 1) Start server
 ```bash
 cd server

@@ -1,0 +1,203 @@
+param(
+    [Parameter(Mandatory = $true)][string]$Executable,
+    [switch]$OnTestDesktop,
+    [string]$Report
+)
+
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName UIAutomationClient
+Add-Type -AssemblyName UIAutomationTypes
+
+$executablePath = (Resolve-Path -LiteralPath $Executable).Path
+$profilePath = Join-Path ([IO.Path]::GetTempPath()) ('chgrid-uia-' + [Guid]::NewGuid().ToString('N'))
+[IO.Directory]::CreateDirectory($profilePath) | Out-Null
+# Keep the application's windows on a private desktop throughout the test.
+Add-Type -TypeDefinition @"
+using System;
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Text;
+public sealed class ChatGridTestDesktop : IDisposable {
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct StartupInfo {
+        public int cb; public string reserved; public string desktop; public string title;
+        public int x, y, width, height, charsX, charsY, fill, flags;
+        public short show, reservedSize; public IntPtr reservedData, input, output, error;
+    }
+    [StructLayout(LayoutKind.Sequential)]
+    struct ProcessInfo { public IntPtr process, thread; public int processId, threadId; }
+    [DllImport("user32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
+    static extern IntPtr CreateDesktop(string name, IntPtr device, IntPtr mode, int flags, uint access, IntPtr attributes);
+    [DllImport("user32.dll", SetLastError=true)] static extern bool SetThreadDesktop(IntPtr desktop);
+    [DllImport("user32.dll")] static extern IntPtr GetThreadDesktop(uint threadId);
+    [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+    [DllImport("user32.dll")] static extern bool CloseDesktop(IntPtr desktop);
+    [DllImport("user32.dll")] public static extern IntPtr GetMenu(IntPtr window);
+    [DllImport("user32.dll")] public static extern IntPtr GetSubMenu(IntPtr menu, int position);
+    [DllImport("user32.dll")] public static extern int GetMenuItemCount(IntPtr menu);
+    [DllImport("user32.dll")] public static extern uint GetMenuItemID(IntPtr menu, int position);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetMenuString(IntPtr menu, uint item, StringBuilder text, int maximum, uint flags);
+    [DllImport("user32.dll", SetLastError=true)] public static extern bool PostMessage(IntPtr window, uint message, IntPtr wparam, IntPtr lparam);
+    [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
+    [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
+    static extern bool CreateProcess(string application, StringBuilder command, IntPtr processAttributes,
+        IntPtr threadAttributes, bool inherit, uint flags, IntPtr environment, string directory,
+        ref StartupInfo startup, out ProcessInfo result);
+    readonly IntPtr desktop;
+    readonly string name;
+    public ChatGridTestDesktop() {
+        name = "ChatGridTest-" + Guid.NewGuid().ToString("N");
+        desktop = CreateDesktop(name, IntPtr.Zero, IntPtr.Zero, 0, 0x01FF, IntPtr.Zero);
+        if (desktop == IntPtr.Zero) throw new Win32Exception();
+    }
+    public Process Start(string executable, string arguments, string profile) {
+        var startup = new StartupInfo { cb = Marshal.SizeOf<StartupInfo>(), desktop = name, flags = 1, show = 1 };
+        ProcessInfo info;
+        var old = Environment.GetEnvironmentVariable("APPDATA");
+        try {
+            Environment.SetEnvironmentVariable("APPDATA", profile);
+            if (!CreateProcess(executable, new StringBuilder("\"" + executable + "\" " + arguments), IntPtr.Zero, IntPtr.Zero,
+                false, 0, IntPtr.Zero, System.IO.Path.GetDirectoryName(executable), ref startup, out info))
+                throw new Win32Exception();
+        } finally { Environment.SetEnvironmentVariable("APPDATA", old); }
+        var process = Process.GetProcessById(info.processId);
+        var handle = process.Handle;
+        CloseHandle(info.thread); CloseHandle(info.process);
+        return process;
+    }
+    public void Dispose() { CloseDesktop(desktop); }
+}
+"@
+if (-not $OnTestDesktop) {
+    $testDesktop = New-Object ChatGridTestDesktop
+    $reportPath = Join-Path $profilePath 'ui-smoke.log'
+    $hostExecutable = (Get-Process -Id $PID).Path
+    $arguments = '-NoLogo -NoProfile -ExecutionPolicy Bypass -File "' + $PSCommandPath + '" -Executable "' + $executablePath + '" -OnTestDesktop -Report "' + $reportPath + '"'
+    $harness = $testDesktop.Start($hostExecutable, $arguments, $profilePath)
+    try {
+        if (-not $harness.WaitForExit(120000)) { throw 'Isolated UI harness did not finish within two minutes.' }
+        if (Test-Path -LiteralPath $reportPath) { Get-Content -LiteralPath $reportPath | Where-Object { $_ -match '^PASS:|^Isolated test profile:|Error|Exception|failed' } | Select-Object -Last 15 }
+        if ($harness.ExitCode -ne 0) { throw "The isolated native UI checks failed (exit $($harness.ExitCode))." }
+        exit 0
+    }
+    finally { $harness.Dispose(); $testDesktop.Dispose() }
+}
+if ($Report) { Start-Transcript -LiteralPath $Report | Out-Null }
+$start = New-Object Diagnostics.ProcessStartInfo
+$start.FileName = $executablePath
+$start.WorkingDirectory = Split-Path -Parent $executablePath
+$start.UseShellExecute = $false
+$start.EnvironmentVariables['APPDATA'] = $profilePath
+$process = [Diagnostics.Process]::Start($start)
+
+function Find-NamedElement($Parent, [string]$Name, [int]$TimeoutSeconds = 10, $ControlType = $null) {
+    $conditions = @(
+        (New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty, $Name)),
+        (New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ProcessIdProperty, $process.Id))
+    )
+    if ($null -ne $ControlType) {
+        $conditions += New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ControlTypeProperty, $ControlType)
+    }
+    $condition = New-Object Windows.Automation.AndCondition([Windows.Automation.Condition[]]$conditions)
+    $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
+    do {
+        $element = $Parent.FindFirst([Windows.Automation.TreeScope]::Descendants, $condition)
+        if ($null -ne $element) { return $element }
+        if ($process.HasExited) { throw "ChatGrid exited with code $($process.ExitCode)." }
+        Start-Sleep -Milliseconds 100
+    } while ([DateTime]::UtcNow -lt $deadline)
+    $visibleNames = @($root.FindAll([Windows.Automation.TreeScope]::Children, $processCondition) | ForEach-Object { $_.Current.Name }) -join ', '
+    throw "Accessible element '$Name' was not found. Process windows: $visibleNames"
+}
+
+function Invoke-Element($Element) {
+    $pattern = $null
+    if (-not $Element.TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern, [ref]$pattern)) {
+        throw "Accessible element '$($Element.Current.Name)' does not expose Invoke."
+    }
+    $handle = [IntPtr]$Element.Current.NativeWindowHandle
+    if ($handle -ne [IntPtr]::Zero) {
+        if (-not [ChatGridTestDesktop]::PostMessage($handle, 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero)) {
+            throw "Could not dispatch a native click to '$($Element.Current.Name)'."
+        }
+    } else {
+        try { $pattern.Invoke() }
+        catch { throw "Could not invoke '$($Element.Current.Name)': $_" }
+    }
+}
+
+try {
+    $processCondition = New-Object Windows.Automation.PropertyCondition(
+        [Windows.Automation.AutomationElement]::ProcessIdProperty, $process.Id
+    )
+    $titleCondition = New-Object Windows.Automation.PropertyCondition(
+        [Windows.Automation.AutomationElement]::NameProperty, 'ChatGrid'
+    )
+    $windowCondition = New-Object Windows.Automation.AndCondition($processCondition, $titleCondition)
+    $root = [Windows.Automation.AutomationElement]::RootElement
+    $deadline = [DateTime]::UtcNow.AddSeconds(20)
+    do {
+        $window = $root.FindFirst([Windows.Automation.TreeScope]::Children, $windowCondition)
+        if ($null -ne $window) { break }
+        if ($process.HasExited) { throw "ChatGrid exited with code $($process.ExitCode)." }
+        Start-Sleep -Milliseconds 100
+    } while ([DateTime]::UtcNow -lt $deadline)
+    if ($null -eq $window) {
+        $windows = $root.FindAll([Windows.Automation.TreeScope]::Children, $processCondition)
+        $names = @($windows | ForEach-Object {
+            $_.Current.Name
+            $_.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current.Name }
+        }) -join ', '
+
+        throw "ChatGrid did not expose its main window. Process windows: $names"
+    }
+    if ($window.Current.Name -ne 'ChatGrid') { throw 'Unexpected application title.' }
+    Find-NamedElement $window 'ChatGrid' | Out-Null
+    Find-NamedElement $window 'History' | Out-Null
+    Find-NamedElement $window 'Chat' | Out-Null
+    Invoke-Element (Find-NamedElement $window 'Connect to server...' -ControlType ([Windows.Automation.ControlType]::Button))
+    $dialog = Find-NamedElement $root 'Connect to server'
+    $address = Find-NamedElement $dialog 'Grid URL' -ControlType ([Windows.Automation.ControlType]::ComboBox)
+    $value = $null
+    if (-not $address.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern, [ref]$value)) {
+        $editCondition = New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Edit)
+        $edit = $address.FindFirst([Windows.Automation.TreeScope]::Descendants, $editCondition)
+        if ($null -eq $edit) { throw 'The server address does not expose an accessible text entry.' }
+        $value = $edit.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)
+    }
+    if ($value.Current.Value -ne '') { throw 'First launch must have an empty server address.' }
+    Invoke-Element (Find-NamedElement $dialog 'Connect')
+    Find-NamedElement $dialog 'Enter a grid URL.' | Out-Null
+    Invoke-Element (Find-NamedElement $dialog 'Cancel')
+    $mainHandle = [IntPtr]$window.Current.NativeWindowHandle
+    $helpMenu = [ChatGridTestDesktop]::GetSubMenu([ChatGridTestDesktop]::GetMenu($mainHandle), 1)
+    if ([ChatGridTestDesktop]::GetMenuItemCount($helpMenu) -ne 4) { throw 'Help must have exactly four commands.' }
+    $expectedHelp = @('About', 'Commands', 'Check for updates', 'Changelog')
+    $dialogTitles = @('About ChatGrid', 'Commands', '', 'Changelog')
+    for ($index = 0; $index -lt $expectedHelp.Count; $index++) {
+        $text = New-Object Text.StringBuilder 256
+        [void][ChatGridTestDesktop]::GetMenuString($helpMenu, $index, $text, $text.Capacity, 0x0400)
+        if ($text.ToString().Replace('&', '') -ne $expectedHelp[$index]) { throw "Unexpected Help command: $text" }
+        if ($index -eq 2) { continue }
+        $commandId = [ChatGridTestDesktop]::GetMenuItemID($helpMenu, $index)
+        [void][ChatGridTestDesktop]::PostMessage($mainHandle, 0x0111, [IntPtr]$commandId, [IntPtr]::Zero)
+        $document = Find-NamedElement $root $dialogTitles[$index]
+        $contents = Find-NamedElement $document $dialogTitles[$index] -ControlType ([Windows.Automation.ControlType]::Edit)
+        $documentValue = $contents.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)
+        if ([string]::IsNullOrWhiteSpace($documentValue.Current.Value)) { throw 'Help document is empty.' }
+        Invoke-Element (Find-NamedElement $document 'Close' -ControlType ([Windows.Automation.ControlType]::Button))
+    }
+    Write-Output 'PASS: native main window, accessible grid/history/chat, empty Connect form, validation, cancellation, four Help commands and document dismissal.'
+    Write-Output "Isolated test profile: $profilePath"
+}
+finally {
+    if (-not $process.HasExited) {
+        [void]$process.CloseMainWindow()
+        if (-not $process.WaitForExit(5000)) { $process.Kill() }
+    }
+    $process.Dispose()
+    if ($Report) { Stop-Transcript | Out-Null }
+}
+
+exit 0
