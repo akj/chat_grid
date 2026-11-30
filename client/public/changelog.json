@@ -3,6 +3,7 @@
     {
       "date": "November 29, 2026",
       "items": [
+        "Added private messages. Choose Send private message from a user's Actions menu, type /msg followed by their nickname and message, or use the apostrophe shortcut. Public and private messages have distinct sounds.",
         "Added signs and whiteboards. Signs have a single message set by the owner. Whiteboards have up to 20 messages, which anyone can write or erase."
       ]
     },
