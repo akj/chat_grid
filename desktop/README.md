@@ -8,6 +8,8 @@ The first milestone covers connecting, registration, login, movement, facing, pu
 
 Use `/msg Alex Hello` or `'Alex Hello` in chat. Quote full names containing spaces, for example `/msg "Alex Lee" Hello`. The server owns command syntax and recipient matching. Sending keeps the compose draft until the server confirms delivery. Validation or delivery errors keep it for correction, and changing focus while waiting does not redirect focus when the result arrives. The connected server must advertise `chat_submit` support before the native client transmits compose text.
 
+The floor map shows your current level. Right-click an item to open its actions. If several items occupy the same square, choose one from the list. You can edit an item remotely when you have permission. To pick it up, move onto a square it occupies.
+
 ## Building and checking
 
 On a voice-enabled grid, Windows joins the same LiveKit room as the browser. Press **M** to start transmitting on the default Windows microphone and press **M** again to mute. Microphone transmission starts muted on each connection. Remote voices use each speaker's confirmed grid position.

@@ -9,7 +9,8 @@ param(
     [switch]$TestRegions,
     [switch]$TestTravelators,
     [switch]$TestDoors,
-    [switch]$TestWorldBuilders
+    [switch]$TestWorldBuilders,
+    [switch]$TestMap
 )
 
 $ErrorActionPreference = 'Stop'
@@ -45,6 +46,14 @@ public sealed class ChatGridTestDesktop : IDisposable {
     [DllImport("user32.dll")] public static extern uint GetMenuItemID(IntPtr menu, int position);
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetMenuString(IntPtr menu, uint item, StringBuilder text, int maximum, uint flags);
     [DllImport("user32.dll", SetLastError=true)] public static extern bool PostMessage(IntPtr window, uint message, IntPtr wparam, IntPtr lparam);
+    [StructLayout(LayoutKind.Sequential)] struct ClientRect { public int left,top,right,bottom; }
+    [DllImport("user32.dll", SetLastError=true)] static extern bool GetClientRect(IntPtr window,out ClientRect rect);
+    public static int[] ClientSize(IntPtr window) {
+        ClientRect rect;
+        if (!GetClientRect(window,out rect)) throw new Win32Exception();
+        return new [] {rect.right-rect.left,rect.bottom-rect.top};
+    }
+
     [DllImport("user32.dll", SetLastError=true)]
     static extern IntPtr SendMessageTimeout(IntPtr window, uint message, IntPtr wparam, IntPtr lparam, uint flags, uint timeout, out IntPtr result);
     [DllImport("user32.dll", EntryPoint="SendMessageTimeoutW", SetLastError=true)]
@@ -137,6 +146,7 @@ if (-not $OnTestDesktop) {
     if ($TestBuilder) { $arguments += ' -TestBuilder' }
     if ($TestDoors) { $arguments += ' -TestDoors' }
     if ($TestWorldBuilders) { $arguments += ' -TestWorldBuilders' }
+    if ($TestMap) { $arguments += ' -TestMap' }
     if ($ServerUrl) { $arguments += ' -ServerUrl "' + $ServerUrl + '"' }
     if ($PianoScenario) { $arguments += ' -PianoScenario' }
     if ($WritingScenario) { $arguments += ' -WritingScenario' }
@@ -678,6 +688,7 @@ try {
             Write-Output 'PASS: create role, assign role, ban and unban a fixture account, and cancel account deletion.'
         }
         if ($env:CHGRID_UI_RESTART_DIR) { . (Join-Path $PSScriptRoot 'reconnect-scenario.ps1') }
+        if ($TestMap) { . (Join-Path $PSScriptRoot 'map-scenario.ps1') }
         if ($PianoScenario -or $WritingScenario) {
             . (Join-Path $PSScriptRoot 'item-scenario.ps1')
             if ($WritingScenario) { . (Join-Path $PSScriptRoot 'writing-scenario.ps1') }
