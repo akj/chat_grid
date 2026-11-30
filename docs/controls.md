@@ -230,6 +230,7 @@ Applies to effect select, user/item list modes, item selection, item property li
 - **Set start edge** adjusts the entrance and **Set end edge** adjusts the exit. East/west belts adjust along X and slide along Y. North/south belts adjust along Y and slide along X. **Slide vertically** or **Slide horizontally** moves both edges together. Space reads help for the selected row.
 - **Elevation** sets the height for the whole belt. Every belt square needs platform support at that elevation, and a belt needs at least two squares. Choose **Create travelator** to save a draft. Edits to existing belts save as the server accepts them. **Delete travelator** asks for confirmation.
 - During play, the entrance has its own step sound. Walk one square toward the exit to board. Landing farther along the belt starts the ride immediately. Use the normal movement keys to step off or walk against the belt. Doors, keypads and teleporters still work while riding.
+- Nearby players hear the boarding sound and the slide following the rider. Walking on the belt plays the platform's usual footsteps. Standing still while the belt carries you produces only the slide.
 
 ### Ambiance editor (World Builder)
 
