@@ -125,7 +125,7 @@ if (-not $OnTestDesktop) {
     if ($PianoScenario) { $arguments += ' -PianoScenario' }
     $harness = $testDesktop.Start($hostExecutable, $arguments, $profilePath)
     try {
-        if (-not $harness.WaitForExit(120000)) { throw 'Isolated UI harness did not finish within two minutes.' }
+        if (-not $harness.WaitForExit(180000)) { throw 'Isolated UI harness did not finish within three minutes.' }
         if ($harness.ExitCode -ne 0 -and (Test-Path -LiteralPath $reportPath)) { Get-Content -LiteralPath $reportPath | Where-Object { $_ -match 'Error|Exception|failed' } | Select-Object -Last 8 }
         if ($harness.ExitCode -ne 0) { throw "The isolated native UI checks failed (exit $($harness.ExitCode))." }
         exit 0

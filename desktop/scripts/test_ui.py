@@ -101,7 +101,7 @@ def main() -> None:
         items.save_state()
         if args.piano:
             listener = auth.register("PianoObserver", "Native-Test-Password")
-            auth.set_last_position(listener.user.id, 0, 0, 40)
+            auth.set_last_position(listener.user.id, 3, 0, 40)
         if args.doors:
             from argon2 import PasswordHasher
             from app.models import WallDoor
@@ -180,6 +180,15 @@ def main() -> None:
 
         def send_during_dialog() -> None:
             try:
+                # Keep the discovery fixture's Scout as the nearest user until
+                # this auxiliary peer is actually needed by its UI scenario.
+                first_marker = marker if args.dialog_packets else elevator_marker
+                deadline = time.monotonic() + 60
+                while not first_marker.exists():
+                    if stop.wait(0.05):
+                        return
+                    if time.monotonic() > deadline:
+                        raise RuntimeError("Native helper scenario never started")
                 with connect(
                     f"ws://127.0.0.1:{port}/native-ui/ws",
                     origin=f"http://127.0.0.1:{port}",
@@ -210,12 +219,6 @@ def main() -> None:
                             pass
 
                     if args.dialog_packets:
-                        while not marker.exists():
-                            if stop.is_set():
-                                return
-                            drain_peer()
-                            if time.monotonic() > deadline:
-                                raise RuntimeError("Native edit form never opened")
                         peer.send(
                             json.dumps(
                                 {
@@ -400,7 +403,7 @@ def main() -> None:
                     cwd=desktop,
                     env=environment,
                     check=True,
-                    timeout=180,
+                    timeout=240,
                     capture_output=True,
                     text=True,
                     encoding="utf-8",
