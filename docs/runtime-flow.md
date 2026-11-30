@@ -14,7 +14,7 @@ Deleting or shrinking a platform moves anyone whose square loses support to `0, 
 
 A travelator occupies a straight, one-square-wide path at one elevation. The ordered endpoints define the direction. Stepping or teleporting onto the entrance plays the entrance cue and leaves the player there until they move forward. Entering any other belt square starts the ride, including arrival by teleport. The start cue and the repeating slide sound begin together. Leaving the belt stops the slide.
 
-The belt advances one square every half walking interval (100 ms at the current walking speed). Manual steps keep their usual cadence. The next belt step uses the same platform, door and wall passage rules as a walking step. A blocked rider stays on the belt and can use a door, enter a PIN, step sideways or teleport. A clear exit carries the rider one square past the endpoint.
+Each travelator sets its own time per square, from 0.05 to 1.00 seconds in increments of 0.01. New belts and older saves default to 0.10 seconds per square. Riders use the current setting each step. Manual steps keep their usual cadence. The next belt step uses the same platform, door and wall passage rules as a walking step. A blocked rider stays on the belt and can use a door, enter a PIN, step sideways or teleport. A clear exit carries the rider one square past the endpoint.
 
 ## Connect Flow
 

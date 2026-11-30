@@ -34,6 +34,40 @@ async def test_belt_and_walking_have_independent_budgets(world, monkeypatch):
     assert client.x == 22
 
 
+async def test_live_speed_changes_recompute_both_buckets_with_current_speed(
+    world, monkeypatch
+):
+    belt = add_belt(world)
+    client = world.join("Rider", x=21, y=20)
+    now = 100_000
+    monkeypatch.setattr(world.server.item_service, "now_ms", lambda: now)
+    await move(world, client, 22, belt=belt)
+    assert client.x == 22
+    world.server.travelator_service.update(belt.id, {"secondsPerSquare": 1})
+    now += 999
+    await move(world, client, 23, belt=belt)
+    assert client.x == 22
+    now += 1
+    await move(world, client, 23, belt=belt)
+    assert client.x == 23
+    world.server.travelator_service.update(belt.id, {"secondsPerSquare": 0.05})
+    now += 49
+    await move(world, client, 24, belt=belt)
+    assert client.x == 23
+    now += 1
+    await move(world, client, 24, belt=belt)
+    assert client.x == 24
+
+
+async def test_belt_cadence_tolerates_small_network_jitter(world, monkeypatch):
+    belt = add_belt(world)
+    client = world.join("Rider", x=21, y=20)
+    for timestamp, destination in ((100_001, 22), (100_100, 23), (100_201, 24)):
+        monkeypatch.setattr(world.server.item_service, "now_ms", lambda: timestamp)
+        await move(world, client, destination, belt=belt)
+        assert client.x == destination
+
+
 @pytest.mark.parametrize("x,y", [(20, 20), (23, 20), (21, 21)])
 async def test_belt_rejects_backward_sideways_and_multiple_steps(world, x, y):
     belt = add_belt(world)

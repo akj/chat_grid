@@ -1,12 +1,8 @@
+import { TRAVELATOR_SPEED } from '../state/travelators';
+import type { Travelator } from '../state/gameState';
+
 type Position = { x: number; y: number; z: number };
-export type TravelatorPath = {
-  id: string;
-  startX: number;
-  startY: number;
-  endX: number;
-  endY: number;
-  floorZ: number;
-};
+export type TravelatorPath = Omit<Travelator, 'name'>;
 
 /** Find the straight, inclusive belt beneath a world position. */
 export function travelatorAt(paths: Iterable<TravelatorPath>, position: Position): TravelatorPath | undefined {
@@ -24,7 +20,6 @@ export function isTravelatorEntrance(path: TravelatorPath, position: Position): 
 type Dependencies = {
   paths: () => Iterable<TravelatorPath>;
   position: () => Position;
-  intervalMs: () => number;
   move: (dx: number, dy: number, travelatorId: string) => void;
   playEntrance: () => void;
   playStart: () => void;
@@ -35,7 +30,7 @@ type Dependencies = {
 export class TravelatorMovement {
   private previousPosition: Position | null = null;
   private activeId: string | null = null;
-  private nextStepAt = 0;
+  private lastStepAt = 0;
   private stopLoop: (() => void) | null = null;
   private loopGeneration = 0;
   private loopEnabled = false;
@@ -53,7 +48,7 @@ export class TravelatorMovement {
   }
 
   /** Reconcile walking, teleport arrivals, deletion, and changes to a belt. */
-  observe(now: number, soundEnabled: boolean): void {
+  observe(now: number, soundEnabled: boolean): TravelatorPath | undefined {
     const position = this.deps.position();
     const path = travelatorAt(this.deps.paths(), position);
     const changed = !this.previousPosition || position.x !== this.previousPosition.x
@@ -62,20 +57,21 @@ export class TravelatorMovement {
     const activeId = path && (path.id === this.activeId || !isTravelatorEntrance(path, position)) ? path.id : null;
     if (activeId !== this.activeId) {
       this.activeId = activeId;
-      this.nextStepAt = now + this.deps.intervalMs();
+      this.lastStepAt = now;
       if (activeId && soundEnabled) this.deps.playStart();
     }
     this.previousPosition = { ...position };
     this.setLoopEnabled(soundEnabled && activeId !== null);
+    return activeId ? path : undefined;
   }
 
   /** Attempt one ordinary validated step, including collision handling. */
   tick(now: number, soundEnabled: boolean): void {
-    this.observe(now, soundEnabled);
-    if (!this.activeId || now < this.nextStepAt) return;
-    const path = travelatorAt(this.deps.paths(), this.deps.position());
+    const path = this.observe(now, soundEnabled);
     if (!path) return;
-    this.nextStepAt = now + this.deps.intervalMs();
+    const intervalMs = Math.round((path.secondsPerSquare ?? TRAVELATOR_SPEED.defaultValue) * 1000);
+    if (now - this.lastStepAt < intervalMs) return;
+    this.lastStepAt = now;
     this.deps.move(Math.sign(path.endX - path.startX), Math.sign(path.endY - path.startY), path.id);
     this.observe(now, soundEnabled);
   }

@@ -3,9 +3,16 @@
 import json
 
 import pytest
+from pydantic import ValidationError
 
 from app.config import RateLimitsConfigSection
-from app.models import TravelatorActionResultPacket, TravelatorUpsertPacket
+from app.models import (
+    Travelator,
+    TravelatorActionResultPacket,
+    TravelatorAddPacket,
+    TravelatorUpdatePacket,
+    TravelatorUpsertPacket,
+)
 from app.platform_service import PlatformService
 from app.travelator_service import TravelatorError, TravelatorService
 from app.world_restore import public_world
@@ -14,6 +21,35 @@ from app.world_restore import public_world
 def geometry(**changes):
     """Return one ordinary eastbound belt's authoring fields."""
     return dict(name="Belt", floorZ=0, startX=1, startY=2, endX=4, endY=2) | changes
+
+
+@pytest.mark.parametrize(
+    "seconds", [True, "0.10", 0.04, 1.01, 0.055, float("nan"), float("inf")]
+)
+def test_speed_validation_is_shared_by_packets_and_saved_state(seconds):
+    for model, values in (
+        (Travelator, {"id": "belt", **geometry()}),
+        (TravelatorAddPacket, {"type": "travelator_add", **geometry()}),
+        (TravelatorUpdatePacket, {"type": "travelator_update", "travelatorId": "belt"}),
+    ):
+        with pytest.raises(ValidationError):
+            model.model_validate({**values, "secondsPerSquare": seconds})
+
+
+def test_older_saved_belts_default_and_speed_survives_persistence(tmp_path):
+    service = TravelatorService(
+        state_file=tmp_path / "travelators.json",
+        geometry=PlatformService(state_file=None),
+    )
+    service.restore_state([{"id": "old", **geometry()}])
+    assert service.travelators["old"].secondsPerSquare == 0.1
+    for seconds in (0.05, 0.29, 1):
+        service.update("old", {"secondsPerSquare": seconds})
+        service.save_state()
+        reloaded = TravelatorService(
+            state_file=service.state_file, geometry=service.geometry
+        )
+        assert reloaded.travelators["old"].secondsPerSquare == seconds
 
 
 def test_direction_overlap_validation_and_atomic_updates(tmp_path):
@@ -54,14 +90,27 @@ async def test_authorized_mutations_and_public_hydration(world):
     )
     builder = world.join("builder")
     await world.server._handle_message(
-        builder, json.dumps({"type": "travelator_add", **geometry()})
+        builder,
+        json.dumps({"type": "travelator_add", **geometry(secondsPerSquare=0.05)}),
     )
     belt = next(iter(world.server.travelator_service.travelators.values()))
+    assert belt.secondsPerSquare == 0.05
     assert any(
         isinstance(p, TravelatorUpsertPacket)
         for _, p in world.transport.all_deliveries()
     )
     assert public_world(world.server)["travelators"] == [belt.model_dump()]
+    await world.server._handle_message(
+        builder,
+        json.dumps(
+            {
+                "type": "travelator_update",
+                "travelatorId": belt.id,
+                "secondsPerSquare": 1,
+            }
+        ),
+    )
+    assert world.server.travelator_service.travelators[belt.id].secondsPerSquare == 1
     await world.server._handle_message(
         builder, json.dumps({"type": "travelator_delete", "travelatorId": belt.id})
     )
@@ -97,7 +146,7 @@ async def test_arrow_updates_use_a_separate_budget_from_creation(
 def test_checkpoint_and_restart_keep_travelators(make_world, tmp_path):
     path = tmp_path / "items.json"
     server = make_world(state_file=path).server
-    belt = server.travelator_service.add(geometry())
+    belt = server.travelator_service.add(geometry(secondsPerSquare=0.37))
     checkpoint = server.world_store.capture("Belt", "builder")
     server.travelator_service.remove(belt.id)
     preview = server.world_store.preview(checkpoint["id"])

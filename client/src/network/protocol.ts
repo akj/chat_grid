@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { TRAVELATOR_SPEED } from '../state/travelators';
 
 export const facingDegSchema = z.union([
   z.literal(0),
@@ -68,7 +69,10 @@ export const namedRegionSchema = z.object({
   endY: z.number().int(),
 });
 
-export const travelatorSchema = namedRegionSchema;
+export const travelatorSchema = namedRegionSchema.extend({
+  secondsPerSquare: z.number().finite().min(TRAVELATOR_SPEED.min).max(TRAVELATOR_SPEED.max)
+    .multipleOf(TRAVELATOR_SPEED.step).default(TRAVELATOR_SPEED.defaultValue),
+});
 
 export const ambianceTypeSchema = z.object({ id: z.string(), title: z.string(), url: z.string() });
 
@@ -729,8 +733,8 @@ export type OutgoingMessage =
   | { type: 'item_hand'; itemId: string; targetUserId: string }
   | { type: 'item_use'; itemId: string }
   | { type: 'item_secondary_use'; itemId: string }
-  | { type: 'travelator_add'; name: string; startX: number; startY: number; endX: number; endY: number; floorZ: number; requestId?: string }
-  | { type: 'travelator_update'; travelatorId: string; name?: string; startX?: number; startY?: number; endX?: number; endY?: number; floorZ?: number; requestId?: string }
+  | { type: 'travelator_add'; name: string; startX: number; startY: number; endX: number; endY: number; floorZ: number; secondsPerSquare?: number; requestId?: string }
+  | { type: 'travelator_update'; travelatorId: string; name?: string; startX?: number; startY?: number; endX?: number; endY?: number; floorZ?: number; secondsPerSquare?: number; requestId?: string }
   | { type: 'travelator_delete'; travelatorId: string; requestId?: string }
   | { type: 'region_add' }
   | { type: 'platform_add'; requestId?: string; name: string; startX: number; startY: number; endX: number; endY: number; z: number; footstepSet?: string }
