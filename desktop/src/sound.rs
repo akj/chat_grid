@@ -32,12 +32,7 @@ impl SoundPlayer {
     }
 
     pub fn with_output(preferred: Option<&str>) -> Result<Self, String> {
-        let sink = output::Output::new(preferred)?;
-        Ok(Self {
-            output: RefCell::new(sink),
-            scene: Arc::new(RwLock::new(AudioScene::default())),
-            clips: RefCell::new(BTreeMap::new()),
-        })
+        Ok(Self::with_engine(output::Output::new(preferred)?))
     }
 
     pub fn play(&self, name: &str, gain: f32) -> Result<(), String> {
@@ -55,8 +50,11 @@ impl SoundPlayer {
     }
 
     pub fn from_output(candidate: OutputCandidate) -> Self {
+        Self::with_engine(output::Output::from_candidate(candidate))
+    }
+    fn with_engine(output: output::Output) -> Self {
         Self {
-            output: RefCell::new(output::Output::from_candidate(candidate)),
+            output: RefCell::new(output),
             scene: Arc::new(RwLock::new(AudioScene::default())),
             clips: RefCell::new(BTreeMap::new()),
         }

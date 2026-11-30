@@ -247,9 +247,11 @@ where
                     let _ = samples.send(InputEvent::Samples(downmix(data, channels)));
                 }
             },
-            move |_| {
-                lost.store(true, Ordering::Release);
-                let _ = errors.send(InputEvent::DeviceLost);
+            move |error| {
+                if chatgrid::audio_devices::stream_needs_reopen(error.kind()) {
+                    lost.store(true, Ordering::Release);
+                    let _ = errors.send(InputEvent::DeviceLost);
+                }
             },
             None,
         )

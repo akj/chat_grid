@@ -75,3 +75,11 @@ pub fn resolve(flow: Flow, selected: Option<&str>) -> Result<(cpal::Device, bool
     .ok_or("No audio device is available.")?;
     Ok((device, selected.is_some()))
 }
+
+/// CPAL route-following and scheduling notices leave an otherwise active stream intact.
+pub fn stream_needs_reopen(kind: cpal::ErrorKind) -> bool {
+    !matches!(
+        kind,
+        cpal::ErrorKind::DeviceChanged | cpal::ErrorKind::RealtimeDenied | cpal::ErrorKind::Xrun
+    )
+}

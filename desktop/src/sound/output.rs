@@ -50,8 +50,10 @@ impl OutputCandidate {
         let errors = lost.clone();
         let mut sink = DeviceSinkBuilder::from_device(device)
             .map_err(|error| error.to_string())?
-            .with_error_callback(move |_| {
-                errors.store(true, Ordering::Release);
+            .with_error_callback(move |error| {
+                if audio_devices::stream_needs_reopen(error.kind()) {
+                    errors.store(true, Ordering::Release);
+                }
             })
             .open_sink_or_fallback()
             .map_err(|error| error.to_string())?;
