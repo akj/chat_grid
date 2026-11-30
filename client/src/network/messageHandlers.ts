@@ -13,6 +13,7 @@ import { formatLandingAnnouncement } from '../state/locationReadout';
  */
 type MessageHandlerDeps = {
   handlePrivateRecipientResult?: (message: Extract<IncomingMessage, { type: 'private_recipient_result' }>) => void;
+  handleChatSubmitResult?: (message: Extract<IncomingMessage, { type: 'chat_submit_result' }>) => void;
   handleElevatorStatus?: (message: Extract<IncomingMessage, { type: 'item_elevator_status' }>) => void;
   getWorldGridSize: () => number;
   setWorldGridSize: (size: number) => void;
@@ -393,6 +394,10 @@ export function createOnMessageHandler(deps: MessageHandlerDeps): (message: Inco
         break;
       }
 
+      case 'chat_submit_result': {
+        deps.handleChatSubmitResult?.(message);
+        break;
+      }
       case 'private_recipient_result': {
         deps.handlePrivateRecipientResult?.(message);
         break;

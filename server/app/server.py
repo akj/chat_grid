@@ -29,6 +29,7 @@ from websockets.http11 import Request as HttpRequest, Response as HttpResponse
 from websockets.typing import Origin
 
 from .auth_service import AuthError, AuthService
+from .chat_submission import parse_chat_submission
 from .names import nickname_key, normalize_username
 from .acoustic_zones import (
     client_acoustic_zone_id,
@@ -116,6 +117,8 @@ from .models import (
     BroadcastNicknamePacket,
     BroadcastTeleportCompletePacket,
     ChatMessagePacket,
+    ChatSubmitPacket,
+    ChatSubmitResultPacket,
     PrivateMessagePacket,
     PrivateRecipientLookupPacket,
     PrivateRecipientResultPacket,
@@ -2476,8 +2479,8 @@ class SignalingServer:
 
     async def _handle_private_message(
         self, client: ClientConnection, packet: PrivateMessagePacket
-    ) -> None:
-        """Validate and send a private line using the shared chat quota."""
+    ) -> str | None:
+        """Deliver privately, returning any rejection to the caller."""
 
         recipient = self._find_by_id(packet.targetId)
         if not packet.message.strip():
@@ -2511,14 +2514,9 @@ class SignalingServer:
                         message=packet.message,
                     ),
                 )
-                return
+                return None
             rejection = "That person could not receive your private message."
-        await self.delivery.send(
-            client,
-            BroadcastChatMessagePacket(
-                type="chat_message", message=rejection, system=True
-            ),
-        )
+        return rejection
 
     async def _handle_admin_packet(
         self, client: ClientConnection, packet: ClientPacket
@@ -2908,7 +2906,19 @@ class SignalingServer:
                     and self._is_private_chat_command(payload["message"])
                 )
             )
-            if private_payload:
+            if isinstance(payload, dict) and payload.get("type") == "chat_submit":
+                PACKET_LOGGER.warning("invalid chat submission from id=%s", client.id)
+                request_id = payload.get("requestId")
+                if isinstance(request_id, str) and 1 <= len(request_id) <= 128:
+                    await self.delivery.send(
+                        client,
+                        ChatSubmitResultPacket(
+                            requestId=request_id,
+                            ok=False,
+                            message="Message submission is invalid.",
+                        ),
+                    )
+            elif private_payload:
                 PACKET_LOGGER.warning("invalid private message from id=%s", client.id)
                 await self.delivery.send(
                     client,
@@ -3363,41 +3373,21 @@ class SignalingServer:
             await self._lookup_private_recipient(client, packet)
             return
 
+        if isinstance(packet, ChatSubmitPacket):
+            await self._handle_chat_submission(client, packet)
+            return
+
         if isinstance(packet, (ChatMessagePacket, PrivateMessagePacket)):
-            if not self._client_has_permission(client, "chat.send"):
+            rejection = self._chat_rejection(client)
+            if rejection is None:
+                rejection = await self._deliver_chat_packet(client, packet)
+            if rejection is not None:
                 await self.delivery.send(
                     client,
                     BroadcastChatMessagePacket(
-                        type="chat_message",
-                        message="You are not allowed to send chat messages.",
-                        system=True,
+                        type="chat_message", message=rejection, system=True
                     ),
                 )
-                return
-            if not self._consume_rate_limit(client, "chat"):
-                await self.delivery.send(
-                    client,
-                    BroadcastChatMessagePacket(
-                        type="chat_message",
-                        message=CHAT_RATE_LIMIT_MESSAGE,
-                        system=True,
-                    ),
-                )
-                return
-            if isinstance(packet, PrivateMessagePacket):
-                await self._handle_private_message(client, packet)
-                return
-            if await self._handle_chat_command(client, packet.message):
-                return
-            await self.delivery.broadcast(
-                BroadcastChatMessagePacket(
-                    type="chat_message",
-                    message=packet.message,
-                    senderId=client.id,
-                    senderNickname=client.nickname,
-                    system=False,
-                )
-            )
             return
 
         if isinstance(
@@ -3458,6 +3448,101 @@ class SignalingServer:
             exclude=exclude,
         )
 
+    def _chat_rejection(self, client: ClientConnection) -> str | None:
+        """Apply one shared permission and quota check to either compose protocol."""
+        if not self._client_has_permission(client, "chat.send"):
+            return "You are not allowed to send chat messages."
+        if not self._consume_rate_limit(client, "chat"):
+            return CHAT_RATE_LIMIT_MESSAGE
+        return None
+
+    async def _deliver_chat_packet(
+        self, client: ClientConnection, packet: ChatMessagePacket | PrivateMessagePacket
+    ) -> str | None:
+        """Deliver an authorized line exactly once through existing chat behaviors."""
+        if isinstance(packet, PrivateMessagePacket):
+            return await self._handle_private_message(client, packet)
+        if not await self._handle_chat_command(client, packet.message):
+            await self.delivery.broadcast(
+                BroadcastChatMessagePacket(
+                    type="chat_message",
+                    message=packet.message,
+                    senderId=client.id,
+                    senderNickname=client.nickname,
+                    system=False,
+                )
+            )
+        return None
+
+    async def _handle_chat_submission(
+        self, client: ClientConnection, packet: ChatSubmitPacket
+    ) -> None:
+        """Parse, resolve and deliver one compose request before acknowledging its draft."""
+        result = ChatSubmitResultPacket(requestId=packet.requestId, ok=False)
+        rejection = self._chat_rejection(client)
+        if rejection is not None:
+            result.message = rejection
+        else:
+            try:
+                submission = parse_chat_submission(
+                    packet.message,
+                    private_only=packet.privateOnly,
+                    target_id=packet.targetId,
+                )
+                result.private = submission.private
+                delivery: ChatMessagePacket | PrivateMessagePacket
+                if submission.private:
+                    target_id = submission.target_id
+                    if submission.nickname is not None:
+                        recipient, error = self._resolve_private_recipient(
+                            client, submission.nickname
+                        )
+                        if error is not None or recipient is None:
+                            raise ValueError(error or "That user is not online.")
+                        target_id = recipient.id
+                    if target_id is None:
+                        raise ValueError("Choose a recipient.")
+                    delivery = PrivateMessagePacket(
+                        type="private_message",
+                        targetId=target_id,
+                        message=submission.message,
+                    )
+                else:
+                    result.action = bool(
+                        re.match(r"^/me(?:\s|$)", submission.message, re.IGNORECASE)
+                    )
+                    delivery = ChatMessagePacket(
+                        type="chat_message", message=submission.message
+                    )
+                rejection = await self._deliver_chat_packet(client, delivery)
+                if rejection is not None:
+                    raise ValueError(rejection)
+                result.ok = True
+            except ValueError as exc:
+                result.message = str(exc)
+        await self.delivery.send(client, result)
+
+    def _resolve_private_recipient(
+        self, client: ClientConnection, nickname: str
+    ) -> tuple[ClientConnection | None, str | None]:
+        """Match one full current nickname using the shared canonical name rules."""
+        wanted = nickname_key(nickname)
+        matches = [
+            peer
+            for peer in self.clients.values()
+            if peer.authenticated
+            and peer.world_ready
+            and not peer.revoked
+            and nickname_key(peer.nickname) == wanted
+        ]
+        if not matches:
+            return None, "That user is not online."
+        if len(matches) > 1:
+            return None, "More than one user has that nickname."
+        if matches[0] is client:
+            return None, "Choose another person to send a private message."
+        return matches[0], None
+
     async def _lookup_private_recipient(
         self, client: ClientConnection, packet: PrivateRecipientLookupPacket
     ) -> None:
@@ -3469,24 +3554,12 @@ class SignalingServer:
         elif not self._consume_rate_limit(client, "nickname_lookup"):
             result.error = CHAT_RATE_LIMIT_MESSAGE
         else:
-            wanted = nickname_key(packet.nickname)
-            matches = [
-                peer
-                for peer in self.clients.values()
-                if peer.authenticated
-                and peer.world_ready
-                and not peer.revoked
-                and nickname_key(peer.nickname) == wanted
-            ]
-            if not matches:
-                result.error = "That user is not online."
-            elif len(matches) > 1:
-                result.error = "More than one user has that nickname."
-            elif matches[0] is client:
-                result.error = "Choose another person to send a private message."
-            else:
-                result.targetId = matches[0].id
-                result.peerNickname = matches[0].nickname
+            recipient, result.error = self._resolve_private_recipient(
+                client, packet.nickname
+            )
+            if recipient is not None:
+                result.targetId = recipient.id
+                result.peerNickname = recipient.nickname
         await self.delivery.send(client, result)
 
     def _find_by_id(self, client_id: str) -> ClientConnection | None:

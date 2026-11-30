@@ -275,6 +275,12 @@ export const authRequiredSchema = z.object({
     .optional(),
 });
 
+export const chatSubmitResultSchema = z.object({
+  type: z.literal('chat_submit_result'),
+  requestId: z.string(), ok: z.boolean(), message: z.string(),
+  private: z.boolean(), action: z.boolean(),
+});
+
 export const authResultSchema = z.object({
   type: z.literal('auth_result'),
   ok: z.boolean(),
@@ -639,6 +645,7 @@ export const incomingMessageSchema = z.discriminatedUnion('type', [
   whiteboardResultSchema,
   authRequiredSchema,
   authResultSchema,
+  chatSubmitResultSchema,
   welcomeMessageSchema,
   livekitTokenSchema,
   updatePositionSchema,
@@ -719,6 +726,7 @@ export type OutgoingMessage =
   | { type: 'turn'; direction: 'left' | 'right' }
   | { type: 'teleport_complete'; x: number; y: number; z: number }
   | { type: 'update_nickname'; nickname: string }
+  | { type: 'chat_submit'; requestId: string; message: string; privateOnly?: boolean; targetId?: string }
   | { type: 'chat_message'; message: string }
   | { type: 'private_message'; targetId: string; message: string }
   | { type: 'private_recipient_lookup'; requestId: string; nickname: string }

@@ -62,6 +62,27 @@ class ChatMessagePacket(BasePacket):
     message: str = Field(min_length=1, max_length=500)
 
 
+class ChatSubmitPacket(BasePacket):
+    """Submit raw compose text for server-owned command parsing and delivery."""
+
+    type: Literal["chat_submit"]
+    requestId: str = Field(min_length=1, max_length=128)
+    message: str = Field(max_length=4096)
+    privateOnly: bool = False
+    targetId: str | None = Field(default=None, min_length=1, max_length=128)
+
+
+class ChatSubmitResultPacket(BasePacket):
+    """Correlate delivery or an actionable compose error with its original draft."""
+
+    type: Literal["chat_submit_result"] = "chat_submit_result"
+    requestId: str
+    ok: bool
+    message: str = ""
+    private: bool = False
+    action: bool = False
+
+
 class PrivateRecipientLookupPacket(BasePacket):
     """Resolve a displayed nickname before submitting a targeted message."""
 
@@ -547,6 +568,7 @@ ClientPacket = (
     | TeleportCompletePacket
     | UpdateNicknamePacket
     | ChatMessagePacket
+    | ChatSubmitPacket
     | PrivateMessagePacket
     | PrivateRecipientLookupPacket
     | AuthRegisterPacket
