@@ -34,6 +34,9 @@ const CHANGELOG: i32 = 6022;
 const UPDATES: i32 = 6023;
 
 struct App {
+    input: crate::input_audio::InputAudio,
+    calibration: Option<crate::input_audio::Calibration>,
+    monitor: Option<crate::input_audio::Monitor>,
     frame: Frame,
     panel: Panel,
     menu_label: StaticText,
@@ -79,6 +82,49 @@ struct App {
 impl App {
     fn can_send_voice(&self) -> bool {
         self.state.permitted("voice.send")
+    }
+
+    fn start_calibration(&mut self) {
+        if !self.can_send_voice() {
+            self.say("Voice send is disabled for this account.", true);
+        } else if self.calibration.is_some() {
+            self.say("Mic calibration already running.", true);
+        } else {
+            match crate::input_audio::Calibration::start(self.input.clone()) {
+                Ok(calibration) => {
+                    self.calibration = Some(calibration);
+                    self.say("Speak for 5 seconds to calibrate your audio.", true);
+                }
+                Err(error) => self.say(&error, true),
+            }
+        }
+    }
+
+    fn finish_calibration(&mut self) {
+        if !self.can_send_voice() {
+            self.calibration = None;
+            self.monitor = None;
+            return;
+        }
+        if self.monitor.as_ref().is_some_and(|m| m.interrupted()) {
+            self.monitor = None;
+            self.say("Microphone device interrupted. Loopback off.", true);
+        }
+        let Some(result) = self.calibration.as_ref().and_then(|c| c.result()) else {
+            return;
+        };
+        self.calibration = None;
+        match result {
+            Ok(gain) => {
+                self.input.set_gain(gain);
+                self.preferences.microphone_gain = gain;
+                self.say(&format!("Mic calibration set to {gain}x."), true);
+                if let Err(error) = self.preferences.save() {
+                    self.say(&error, true);
+                }
+            }
+            Err(error) => self.say(&error, true),
+        }
     }
 
     fn say(&self, text: &str, interrupt: bool) {
@@ -134,6 +180,8 @@ impl App {
                 self.board_drafts.clear();
                 self.board_expected.clear();
                 self.close_screen();
+                self.monitor = None;
+                self.calibration = None;
                 self.update_audio_scene();
                 self.chat_composer.reset();
                 self.chat_target = None;
@@ -180,6 +228,8 @@ impl App {
     }
 
     fn disconnect(&mut self) {
+        self.monitor = None;
+        self.calibration = None;
         self.reconnect = Default::default();
         self.voice = None;
         if let Some(session) = self.session.take() {
@@ -234,6 +284,8 @@ impl App {
                     self.say("Connected. Choose Log in or Register.", true);
                 }
                 SessionEvent::Disconnected(reason) => {
+                    self.monitor = None;
+                    self.calibration = None;
                     self.voice = None;
                     self.status.set_label("Disconnected");
                     self.world_generation = self.world_generation.wrapping_add(1);
@@ -312,6 +364,7 @@ impl App {
         if let Some(error) = self.chat_composer.expire(&self.chat.get_value()) {
             self.say(&error, true);
         }
+        self.finish_calibration();
         if let Some(result) = self
             .update_install
             .as_ref()
@@ -386,7 +439,13 @@ impl App {
                         packet["token"].as_str(),
                     )
                 {
-                    match crate::voice::Voice::connect(url, token, sounds.mixer(), sounds.scene()) {
+                    match crate::voice::Voice::connect(
+                        url,
+                        token,
+                        sounds.mixer(),
+                        sounds.scene(),
+                        self.input.clone(),
+                    ) {
                         Ok(voice) => self.voice = Some(voice),
                         Err(e) => self.say(&e, true),
                     }
@@ -486,6 +545,9 @@ impl App {
     }
 
     fn update_audio_scene(&self) {
+        if let Some(monitor) = &self.monitor {
+            monitor.set_master(self.preferences.master_gain);
+        }
         if let Some(sounds) = &self.sounds {
             sounds.update_world(
                 &self.state,
@@ -565,6 +627,31 @@ impl App {
         if code != WXK_ESCAPE {
             self.disconnect_armed = false;
         }
+        if key.shift_down() && (code == i32::from(b'1') || letter == '!') {
+            if !self.pressed_audio_keys.insert(code) {
+                return;
+            }
+            if self.monitor.take().is_some() {
+                self.say("Loopback off.", true);
+            } else if !self.can_send_voice() {
+                self.say("Voice send is disabled for this account.", true);
+            } else if let Some(sounds) = &self.sounds {
+                match crate::input_audio::Monitor::start(
+                    self.input.clone(),
+                    sounds.mixer(),
+                    self.preferences.master_gain,
+                ) {
+                    Ok(monitor) => {
+                        self.monitor = Some(monitor);
+                        self.say("Loopback on.", true);
+                    }
+                    Err(error) => self.say(&error, true),
+                }
+            } else {
+                self.say("Audio output unavailable.", true);
+            }
+            return;
+        }
         if key.shift_down() && (code == i32::from(b'4') || matches!(letter, '$' | 'm')) {
             if !self.pressed_audio_keys.insert(code) {
                 return;
@@ -600,6 +687,7 @@ impl App {
             return;
         }
         match (code, letter, key.shift_down()) {
+            (_, 'v', true) => self.start_calibration(),
             (_, 'm', false) => {
                 if !self.can_send_voice() {
                     self.say("Voice send is disabled for this account.", true);
@@ -797,7 +885,11 @@ pub fn run() {
         frame.set_sizer(outer, true);
         let servers_path = profile_path().join("servers.json");
         let servers = SavedServers::load(&servers_path).unwrap_or_default();
+        let preferences = Preferences::load();
         let app = Rc::new(RefCell::new(App {
+            input: crate::input_audio::InputAudio::new(preferences.microphone_gain),
+            calibration: None,
+            monitor: None,
             frame,
             panel,
             menu_label,
@@ -835,7 +927,7 @@ pub fn run() {
             voice: None,
             servers,
             servers_path,
-            preferences: Preferences::load(),
+            preferences,
             update_check: None,
             update_install: None,
         }));
@@ -999,6 +1091,7 @@ fn profile_path() -> PathBuf {
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 struct Preferences {
+    microphone_gain: f32,
     hrtf: bool,
     mono: bool,
     speech_enabled: bool,
@@ -1012,6 +1105,7 @@ struct Preferences {
 impl Default for Preferences {
     fn default() -> Self {
         Self {
+            microphone_gain: 1.0,
             hrtf: false,
             mono: false,
             speech_enabled: true,

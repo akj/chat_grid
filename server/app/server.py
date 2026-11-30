@@ -41,7 +41,10 @@ from .region_service import RegionError, RegionService
 from .travelator_service import TravelatorError, TravelatorService
 from .travelator_runtime import TravelatorRuntime
 from .movement import resolve_walk_step
+from .locate import locate
 from .models import (
+    TravelatorAuthoringPacket,
+    TravelatorAuthoringResultPacket,
     TravelatorAddPacket,
     TravelatorUpdatePacket,
     TravelatorDeletePacket,
@@ -80,6 +83,7 @@ from .item_service import ItemService
 from .world_state import CheckpointError, PAGE_SIZE, WorldStateStore
 from .world_restore import public_world, reconcile_world_restore
 from .world_gate import WorldMutationGate
+from . import travelator_authoring
 from .models import (
     AuthLoginPacket,
     AuthLogoutPacket,
@@ -140,6 +144,7 @@ from .models import (
     LiveKitTokenPacket,
     LiveKitTokenRequestPacket,
     NicknameResultPacket,
+    LocatePacket,
     PingPacket,
     PongPacket,
     RemoteUser,
@@ -1485,6 +1490,7 @@ class SignalingServer:
                     "teleport_to",
                     "travelator_motion",
                     "builder_action_ids",
+                    "travelator_authoring",
                 ],
                 "releaseVersion": self.release_version,
                 "serverVersion": self.server_version,
@@ -2305,6 +2311,103 @@ class SignalingServer:
                 ),
             )
         return True
+
+    async def _handle_travelator_authoring(
+        self, client: ClientConnection, packet: TravelatorAuthoringPacket
+    ) -> None:
+        """Project stateless previews or persist one revision-bound semantic edit."""
+        belt = None
+        existing = packet.travelatorId is not None
+        ok = False
+        message = ""
+        try:
+            if not self._client_has_permission(client, "world.structure.edit"):
+                raise TravelatorError("Not authorized to edit world travelators.")
+            if packet.travelatorId is not None:
+                belt = self.travelator_service.travelators.get(packet.travelatorId)
+                if belt is None:
+                    raise TravelatorError("Travelator not found.")
+            if packet.action == "new":
+                if existing or packet.draft is not None:
+                    raise TravelatorError(
+                        "A new travelator starts at your current position."
+                    )
+                belt = travelator_authoring.new_draft(client.x, client.y, client.z)
+            elif packet.action == "inspect":
+                if belt is None:
+                    raise TravelatorError("Choose a travelator to inspect.")
+            elif packet.action == "set":
+                if (
+                    belt is not None
+                    and packet.expectedRevision != travelator_authoring.revision(belt)
+                ):
+                    raise TravelatorError(
+                        "This travelator changed. Review its current values and try again."
+                    )
+                base = belt or travelator_authoring.candidate(packet.draft or {})
+                edited = travelator_authoring.set_field(
+                    base, packet.field, packet.value
+                )
+                if packet.travelatorId is not None:
+                    if not self._consume_rate_limit(client, "item_updates"):
+                        raise TravelatorError(
+                            "You are changing travelators too quickly. Please wait a moment."
+                        )
+                    belt = self.travelator_service.update(
+                        packet.travelatorId, travelator_authoring.draft_values(edited)
+                    )
+                else:
+                    belt = edited
+            else:
+                if existing:
+                    raise TravelatorError(
+                        "Creating a travelator requires a draft, not an existing ID."
+                    )
+                edited = travelator_authoring.candidate(packet.draft or {})
+                if not self._consume_rate_limit(client, "item_changes"):
+                    raise TravelatorError(
+                        "You are changing travelators too quickly. Please wait a moment."
+                    )
+                belt = self.travelator_service.add(
+                    travelator_authoring.draft_values(edited)
+                )
+                existing = True
+            if existing and packet.action in ("set", "create"):
+                self._request_state_save()
+                await self.delivery.broadcast(
+                    TravelatorUpsertPacket(type="travelator_upsert", travelator=belt)
+                )
+            ok = True
+        except (ValueError, TypeError) as exc:
+            message = str(exc)
+        belt_id = belt.id if existing and belt is not None else packet.travelatorId
+        if existing and belt is not None:
+            # Broadcasting yields to other builders. Never return a projection
+            # older than an upsert this caller could already have received.
+            belt = self.travelator_service.travelators.get(belt.id)
+            if belt is None:
+                ok = False
+                message = "Travelator no longer exists."
+        await self.delivery.send(
+            client,
+            TravelatorAuthoringResultPacket(
+                type="travelator_authoring_result",
+                action=packet.action,
+                requestId=packet.requestId,
+                ok=ok,
+                message=message,
+                travelatorId=belt_id,
+                draft=travelator_authoring.draft_values(belt)
+                if belt is not None
+                else None,
+                fields=travelator_authoring.project(belt, existing=existing)
+                if belt is not None
+                else None,
+                revision=travelator_authoring.revision(belt)
+                if existing and belt is not None
+                else None,
+            ),
+        )
 
     async def _handle_travelator_packet(
         self, client: ClientConnection, packet: ClientPacket
@@ -3170,6 +3273,13 @@ class SignalingServer:
             )
             return
 
+        if isinstance(packet, LocatePacket):
+            result = locate(
+                client, packet.kind, self.clients.values(), self.items.values()
+            )
+            await self.delivery.send(client, result)
+            return
+
         checkpoint = isinstance(
             packet,
             (
@@ -3285,6 +3395,10 @@ class SignalingServer:
             return
 
         if await self._handle_region_packet(client, packet):
+            return
+
+        if isinstance(packet, TravelatorAuthoringPacket):
+            await self._handle_travelator_authoring(client, packet)
             return
 
         if await self._handle_travelator_packet(client, packet):

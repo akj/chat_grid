@@ -198,6 +198,28 @@ class AdminUserDeletePacket(BasePacket):
     username: str = Field(min_length=1, max_length=128)
 
 
+class LocatePacket(BasePacket):
+    """Find the closest visible user or unheld item on the actor's elevation."""
+
+    type: Literal["locate"]
+    kind: Literal["user", "item"]
+
+
+class LocatedTarget(BaseModel):
+    """One target and its nearest occupied cell on this level."""
+
+    id: str
+    x: int
+    y: int
+    z: int
+
+
+class LocateResultPacket(BasePacket):
+    type: Literal["locate_result"] = "locate_result"
+    kind: Literal["user", "item"]
+    target: LocatedTarget | None
+
+
 class PingPacket(BasePacket):
     type: Literal["ping"]
     clientSentAt: int
@@ -499,6 +521,19 @@ class RegionDeletePacket(BasePacket):
     regionId: str
 
 
+class TravelatorAuthoringPacket(BasePacket):
+    """Project or apply one semantic authoring field using canonical geometry."""
+
+    type: Literal["travelator_authoring"]
+    action: Literal["new", "inspect", "set", "create"]
+    requestId: str = Field(min_length=1, max_length=128)
+    travelatorId: str | None = None
+    draft: dict[str, object] | None = None
+    field: str | None = None
+    value: str | int | float | bool | None = None
+    expectedRevision: str | None = None
+
+
 class TravelatorAddPacket(BasePacket):
     """Create a straight travelator whose ordered endpoints set its direction."""
 
@@ -623,6 +658,7 @@ ClientPacket = (
     | AdminUserBanPacket
     | AdminUserUnbanPacket
     | AdminUserDeletePacket
+    | LocatePacket
     | PingPacket
     | ItemAddPacket
     | ItemDuplicatePacket
@@ -657,6 +693,7 @@ ClientPacket = (
     | RegionResizePacket
     | RegionSlidePacket
     | RegionDeletePacket
+    | TravelatorAuthoringPacket
     | TravelatorAddPacket
     | TravelatorUpdatePacket
     | TravelatorDeletePacket
@@ -1310,6 +1347,20 @@ class TravelatorRemovePacket(BasePacket):
 
     type: Literal["travelator_remove"]
     travelatorId: str
+
+
+class TravelatorAuthoringResultPacket(BasePacket):
+    """Return the canonical draft and ordered server-projected editor rows."""
+
+    type: Literal["travelator_authoring_result"]
+    action: Literal["new", "inspect", "set", "create"]
+    requestId: str
+    ok: bool
+    message: str = ""
+    travelatorId: str | None = None
+    draft: dict[str, object] | None = None
+    fields: list[dict] | None = None
+    revision: str | None = None
 
 
 class TravelatorActionResultPacket(BasePacket):

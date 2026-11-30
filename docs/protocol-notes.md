@@ -34,6 +34,7 @@ This is a behavior guide for packet semantics beyond raw schemas.
 - `update_position`: client movement intent with `x`, `y`, and `z`; server enforces bounds, wall crossings, rate policy, and an unchanged floor. Movement does not change the server-owned facing.
 - `turn`: request a validated 45-degree relative turn in either audio mode with `{ "type": "turn", "direction": "left" | "right" }`; the server persists the resulting facing and republishes the canonical position.
 - `update_facing`: retained absolute-facing packet for one of the eight headings with `facingDeg` in 45-degree steps. The server validates the heading and republishes the canonical position.
+- `locate` takes `kind` of `user` or `item`. The server replies only to the requester with `locate_result`, the same `kind`, and a `target` containing `id`, `x`, `y`, and `z`, or null when none is on this level. Items use the nearest occupied square, including configured elevator stops. Carried items and the requesting player are excluded.
 - `teleport_to` sends `targetKind` (`user` or `item`) and `targetId`, with optional `requestId`. The server resolves a target snapshot, selects a permitted landing, and owns timing. Users can be on another elevation. Ground items use the nearest permitted occupied cell at the actor's elevation. The actor must leave an elevator first. Travel uses 3D distance at 20 squares per second, capped at three seconds.
 - Deploy the matching client and server together through the normal deploy scripts for this protocol update. Reload older cached browser clients. `teleport_complete` is now a server-to-client landing cue.
 - `update_nickname`: nickname change request (server enforces uniqueness).
@@ -276,3 +277,28 @@ Welcome users/player and every canonical `update_position` include nullable `rid
 Deploy client and server together and reload cached browsers. Legacy inbound positions tagged with `travelatorId` receive a canonical correction and cannot add a second automatic step. Elevator passengers, active teleports, clients waiting for the world, and revoked sessions do not ride. Teleport reservations reset boarding even when a very short trip completes between periodic observations. Deleting/editing a belt and restoring the world reconcile boarding without requiring user input. No data migration is needed.
 
 The `builder_action_ids` capability explicitly advertises correlated results for the geometry editors. A catalog row alone does not imply request-ID support. Clients that depend on correlated results should require this capability before opening wall, ambiance or region editors.
+
+### Travelator authoring projections
+
+Servers advertise `travelator_authoring` explicitly. Clients send correlated
+`travelator_authoring` requests with `action` `new`, `inspect`, `set`, or `create`.
+`new` seeds a draft at the actor; `inspect` accepts `travelatorId`. `set` accepts
+`field` and a scalar `value`, plus either an actor-owned `draft` or an existing
+`travelatorId` and `expectedRevision`. `create` accepts a complete draft.
+
+`travelator_authoring_result` echoes `action` and `requestId` and returns `ok`,
+`message`, and when available canonical `draft` values (the live schema without
+`id`), ordered `fields`, persisted `travelatorId`, and an opaque `revision`.
+Fields extend the welcome BuilderField contract with scalar `value` and optional
+`displayValue`. The server computes axis-specific limits, endpoint presentation,
+slide labels, direction changes and initial placement. Clients render and adjust
+these fields through shared property controls, serializing edits behind replies.
+
+Existing edits require the revision from the last projection. Concurrent changes
+reject stale edits and return refreshed projection/revision; clients retain typed
+text for review, discard queued arrow steps and ignore replies from closed editors.
+Preview drafts are stateless, private to the requesting client, and may temporarily
+lack platform support; create/persist validate full platform coverage and overlap.
+Preview and inspect do not consume mutation budgets. Existing correlated
+`travelator_delete` remains the deletion operation. Older clients' absolute add and
+update packets remain validated by the same canonical service.

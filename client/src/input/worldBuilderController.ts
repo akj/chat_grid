@@ -548,6 +548,7 @@ export function createWorldBuilderController(deps: WorldBuilderDeps) {
     handleTravelatorActions: travelatorBuilderController.handleActions,
     handleTravelatorEdit: travelatorBuilderController.handleEdit,
     handleTravelatorActionResult: travelatorBuilderController.handleActionResult,
+    handleTravelatorAuthoringResult: (message: Extract<import('../network/protocol').IncomingMessage, { type: 'travelator_authoring_result' }>) => travelatorBuilderController.handleAuthoringResult(message),
     resetTravelatorEditor: travelatorBuilderController.reset,
     reconcileTravelators: travelatorBuilderController.reconcileWorld,
     getEditingTravelatorMaxLength: travelatorBuilderController.getEditingMaxLength,
