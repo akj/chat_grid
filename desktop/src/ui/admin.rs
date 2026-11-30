@@ -344,6 +344,7 @@ impl App {
                         label: "Role name".into(),
                         initial: String::new(),
                         maximum: 32,
+                        controls: None,
                         action: TextAction::NewAdminRole,
                     });
                 }

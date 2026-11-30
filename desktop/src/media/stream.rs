@@ -1,5 +1,8 @@
 //! Bounded worker decoding; neither HTTP nor compressed decoding runs on the mixer.
 
+#[cfg(test)]
+use std::time::Duration;
+
 use super::http::{MediaResponse, ScopedReader};
 use super::{MediaClient, MediaError};
 use crate::{pcm::PcmSource, session::HttpContext};
@@ -11,7 +14,6 @@ use std::{
         atomic::{AtomicBool, AtomicUsize, Ordering},
         mpsc,
     },
-    time::Duration,
 };
 
 static ACTIVE_WORKERS: AtomicUsize = AtomicUsize::new(0);
@@ -170,24 +172,15 @@ impl MediaClient {
                 while !cancellation.load(Ordering::Acquire)
                     && snapshot.context.is_current(snapshot.scope)
                 {
-                    let mut chunk: Vec<_> = decoder.by_ref().take(CHUNK_SAMPLES).collect();
+                    let chunk: Vec<_> = decoder.by_ref().take(CHUNK_SAMPLES).collect();
                     if chunk.is_empty() {
                         break;
                     }
-                    loop {
-                        if cancellation.load(Ordering::Acquire)
+                    if !crate::pcm::send_cancellable(&sender, chunk, || {
+                        cancellation.load(Ordering::Acquire)
                             || !snapshot.context.is_current(snapshot.scope)
-                        {
-                            return;
-                        }
-                        match sender.try_send(chunk) {
-                            Ok(()) => break,
-                            Err(mpsc::TrySendError::Disconnected(_)) => return,
-                            Err(mpsc::TrySendError::Full(samples)) => {
-                                chunk = samples;
-                                std::thread::sleep(Duration::from_millis(5));
-                            }
-                        }
+                    }) {
+                        return;
                     }
                 }
             })

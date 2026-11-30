@@ -55,6 +55,7 @@ impl App {
                     && let Some(sounds) = &self.sounds
                 {
                     let _ = sounds.play_world(&WorldSoundCue {
+                        item_id: None,
                         sound: "/sounds/teleport.ogg".into(),
                         source: None,
                         gain: FOOTSTEP_GAIN,
