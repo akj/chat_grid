@@ -410,6 +410,7 @@ class DoorActionPacket(BasePacket):
         "add",
         "update",
         "remove",
+        "interact",
         "open",
         "close",
         "lock",
@@ -418,6 +419,9 @@ class DoorActionPacket(BasePacket):
         "keypad_digit",
         "keypad_cancel",
     ]
+    manualLock: bool = False
+    requestId: str | None = Field(default=None, min_length=1, max_length=128)
+    keypadSessionId: str | None = Field(default=None, min_length=1, max_length=128)
     offset: StrictInt | None = Field(default=None, ge=0)
     title: str | None = Field(default=None, min_length=1, max_length=80)
     unlockMode: Literal["none", "keypad"] | None = None
@@ -519,6 +523,19 @@ class RegionDeletePacket(BasePacket):
     type: Literal["region_delete"]
     requestId: str | None = None
     regionId: str
+
+
+class TravelatorAuthoringPacket(BasePacket):
+    """Project or apply one semantic authoring field using canonical geometry."""
+
+    type: Literal["travelator_authoring"]
+    action: Literal["new", "inspect", "set", "create"]
+    requestId: str = Field(min_length=1, max_length=128)
+    travelatorId: str | None = None
+    draft: dict[str, object] | None = None
+    field: str | None = None
+    value: str | int | float | bool | None = None
+    expectedRevision: str | None = None
 
 
 class TravelatorAddPacket(BasePacket):
@@ -680,6 +697,7 @@ ClientPacket = (
     | RegionResizePacket
     | RegionSlidePacket
     | RegionDeletePacket
+    | TravelatorAuthoringPacket
     | TravelatorAddPacket
     | TravelatorUpdatePacket
     | TravelatorDeletePacket
@@ -1091,6 +1109,8 @@ class DoorActionResultPacket(BasePacket):
     message: str
     structureId: str
     doorId: str | None = None
+    requestId: str | None = None
+    keypadSessionId: str | None = None
     keypadActive: bool = False
     keypadAction: Literal["lock", "unlock"] | None = None
 
@@ -1333,6 +1353,20 @@ class TravelatorRemovePacket(BasePacket):
 
     type: Literal["travelator_remove"]
     travelatorId: str
+
+
+class TravelatorAuthoringResultPacket(BasePacket):
+    """Return the canonical draft and ordered server-projected editor rows."""
+
+    type: Literal["travelator_authoring_result"]
+    action: Literal["new", "inspect", "set", "create"]
+    requestId: str
+    ok: bool
+    message: str = ""
+    travelatorId: str | None = None
+    draft: dict[str, object] | None = None
+    fields: list[dict] | None = None
+    revision: str | None = None
 
 
 class TravelatorActionResultPacket(BasePacket):

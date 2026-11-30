@@ -25,11 +25,19 @@ pwsh -File ./tests/ui-smoke.ps1 -Executable ./target/x86_64-pc-windows-msvc/debu
 
 The session test starts the actual signaling service with a temporary database and two independent logins. UI Automation checks native accessible controls on an interactive Windows desktop. Use headphones and a screen reader for the listening and speech checks.
 
+Press Shift+Z on the grid to open Users. The server supplies the actions your account can use. Administrators can manage roles and permissions, assign roles, ban or unban accounts, and confirm account deletion. To exercise these controls on a disposable grid, run `python scripts/test_ui.py --admin --executable <path-to-chatgrid.exe>`.
+
 Run `python scripts/test_voice.py <path-to-livekit-server.exe>` for the media integration test. It starts a temporary local LiveKit server, sends a generated tone from a second participant, and checks stereo position and silence outside hearing range. CI pins the server binary and verifies its SHA-256 digest.
+
+With focus on the grid, press P for the signaling server's round-trip time in milliseconds. It plays the same short cue as the browser.
 
 After a network interruption, Windows retries your last authenticated grid up to eight times. A successful reconnect restores the session using an in-memory token. Choosing Disconnect cancels retries. When the server has revoked the session, log in again.
 
 ## World sound
+
+In the user list (Shift+L), Left and Right adjust the selected person's voice from 0.5 to 4 in steps of 0.05. Press Applications or Shift+F10 and choose **Mute voice for me** to silence their voice. You can still hear the world sounds they make. Unmuting restores the volume you set.
+
+Press Enter on an elevator to call it, board, or exit. A car with more than two stops opens the floor list when you board. Use Up and Down to browse, Enter to request a floor, and Escape to stay aboard. **Grid → Choose floor** reopens the list while riding. Shift+Enter reports the elevator's status.
 
 Walking uses confirmed server movement. Local footsteps use the landing platform's sound set, and a travelator entrance replaces its normal step recording. Nearby users' footsteps and canonical world sounds use the web client's three-dimensional distance falloff, stereo positioning, wall filtering, and elevator cabin transmission. Opening and closing cabin doors fade cross-zone sound using the same timing as the browser.
 
@@ -43,7 +51,7 @@ Press Shift+4 to toggle headphone HRTF. In this mode Q and E turn, movement foll
 
 With NSIS on PATH, run `./installer/package.ps1`. The per-user installer is written to `dist/ChatGrid-<version>-windows-x64.exe`. You can also pass the path to `makensis.exe` with `-MakeNsis`. The Windows CI workflow builds the installer as a downloadable artifact.
 
-For a public release, set the Cargo package version, build and test that version, then attach the installer to a published GitHub release tagged `windows-v<version>`. **Help → Check for updates** checks the ChatGrid repository independently of any connected server. An update requires user confirmation. The client verifies the release asset's size and SHA-256 digest before running setup.
+For a public release, set the Cargo package version, build and test that version, then attach the installer to a published GitHub release tagged `windows-v<version>`. **Help â†’ Check for updates** checks the ChatGrid repository independently of any connected server. An update requires user confirmation. The client verifies the release asset's size and SHA-256 digest before running setup.
 
 ## Shared behavior
 
@@ -51,9 +59,50 @@ The desktop client uses the existing grid WebSocket under the selected URL, incl
 
 Web parity work includes the full item and builder menus, travelator and elevator controls, continuous item and ambiance playback, radio streams, HRTF, and device calibration. Keep the server authoritative for actions in both clients. Where the browser predicts movement for responsiveness, native input should consume a confirmed outcome before reporting it.
 
-The native window routes world and item one-shot cues through the shared positional renderer. The listener and acoustic scene follow confirmed server updates, including platform footsteps and elevator zones. Settings contains master volume and separate interface, world, item and voice switches. The grid uses the web commands `1`, `2`, `4`, `-` and `=` for these layers and master volume. Number toggles act once per keypress.
+The native window routes world and item one-shot cues through the shared positional renderer. The listener and acoustic scene follow confirmed server updates, including platform footsteps and elevator zones. Settings contains master volume and separate interface, world, item, media and voice switches. The grid uses the web commands `1`, `2`, `3`, `4`, `-` and `=` for these layers and master volume. Number toggles act once per keypress.
+
+### Media loading boundary
+
+Native media requests use the connected grid's mount path. Authentication stays in
+memory for that session; a cookie is obtained from its existing `auth/session/set`
+endpoint, and attached only to that exact origin and grid path. Other-origin URLs
+use the grid's authenticated `media_proxy.php`. Redirects are rejected rather than
+forwarding credentials, including sibling paths and subdomains. Disconnect, logout,
+and a new login revoke pending reads and partition cached assets.
+
+Missing custom event/step/loop assets download in background (32 MiB/file,
+64 MiB compressed cache, four pending assets). An unavailable event is skipped,
+never replayed as a late footstep. Decoded event cues and active compressed loops
+also have memory limits. Streaming decoders use bounded background workers,
+128 KiB read-ahead and six PCM chunks; radio render callbacks never wait for HTTP or
+compressed decoding. Shared PCM buffering preserves stereo frame alignment during
+starvation and retains the existing six-frame voice queue behavior.
+
+Radios sharing a stream URL use one live decoder and clock, with separate positional
+station outputs and stereo/mono/left/right routing. `3` toggles media independently
+of item/world sound. This milestone supports Ogg Vorbis and MP3; other codecs and
+per-item DSP effect/tempo controls remain follow-up parity work.
 
 Server teleport phases drive the same start loop and arrival recording as the web client. Item teleporters fade location audio out and back in. List travel animates the listening position while retained coordinates continue to reflect the server. Completion, cancellation, disconnection and world restores clear the listening override and stop the loop.
+
+Settings lists microphone and playback devices by their current friendly names,
+including System default. Saved choices use stable backend IDs, so renaming/reordering
+devices does not select a different endpoint. A missing selected device falls back
+to the current system default; the chosen ID stays saved for a later reconnection.
+Cancelling Settings leaves both devices and saved preferences untouched.
+If playback is unavailable and its selection is unchanged, independent local settings
+can still be saved. Explicit device changes retain their normal validation.
+
+Applying a microphone change keeps the current transmit mute choice and restarts
+active local monitoring through the shared capture hub. Preparing a replacement
+must succeed before the old device is interrupted. Playback replacements keep the
+same application mixer, so active voice, media and world streams keep their routing
+and current state. A failed replacement retains the working sink; device errors
+retry the selected/default output. The device fixture tests are explicitly opt-in
+because they require actual capture/playback endpoints.
+
+Mono output folds the full application mix, including interface cues, and retains
+that mode when the playback device changes.
 
 Native user/item lists and property editors share the upstream `quiet-list` control. Stable server entity IDs retain the selected row through updates. The server catalog supplies the item types, property metadata and whiteboard interaction limits, while the server validates every action. Failed property and whiteboard text edits retain their drafts for another attempt. `C` reads overlapping region names from smallest to largest before the platform and coordinates.
 
@@ -68,3 +117,16 @@ replaces that landing's ordinary step. Leaving, teleporting, muting the world la
 and removing the belt stop its loop. Elevator cabin ambience uses item sound layer2:
 centered for occupants, and positional through the timed open/close door fade outside.
 Cabin loops start at a random nonzero recording offset, matching the browser.
+
+If every playback device is lost, one paced background null output keeps the same
+mixer clock moving. It prevents old event cues or stopped streams from building up
+for later replay, and is stopped/joined before a recovered device consumes the mix.
+New one-shot cues are skipped while output is unavailable. Shutdown also joins this
+consumer; it never competes with the physical sink.
+
+Playback budgets prioritize currently audible sources ahead of silent preload.
+Compressed loops use at most 64 outputs and 128 MiB of active encoded data; radios use
+at most 8 shared URL decoders and 64 positional outputs. Out-of-range and departed
+sources release their playback slots. Failed radio starts in cooldown do not reserve
+a decoder choice. Relative asset caches are separated by grid connection and live
+login scope, even when two grids expose the same path.

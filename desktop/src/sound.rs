@@ -1,14 +1,18 @@
 mod loops;
+mod output;
+pub use output::OutputCandidate;
+mod radios;
 
 use crate::audio_render::StandardSource;
-use crate::session::SessionState;
+use crate::media::AssetCache;
+use crate::session::{HttpContext, SessionState};
 use crate::world_audio::{
     AudioLayer, AudioScene, AudioSettings, HEARING_RADIUS, SharedAudioScene, WorldSoundCue,
 };
 use rodio::buffer::SamplesBuffer;
-use rodio::{Decoder, DeviceSinkBuilder, MixerDeviceSink, Source};
+use rodio::{Decoder, Source};
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::BTreeMap,
     io::Cursor,
     sync::{Arc, RwLock},
@@ -25,45 +29,154 @@ fn asset(name: &str) -> Option<&'static [u8]> {
     Some(SOUNDS[index].1)
 }
 
+fn decode_sample(name: &str) -> Result<Decoder<Cursor<&'static [u8]>>, String> {
+    let bytes = asset(name).ok_or_else(|| format!("Unknown bundled sound: {name}"))?;
+    Decoder::new(Cursor::new(bytes)).map_err(|error| error.to_string())
+}
+
+#[derive(Clone)]
+enum SoundData {
+    Bundled(&'static [u8]),
+    Cached(Arc<[u8]>),
+}
+impl From<&'static [u8]> for SoundData {
+    fn from(bytes: &'static [u8]) -> Self {
+        Self::Bundled(bytes)
+    }
+}
+impl AsRef<[u8]> for SoundData {
+    fn as_ref(&self) -> &[u8] {
+        match self {
+            Self::Bundled(bytes) => bytes,
+            Self::Cached(bytes) => bytes,
+        }
+    }
+}
+fn load_asset(name: &str, cache: &mut AssetCache) -> Option<SoundData> {
+    asset(name)
+        .map(SoundData::Bundled)
+        .or_else(|| cache.get_or_request(name).map(SoundData::Cached))
+}
+
+#[derive(Clone, Copy)]
+pub enum UiCue {
+    Blip,
+    Cancel,
+}
+
 pub struct SoundPlayer {
-    output: MixerDeviceSink,
+    output: RefCell<output::Output>,
     scene: SharedAudioScene,
     clips: RefCell<BTreeMap<String, (SamplesBuffer, bool)>>,
     emitters: RefCell<loops::EmitterPlayback>,
+    assets: RefCell<AssetCache>,
+    auth_scope: Cell<Option<(u64, u64)>>,
+    radios: RefCell<radios::RadioPlayback>,
 }
 
 impl SoundPlayer {
     pub fn new() -> Result<Self, String> {
-        let mut sink = DeviceSinkBuilder::open_default_sink().map_err(|e| e.to_string())?;
-        sink.log_on_drop(false);
-        let scene = Arc::new(RwLock::new(AudioScene::default()));
-        let emitters = RefCell::new(loops::EmitterPlayback::new(
-            sink.mixer().clone(),
-            scene.clone(),
-        ));
-        Ok(Self {
-            output: sink,
-            scene,
-            clips: RefCell::new(BTreeMap::new()),
-            emitters,
-        })
+        Self::with_output(None)
+    }
+
+    pub fn with_output(preferred: Option<&str>) -> Result<Self, String> {
+        Ok(Self::with_engine(output::Output::new(preferred)?))
     }
 
     pub fn play(&self, name: &str, gain: f32) -> Result<(), String> {
-        let bytes = asset(name).ok_or_else(|| format!("Unknown bundled sound: {name}"))?;
-        let decoder = Decoder::new(Cursor::new(bytes)).map_err(|e| e.to_string())?;
-        self.output
-            .mixer()
-            .add(decoder.amplify(gain.clamp(0.0, 1.0)));
+        if !self.output.borrow().available() {
+            return Ok(());
+        }
+        let decoder = decode_sample(name)?;
+        self.mixer().add(decoder.amplify(gain.clamp(0.0, 1.0)));
         Ok(())
     }
 
+    /// One UI queue keeps sequential beeps and pauses independent of world sources.
+    pub fn ui_queue(&self) -> rodio::Player {
+        rodio::Player::connect_new(&self.mixer())
+    }
+
+    pub fn append_ui_sample(&self, queue: &rodio::Player, name: &str) -> Result<(), String> {
+        let source = decode_sample(name)?;
+        queue.append(source);
+        Ok(())
+    }
+
+    pub fn append_ui_pause(&self, queue: &rodio::Player, duration: std::time::Duration) {
+        queue.append(
+            rodio::source::Zero::new(output::CHANNELS, output::SAMPLE_RATE).take_duration(duration),
+        );
+    }
+
     pub fn mixer(&self) -> rodio::mixer::Mixer {
-        self.output.mixer().clone()
+        self.output.borrow().mixer.clone()
+    }
+
+    pub fn from_output(candidate: OutputCandidate) -> Self {
+        Self::with_engine(output::Output::from_candidate(candidate))
+    }
+    fn with_engine(output: output::Output) -> Self {
+        let scene = Arc::new(RwLock::new(AudioScene::default()));
+        let emitters = RefCell::new(loops::EmitterPlayback::new(
+            output.mixer.clone(),
+            scene.clone(),
+        ));
+        let radios = RefCell::new(radios::RadioPlayback::new(
+            output.mixer.clone(),
+            scene.clone(),
+        ));
+        Self {
+            radios,
+            assets: RefCell::new(AssetCache::default()),
+            auth_scope: Cell::new(None),
+            output: RefCell::new(output),
+            scene,
+            clips: RefCell::new(BTreeMap::new()),
+            emitters,
+        }
+    }
+    pub fn output_matches(&self, preferred: Option<&str>) -> bool {
+        self.output.borrow().matches(preferred)
+    }
+
+    pub fn apply_output(&self, candidate: OutputCandidate) {
+        self.output.borrow_mut().apply(candidate);
+    }
+    pub fn set_mono(&self, mono: bool) {
+        self.output.borrow().set_mono(mono);
+    }
+    pub fn recover_output(&self) {
+        self.output.borrow_mut().recover();
+    }
+
+    pub fn play_ui_cue(&self, cue: UiCue, master: f32) {
+        if !self.output.borrow().available() {
+            return;
+        }
+        use rodio::source::{SawtoothWave, TriangleWave};
+        let (wave, duration, gain): (Box<dyn Source + Send>, f32, f32) = match cue {
+            UiCue::Blip => (Box::new(TriangleWave::new(660.0)), 0.05, 0.35),
+            UiCue::Cancel => (Box::new(SawtoothWave::new(440.0)), 0.1, 0.3),
+        };
+        let rate = wave.sample_rate();
+        let count = (rate.get() as f32 * duration) as usize;
+        let samples: Vec<f32> = wave
+            .take(count)
+            .enumerate()
+            .map(|(i, sample)| {
+                sample * gain * (0.001 / gain).powf(i as f32 / count as f32) * master
+            })
+            .collect();
+        self.mixer()
+            .add(SamplesBuffer::new(1.try_into().unwrap(), rate, samples));
     }
 
     /// Return a stoppable handle for interface loops that bypass world fades.
     pub fn loop_ui(&self, name: &str, gain: f32) -> Result<rodio::Player, String> {
+        if !self.output.borrow().available() {
+            return Err("Playback output is unavailable.".into());
+        }
         let bytes = asset(name).ok_or_else(|| format!("Unknown bundled sound: {name}"))?;
         let decoder = Decoder::new(Cursor::new(bytes)).map_err(|error| error.to_string())?;
         if decoder.channels().get() > 2 {
@@ -83,7 +196,7 @@ impl SoundPlayer {
             gain,
             AudioLayer::Feedback,
         );
-        let player = rodio::Player::connect_new(self.output.mixer());
+        let player = rodio::Player::connect_new(&self.mixer());
         player.append(source);
         Ok(player)
     }
@@ -92,29 +205,77 @@ impl SoundPlayer {
         Arc::clone(&self.scene)
     }
 
-    pub fn update_world(&self, state: &SessionState, settings: AudioSettings) {
+    pub fn set_http_context(&self, context: Option<HttpContext>) {
+        self.radios.borrow_mut().set_context(context.clone());
+        self.assets.borrow_mut().set_context(context);
+        self.sync_auth_scope();
+    }
+
+    fn sync_auth_scope(&self) {
+        let scope = self.assets.borrow().live_scope();
+        if self.auth_scope.replace(scope) != scope {
+            self.clips.borrow_mut().clear();
+            self.emitters.borrow_mut().reset();
+        }
+    }
+
+    pub fn update_world(
+        &self,
+        state: &SessionState,
+        volumes: BTreeMap<String, f32>,
+        settings: AudioSettings,
+    ) {
+        self.set_mono(settings.mono);
         if let Ok(mut scene) = self.scene.write() {
             scene.update(state, settings);
+            scene.set_voice_gains(volumes);
+        }
+        if let Some(sets) = state
+            .welcome
+            .as_ref()
+            .and_then(|welcome| welcome["worldConfig"]["footstepSets"].as_array())
+        {
+            let mut cache = self.assets.borrow_mut();
+            for sound in sets
+                .iter()
+                .filter_map(|set| set["urls"].as_array())
+                .flatten()
+                .filter_map(|sound| sound.as_str())
+            {
+                if asset(sound).is_none() {
+                    cache.get_or_request(sound);
+                }
+            }
         }
         self.tick_world();
     }
 
     pub fn tick_world(&self) {
-        self.emitters.borrow_mut().sync();
+        self.sync_auth_scope();
+        self.emitters
+            .borrow_mut()
+            .sync(&mut self.assets.borrow_mut());
+        self.radios.borrow_mut().sync();
     }
 
     pub fn reset_world(&self) {
         self.emitters.borrow_mut().reset();
+        self.radios.borrow_mut().reset();
         if let Ok(mut scene) = self.scene.write() {
             scene.reset_world();
         }
     }
 
     pub fn play_world(&self, cue: &WorldSoundCue) -> Result<(), String> {
+        if !self.output.borrow().available() {
+            return Ok(());
+        }
+        self.sync_auth_scope();
         let mut clips = self.clips.borrow_mut();
         if !clips.contains_key(&cue.sound) {
-            let bytes =
-                asset(&cue.sound).ok_or_else(|| format!("Unknown bundled sound: {}", cue.sound))?;
+            let Some(bytes) = load_asset(&cue.sound, &mut self.assets.borrow_mut()) else {
+                return Ok(());
+            };
             let decoder = Decoder::new(Cursor::new(bytes)).map_err(|error| error.to_string())?;
             let sample_rate = decoder.sample_rate();
             let channels = decoder.channels().get();
@@ -123,11 +284,23 @@ impl SoundPlayer {
             }
             let mut data = Vec::new();
             if channels == 1 {
-                for sample in decoder {
+                for sample in decoder.take(1_048_577) {
                     data.extend([sample * std::f32::consts::FRAC_1_SQRT_2; 2]);
                 }
             } else {
-                data.extend(decoder);
+                data.extend(decoder.take(2_097_153));
+            }
+            if data.len() > 2_097_152 {
+                return Err("This recording is too long for an event cue.".into());
+            }
+            while clips
+                .values()
+                .map(|(clip, _)| clip.len() * 4)
+                .sum::<usize>()
+                + data.len() * 4
+                > 64 * 1024 * 1024
+            {
+                clips.pop_first();
             }
             let buffer =
                 SamplesBuffer::new(std::num::NonZeroU16::new(2).unwrap(), sample_rate, data);
@@ -147,7 +320,7 @@ impl SoundPlayer {
             gain,
             cue.layer,
         );
-        self.output.mixer().add(
+        self.mixer().add(
             source.preserve_stereo_at_source(cue.source.is_none() || cue.preserve_stereo_at_source),
         );
         Ok(())

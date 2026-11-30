@@ -11,6 +11,7 @@ thread_local! {
 }
 
 pub(super) enum TextAction {
+    NewAdminRole,
     Nickname,
     RegionName {
         id: String,
@@ -127,11 +128,7 @@ fn dispatch(state: &Rc<RefCell<App>>) {
             let mut app = state.borrow_mut();
             app.dialog_active = false;
             if let Some(preferences) = value {
-                app.preferences = preferences;
-                app.update_audio_scene();
-                if let Err(error) = app.preferences.save() {
-                    app.say(&format!("Could not save settings. {error}"), true);
-                }
+                app.apply_settings(preferences);
             }
         }
         Request::Credentials(register) => {
@@ -221,6 +218,7 @@ fn apply_text(app: &mut App, action: TextAction, value: String) {
             app.set_builder_property(&key, value);
         }
         TextAction::RegionName { id } => app.rename_region(&id, value),
+        TextAction::NewAdminRole => app.create_admin_role(value),
         TextAction::Nickname => {
             app.send(json!({"type":"update_nickname", "nickname":value}));
         }
