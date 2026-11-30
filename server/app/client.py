@@ -22,6 +22,7 @@ class ClientConnection:
     id: str
     authenticated: bool = False
     revoked: bool = False
+    session_replaced: bool = False
     user_id: str | None = None
     username: str | None = None
     role: str = "user"

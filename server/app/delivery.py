@@ -10,6 +10,7 @@ from typing import Protocol, TypeVar
 from websockets.asyncio.server import ServerConnection
 
 from .client import ClientConnection
+from .models import SessionReplacedPacket
 
 LOGGER = logging.getLogger(__name__)
 T = TypeVar("T")
@@ -126,11 +127,13 @@ class Delivery:
     async def send(self, client: ClientConnection, packet: object) -> None:
         """Deliver one packet, including to clients outside the roster."""
 
-        await self.transport.deliver(client, packet)
+        await self.try_send(client, packet)
 
     async def try_send(self, client: ClientConnection, packet: object) -> bool:
         """Report whether a targeted packet's socket write completed."""
 
+        if client.session_replaced and not isinstance(packet, SessionReplacedPacket):
+            return False
         return await self.transport.deliver(client, packet)
 
     async def broadcast(
@@ -143,6 +146,4 @@ class Delivery:
         ]
         if not recipients:
             return
-        await asyncio.gather(
-            *(self.transport.deliver(client, packet) for client in recipients)
-        )
+        await asyncio.gather(*(self.try_send(client, packet) for client in recipients))

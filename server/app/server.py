@@ -20,16 +20,17 @@ import time
 import uuid
 from pathlib import Path
 from typing import Literal, TypeAlias, cast
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import parse_qs, urlsplit, urlunsplit
 
 from pydantic import ValidationError, TypeAdapter
 from websockets.asyncio.server import ServerConnection, serve
 from websockets.datastructures import Headers, MultipleValuesError
 from websockets.http11 import Request as HttpRequest, Response as HttpResponse
 from websockets.typing import Origin
+from websockets.protocol import State
 
 from . import builder_authoring
-from .auth_service import AuthError, AuthService
+from .auth_service import AuthError, AuthService, AuthSession, VerifiedLogin
 from .chat_submission import parse_chat_submission
 from .teleport_targets import TeleportTargetRuntime, TeleportTargetCallbacks
 from .names import nickname_key, normalize_username
@@ -89,6 +90,7 @@ from .models import (
     AuthLoginPacket,
     AuthLogoutPacket,
     AuthPermissionsPacket,
+    SessionReplacedPacket,
     AuthRegisterPacket,
     AuthRequiredPacket,
     AuthResultPacket,
@@ -294,6 +296,7 @@ class SignalingServer:
         self._ssl_context = self._build_ssl_context(ssl_cert, ssl_key)
         self.clients: dict[ServerConnection, ClientConnection] = {}
         self.authenticated_clients: dict[ServerConnection, ClientConnection] = {}
+        self._session_retirement_tasks: set[asyncio.Task[None]] = set()
         self.delivery = Delivery(transport or WebsocketTransport(), self.clients)
         resolved_auth_db_path = auth_db_path or Path.cwd() / "runtime" / "chatgrid.db"
         auth_secret = (
@@ -810,7 +813,7 @@ class SignalingServer:
     def _client_has_permission(self, client: ClientConnection, key: str) -> bool:
         """Return whether one authenticated client currently has a permission key."""
 
-        if not client.authenticated or not client.user_id:
+        if client.revoked or not client.authenticated or not client.user_id:
             return False
         if client.permissions is None:
             client.permissions = self.auth_service.get_user_permissions(client.user_id)
@@ -1326,6 +1329,11 @@ class SignalingServer:
             ):
                 await asyncio.Future()
         finally:
+            for retirement in list(self._session_retirement_tasks):
+                retirement.cancel()
+            await asyncio.gather(
+                *self._session_retirement_tasks, return_exceptions=True
+            )
             await self.travelator_runtime.stop()
             await self.door_runtime.stop()
             await self.item_runtime.shutdown()
@@ -1350,26 +1358,22 @@ class SignalingServer:
                 await websocket.close()
                 return
             await self._identify_proxy(client)
-            cookie_token = self._session_token_from_websocket_cookie(websocket)
+            explicit_credentials = "credentials" in parse_qs(
+                urlsplit(str(getattr(request, "path", ""))).query
+            ).get("auth", [])
+            cookie_token = (
+                ""
+                if explicit_credentials
+                else self._session_token_from_websocket_cookie(websocket)
+            )
             if cookie_token:
                 await self._handle_auth_packet(
                     client,
                     AuthResumePacket(type="auth_resume", sessionToken=cookie_token),
+                    cookie_handshake=True,
                 )
             if not client.authenticated:
-                await self.delivery.send(
-                    client,
-                    AuthRequiredPacket(
-                        type="auth_required",
-                        message="Authentication required.",
-                        authPolicy=self._auth_policy(),
-                        gridName=self.grid_name,
-                        welcomeMessage=self.welcome_message,
-                        releaseVersion=self.release_version or None,
-                        expectedClientRevision=self.expected_client_revision or None,
-                        serverVersion=self.server_version,
-                    ),
-                )
+                await self._send_auth_required(client)
             async for raw_message in websocket:
                 if isinstance(raw_message, bytes):
                     raw_message = raw_message.decode("utf-8", errors="replace")
@@ -1381,63 +1385,69 @@ class SignalingServer:
                 self._client_ip(client),
             )
         finally:
+            client.revoked = True
             async with self._world_gate.operation():
-                self.authenticated_clients.pop(websocket, None)
-                if websocket in self.clients:
-                    disconnected = self.clients.pop(websocket)
-                    self.travelator_runtime.release_client(disconnected)
-                    # Each step is guarded so one failure cannot skip the rest or
-                    # stop other users from hearing that this user left.
-                    try:
-                        self.door_runtime.release_client(disconnected)
-                        await self.item_runtime.prepare_client_disconnect(disconnected)
-                    except Exception:
-                        LOGGER.exception(
-                            "disconnect item release failed id=%s", disconnected.id
-                        )
-                    try:
-                        self._persist_client_position(disconnected, force=True)
-                    except Exception:
-                        LOGGER.exception(
-                            "disconnect position save failed id=%s", disconnected.id
-                        )
-                    try:
-                        self._persist_client_last_seen(disconnected, force=True)
-                    except Exception:
-                        LOGGER.exception(
-                            "disconnect last-seen save failed id=%s", disconnected.id
-                        )
-                    if disconnected.user_id:
-                        self._last_position_persist_ms_by_user.pop(
-                            disconnected.user_id, None
-                        )
-                        self._last_seen_persist_ms_by_user.pop(
-                            disconnected.user_id, None
-                        )
-                    try:
-                        await self.item_runtime.finish_client_disconnect(disconnected)
-                    except Exception:
-                        LOGGER.exception(
-                            "disconnect carried-item drop failed id=%s", disconnected.id
-                        )
-                    LOGGER.info(
-                        "client disconnected id=%s nickname=%s total=%d",
-                        disconnected.id,
-                        disconnected.nickname,
-                        len(self.clients),
-                    )
-                    await self.delivery.broadcast(
-                        UserLeftPacket(type="user_left", id=disconnected.id),
-                        exclude=disconnected,
-                    )
-                    await self.delivery.broadcast(
-                        BroadcastChatMessagePacket(
-                            type="chat_message",
-                            message=f"{disconnected.nickname} has logged out.",
-                            system=True,
-                        ),
-                        exclude=disconnected,
-                    )
+                await self._disconnect_client(client)
+
+    async def _disconnect_client(self, client: ClientConnection) -> None:
+        """Retire presence/runtime state exactly once while holding the world gate."""
+
+        if self.authenticated_clients.get(client.websocket) is client:
+            self.authenticated_clients.pop(client.websocket, None)
+        websocket = client.websocket
+        client.authenticated = False
+        client.permissions = set()
+        if websocket in self.clients:
+            disconnected = self.clients.pop(websocket)
+            self.travelator_runtime.release_client(disconnected)
+            # Each step is guarded so one failure cannot skip the rest or
+            # stop other users from hearing that this user left.
+            try:
+                self.door_runtime.release_client(disconnected)
+                await self.item_runtime.prepare_client_disconnect(disconnected)
+            except Exception:
+                LOGGER.exception(
+                    "disconnect item release failed id=%s", disconnected.id
+                )
+            try:
+                self._persist_client_position(disconnected, force=True)
+            except Exception:
+                LOGGER.exception(
+                    "disconnect position save failed id=%s", disconnected.id
+                )
+            try:
+                self._persist_client_last_seen(disconnected, force=True)
+            except Exception:
+                LOGGER.exception(
+                    "disconnect last-seen save failed id=%s", disconnected.id
+                )
+            if disconnected.user_id:
+                self._last_position_persist_ms_by_user.pop(disconnected.user_id, None)
+                self._last_seen_persist_ms_by_user.pop(disconnected.user_id, None)
+            try:
+                await self.item_runtime.finish_client_disconnect(disconnected)
+            except Exception:
+                LOGGER.exception(
+                    "disconnect carried-item drop failed id=%s", disconnected.id
+                )
+            LOGGER.info(
+                "client disconnected id=%s nickname=%s total=%d",
+                disconnected.id,
+                disconnected.nickname,
+                len(self.clients),
+            )
+            await self.delivery.broadcast(
+                UserLeftPacket(type="user_left", id=disconnected.id),
+                exclude=disconnected,
+            )
+            await self.delivery.broadcast(
+                BroadcastChatMessagePacket(
+                    type="chat_message",
+                    message=f"{disconnected.nickname} has logged out.",
+                    system=True,
+                ),
+                exclude=disconnected,
+            )
 
     async def _send_welcome(self, client: ClientConnection) -> None:
         """Send initial world snapshot to a newly connected client."""
@@ -1567,6 +1577,8 @@ class SignalingServer:
     async def _activate_authenticated_client(self, client: ClientConnection) -> None:
         """Move a welcomed authenticated client into active world roster."""
 
+        if client.revoked:
+            return
         if client.websocket in self.clients:
             client.world_ready = True
             return
@@ -1607,8 +1619,128 @@ class SignalingServer:
             exclude=client,
         )
 
+    async def _send_auth_required(self, client: ClientConnection) -> None:
+        """Keep unauthenticated transports open for an intentional credential login."""
+
+        await self.delivery.send(
+            client,
+            AuthRequiredPacket(
+                type="auth_required",
+                message="Authentication required.",
+                authPolicy=self._auth_policy(),
+                gridName=self.grid_name,
+                welcomeMessage=self.welcome_message,
+                releaseVersion=self.release_version or None,
+                expectedClientRevision=self.expected_client_revision or None,
+                serverVersion=self.server_version,
+            ),
+        )
+
+    @staticmethod
+    def _socket_open(client: ClientConnection) -> bool:
+        """Reject completed hash work after the requesting transport has closed."""
+
+        return getattr(
+            client.websocket, "state", State.OPEN
+        ) == State.OPEN and not getattr(client.websocket, "closed", False)
+
+    async def _close_replaced_session(self, client: ClientConnection) -> None:
+        """Notify an already-retired connection, then close without blocking its winner."""
+
+        try:
+            await self.delivery.send(client, SessionReplacedPacket())
+        finally:
+            await client.websocket.close()
+
+    def _schedule_session_close(self, client: ClientConnection) -> None:
+        """Track terminal shutdown separately from canonical world cleanup."""
+
+        task = asyncio.create_task(self._close_replaced_session(client))
+        self._session_retirement_tasks.add(task)
+
+        def finished(done: asyncio.Task[None]) -> None:
+            self._session_retirement_tasks.discard(done)
+            if not done.cancelled() and done.exception() is not None:
+                LOGGER.warning(
+                    "replaced session close failed id=%s: %s",
+                    client.id,
+                    done.exception(),
+                )
+
+        task.add_done_callback(finished)
+
+    async def _admit_authentication(
+        self,
+        client: ClientConnection,
+        session: AuthSession | None,
+        proof: VerifiedLogin | None,
+        resume_token: str | None = None,
+    ) -> AuthSession:
+        """Serialize session claims with world operations and fully retire old presence."""
+
+        async with self._world_gate.operation(exclusive=True):
+            if client.revoked or not self._socket_open(client):
+                raise AuthError("Connection closed before authentication completed.")
+            if proof is not None:
+                session = self.auth_service.create_login_session(proof)
+            elif session is not None or resume_token:
+                session = self.auth_service.resume(
+                    session.token if session is not None else resume_token or ""
+                )
+            else:
+                raise AuthError("Missing authentication result.")
+            previous = [
+                old
+                for old in self._connections_for_user(session.user.id)
+                if old is not client
+            ]
+            if proof is None and any(
+                not old.revoked and self._socket_open(old) for old in previous
+            ):
+                raise AuthError(
+                    "This account is already signed in. Use password login to replace it."
+                )
+            # No await between durable token replacement and refusing old requests.
+            for old in previous:
+                old.revoked = True
+                old.permissions = set()
+                if proof is not None:
+                    old.session_replaced = True
+            for old in previous:
+                await self._disconnect_client(old)
+                if proof is not None:
+                    self._schedule_session_close(old)
+            # Cleanup can restore an elevator landing and drop carried items. Load
+            # the final canonical position only after that state has been persisted.
+            if previous:
+                user = self.auth_service.get_user_by_id(session.user.id)
+                if user is None or user.status != "active":
+                    raise AuthError("Account is disabled.")
+                session = AuthSession(session.session_id, session.token, user)
+            if client.revoked or not self._socket_open(client):
+                if proof is not None:
+                    self.auth_service.revoke(session.token)
+                raise AuthError("Connection closed before authentication completed.")
+            client.authenticated = True
+            self.authenticated_clients[client.websocket] = client
+            client.user_id = session.user.id
+            client.username = session.user.username
+            client.role = session.user.role
+            client.permissions = set(session.user.permissions)
+            client.session_token = session.token
+            client.nickname = session.user.last_nickname or client.nickname
+            client.saved_x = session.user.last_x
+            client.saved_y = session.user.last_y
+            client.saved_z = session.user.last_z
+            client.saved_facing_deg = session.user.last_facing_deg
+            return session
+
     async def _handle_auth_packet(
-        self, client: ClientConnection, packet: ClientPacket
+        self,
+        client: ClientConnection,
+        packet: ClientPacket,
+        *,
+        cookie_handshake: bool = False,
     ) -> bool:
         """Handle pre-auth packets; returns True when packet was an auth command."""
 
@@ -1648,6 +1780,9 @@ class SignalingServer:
             return True
 
         try:
+            session: AuthSession | None = None
+            proof: VerifiedLogin | None = None
+            resume_token: str | None = None
             if isinstance(packet, AuthRegisterPacket):
                 session = await self._run_auth_hash_task(
                     self.auth_service.register,
@@ -1655,44 +1790,17 @@ class SignalingServer:
                     packet.password,
                     email=packet.email,
                 )
-                LOGGER.info(
-                    "auth register success id=%s ip=%s username=%s user_id=%s",
-                    client.id,
-                    self._client_ip(client),
-                    session.user.username,
-                    session.user.id,
-                )
             elif isinstance(packet, AuthLoginPacket):
-                session = await self._run_auth_hash_task(
-                    self.auth_service.login, packet.username, packet.password
-                )
-                LOGGER.info(
-                    "auth login success id=%s ip=%s username=%s user_id=%s",
-                    client.id,
-                    self._client_ip(client),
-                    session.user.username,
-                    session.user.id,
+                proof = await self._run_auth_hash_task(
+                    self.auth_service.verify_login, packet.username, packet.password
                 )
             elif isinstance(packet, AuthResumePacket):
-                session = self.auth_service.resume(packet.sessionToken)
-                LOGGER.info(
-                    "auth resume success id=%s ip=%s username=%s user_id=%s",
-                    client.id,
-                    self._client_ip(client),
-                    session.user.username,
-                    session.user.id,
-                )
+                resume_token = packet.sessionToken
             elif isinstance(packet, AuthLogoutPacket):
                 if client.session_token:
                     self.auth_service.revoke(client.session_token)
                     client.session_token = None
                 client.permissions = set()
-                LOGGER.info(
-                    "auth logout id=%s ip=%s username=%s",
-                    client.id,
-                    self._client_ip(client),
-                    client.username,
-                )
                 await self.delivery.send(
                     client,
                     AuthResultPacket(
@@ -1706,10 +1814,20 @@ class SignalingServer:
                 return True
             else:
                 return False
-            current_user = self.auth_service.get_user_by_id(session.user.id)
-            if current_user is None or current_user.status != "active":
-                self.auth_service.revoke(session.token)
-                raise AuthError("Account is disabled.")
+            # Once issuance starts, finish canonical cleanup even if this websocket
+            # disappears. Cancelled Argon verification never reaches this operation.
+            admission = asyncio.create_task(
+                self._admit_authentication(client, session, proof, resume_token)
+            )
+            interrupted = False
+            while not admission.done():
+                try:
+                    await asyncio.shield(admission)
+                except asyncio.CancelledError:
+                    interrupted = True
+            session = admission.result()
+            if interrupted:
+                raise asyncio.CancelledError
         except AuthError as exc:
             if isinstance(
                 packet, (AuthLoginPacket, AuthRegisterPacket, AuthResumePacket)
@@ -1737,6 +1855,8 @@ class SignalingServer:
                     authPolicy=self._auth_policy(),
                 ),
             )
+            if isinstance(packet, AuthResumePacket) and not cookie_handshake:
+                await self._send_auth_required(client)
             return True
         except Exception:
             if isinstance(
@@ -1759,23 +1879,15 @@ class SignalingServer:
                     authPolicy=self._auth_policy(),
                 ),
             )
+            if isinstance(packet, AuthResumePacket) and not cookie_handshake:
+                await self._send_auth_required(client)
             return True
 
         if isinstance(packet, (AuthLoginPacket, AuthRegisterPacket, AuthResumePacket)):
             self._clear_auth_failures(client, packet)
 
-        client.authenticated = True
-        self.authenticated_clients[client.websocket] = client
-        client.user_id = session.user.id
-        client.username = session.user.username
-        client.role = session.user.role
-        client.permissions = set(session.user.permissions)
-        client.session_token = session.token
-        client.nickname = session.user.last_nickname or client.nickname
-        client.saved_x = session.user.last_x
-        client.saved_y = session.user.last_y
-        client.saved_z = session.user.last_z
-        client.saved_facing_deg = session.user.last_facing_deg
+        if client.revoked:
+            return True
         await self.delivery.send(
             client,
             AuthResultPacket(
@@ -1791,7 +1903,9 @@ class SignalingServer:
                 authPolicy=self._auth_policy(),
             ),
         )
-        await self._send_authenticated_welcome(client)
+        async with self._world_gate.operation():
+            if not client.revoked:
+                await self._send_authenticated_welcome(client)
         return True
 
     def _build_ui_definitions(self, client: ClientConnection | None = None) -> dict:
@@ -3282,6 +3396,8 @@ class SignalingServer:
         if isinstance(packet, WelcomeReadyPacket):
             rejection = None
             async with self._world_gate.operation():
+                if client.revoked:
+                    return
                 user = self.auth_service.get_user_by_id(client.user_id or "")
                 if user is None:
                     rejection = "Account deleted."
