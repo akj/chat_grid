@@ -1,7 +1,7 @@
 import markers from './itemMarkers.json';
 import { GRID_SIZE, hasItemBounds, itemBounds, isItemOnFloor, itemOccupiesPosition, type GameState, type PeerState, type WorldItem } from '../state/gameState';
 
-const itemMarkers: Readonly<Record<string, { rgb: number[]; letter: string }>> = markers;
+const itemMarkers = new Map(Object.entries(markers));
 
 export class CanvasRenderer {
   private readonly ctx: CanvasRenderingContext2D;
@@ -172,7 +172,7 @@ export class CanvasRenderer {
   private drawItem(item: WorldItem, offsetX: number, offsetY: number, width = 1, depth = 1): void {
     const drawX = (item.x + offsetX) * this.squarePixelSize;
     const drawY = this.canvas.height - ((item.y + offsetY) * this.squarePixelSize) - this.squarePixelSize;
-    const marker = itemMarkers[item.type] ?? markers.default;
+    const marker = itemMarkers.get(item.type) ?? markers.default;
     this.ctx.fillStyle = `rgb(${marker.rgb.join(',')})`;
     this.ctx.fillRect(drawX, drawY - (depth - 1) * this.squarePixelSize, width * this.squarePixelSize, depth * this.squarePixelSize);
     this.ctx.fillStyle = '#111827';
