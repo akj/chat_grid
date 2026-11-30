@@ -101,8 +101,8 @@ export function createBuilderFieldSession(deps: {
       if (operation.ready) operation.ready();
       else if (operation.change) {
         const row = field(operation.change.field);
-        if (row && operation.change.announce) {
-          deps.status(display(row));
+        if (operation.change.announce) {
+          if (row) deps.status(display(row));
           deps.cue(true);
         }
       }

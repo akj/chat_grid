@@ -89,7 +89,7 @@ describe('wall field projections', () => {
     expect(test.choose.mock.lastCall![0]).toMatchObject({ selectedId: 'glass' });
   });
 
-  it('queues acoustic arrows against the last accepted value and preserves rejected drafts', () => {
+  it('queues acoustic arrows against the last accepted value and preserves canonical values on rejection', () => {
     const test = setup();
     for (let i = 0; i < 5; i++) test.controller.handleWallActions('ArrowDown', 'ArrowDown');
     test.controller.handleWallActions('Enter', 'Enter');

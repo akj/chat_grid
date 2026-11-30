@@ -3,6 +3,26 @@ import type { BuilderAuthoring, IncomingMessage } from '../network/protocol';
 import { createBuilderFieldSession } from './builderFieldSession';
 
 describe('server builder field sessions', () => {
+  it('confirms an action even when its row disappears after success', () => {
+    const send = vi.fn<(packet: BuilderAuthoring) => void>();
+    const status = vi.fn();
+    const cue = vi.fn();
+    const session = createBuilderFieldSession({ send, status, cue });
+    session.open('door', 'door', 'wall', vi.fn());
+    session.result({
+      type: 'builder_authoring_result', requestId: send.mock.lastCall![0].requestId,
+      kind: 'door', action: 'inspect', ok: true, message: '', revision: 'a',
+      fields: [{ id: 'clearPin', label: 'Clear PIN', tooltip: '', valueType: 'action' }],
+    });
+    session.set('clearPin', undefined);
+    session.result({
+      type: 'builder_authoring_result', requestId: send.mock.lastCall![0].requestId,
+      kind: 'door', action: 'set', ok: true, message: '', revision: 'b', fields: [],
+    });
+    expect(cue).toHaveBeenCalledExactlyOnceWith(true);
+    expect(status).not.toHaveBeenCalled();
+  });
+
   it('queues keys against accepted values and revisions and announces each value once', () => {
     const send = vi.fn<(packet: BuilderAuthoring) => void>();
     const status = vi.fn();
