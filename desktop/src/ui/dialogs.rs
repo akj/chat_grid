@@ -20,6 +20,7 @@ pub(super) enum TextAction {
         wall_id: String,
         revision: String,
     },
+    CheckpointLabel,
     NewAdminRole,
     Nickname,
     BuilderProperty {
@@ -45,6 +46,7 @@ pub(super) enum Request {
         packet: Value,
         operation: super::entity_builder::Confirmation,
     },
+    MicrophoneGain,
     Server,
     Credentials(bool),
     Settings,
@@ -128,6 +130,10 @@ fn dispatch(state: &Rc<RefCell<App>>) {
             if accepted && valid(&app, pending.generation) {
                 app.entity_confirmation(packet, operation);
             }
+        }
+        Request::MicrophoneGain => {
+            super::mic_gain::edit(state, pending.generation);
+            state.borrow_mut().dialog_active = false;
         }
         Request::Server => {
             let value = forms::server(&frame, &servers);
@@ -221,6 +227,7 @@ fn valid(app: &App, generation: u64) -> bool {
 
 fn apply_text(app: &mut App, action: TextAction, value: String) {
     match action {
+        TextAction::CheckpointLabel => app.capture_checkpoint(value),
         TextAction::BuilderProperty { key, numeric } => {
             app.remember_builder_draft(&key, &value);
             let value = match parse_property_text(&value, numeric) {

@@ -137,14 +137,14 @@ impl App {
     }
 
     pub(super) fn open_screen(&mut self, screen: Screen) {
-        self.open_screen_select(screen, Select::Start);
+        self.open_screen_at(screen, Select::Start);
     }
 
-    pub(super) fn open_screen_at(&mut self, screen: Screen, key: &str) {
-        self.open_screen_select(screen, Select::Key(key.into()));
+    pub(super) fn open_screen_key(&mut self, screen: Screen, key: &str) {
+        self.open_screen_at(screen, Select::Key(key.into()));
     }
 
-    fn open_screen_select(&mut self, screen: Screen, selection: Select<String>) {
+    pub(super) fn open_screen_at(&mut self, screen: Screen, selection: Select<String>) {
         self.cancel_entity_navigation(&screen);
         self.cancel_builder_pin();
         self.cancel_door_context();
@@ -167,6 +167,7 @@ impl App {
             Screen::WallPlacement => "Add wall",
             Screen::WorldOptions { .. } => "Choose value",
             Screen::Builder => "World Builder",
+            Screen::Checkpoints(ref page) => page.title(),
             Screen::BuilderPlatforms => "Platforms",
             Screen::BuilderPlatform { .. } => "Platform properties",
             Screen::BuilderOptions { .. } => "Choose value",
@@ -266,7 +267,7 @@ impl App {
                         key,
                         properties,
                         ..
-                    } => self.open_screen_at(
+                    } => self.open_screen_key(
                         if let Some(target) = target {
                             Screen::WorldObject { target, properties }
                         } else {
@@ -276,7 +277,7 @@ impl App {
                     ),
                     Screen::WorldObject { target, properties } => {
                         if properties {
-                            self.open_screen_at(
+                            self.open_screen_key(
                                 Screen::WorldObject {
                                     target,
                                     properties: false,
@@ -285,7 +286,7 @@ impl App {
                             );
                         } else if target.kind == super::entity_builder::Kind::Door {
                             let id = target.id.clone();
-                            self.open_screen_at(
+                            self.open_screen_key(
                                 Screen::WallDoors {
                                     wall_id: target.parent.unwrap_or_default(),
                                 },
@@ -293,13 +294,13 @@ impl App {
                             );
                         } else {
                             let id = target.id.clone();
-                            self.open_screen_at(Screen::WorldObjects { kind: target.kind }, &id);
+                            self.open_screen_key(Screen::WorldObjects { kind: target.kind }, &id);
                         }
                     }
                     Screen::WorldObjects { kind } => {
-                        self.open_screen_at(Screen::Builder, kind.key())
+                        self.open_screen_key(Screen::Builder, kind.key())
                     }
-                    Screen::WallPlacement => self.open_screen_at(
+                    Screen::WallPlacement => self.open_screen_key(
                         Screen::WorldObjects {
                             kind: super::entity_builder::Kind::Wall,
                         },
@@ -312,8 +313,9 @@ impl App {
                     }
                     Screen::BuilderPlatform { .. } => self.open_screen(Screen::BuilderPlatforms),
                     Screen::BuilderPlatforms => self.open_screen(Screen::Builder),
+                    Screen::Checkpoints(page) => self.checkpoint_back(page),
                     Screen::Admin(page) => self.admin_back(page),
-                    Screen::PropertyOptions { item_id, key, .. } => self.open_screen_at(
+                    Screen::PropertyOptions { item_id, key, .. } => self.open_screen_key(
                         Screen::Properties {
                             item_id,
                             inspect: false,
@@ -449,7 +451,7 @@ impl App {
                     .and_then(|index| options.get(index))
                 {
                     self.queue_property(&item_id, &key, value.clone());
-                    self.open_screen_at(
+                    self.open_screen_key(
                         Screen::Properties {
                             item_id,
                             inspect: false,
@@ -576,6 +578,7 @@ impl App {
             | Screen::WallPlacement
             | Screen::WallDoors { .. }
             | Screen::BuilderPlatforms
+            | Screen::Checkpoints(_)
             | Screen::BuilderPlatform { .. }
             | Screen::BuilderOptions { .. } => {}
         }

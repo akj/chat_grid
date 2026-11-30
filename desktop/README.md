@@ -43,6 +43,8 @@ Walking uses confirmed server movement. Local footsteps use the landing platform
 
 Generic item emitters use the server's sound, volume, range, and horizontal direction settings. Their source follows the nearest point of a multi-square footprint or the current carrier. Ambiance rectangles use their configured volume and edge fade, and matching recordings share a playback clock. Compressed recordings are decoded as they play. Item audio uses layer 2, and ambiances use layer 4.
 
+Using a clock plays its recorded time from the clock's position on world audio layer 4. Hourly announcements and alarms use the same recordings and playback order as the web client.
+
 The shared renderer also exposes canonical per-user gain, pan, and filtering for native voice tracks. Sound settings apply to active sources as well as new recordings.
 
 Press Shift+4 to toggle headphone HRTF. In this mode Q and E turn, movement follows your facing direction, and positional sounds use measured ear responses for direction and height. When you stand on an item's sound source, you hear its original stereo recording. Shift+M toggles mono. Both preferences are also available in Settings and persist between sessions.
@@ -56,6 +58,8 @@ For a public release, set the Cargo package version, build and test that version
 ## Shared behavior
 
 The desktop client uses the existing grid WebSocket under the selected URL, including path-based deployments. The server authenticates users, checks permissions, validates actions, and publishes the resulting state. The desktop process owns Windows controls, focus, speech, and sound playback. Shared help, changelog, and bundled Ogg recordings come directly from `client/public`.
+
+World Builder → World checkpoints lets authorized users save a named checkpoint or browse previous saves. Select one to hear the server’s comparison and any warnings. Restoring affects everyone and requires a separate confirmation. The server saves a recovery checkpoint first.
 
 Web parity work includes the full item and builder menus, travelator and elevator controls, continuous item and ambiance playback, radio streams, HRTF, and device calibration. Keep the server authoritative for actions in both clients. Where the browser predicts movement for responsiveness, native input should consume a confirmed outcome before reporting it.
 
@@ -120,6 +124,8 @@ replaces that landing's ordinary step. Leaving, teleporting, muting the world la
 and removing the belt stop its loop. Elevator cabin ambience uses item sound layer2:
 centered for occupants, and positional through the timed open/close door fade outside.
 Cabin loops start at a random nonzero recording offset, matching the browser.
+
+Press V to adjust microphone gain. Type a value from 0.5 to 4, use Up or Down for 0.05 steps, or use Page Up and Page Down for 0.5 steps. You hear the adjustments through local monitoring when an input and output are available. Enter saves the gain and Escape cancels. Either returns monitoring to its previous state.
 
 
 Using a piano enters the same keyboard layout as the browser. Instrument and octave

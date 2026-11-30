@@ -21,6 +21,17 @@ impl PropertyKey {
             _ => None,
         }
     }
+    /// Numeric entry uses vertical arrows; horizontal arrows retain caret movement.
+    pub fn from_numeric_wx(code: i32) -> Option<Self> {
+        use wxdragon::prelude::{WXK_DOWN, WXK_PAGEDOWN, WXK_PAGEUP, WXK_UP};
+        match code {
+            WXK_UP => Some(Self::Right),
+            WXK_DOWN => Some(Self::Left),
+            WXK_PAGEUP => Some(Self::PageUp),
+            WXK_PAGEDOWN => Some(Self::PageDown),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, PartialEq)]
@@ -69,54 +80,67 @@ pub fn adjust(current: &Value, metadata: &Value, key: PropertyKey) -> Option<Adj
                 hit_boundary: false,
             })
         }
-        "number" => {
-            let range = &metadata["range"];
-            let minimum = range["min"].as_f64().unwrap_or(f64::NEG_INFINITY);
-            let maximum = range["max"].as_f64().unwrap_or(f64::INFINITY);
-            if minimum > maximum {
-                return None;
-            }
-            let step = range["step"]
-                .as_f64()
-                .filter(|value| *value > 0.0)
-                .unwrap_or(1.0);
-            let current = number(current)
-                .filter(|value| value.is_finite())
-                .unwrap_or_else(|| range["min"].as_f64().unwrap_or(0.0));
-            let delta = match key {
+        "number" => numeric(
+            current,
+            metadata,
+            match key {
                 PropertyKey::Left => -1.0,
                 PropertyKey::Right => 1.0,
                 PropertyKey::PageUp => 10.0,
                 PropertyKey::PageDown => -10.0,
-            };
-            let anchor = range["anchor"]
-                .as_f64()
-                .or_else(|| range["min"].as_f64())
-                .unwrap_or(0.0);
-            // JavaScript Math.round resolves negative half steps toward positive infinity.
-            let snapped = ((current + step * delta - anchor) / step + 0.5).floor() * step + anchor;
-            let decimals = if step >= 1.0 {
-                0.0
-            } else {
-                (step.log10().abs().ceil() + 1.0).min(6.0)
-            };
-            let scale = 10.0_f64.powf(decimals);
-            let attempted = (snapped * scale).round() / scale;
-            let value = attempted.clamp(minimum, maximum);
-            if !value.is_finite() {
-                return None;
-            }
-            Some(Adjustment {
-                value: if value.fract() == 0.0 && value.abs() < i64::MAX as f64 {
-                    json!(value as i64)
-                } else {
-                    json!(value)
-                },
-                hit_boundary: (value - current).abs() < 1e-9 || (value - attempted).abs() > 1e-9,
-            })
-        }
+            },
+        ),
         _ => None,
     }
+}
+
+/// Normalize a submitted numeric value without synthesizing an adjustment key.
+pub fn normalize_numeric(current: &Value, metadata: &Value) -> Option<Value> {
+    if metadata["valueType"] != "number" {
+        return None;
+    }
+    numeric(current, metadata, 0.0).map(|adjustment| adjustment.value)
+}
+
+fn numeric(current: &Value, metadata: &Value, delta: f64) -> Option<Adjustment> {
+    let range = &metadata["range"];
+    let minimum = range["min"].as_f64().unwrap_or(f64::NEG_INFINITY);
+    let maximum = range["max"].as_f64().unwrap_or(f64::INFINITY);
+    if minimum > maximum {
+        return None;
+    }
+    let step = range["step"]
+        .as_f64()
+        .filter(|value| *value > 0.0)
+        .unwrap_or(1.0);
+    let current = number(current)
+        .filter(|value| value.is_finite())
+        .unwrap_or_else(|| range["min"].as_f64().unwrap_or(0.0));
+    let anchor = range["anchor"]
+        .as_f64()
+        .or_else(|| range["min"].as_f64())
+        .unwrap_or(0.0);
+    // JavaScript Math.round resolves negative half steps toward positive infinity.
+    let snapped = ((current + step * delta - anchor) / step + 0.5).floor() * step + anchor;
+    let decimals = if step >= 1.0 {
+        0.0
+    } else {
+        (step.log10().abs().ceil() + 1.0).min(6.0)
+    };
+    let scale = 10.0_f64.powf(decimals);
+    let attempted = (snapped * scale).round() / scale;
+    let value = attempted.clamp(minimum, maximum);
+    if !value.is_finite() {
+        return None;
+    }
+    Some(Adjustment {
+        value: if value.fract() == 0.0 && value.abs() < i64::MAX as f64 {
+            json!(value as i64)
+        } else {
+            json!(value)
+        },
+        hit_boundary: (value - current).abs() < 1e-9 || (value - attempted).abs() > 1e-9,
+    })
 }
 
 fn text(value: &Value) -> String {
@@ -158,6 +182,21 @@ mod tests {
             );
         }
         assert_eq!(PropertyKey::from_wx(wxdragon::prelude::WXK_UP), None);
+        assert_eq!(
+            PropertyKey::from_numeric_wx(wxdragon::prelude::WXK_UP),
+            Some(PropertyKey::Right)
+        );
+        assert_eq!(
+            PropertyKey::from_numeric_wx(wxdragon::prelude::WXK_LEFT),
+            None
+        );
+        assert_eq!(
+            normalize_numeric(
+                &json!(1.03),
+                &json!({"valueType":"number","range":{"min":0.5,"max":4,"step":0.05}})
+            ),
+            Some(json!(1.05))
+        );
     }
     #[test]
     fn option_pages_use_capped_list_jump_and_case_insensitive_labeled_ids() {

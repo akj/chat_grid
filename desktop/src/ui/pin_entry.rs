@@ -111,7 +111,7 @@ impl App {
             self.send_entity_pin(target, pin);
         }
         if let Some((target, properties)) = output.cancel {
-            self.open_screen_at(Screen::WorldObject { target, properties }, "pin");
+            self.open_screen_key(Screen::WorldObject { target, properties }, "pin");
         }
     }
     pub(super) fn builder_pin_key(&mut self, code: i32, letter: char) -> bool {
@@ -148,7 +148,7 @@ impl App {
             } else {
                 "keypad_bad.ogg"
             })]);
-            self.open_screen_at(Screen::WorldObject { target, properties }, "pin");
+            self.open_screen_key(Screen::WorldObject { target, properties }, "pin");
         }
     }
 }

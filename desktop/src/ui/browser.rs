@@ -63,6 +63,7 @@ pub(super) enum Screen {
     WallPlacement,
     Builder,
     BuilderPlatforms,
+    Checkpoints(super::checkpoints::Page),
     BuilderPlatform {
         id: Option<String>,
     },
@@ -427,6 +428,7 @@ pub(super) fn rows(screen: &Screen, state: &SessionState) -> Vec<Row> {
         | Screen::WallPlacement
         | Screen::Builder
         | Screen::BuilderPlatforms
+        | Screen::Checkpoints(_)
         | Screen::BuilderPlatform { .. }
         | Screen::BuilderOptions { .. } => vec![],
         Screen::Admin(page) => page.rows(state),

@@ -74,6 +74,7 @@ pub(super) fn rows(app: &App, screen: &Screen) -> Option<Vec<Row>> {
         return Some(vec![]);
     }
     match screen {
+        Screen::Checkpoints(page) => Some(page.rows(&app.state)),
         Screen::Builder => {
             let mut entries = Vec::new();
             if browser::permitted(&app.state, "world.platform.edit") && !catalog(app).is_empty() {
@@ -95,6 +96,13 @@ pub(super) fn rows(app: &App, screen: &Screen) -> Option<Vec<Row>> {
                     "ambiance",
                     "Ambiances",
                     "Create or edit looping sound areas on every elevation.",
+                ));
+            }
+            if !super::checkpoints::Page::Home.rows(&app.state).is_empty() {
+                entries.push(browser::row(
+                    "checkpoints",
+                    "World checkpoints",
+                    "Save, preview and restore the authored world.",
                 ));
             }
             Some(entries)
@@ -211,7 +219,7 @@ impl App {
     }
 
     pub(super) fn open_builder(&mut self) {
-        if catalog(self).is_empty() {
+        if catalog(self).is_empty() && super::checkpoints::Page::Home.rows(&self.state).is_empty() {
             self.say(
                 "This grid needs an update to provide the shared World Builder controls.",
                 true,
@@ -223,15 +231,21 @@ impl App {
 
     pub(super) fn builder_select(&mut self, screen: Screen, selected: &str) -> bool {
         match screen {
-            Screen::Builder => self.open_screen(match selected {
-                "wall" => Screen::WorldObjects {
-                    kind: super::entity_builder::Kind::Wall,
-                },
-                "ambiance" => Screen::WorldObjects {
-                    kind: super::entity_builder::Kind::Ambiance,
-                },
-                _ => Screen::BuilderPlatforms,
-            }),
+            Screen::Builder if matches!(selected, "wall" | "ambiance") => {
+                self.open_screen(Screen::WorldObjects {
+                    kind: if selected == "wall" {
+                        super::entity_builder::Kind::Wall
+                    } else {
+                        super::entity_builder::Kind::Ambiance
+                    },
+                })
+            }
+            Screen::Builder if selected == "checkpoints" => {
+                self.checkpoint_request = None;
+                self.open_screen(Screen::Checkpoints(super::checkpoints::Page::Home));
+            }
+            Screen::Builder if selected == "platform" => self.open_screen(Screen::BuilderPlatforms),
+            Screen::Checkpoints(page) => self.checkpoint_select(page, selected),
             Screen::BuilderPlatforms => {
                 self.builder = Builder::default();
                 if selected == "add" {

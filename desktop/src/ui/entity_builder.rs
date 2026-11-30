@@ -501,7 +501,7 @@ impl App {
                     let value = option.get("id").unwrap_or(option).clone();
                     if let Some(target) = target {
                         let no_pin = self.entity_builder.projection["entity"]["hasPin"] != true;
-                        self.open_screen_at(
+                        self.open_screen_key(
                             Screen::WorldObject {
                                 target: target.clone(),
                                 properties,
@@ -519,7 +519,7 @@ impl App {
                         }
                     } else {
                         self.entity_builder.wall_draft.insert(field.clone(), value);
-                        self.open_screen_at(Screen::WallPlacement, &field);
+                        self.open_screen_key(Screen::WallPlacement, &field);
                         self.ui_cue(UiCue::Confirm);
                     }
                 }
@@ -739,7 +739,7 @@ impl App {
                     if matches!(purpose, Inspect::Edit) {
                         self.open_screen(object_screen(target));
                     } else if matches!(purpose, Inspect::Parent) {
-                        self.open_screen_at(object_screen(target), "doors");
+                        self.open_screen_key(object_screen(target), "doors");
                     } else {
                         let placement = &packet["placement"];
                         self.request_dialog(dialogs::Request::Text {
