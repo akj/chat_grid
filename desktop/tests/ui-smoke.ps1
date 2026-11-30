@@ -108,7 +108,7 @@ function Find-NamedElement($Parent, [string]$Name, [int]$TimeoutSeconds = 10, $C
         if ($process.HasExited) { throw "ChatGrid exited with code $($process.ExitCode)." }
         Start-Sleep -Milliseconds 100
     } while ([DateTime]::UtcNow -lt $deadline)
-    $visibleNames = @($root.FindAll([Windows.Automation.TreeScope]::Descendants, $processCondition) | ForEach-Object { "$($_.Current.Name) [$($_.Current.ControlType.ProgrammaticName)]" }) -join ', '
+    $visibleNames = @($root.FindAll([Windows.Automation.TreeScope]::Descendants, $processCondition) | ForEach-Object { "$($_.Current.Name) [$($_.Current.ControlType.ProgrammaticName); class=$($_.Current.ClassName); framework=$($_.Current.FrameworkId)]" }) -join ', '
     throw "Accessible element '$Name' was not found. Process elements: $visibleNames"
 }
 
@@ -160,6 +160,7 @@ function Invoke-Element($Element) {
 }
 
 try {
+    if (-not $process.WaitForInputIdle(15000)) { throw 'ChatGrid did not finish native startup within 15 seconds.' }
     $processCondition = New-Object Windows.Automation.PropertyCondition(
         [Windows.Automation.AutomationElement]::ProcessIdProperty, $process.Id
     )
