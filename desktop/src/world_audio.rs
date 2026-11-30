@@ -45,6 +45,7 @@ impl AudioPosition {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum AudioLayer {
+    Feedback,
     World,
     Item,
     Voice,
@@ -171,6 +172,7 @@ impl AudioScene {
         };
         let enabled = self.settings.enabled
             && match layer {
+                AudioLayer::Feedback => true,
                 AudioLayer::World => self.settings.world_enabled,
                 AudioLayer::Item => self.settings.item_enabled,
                 AudioLayer::Voice => self.settings.voice_enabled,
@@ -321,11 +323,7 @@ impl WorldAudioRuntime {
                     source: Some(source),
                     gain: packet["gain"].as_f64().unwrap_or(1.0) as f32,
                     range: packet["range"].as_f64().unwrap_or(HEARING_RADIUS),
-                    layer: if packet["type"] == "item_use_sound" {
-                        AudioLayer::Item
-                    } else {
-                        AudioLayer::World
-                    },
+                    layer: AudioLayer::World,
                 }]
             }
             _ => vec![],
@@ -362,7 +360,11 @@ impl WorldAudioRuntime {
             source: (!local).then_some(position),
             gain: FOOTSTEP_GAIN,
             range: HEARING_RADIUS,
-            layer: AudioLayer::World,
+            layer: if local && !entered {
+                AudioLayer::Feedback
+            } else {
+                AudioLayer::World
+            },
         })
     }
 
