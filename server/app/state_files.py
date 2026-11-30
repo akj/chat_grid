@@ -22,7 +22,7 @@ def _sync_directory(directory: Path) -> None:
     """Persist a rename on systems supporting directory file descriptors."""
 
     if os.name == "posix":
-        fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+        fd = os.open(directory, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
         try:
             os.fsync(fd)
         finally:
