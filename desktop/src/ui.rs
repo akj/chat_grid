@@ -543,6 +543,11 @@ impl App {
         let kind = packet["type"].as_str().unwrap_or_default();
         match kind {
             "locate_result" => self.locate_result(packet),
+            "item_clock_announce" => {
+                if let Some(sounds) = &self.sounds {
+                    sounds.play_clock(packet);
+                }
+            }
             "pong" => {
                 if let Some(sent_at) = packet["clientSentAt"].as_u64() {
                     let elapsed = epoch_millis().saturating_sub(sent_at);
