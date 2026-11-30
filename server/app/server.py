@@ -60,6 +60,7 @@ from .models import (
     PlatformActionResultPacket,
 )
 from .ambiance_service import AmbianceError, AmbianceService
+from .builder_catalog import builder_catalog
 from .client import ClientConnection, RateLimitName
 from .config import RateLimitsConfigSection, load_config, resolve_storage_paths
 from .delivery import Delivery, Transport, WebsocketTransport
@@ -1632,6 +1633,7 @@ class SignalingServer:
                 }
             )
         return {
+            "builderCatalog": builder_catalog(self.platform_service.footstep_sets),
             "itemTypeOrder": list(ITEM_TYPE_SEQUENCE),
             "itemTypes": item_types,
             "commandMetadata": {

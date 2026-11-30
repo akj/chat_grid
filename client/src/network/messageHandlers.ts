@@ -239,6 +239,7 @@ export function createOnMessageHandler(deps: MessageHandlerDeps): (message: Inco
         deps.setFootstepSets?.(message.worldConfig?.footstepSets ?? []);
         deps.rendererSetGridSize(deps.getWorldGridSize());
         const schemaReady = deps.applyServerItemUiDefinitions(message.uiDefinitions);
+        deps.state.builderCatalog = message.uiDefinitions?.builderCatalog ?? {};
         if (!schemaReady) {
           deps.updateStatus('Item schema missing from server. Item menus unavailable.');
         }
