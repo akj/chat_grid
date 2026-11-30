@@ -4,12 +4,15 @@ import argparse
 import base64
 import hashlib
 import hmac
+import ipaddress
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import socket
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -36,7 +39,19 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("livekit_server", type=Path)
     parser.add_argument("--release", action="store_true")
+    parser.add_argument(
+        "--rtc-ip",
+        type=ipaddress.IPv4Address,
+        default=ipaddress.IPv4Address("127.0.0.1"),
+        help="Local IPv4 address for ICE media only; signaling stays on loopback.",
+    )
     args = parser.parse_args()
+    if (
+        not args.rtc_ip.is_private
+        or args.rtc_ip.is_unspecified
+        or args.rtc_ip.is_link_local
+    ):
+        parser.error("Use a private host address or loopback for fixture media.")
     cargo_test = ["cargo", "test", "--locked"]
     if args.release:
         cargo_test.append("--release")
@@ -55,14 +70,15 @@ def main():
             socket.socket() as tcp,
             socket.socket(type=socket.SOCK_DGRAM) as udp,
         ):
-            for s in (http, tcp, udp):
-                s.bind(("127.0.0.1", 0))
+            http.bind(("127.0.0.1", 0))
+            for s in (tcp, udp):
+                s.bind((str(args.rtc_ip), 0))
             port, rtc_tcp, rtc_udp = (s.getsockname()[1] for s in (http, tcp, udp))
         config = Path(tmp, "server.yaml")
         config.write_text(
-            f"port: {port}\nbind_addresses: [127.0.0.1]\nrtc:\n  node_ip: 127.0.0.1\n  enable_loopback_candidate: true\n  tcp_port: {rtc_tcp}\n  udp_port: {rtc_udp}\nkeys:\n  chatgridtest: {secret}\n"
+            f"port: {port}\nbind_addresses: [127.0.0.1]\nrtc:\n  node_ip: {args.rtc_ip}\n  use_external_ip: false\n  enable_loopback_candidate: {str(args.rtc_ip.is_loopback).lower()}\n  ips:\n    includes: [{args.rtc_ip}/32]\n  tcp_port: {rtc_tcp}\n  udp_port: {rtc_udp}\nkeys:\n  chatgridtest: {secret}\n"
         )
-        with Path(tmp, "server.log").open("w+") as log:
+        with Path(tmp, "server.log").open("w+b") as log:
             server = subprocess.Popen(
                 [str(exe), "--config", str(config)],
                 cwd=tmp,
@@ -102,6 +118,20 @@ def main():
                     timeout=90,
                     check=True,
                 )
+            except (RuntimeError, TimeoutError, subprocess.SubprocessError):
+                log.seek(0, os.SEEK_END)
+                log.seek(max(0, log.tell() - 16384))
+                tail = (
+                    log.read()
+                    .decode("utf-8", errors="replace")
+                    .replace(secret, "[redacted]")
+                )
+                tail = re.sub(r"eyJ[\w-]*\.[\w-]+\.[\w-]+", "[redacted]", tail)
+                tail = re.sub(
+                    r"(a=ice-(?:ufrag|pwd):)[A-Za-z0-9+/=_-]+", r"\1[redacted]", tail
+                )
+                print("Local SFU diagnostics:\n" + tail, file=sys.stderr, flush=True)
+                raise
             finally:
                 server.terminate()
                 server.wait(timeout=10)
