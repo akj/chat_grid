@@ -1,3 +1,7 @@
 //! Shared native client protocol and retained state, independent of the GUI.
 
 pub mod session;
+
+pub mod world_audio;
+
+pub mod audio_render;

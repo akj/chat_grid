@@ -1,0 +1,395 @@
+//! Positional audio presentation derived from confirmed server state.
+
+mod acoustics;
+
+use crate::session::{Player, SessionState};
+use acoustics::{AcousticWall, wall_mix};
+use serde::Deserialize;
+use serde_json::Value;
+use std::collections::BTreeMap;
+use std::sync::{Arc, RwLock};
+use std::time::Instant;
+
+pub const HEARING_RADIUS: f64 = 20.0;
+pub const FOOTSTEP_GAIN: f32 = 0.7;
+const OPEN_SECONDS: f32 = 2.563_107;
+const CLOSE_SECONDS: f32 = 3.765_601;
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AudioPosition {
+    pub x: f64,
+    pub y: f64,
+    pub z: f64,
+    pub acoustic_zone_id: String,
+}
+
+impl From<&Player> for AudioPosition {
+    fn from(player: &Player) -> Self {
+        Self {
+            x: player.x.into(),
+            y: player.y.into(),
+            z: player.z.into(),
+            acoustic_zone_id: player.acoustic_zone_id.clone(),
+        }
+    }
+}
+
+impl AudioPosition {
+    pub fn from_packet(packet: &Value) -> Option<Self> {
+        let position: Self = serde_json::from_value(packet.clone()).ok()?;
+        (position.x.is_finite() && position.y.is_finite() && position.z.is_finite())
+            .then_some(position)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum AudioLayer {
+    World,
+    Item,
+    Voice,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct AudioSettings {
+    pub enabled: bool,
+    pub world_enabled: bool,
+    pub item_enabled: bool,
+    pub voice_enabled: bool,
+    pub master_gain: f32,
+}
+
+impl Default for AudioSettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            world_enabled: true,
+            item_enabled: true,
+            voice_enabled: true,
+            master_gain: 1.0,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SpatialMix {
+    pub gain: f32,
+    pub pan: f32,
+    pub lowpass_hz: f32,
+}
+
+impl Default for SpatialMix {
+    fn default() -> Self {
+        Self {
+            gain: 0.0,
+            pan: 0.0,
+            lowpass_hz: 20_000.0,
+        }
+    }
+}
+
+struct Cabin {
+    state: String,
+    started: Instant,
+}
+
+/// Reusable acoustic state for positional recordings and remote voice tracks.
+#[derive(Default)]
+pub struct AudioScene {
+    listener: Option<AudioPosition>,
+    settings: AudioSettings,
+    cabins: BTreeMap<String, Cabin>,
+    users: BTreeMap<String, AudioPosition>,
+    walls: Vec<AcousticWall>,
+}
+
+pub type SharedAudioScene = Arc<RwLock<AudioScene>>;
+
+impl AudioScene {
+    pub fn update(&mut self, state: &SessionState, settings: AudioSettings) {
+        self.update_at(state, settings, Instant::now());
+    }
+
+    pub fn update_at(&mut self, state: &SessionState, settings: AudioSettings, now: Instant) {
+        self.listener = state.player.as_ref().map(AudioPosition::from);
+        self.settings = settings;
+        self.users = state
+            .users
+            .iter()
+            .filter_map(|(id, user)| {
+                AudioPosition::from_packet(user).map(|position| (id.clone(), position))
+            })
+            .collect();
+        self.walls = state
+            .structures
+            .values()
+            .filter_map(|wall| serde_json::from_value(wall.clone()).ok())
+            .collect();
+        self.cabins.retain(|id, _| {
+            state
+                .items
+                .get(id)
+                .is_some_and(|item| item["type"] == "elevator")
+        });
+        for (id, item) in &state.items {
+            if item["type"] != "elevator" {
+                continue;
+            }
+            let next = item["params"]["state"].as_str().unwrap_or("idle");
+            if self.cabins.get(id).is_none_or(|cabin| cabin.state != next) {
+                self.cabins.insert(
+                    id.clone(),
+                    Cabin {
+                        state: next.into(),
+                        started: now,
+                    },
+                );
+            }
+        }
+    }
+
+    pub fn mix(
+        &self,
+        source: &AudioPosition,
+        range: f64,
+        gain: f32,
+        layer: AudioLayer,
+    ) -> SpatialMix {
+        self.mix_at(source, range, gain, layer, Instant::now())
+    }
+
+    pub fn mix_at(
+        &self,
+        source: &AudioPosition,
+        range: f64,
+        gain: f32,
+        layer: AudioLayer,
+        now: Instant,
+    ) -> SpatialMix {
+        let Some(listener) = &self.listener else {
+            return SpatialMix::default();
+        };
+        let enabled = self.settings.enabled
+            && match layer {
+                AudioLayer::World => self.settings.world_enabled,
+                AudioLayer::Item => self.settings.item_enabled,
+                AudioLayer::Voice => self.settings.voice_enabled,
+            };
+        if !enabled
+            || !range.is_finite()
+            || range <= 0.0
+            || !gain.is_finite()
+            || !self.settings.master_gain.is_finite()
+        {
+            return SpatialMix::default();
+        }
+        let dx = source.x - listener.x;
+        let dy = source.y - listener.y;
+        let dz = source.z - listener.z;
+        let distance = dx.hypot(dy).hypot(dz);
+        if !distance.is_finite() || distance > range {
+            return SpatialMix::default();
+        }
+        let ratio = (1.0 - distance / range) as f32;
+        let falloff = ratio * ratio * (3.0 - 2.0 * ratio);
+        let transmission = if source.acoustic_zone_id == listener.acoustic_zone_id {
+            1.0
+        } else {
+            self.zone_gain(&source.acoustic_zone_id, now)
+                * self.zone_gain(&listener.acoustic_zone_id, now)
+        };
+        let wall = wall_mix(&self.walls, listener, source);
+        SpatialMix {
+            gain: gain.max(0.0)
+                * falloff
+                * transmission
+                * wall.gain
+                * self.settings.master_gain.clamp(0.0, 1.0),
+            pan: ((dx / range).clamp(-1.0, 1.0) * std::f64::consts::FRAC_PI_2).sin() as f32,
+            lowpass_hz: wall.lowpass_hz,
+        }
+    }
+
+    pub fn mix_user(&self, id: &str, range: f64, gain: f32, layer: AudioLayer) -> SpatialMix {
+        self.users
+            .get(id)
+            .map(|source| self.mix(source, range, gain, layer))
+            .unwrap_or_default()
+    }
+
+    pub fn local_mix(&self, gain: f32, layer: AudioLayer) -> SpatialMix {
+        self.listener
+            .as_ref()
+            .map(|listener| self.mix(listener, HEARING_RADIUS, gain, layer))
+            .unwrap_or_default()
+    }
+
+    fn zone_gain(&self, zone: &str, now: Instant) -> f32 {
+        if zone.starts_with("floor:") {
+            return 1.0;
+        }
+        let Some(cabin) = zone
+            .strip_prefix("elevator:")
+            .and_then(|id| self.cabins.get(id))
+        else {
+            return 0.0;
+        };
+        let elapsed = now.saturating_duration_since(cabin.started).as_secs_f32();
+        match cabin.state.as_str() {
+            "door_open" => 1.0,
+            "opening" | "arriving" => (elapsed / OPEN_SECONDS).min(1.0),
+            "closing" => (1.0 - elapsed / CLOSE_SECONDS).max(0.0),
+            _ => 0.0,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct WorldSoundCue {
+    pub sound: String,
+    /// Local footsteps retain the web client's centered, unattenuated presentation.
+    pub source: Option<AudioPosition>,
+    pub gain: f32,
+    pub range: f64,
+    pub layer: AudioLayer,
+}
+
+/// Selects cues before applying a packet so rejected moves and first sightings stay silent.
+pub struct WorldAudioRuntime {
+    random_state: u64,
+}
+
+impl Default for WorldAudioRuntime {
+    fn default() -> Self {
+        use std::time::{SystemTime, UNIX_EPOCH};
+        Self {
+            random_state: SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos() as u64
+                | 1,
+        }
+    }
+}
+
+impl WorldAudioRuntime {
+    pub fn handle_packet(&mut self, state: &SessionState, packet: &Value) -> Vec<WorldSoundCue> {
+        match packet["type"].as_str().unwrap_or_default() {
+            "update_position" => self.step(state, packet).into_iter().collect(),
+            "world_sound" | "item_use_sound" => {
+                let Some(mut source) = AudioPosition::from_packet(packet) else {
+                    return vec![];
+                };
+                if let Some(listener) = &state.player {
+                    match packet["doorOrientation"].as_str() {
+                        Some("horizontal") if (listener.y as f64) < source.y => source.y -= 1.0,
+                        Some("vertical") if (listener.x as f64) < source.x => source.x -= 1.0,
+                        _ => {}
+                    }
+                }
+                let Some(sound) = packet["sound"].as_str().filter(|sound| !sound.is_empty()) else {
+                    return vec![];
+                };
+                vec![WorldSoundCue {
+                    sound: sound.into(),
+                    source: Some(source),
+                    gain: packet["gain"].as_f64().unwrap_or(1.0) as f32,
+                    range: packet["range"].as_f64().unwrap_or(HEARING_RADIUS),
+                    layer: if packet["type"] == "item_use_sound" {
+                        AudioLayer::Item
+                    } else {
+                        AudioLayer::World
+                    },
+                }]
+            }
+            _ => vec![],
+        }
+    }
+
+    fn step(&mut self, state: &SessionState, packet: &Value) -> Option<WorldSoundCue> {
+        let id = packet["id"].as_str()?;
+        let local = state.player.as_ref().is_some_and(|player| player.id == id);
+        let previous = if local {
+            state.player.as_ref().map(AudioPosition::from)
+        } else {
+            state.users.get(id).and_then(AudioPosition::from_packet)
+        }?;
+        let position = AudioPosition::from_packet(packet)?;
+        let distance = (position.x - previous.x).hypot(position.y - previous.y);
+        if distance == 0.0
+            || distance > 1.5
+            || position.z != previous.z
+            || position.acoustic_zone_id != previous.acoustic_zone_id
+            || packet["travelatorId"].is_string()
+        {
+            return None;
+        }
+        let sound = if on_travelator_entrance(state, &position) {
+            "/sounds/travelator_entrance.ogg".into()
+        } else {
+            self.footstep(state, &position)
+        };
+        Some(WorldSoundCue {
+            sound,
+            source: (!local).then_some(position),
+            gain: FOOTSTEP_GAIN,
+            range: HEARING_RADIUS,
+            layer: AudioLayer::World,
+        })
+    }
+
+    fn footstep(&mut self, state: &SessionState, position: &AudioPosition) -> String {
+        let set = state
+            .platforms
+            .values()
+            .find(|platform| platform_contains(platform, position))
+            .and_then(|platform| platform["footstepSet"].as_str())
+            .unwrap_or("default");
+        let sets = state
+            .welcome
+            .as_ref()
+            .and_then(|welcome| welcome["worldConfig"]["footstepSets"].as_array());
+        let urls = sets
+            .and_then(|sets| {
+                sets.iter()
+                    .find(|entry| {
+                        entry["id"] == set
+                            && entry["urls"]
+                                .as_array()
+                                .is_some_and(|urls| !urls.is_empty())
+                    })
+                    .or_else(|| sets.iter().find(|entry| entry["id"] == "default"))
+            })
+            .and_then(|entry| entry["urls"].as_array());
+        self.random_state ^= self.random_state << 13;
+        self.random_state ^= self.random_state >> 7;
+        self.random_state ^= self.random_state << 17;
+        urls.and_then(|urls| urls.get(self.random_state as usize % urls.len().max(1)))
+            .and_then(Value::as_str)
+            .unwrap_or("/sounds/steps/default/step-1.ogg")
+            .into()
+    }
+}
+
+fn coordinate(value: &Value, key: &str) -> f64 {
+    value[key].as_f64().unwrap_or(f64::NAN)
+}
+
+fn platform_contains(platform: &Value, position: &AudioPosition) -> bool {
+    coordinate(platform, "z") == position.z
+        && position.x >= coordinate(platform, "startX")
+        && position.x <= coordinate(platform, "endX")
+        && position.y >= coordinate(platform, "startY")
+        && position.y <= coordinate(platform, "endY")
+}
+
+fn on_travelator_entrance(state: &SessionState, position: &AudioPosition) -> bool {
+    state.travelators.values().any(|belt| {
+        coordinate(belt, "startX") == position.x
+            && coordinate(belt, "startY") == position.y
+            && coordinate(belt, "floorZ") == position.z
+    })
+}
+
+#[cfg(test)]
+mod tests;
