@@ -1,6 +1,17 @@
 import { itemOccupiesPosition, type GameState, type WorldItem } from '../state/gameState';
 import { getCarriedItems } from './carriedItems';
 
+/** Checks whether the player holds the item or can reach it on their current square. */
+export function isItemAccessible(
+  item: WorldItem,
+  player: Pick<GameState['player'], 'id' | 'x' | 'y' | 'z'>,
+  elevatorItemId: string | null = null,
+): boolean {
+  return item.carrierId
+    ? item.carrierId === player.id
+    : item.id === elevatorItemId || itemOccupiesPosition(item, player.x, player.y, player.z);
+}
+
 /**
  * Returns items available for an interaction at the player's position.
  *
@@ -26,7 +37,7 @@ export function getInteractionItems(
   for (const item of allItems) {
     if (item.carrierId !== null && item.carrierId !== undefined) continue;
     if (seenItemIds.has(item.id)) continue;
-    if (!itemOccupiesPosition(item, player.x, player.y, player.z)) continue;
+    if (!isItemAccessible(item, player)) continue;
     seenItemIds.add(item.id);
     interactionItems.push(item);
   }

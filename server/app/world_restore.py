@@ -55,7 +55,6 @@ async def reconcile_world_restore(server: SignalingServer) -> None:
         for client in server.clients.values():
             prior = (client.x, client.y, client.z, client.elevator_id)
             client.elevator_id = None
-            client.editing_item_id = None
             # Walls occupy edges. A valid tile remains a valid standing position.
             if not server.platform_service.contains(client.x, client.y, client.z):
                 landing = (

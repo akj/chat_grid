@@ -1,6 +1,12 @@
 {
   "sections": [
     {
+      "date": "November 30, 2026",
+      "items": [
+        "Right-click an item on the map to open its available actions. In the item list, press the Applications key or Shift+F10."
+      ]
+    },
+    {
       "date": "November 29, 2026",
       "items": [
         "Use WASD or the arrow keys to walk. Shift+A opens the alphabetized Add item list, Shift+D picks up or drops an item, and Shift+W opens World Builder.",
