@@ -1,0 +1,94 @@
+[
+  {
+    "id": "add",
+    "label": "Add region",
+    "tooltip": "Create a one-square named region at your current position.",
+    "context": "list"
+  },
+  {
+    "id": "name",
+    "label": "Name",
+    "tooltip": "Set the name announced when someone checks their region.",
+    "valueType": "text",
+    "maxLength": 100,
+    "default": "Region"
+  },
+  {
+    "id": "startX",
+    "label": "Start X",
+    "tooltip": "Move the west edge by one square with Left or Right.",
+    "valueType": "number",
+    "range": {
+      "min": -1000000,
+      "max": 1000000,
+      "step": 1,
+      "anchor": 0
+    }
+  },
+  {
+    "id": "startY",
+    "label": "Start Y",
+    "tooltip": "Move the south edge by one square with Left or Right.",
+    "valueType": "number",
+    "range": {
+      "min": -1000000,
+      "max": 1000000,
+      "step": 1,
+      "anchor": 0
+    }
+  },
+  {
+    "id": "endX",
+    "label": "End X",
+    "tooltip": "Move the east edge by one square with Left or Right.",
+    "valueType": "number",
+    "range": {
+      "min": -1000000,
+      "max": 1000000,
+      "step": 1,
+      "anchor": 0
+    }
+  },
+  {
+    "id": "endY",
+    "label": "End Y",
+    "tooltip": "Move the north edge by one square with Left or Right.",
+    "valueType": "number",
+    "range": {
+      "min": -1000000,
+      "max": 1000000,
+      "step": 1,
+      "anchor": 0
+    }
+  },
+  {
+    "id": "slideX",
+    "label": "Slide X",
+    "tooltip": "Move the whole rectangle along X by one square with Left or Right.",
+    "valueType": "number",
+    "range": {
+      "min": -1000000,
+      "max": 1000000,
+      "step": 1,
+      "anchor": 0
+    }
+  },
+  {
+    "id": "slideY",
+    "label": "Slide Y",
+    "tooltip": "Move the whole rectangle along Y by one square with Left or Right.",
+    "valueType": "number",
+    "range": {
+      "min": -1000000,
+      "max": 1000000,
+      "step": 1,
+      "anchor": 0
+    }
+  },
+  {
+    "id": "delete",
+    "label": "Delete region",
+    "tooltip": "Delete this named region after confirmation.",
+    "context": "existing"
+  }
+]
