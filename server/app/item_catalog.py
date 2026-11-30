@@ -35,6 +35,7 @@ __all__ = [
     "RADIO_EFFECT_OPTIONS",
     "get_item_definition",
     "get_item_global_properties",
+    "get_item_interaction_metadata",
     "get_item_use_cooldown_ms",
     "is_known_item_type",
 ]
@@ -265,4 +266,14 @@ def get_item_global_properties(item_type: ItemType) -> dict[str, str | int | boo
         "emitSoundTempo": 50,
         "emitInitialDelay": 0,
         "emitLoopDelay": 0,
+    }
+
+
+def get_item_interaction_metadata(item_type: ItemType) -> dict[str, int | bool]:
+    """Expose interaction limits authored by an item plugin to every client."""
+
+    module = ITEM_MODULES[item_type]
+    return {
+        **getattr(module, "INTERACTION_METADATA", {}),
+        "secondaryUse": getattr(module, "secondary_use_item", None) is not None,
     }

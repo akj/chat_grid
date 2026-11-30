@@ -1,6 +1,13 @@
 //! Native accessible windows and input presentation for ChatGrid.
 
+mod browser;
 mod forms;
+mod navigation;
+
+use browser::{ItemPurpose, Screen};
+use quiet_list::QuietList;
+use std::collections::{BTreeMap, BTreeSet};
+use std::time::{Duration, Instant};
 
 use chatgrid::chat::{ChatAcknowledgement, ChatComposer};
 use chatgrid::session::{SavedServers, Session, SessionEvent, SessionState};
@@ -11,7 +18,7 @@ use chatgrid::world_audio::{
 };
 use serde_json::{Value, json};
 use std::collections::HashSet;
-use std::time::Duration;
+
 use std::{cell::RefCell, path::PathBuf, rc::Rc, sync::mpsc};
 use wxdragon::prelude::*;
 
@@ -28,6 +35,19 @@ const UPDATES: i32 = 6023;
 
 struct App {
     frame: Frame,
+    panel: Panel,
+    menu_label: StaticText,
+    menu: Rc<QuietList<String>>,
+    screen: Screen,
+    menu_rows: Vec<browser::Row>,
+    property_requests: BTreeMap<u64, navigation::PropertyRequest>,
+    property_drafts: BTreeMap<(String, String), String>,
+    board_requests: BTreeMap<String, navigation::BoardRequest>,
+    board_drafts: BTreeMap<(String, String), String>,
+    board_expected: BTreeMap<(String, String), String>,
+    request_sequence: u64,
+    walking_keys: BTreeSet<i32>,
+    last_move_at: Option<Instant>,
     grid: TextCtrl,
     chat: TextCtrl,
     chat_composer: ChatComposer,
@@ -39,6 +59,7 @@ struct App {
     world_audio: WorldAudioRuntime,
     teleport: TeleportPresentation,
     teleport_loop: Option<rodio::Player>,
+
     pressed_audio_keys: HashSet<i32>,
     speech: Option<prismer::Backend<'static>>,
     sounds: Option<crate::sound::SoundPlayer>,
@@ -67,13 +88,16 @@ impl App {
         }
     }
 
-    fn send(&self, packet: Value) {
+    fn send(&self, packet: Value) -> bool {
         if let Some(session) = &self.session {
             if let Err(error) = session.send(packet) {
                 self.say(&error, true);
+                return false;
             }
+            true
         } else {
             self.say("Connect to a grid first.", true);
+            false
         }
     }
 
@@ -89,6 +113,14 @@ impl App {
                 self.state = SessionState::default();
                 self.chat_composer.reset();
                 self.reset_teleport();
+                self.property_requests.clear();
+                self.property_drafts.clear();
+                self.board_requests.clear();
+                self.board_drafts.clear();
+                self.board_expected.clear();
+                self.close_screen();
+                self.update_audio_scene();
+
                 self.session = Some(session);
                 if let Err(error) = self
                     .servers
@@ -133,6 +165,14 @@ impl App {
         self.state = SessionState::default();
         self.chat_composer.reset();
         self.reset_teleport();
+        self.property_requests.clear();
+        self.property_drafts.clear();
+        self.board_requests.clear();
+        self.board_drafts.clear();
+        self.board_expected.clear();
+        self.walking_keys.clear();
+        self.close_screen();
+
         self.update_audio_scene();
         self.status.set_label("Disconnected");
         self.grid.change_value("Connect to a grid to begin.");
@@ -156,7 +196,16 @@ impl App {
                     self.say(&format!("Disconnected. {reason}"), true);
                 }
                 SessionEvent::Packet(packet) => {
-                    let cues = self.world_audio.handle_packet(&self.state, &packet);
+                    let mut cues = self.world_audio.handle_packet(&self.state, &packet);
+                    if self.teleport.is_active()
+                        && packet["type"] == "update_position"
+                        && packet["id"].as_str()
+                            == self.state.player.as_ref().map(|player| player.id.as_str())
+                    {
+                        cues.retain(|cue| cue.layer != AudioLayer::Feedback);
+                    }
+                    let previous_items = browser::tile_indicators(&self.state);
+
                     if let Err(error) = self.state.apply(&packet) {
                         self.say(&error, false);
                         continue;
@@ -168,6 +217,7 @@ impl App {
                         }
                     }
                     self.present(&packet);
+                    self.present_navigation(&packet, &previous_items);
                 }
             }
         }
@@ -189,6 +239,7 @@ impl App {
                 Err(error) => self.say(&format!("Could not install the update. {error}"), true),
             }
         }
+        self.advance_movement();
         let result = self.update_check.as_ref().and_then(|rx| rx.try_recv().ok());
         if let Some(result) = result {
             self.update_check = None;
@@ -267,6 +318,16 @@ impl App {
                 );
                 self.sound("private.ogg");
             }
+            "item_action_result" => {
+                let request_id = packet["requestId"].as_str().unwrap_or_default();
+                let property = self
+                    .property_requests
+                    .values()
+                    .any(|request| request.request_id == request_id);
+                if !property && let Some(message) = packet["message"].as_str() {
+                    self.say(message, true);
+                }
+            }
             "auth_result" => {
                 if let Some(message) = packet["message"].as_str() {
                     self.say(message, true);
@@ -305,6 +366,7 @@ impl App {
         let listener = self.state.player.as_ref().map(AudioPosition::from);
         match self.teleport.handle(packet, listener.as_ref()) {
             TeleportAction::Started { fade } => {
+                self.walking_keys.clear();
                 self.teleport_loop = self
                     .sounds
                     .as_ref()
@@ -446,8 +508,8 @@ impl App {
     }
 
     fn coordinates(&self) {
-        if let Some(player) = &self.state.player {
-            self.say(&format!("{}, {}, {}", player.x, player.y, player.z), true);
+        if let Some(description) = browser::location_description(&self.state) {
+            self.say(&description, true);
         }
     }
 
@@ -469,27 +531,41 @@ impl App {
         if !key.shift_down() && self.audio_key(letter, code) {
             return;
         }
-        let direction = if !key.shift_down() {
-            match (code, letter) {
-                (WXK_UP, _) | (_, 'w') => Some((0, 1, 0)),
-                (WXK_DOWN, _) | (_, 's') => Some((0, -1, 0)),
-                (WXK_LEFT, _) | (_, 'a') => Some((-1, 0, 0)),
-                (WXK_RIGHT, _) | (_, 'd') => Some((1, 0, 0)),
-                _ => None,
-            }
-        } else {
-            None
-        };
-        if let Some((dx, dy, dz)) = direction {
-            if let Some(session) = &self.session
-                && let Err(error) = session.move_by(dx, dy, dz, &self.state)
-            {
-                self.say(&error, true);
-            }
+        if !key.shift_down() && navigation::is_walking_key(code) {
+            self.walking_keys.insert(code);
+            self.advance_movement();
+
             return;
         }
         match (code, letter, key.shift_down()) {
             (_, 'c', false) => self.coordinates(),
+            (_, 'l', true) => self.open_screen(Screen::Users),
+            (_, 'i', true) => self.open_screen(Screen::Items),
+            (_, 'a', true) => self.open_screen(Screen::AddItems),
+            (_, 'o', false) => self.select_here(ItemPurpose::Edit),
+            (_, 'o', true) => self.select_here(ItemPurpose::Inspect),
+            (_, 'z', false) => self.select_here(ItemPurpose::Manage),
+            (_, 'd', true) => self.select_here(ItemPurpose::Pickup),
+            (_, 'h', false) => {
+                let names: Vec<&str> = self
+                    .state
+                    .items
+                    .values()
+                    .filter(|item| browser::held(&self.state, item))
+                    .filter_map(|item| item["title"].as_str())
+                    .collect();
+                self.say(
+                    &if names.is_empty() {
+                        "You are not holding anything.".into()
+                    } else {
+                        format!("Holding {}", names.join(", "))
+                    },
+                    true,
+                );
+            }
+            (WXK_RETURN, _, false) => self.select_here(ItemPurpose::Use),
+            (WXK_RETURN, _, true) => self.select_here(ItemPurpose::SecondaryUse),
+
             (_, 'f', false) => {
                 if let Some(player) = &self.state.player {
                     let names = [
@@ -574,7 +650,7 @@ pub fn run() {
             .append_item(REGISTER, "&Register...", "Create an account on this grid")
             .append_item(DISCONNECT, "&Disconnect", "Leave this grid")
             .append_separator()
-            .append_item(SETTINGS, "&Settings\tAlt+S", "Open settings")
+            .append_item(SETTINGS, "&Settings", "Open settings")
             .append_item(QUIT, "E&xit", "Close ChatGrid")
             .build();
         let help_menu = wxdragon::menus::Menu::builder()
@@ -594,7 +670,11 @@ pub fn run() {
         let connect = Button::builder(&panel)
             .with_label("Connect to server...")
             .build();
-        layout.add(&connect, 0, SizerFlag::All, 8);
+        let settings_button = Button::builder(&panel).with_label("Settings").build();
+        let buttons = BoxSizer::builder(Orientation::Horizontal).build();
+        buttons.add(&connect, 0, SizerFlag::All, 8);
+        buttons.add(&settings_button, 0, SizerFlag::All, 8);
+        layout.add_sizer(&buttons, 0, SizerFlag::All, 0);
         let status = StaticText::builder(&panel)
             .with_label("Disconnected")
             .build();
@@ -607,6 +687,12 @@ pub fn run() {
         grid.set_name("ChatGrid");
         grid.change_value("Connect to a grid to begin.");
         layout.add(&grid, 0, SizerFlag::Expand | SizerFlag::All, 8);
+        let menu_label = StaticText::builder(&panel).with_label("Menu").build();
+        layout.add(&menu_label, 0, SizerFlag::All, 8);
+        let menu = Rc::new(QuietList::<String>::new(&panel, "Menu"));
+        layout.add(menu.as_ref(), 1, SizerFlag::Expand | SizerFlag::All, 8);
+        menu_label.show(false);
+        menu.show(false);
         let history_label = StaticText::builder(&panel).with_label("History").build();
         layout.add(&history_label, 0, SizerFlag::All, 8);
         let history = TextCtrl::builder(&panel)
@@ -628,6 +714,19 @@ pub fn run() {
         let servers = SavedServers::load(&servers_path).unwrap_or_default();
         let app = Rc::new(RefCell::new(App {
             frame,
+            panel,
+            menu_label,
+            menu: menu.clone(),
+            screen: Screen::Grid,
+            menu_rows: vec![],
+            property_requests: BTreeMap::new(),
+            property_drafts: BTreeMap::new(),
+            board_requests: BTreeMap::new(),
+            board_drafts: BTreeMap::new(),
+            board_expected: BTreeMap::new(),
+            request_sequence: 0,
+            walking_keys: BTreeSet::new(),
+            last_move_at: None,
             grid,
             chat,
             chat_composer: ChatComposer::default(),
@@ -639,6 +738,7 @@ pub fn run() {
             world_audio: WorldAudioRuntime::default(),
             teleport: TeleportPresentation::default(),
             teleport_loop: None,
+
             pressed_audio_keys: HashSet::new(),
             speech,
             sounds: crate::sound::SoundPlayer::new().ok(),
@@ -650,6 +750,33 @@ pub fn run() {
         }));
         let state = app.clone();
         connect.on_click(move |_| state.borrow_mut().connect());
+        let state = app.clone();
+        settings_button.on_click(move |_| state.borrow_mut().settings());
+        let state = app.clone();
+        menu.on_key_down(move |event| {
+            state
+                .try_borrow_mut()
+                .map(|mut app| app.menu_key(event))
+                .unwrap_or(true)
+        });
+        let state = app.clone();
+        menu.on_activate(move || {
+            if let Ok(mut app) = state.try_borrow_mut() {
+                app.activate_menu();
+            }
+        });
+        let state = app.clone();
+        menu.on_space(move || {
+            if let Ok(app) = state.try_borrow() {
+                app.menu_help();
+            }
+        });
+        let state = app.clone();
+        menu.on_context_menu(move || {
+            if let Ok(mut app) = state.try_borrow_mut() {
+                app.menu_context();
+            }
+        });
         let state = app.clone();
         grid.on_key_down(move |event| {
             if let Ok(mut app) = state.try_borrow_mut() {
@@ -663,6 +790,8 @@ pub fn run() {
             {
                 app.pressed_audio_keys
                     .remove(&key.get_key_code().unwrap_or_default());
+                app.walking_keys
+                    .remove(&key.get_key_code().unwrap_or_default());
             }
             event.skip(true);
         });
@@ -670,6 +799,7 @@ pub fn run() {
         grid.on_kill_focus(move |event| {
             if let Ok(mut app) = state.try_borrow_mut() {
                 app.pressed_audio_keys.clear();
+                app.walking_keys.clear();
             }
             event.skip(true);
         });
@@ -704,12 +834,15 @@ pub fn run() {
             };
             if key.alt_down() && !key.control_down() && !key.shift_down() {
                 match key.get_key_code() {
-                    Some(49) => state.borrow().grid.set_focus(),
-                    Some(83) => {
-                        if let Ok(mut app) = state.try_borrow_mut() {
-                            app.settings();
+                    Some(49) => {
+                        let app = state.borrow();
+                        if app.screen == Screen::Grid {
+                            app.grid.set_focus();
+                        } else {
+                            app.menu.set_focus();
                         }
                     }
+                    Some(83) => settings_button.set_focus(),
                     _ => event.skip(true),
                 }
             } else {
