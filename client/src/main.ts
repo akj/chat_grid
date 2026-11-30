@@ -1,7 +1,7 @@
 import { formatLandingAnnouncement, formatLocationReadout } from './state/locationReadout';
 import './styles.css';
 import { MOVEMENT_KEYS, resolveArrowMovement, WALKING_LETTERS } from './input/movement';
-import { TravelatorMovement, isTravelatorEntrance, travelatorAt } from './input/travelatorMovement';
+import { TravelatorPresentation, isTravelatorEntrance, travelatorAt } from './input/travelatorMovement';
 import { PeerTravelatorAudio } from './audio/peerTravelatorAudio';
 import { AudioEngine, type SpatialAudioPosition } from './audio/audioEngine';
 import { resolveWorldItemSourcePosition } from './audio/worldItemPosition';
@@ -61,7 +61,7 @@ import { createOnMessageHandler } from './network/messageHandlers';
 import { SignalingClient } from './network/signalingClient';
 import { nextHeartbeatState } from './network/reconnectPolicy';
 import { CanvasRenderer } from './render/canvasRenderer';
-import { canWalkTo, listTeleportTravel, nearestLanding, platformAt } from './state/platformGeometry';
+import { canWalkTo, platformAt } from './state/platformGeometry';
 import type { FootstepSet } from './state/platformGeometry';
 import { footstepSample } from './audio/footsteps';
 import {
@@ -75,8 +75,6 @@ import {
   getNearestPeer,
   isItemOnFloor,
   itemOccupiesPosition,
-  hasItemBounds,
-  itemBounds,
   type StructurePreset,
   type GameMode,
   type PeerState,
@@ -371,10 +369,9 @@ let audioLayers: AudioLayerState = {
   media: true,
   world: true,
 };
-const travelatorMovement = new TravelatorMovement({
+const travelatorPresentation = new TravelatorPresentation({
   paths: () => state.travelators.values(),
   position: () => state.player,
-  move: (dx, dy, travelatorId) => attemptMovement(dx, dy, Date.now(), travelatorId),
   playEntrance: () => { void audio.playSample(TRAVELATOR_SOUNDS.entrance, WORLD_FOOTSTEP_GAIN); },
   playStart: () => { void audio.playSample(TRAVELATOR_SOUNDS.start, WORLD_FOOTSTEP_GAIN); },
   startLoop: () => audio.startLoopingSample(TRAVELATOR_SOUNDS.slide, WORLD_FOOTSTEP_GAIN),
@@ -495,11 +492,6 @@ let activeTeleport:
       targetZ: number;
       startedAtMs: number;
       durationMs: number;
-      lastSyncAtMs: number;
-      lastSentX: number;
-      lastSentY: number;
-      syncIntermediatePositions: boolean;
-      completionStatus: string;
     }
   | null = null;
 
@@ -533,8 +525,14 @@ peerManager.setVoiceMuteResolver((peer) => voiceMutes.isMuted(state.peers.get(pe
 const teleportTransition = new TeleportTransitionController({
   setWorldTransitionGain: (gain, durationMs) => audio.setWorldTransitionGain(gain, durationMs),
   onStart: (destination) => {
-    travelatorMovement.prepareTeleport(destination);
-    activeTeleport = null;
+    travelatorPresentation.cleanup();
+    activeTeleport = destination.style === 'travel' ? {
+      startX: destination.origin?.x ?? state.player.x,
+      startY: destination.origin?.y ?? state.player.y,
+      startZ: destination.origin?.z ?? state.player.z,
+      targetX: destination.x, targetY: destination.y, targetZ: destination.z,
+      durationMs: destination.durationMs, startedAtMs: performance.now(),
+    } : null;
     stopTeleportLoopAudio();
     const token = ++activeTeleportLoopToken;
     for (const key of MOVEMENT_KEYS) state.keysPressed[key] = false;
@@ -543,18 +541,23 @@ const teleportTransition = new TeleportTransitionController({
       if (teleportTransition.isActive() && token === activeTeleportLoopToken) activeTeleportLoopStop = stop;
       else stop?.();
     });
+    if (activeTeleport) void refreshAudioSubscriptions(true);
   },
   onArrive: () => { void refreshAudioSubscriptions(true); },
-  onComplete: () => {
+  onComplete: (event) => {
+    activeTeleport = null;
     stopTeleportLoopAudio();
     activeTeleportLoopToken += 1;
     void audio.playSample(TELEPORT_SOUND_URL, WORLD_FOOTSTEP_GAIN);
-    announceLanding();
+    void refreshAudioSubscriptions(true);
+    announceLanding(event.message);
   },
-  onCancel: () => {
+  onCancel: (event) => {
+    activeTeleport = null;
     stopTeleportLoopAudio();
     activeTeleportLoopToken += 1;
-    updateStatus('Teleport cancelled.');
+    void refreshAudioSubscriptions(true);
+    updateStatus(event.message ?? 'Teleport cancelled.');
   },
 });
 
@@ -1453,111 +1456,28 @@ function stopTeleportLoopAudio(): void {
   activeTeleportLoopStop = null;
 }
 
-/** Starts animated teleport movement toward a target tile at fixed squares-per-second pace. */
-function startTeleportTo(targetX: number, targetY: number, targetZ: number, completionStatus: string): void {
-  if (teleportTransition.isActive()) return;
-  if (state.elevatorItemId) {
-    updateStatus('Exit the elevator before teleporting.');
-    audio.sfxUiCancel();
-    return;
-  }
-  const startX = state.player.x;
-  const startY = state.player.y;
-  const startZ = state.player.z;
-  const travel = listTeleportTravel(state.platforms, state.player, targetX, targetY, targetZ);
-  if (travel.error) {
-    updateStatus(travel.error);
-    audio.sfxUiCancel();
-    return;
-  }
-  const nowMs = performance.now();
-  travelatorMovement.prepareTeleport({ x: targetX, y: targetY, z: targetZ });
-  activeTeleport = {
-    startX,
-    startY,
-    startZ,
-    targetX,
-    targetY,
-    targetZ,
-    startedAtMs: nowMs,
-    ...travel,
-    lastSyncAtMs: nowMs,
-    lastSentX: Math.round(startX),
-    lastSentY: Math.round(startY),
-    completionStatus,
-  };
-  stopTeleportLoopAudio();
-  activeTeleportLoopToken += 1;
-  const loopToken = activeTeleportLoopToken;
-  void audio.startLoopingSample(TELEPORT_START_SOUND_URL, TELEPORT_START_GAIN).then((stopLoop) => {
-    if (!stopLoop) return;
-    if (activeTeleport && loopToken === activeTeleportLoopToken) {
-      activeTeleportLoopStop = stopLoop;
-      return;
-    }
-    stopLoop();
-  });
-  void refreshAudioSubscriptions(true);
-  for (const key of MOVEMENT_KEYS) state.keysPressed[key] = false;
-  lastWallCollisionDirection = null;
-}
-
-/** Advances active teleport animation, syncs intermediate server positions, and finalizes arrival. */
+/** Animate server-timed list travel without publishing predicted coordinates. */
 function updateTeleport(): void {
   if (!activeTeleport) return;
-  const nowMs = performance.now();
-  const elapsedMs = nowMs - activeTeleport.startedAtMs;
-  const progress = Math.max(0, Math.min(1, elapsedMs / activeTeleport.durationMs));
+  const progress = Math.max(0, Math.min(1, (performance.now() - activeTeleport.startedAtMs) / activeTeleport.durationMs));
   state.player.x = activeTeleport.startX + (activeTeleport.targetX - activeTeleport.startX) * progress;
   state.player.y = activeTeleport.startY + (activeTeleport.targetY - activeTeleport.startY) * progress;
-
-  if (
-    activeTeleport.syncIntermediatePositions
-    && nowMs - activeTeleport.lastSyncAtMs >= movementTickMs
-  ) {
-    activeTeleport.lastSyncAtMs = nowMs;
-    const desiredX = Math.round(state.player.x);
-    const desiredY = Math.round(state.player.y);
-    const stepX = Math.sign(desiredX - activeTeleport.lastSentX);
-    const stepY = Math.sign(desiredY - activeTeleport.lastSentY);
-    const syncX = activeTeleport.lastSentX + stepX;
-    const syncY = activeTeleport.lastSentY + stepY;
-    if (syncX !== activeTeleport.lastSentX || syncY !== activeTeleport.lastSentY) {
-      activeTeleport.lastSentX = syncX;
-      activeTeleport.lastSentY = syncY;
-      signaling.send({ type: 'update_position', x: syncX, y: syncY, z: state.player.z });
-    }
-  }
-
-  if (progress < 1) {
-    return;
-  }
-  const completionStatus = activeTeleport.completionStatus;
-  state.player.x = activeTeleport.targetX;
-  state.player.y = activeTeleport.targetY;
-  state.player.z = activeTeleport.targetZ;
-  signaling.send({ type: 'teleport_complete', x: activeTeleport.targetX, y: activeTeleport.targetY, z: state.player.z });
-  activeTeleport = null;
-  stopTeleportLoopAudio();
-  void refreshAudioSubscriptions(true);
-  void audio.playSample(TELEPORT_SOUND_URL, WORLD_FOOTSTEP_GAIN);
-  announceLanding(completionStatus);
 }
+
 
 /** Main animation/update loop for movement, spatial audio, and rendering. */
 function gameLoop(): void {
   mobileControls?.sync();
   if (!state.running) {
-    travelatorMovement.cleanup();
+    travelatorPresentation.cleanup();
     peerTravelatorAudio.cleanup();
     return;
   }
   updateTeleport();
   const canRideTravelator = !activeTeleport && !teleportTransition.isActive() && !state.elevatorItemId;
-  if (state.elevatorItemId) travelatorMovement.cleanup();
-  if (canRideTravelator) travelatorMovement.observe(Date.now(), audioLayers.world);
+  if (!canRideTravelator) travelatorPresentation.cleanup();
+  if (canRideTravelator) travelatorPresentation.observe(audioLayers.world);
   handleMovement();
-  if (canRideTravelator) travelatorMovement.tick(Date.now(), audioLayers.world);
   if (!activeTeleport) {
     void refreshAudioSubscriptions();
   }
@@ -1601,19 +1521,19 @@ function handleMovement(): void {
   );
 
   if (dx === 0 && dy === 0) {
-    if (!travelatorMovement.riding) lastWallCollisionDirection = null;
+    if (!travelatorPresentation.riding) lastWallCollisionDirection = null;
     return;
   }
   attemptMovement(dx, dy, now);
 }
 
-/** Apply manual and belt movement through the same collision, sound, and tile cues. */
-function attemptMovement(dx: number, dy: number, now: number, travelatorId?: string): void {
+/** Predict manual walking with server correction, collision sounds and tile cues. */
+function attemptMovement(dx: number, dy: number, now: number): void {
   const nextX = state.player.x + dx;
   const nextY = state.player.y + dy;
   const attemptedDirection = `${dx},${dy}`;
   if (!canWalkTo(state.platforms, state.player.x, state.player.y, state.player.z, nextX, nextY)) {
-    if (!travelatorId) state.player.lastMoveTime = now;
+    state.player.lastMoveTime = now;
     if (lastWallCollisionDirection !== attemptedDirection) {
       void audio.playSample(WALL_SOUND_URL, 1);
       lastWallCollisionDirection = attemptedDirection;
@@ -1630,13 +1550,13 @@ function attemptMovement(dx: number, dy: number, now: number, travelatorId?: str
     wallEdgeIndex,
   );
   if (blockingWall) {
-    if (!travelatorId) state.player.lastMoveTime = now;
+    state.player.lastMoveTime = now;
     if (lastWallCollisionDirection !== attemptedDirection) {
       const contactSound = blockingWall.contactSound.trim();
       if (contactSound) {
         void audio.playSample(resolveIncomingSoundUrl(contactSound), 1);
       }
-      signaling.send({ type: 'update_position', x: nextX, y: nextY, z: state.player.z, travelatorId });
+      signaling.send({ type: 'update_position', x: nextX, y: nextY, z: state.player.z });
       lastWallCollisionDirection = attemptedDirection;
     }
     return;
@@ -1664,14 +1584,14 @@ function attemptMovement(dx: number, dy: number, now: number, travelatorId?: str
   state.player.x = nextX;
   state.player.y = nextY;
   lastWallCollisionDirection = null;
-  if (!travelatorId) state.player.lastMoveTime = now;
+  state.player.lastMoveTime = now;
   void refreshAudioSubscriptions(true);
   const nextTravelator = travelatorAt(state.travelators.values(), state.player);
-  if (!travelatorId && !(nextTravelator && isTravelatorEntrance(nextTravelator, state.player))) {
+  if (!(nextTravelator && isTravelatorEntrance(nextTravelator, state.player))) {
     void audio.playSample(randomFootstepUrl(nextX, nextY, state.player.z), WORLD_FOOTSTEP_GAIN, movementTickMs);
   }
-  signaling.send({ type: 'update_position', x: nextX, y: nextY, z: state.player.z, travelatorId });
-  travelatorMovement.observe(now, audioLayers.world);
+  signaling.send({ type: 'update_position', x: nextX, y: nextY, z: state.player.z });
+  travelatorPresentation.observe(audioLayers.world);
 
   const namesOnTile = getPeerNamesAtPosition(nextX, nextY);
   if (namesOnTile.length > 0) {
@@ -1909,7 +1829,7 @@ function getConnectionFlowDeps(): ConnectFlowDeps {
     },
     radioCleanupAll: () => radioRuntime.cleanupAll(),
     emitCleanupAll: () => {
-      travelatorMovement.cleanup();
+      travelatorPresentation.cleanup();
       peerTravelatorAudio.cleanup();
       teleportTransition.reset();
       stopTeleportLoopAudio();
@@ -1989,6 +1909,22 @@ async function connectLiveKit(url: string, token: string): Promise<void> {
 }
 
 const onAppMessage = createOnMessageHandler({
+  handleTravelatorLanding: (previous) => {
+    const { x, y } = state.player;
+    const items = getItemsAtPosition(x, y).filter((item) => item.type !== 'widget'
+      || !itemOccupiesPosition(item, previous.x, previous.y, previous.z));
+    const names = getPeerNamesAtPosition(x, y);
+    if (names.length) audio.sfxTileUserPing();
+    announceLanding(names.join(', '), items.map(itemLabel));
+    travelatorPresentation.observe(audioLayers.world);
+    void refreshAudioSubscriptions(true);
+  },
+  handleLocalPosition: (position) => {
+    if (!activeTeleport || (position.x === activeTeleport.startX && position.y === activeTeleport.startY && position.z === activeTeleport.startZ)) return;
+    activeTeleport = null;
+    stopTeleportLoopAudio();
+    activeTeleportLoopToken += 1;
+  },
   handleChatSubmitResult: (message) => chatSubmission.handleResult(message),
   getWorldGridSize: () => worldGridSize,
   setWorldGridSize: (size) => {
@@ -2070,7 +2006,7 @@ const onAppMessage = createOnMessageHandler({
   handleElevatorStatus: (message) => elevatorControls.handleStatus(message),
   handlePeerTeleport: (message) => peerTravelatorAudio.prepareTeleport(message.id, message, state.travelators.values()),
   handleWorldRestored: () => {
-    travelatorMovement.cleanup();
+    travelatorPresentation.cleanup();
     peerTravelatorAudio.cleanup();
     itemPropertyEditor.reset();
     elevatorControls.reset();
@@ -2097,20 +2033,6 @@ const onAppMessage = createOnMessageHandler({
   handleTravelatorActionResult: (message) => worldBuilderController.handleTravelatorActionResult(message),
   handleRegionActionResult: (message) => worldBuilderController.handleRegionActionResult(message),
   handlePlatformActionResult: (message) => worldBuilderController.handlePlatformActionResult(message),
-  handlePlatformGeometryChanged: () => {
-    if (!activeTeleport) return;
-    const originSupported = platformAt(state.platforms, activeTeleport.startX, activeTeleport.startY, activeTeleport.startZ);
-    const targetSupported = platformAt(state.platforms, activeTeleport.targetX, activeTeleport.targetY, activeTeleport.targetZ);
-    if (originSupported && targetSupported && targetSupported.teleportable !== false) return;
-    state.player.x = activeTeleport.lastSentX;
-    state.player.y = activeTeleport.lastSentY;
-    activeTeleport = null;
-    activeTeleportLoopToken += 1;
-    stopTeleportLoopAudio();
-    state.keysPressed = {};
-    if (targetSupported?.teleportable === false) updateStatus('Teleporting to this platform is disabled.');
-    void refreshAudioSubscriptions(true);
-  },
   handleAmbianceActionResult: (message) => worldBuilderController.handleAmbianceActionResult(message),
   handleTeleportTransition: (message) => teleportTransition.handle(message),
   connectToLiveKit: (url, token) => {
@@ -3033,7 +2955,7 @@ function handleListModeInput(code: string, key: string): void {
       return;
     }
     state.mode = 'normal';
-    startTeleportTo(entry.x, entry.y, entry.z, `Moved to ${entry.nickname}.`);
+    signaling.send({ type: 'teleport_to', targetKind: 'user', targetId: entry.id });
     return;
   }
 
@@ -3075,17 +2997,8 @@ function handleListItemsModeInput(code: string, key: string): void {
       updateStatus('Already here.');
       return;
     }
-    const position = getNearestItemPosition(item, state.player.x, state.player.y);
-    const landing = hasItemBounds(item)
-      ? nearestLanding(state.platforms, itemBounds(item), state.player.z, state.player.x, state.player.y)
-      : position;
-    if (!landing) {
-      updateStatus('No platform that allows teleporting to this item at your elevation.');
-      audio.sfxUiCancel();
-      return;
-    }
     state.mode = 'normal';
-    startTeleportTo(landing.x, landing.y, state.player.z, `Moved to ${itemLabel(item)}.`);
+    signaling.send({ type: 'teleport_to', targetKind: 'item', targetId: item.id });
     return;
   }
   if (control.type === 'cancel') {

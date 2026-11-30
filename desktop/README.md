@@ -25,6 +25,8 @@ The session test starts the actual signaling service with a temporary database a
 
 Run `python scripts/test_voice.py <path-to-livekit-server.exe>` for the media integration test. It starts a temporary local LiveKit server, sends a generated tone from a second participant, and checks stereo position and silence outside hearing range. CI pins the server binary and verifies its SHA-256 digest.
 
+After a network interruption, Windows retries your last authenticated grid up to eight times. A successful reconnect restores the session using an in-memory token. Choosing Disconnect cancels retries. When the server has revoked the session, log in again.
+
 ## World sound
 
 Walking uses confirmed server movement. Local footsteps use the landing platform's sound set, and a travelator entrance replaces its normal step recording. Nearby users' footsteps and canonical world sounds use the web client's three-dimensional distance falloff, stereo positioning, wall filtering, and elevator cabin transmission. Opening and closing cabin doors fade cross-zone sound using the same timing as the browser.

@@ -136,6 +136,7 @@ export const welcomeMessageSchema = z.object({
     z: z.number().int(),
     facingDeg: facingDegSchema,
     acousticZoneId: z.string().min(1),
+    ridingTravelatorId: z.string().nullable().optional(),
   }),
   users: z.array(
     z.object({
@@ -147,6 +148,7 @@ export const welcomeMessageSchema = z.object({
       z: z.number().int(),
       facingDeg: facingDegSchema,
       acousticZoneId: z.string().min(1),
+      ridingTravelatorId: z.string().nullable().optional(),
     }),
   ),
   items: z.array(itemSchema).optional(),
@@ -317,6 +319,7 @@ export const updatePositionSchema = z.object({
   z: z.number().int(),
   facingDeg: facingDegSchema,
   acousticZoneId: z.string().min(1),
+  ridingTravelatorId: z.string().nullable().optional(),
   travelatorId: z.string().nullable().optional(),
 });
 
@@ -327,6 +330,13 @@ export const teleportTransitionSchema = z.object({
   y: z.number().int(),
   z: z.number().int(),
   durationMs: z.number().int().positive(),
+  style: z.enum(['fade', 'travel']).optional(),
+  message: z.string().optional(),
+  origin: z.object({ x: z.number().int(), y: z.number().int(), z: z.number().int() }).optional(),
+});
+
+export const teleportTargetResultSchema = z.object({
+  type: z.literal('teleport_target_result'), ok: z.boolean(), message: z.string(), requestId: z.string().optional(),
 });
 
 export const teleportCompleteSchema = z.object({
@@ -651,6 +661,7 @@ export const incomingMessageSchema = z.discriminatedUnion('type', [
   livekitTokenSchema,
   updatePositionSchema,
   teleportTransitionSchema,
+  teleportTargetResultSchema,
   teleportCompleteSchema,
   updateNicknameSchema,
   userLeftSchema,
@@ -723,10 +734,10 @@ export type OutgoingMessage =
   | { type: 'admin_user_unban'; username: string }
   | { type: 'admin_user_delete'; username: string }
   | { type: 'move'; dx: -1 | 0 | 1; dy: -1 | 0 | 1; relativeToFacing?: boolean }
-  | { type: 'update_position'; x: number; y: number; z: number; travelatorId?: string }
+  | { type: 'update_position'; x: number; y: number; z: number }
   | { type: 'update_facing'; facingDeg: FacingDeg }
   | { type: 'turn'; direction: 'left' | 'right' }
-  | { type: 'teleport_complete'; x: number; y: number; z: number }
+  | { type: 'teleport_to'; targetKind: 'user' | 'item'; targetId: string; requestId?: string }
   | { type: 'update_nickname'; nickname: string }
   | { type: 'chat_submit'; requestId: string; message: string; privateOnly?: boolean; targetId?: string }
   | { type: 'chat_message'; message: string }

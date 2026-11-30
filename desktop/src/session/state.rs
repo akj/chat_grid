@@ -15,6 +15,8 @@ pub struct Player {
     pub z: i32,
     pub facing_deg: i32,
     pub acoustic_zone_id: String,
+    #[serde(default)]
+    pub riding_travelator_id: Option<String>,
 }
 
 #[derive(Default, Debug)]
@@ -33,6 +35,11 @@ pub struct SessionState {
 }
 
 impl SessionState {
+    /// Use the current server-issued grants, including changes during a session.
+    pub fn permitted(&self, permission: &str) -> bool {
+        self.authenticated && self.permissions.iter().any(|grant| grant == permission)
+    }
+
     pub fn apply(&mut self, packet: &Value) -> Result<(), String> {
         match packet["type"]
             .as_str()
@@ -177,6 +184,39 @@ mod tests {
         assert!(state.items.contains_key("new"));
         state.apply(&json!({"type":"auth_required"})).unwrap();
         assert!(state.users.is_empty());
+    }
+
+    #[test]
+    fn presence_keeps_server_boarding_state_and_defaults_to_not_riding() {
+        let mut state = SessionState::default();
+        state.apply(&json!({"type":"welcome","player":{"id":"self","x":1,"y":2,"z":0,"facingDeg":0,"acousticZoneId":"floor:0"}})).unwrap();
+        assert!(
+            state
+                .player
+                .as_ref()
+                .unwrap()
+                .riding_travelator_id
+                .is_none()
+        );
+        state.apply(&json!({"type":"update_position","id":"self","x":2,"y":2,"z":0,"facingDeg":0,"acousticZoneId":"floor:0","ridingTravelatorId":"belt"})).unwrap();
+        assert_eq!(
+            state
+                .player
+                .as_ref()
+                .unwrap()
+                .riding_travelator_id
+                .as_deref(),
+            Some("belt")
+        );
+        state.apply(&json!({"type":"update_position","id":"self","x":3,"y":2,"z":0,"facingDeg":0,"acousticZoneId":"floor:0","ridingTravelatorId":null})).unwrap();
+        assert!(
+            state
+                .player
+                .as_ref()
+                .unwrap()
+                .riding_travelator_id
+                .is_none()
+        );
     }
 
     #[test]

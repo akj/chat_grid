@@ -38,4 +38,5 @@ def client_position_packet(client: ClientConnection) -> BroadcastPositionPacket:
         z=client.z,
         facingDeg=client.facing_deg,
         acousticZoneId=client_acoustic_zone_id(client),
+        ridingTravelatorId=client.riding_travelator_id,
     )
