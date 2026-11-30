@@ -10,6 +10,8 @@ Use `/msg Alex Hello` or `'Alex Hello` in chat. Quote full names containing spac
 
 On a voice-enabled grid, Windows joins the same LiveKit room as the browser. Press **M** to start transmitting on the default Windows microphone and press **M** again to mute. Microphone transmission starts muted on each connection. Remote voices use each speaker's confirmed grid position.
 
+Press **Shift+1** to hear your own microphone locally. Press **Shift+V** and speak for five seconds to calibrate its gain. Calibration saves the gain for future sessions. Both controls work while transmission is muted. Use headphones for local monitoring. If an active microphone disconnects, Windows tries the current default input. If the replacement fails immediately, transmission returns to muted.
+
 Install the x64 MSVC Build Tools with the Windows SDK and redistributables, Rust via rustup, CMake and Ninja. Run these commands in `desktop`. Rustup reads the pinned version from `rust-toolchain.toml`.
 
 ```powershell
@@ -50,3 +52,11 @@ The desktop client uses the existing grid WebSocket under the selected URL, incl
 Web parity work includes the full item and builder menus, travelator and elevator controls, continuous item and ambiance playback, radio streams, HRTF, and device calibration. Keep the server authoritative for actions in both clients. Where the browser predicts movement for responsiveness, native input should consume a confirmed outcome before reporting it.
 
 The native window routes world and item one-shot cues through the shared positional renderer. The listener and acoustic scene follow confirmed server updates, including platform footsteps and elevator zones. Settings contains master volume and separate interface, world, item and voice switches. The grid uses the web commands `1`, `2`, `4`, `-` and `=` for these layers and master volume. Number toggles act once per keypress.
+
+Native travelator presentation follows the server's canonical `ridingTravelatorId`.
+The rider and nearby listeners hear its start and moving slide loop; automatic belt
+steps stay silent, while manual walking retains footsteps. Landing on an entrance
+replaces that landing's ordinary step. Leaving, teleporting, muting the world layer,
+and removing the belt stop its loop. Elevator cabin ambience uses item sound layer2:
+centered for occupants, and positional through the timed open/close door fade outside.
+Cabin loops start at a random nonzero recording offset, matching the browser.
