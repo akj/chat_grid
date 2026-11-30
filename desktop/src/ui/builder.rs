@@ -5,13 +5,14 @@ use super::{
     dialogs,
 };
 use serde_json::{Value, json};
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 
 #[derive(Default)]
 pub(super) struct Builder {
     draft: Option<Value>,
     pending: Option<Pending>,
     edits: VecDeque<Edit>,
+    drafts: BTreeMap<String, String>,
 }
 
 enum Edit {
@@ -25,6 +26,7 @@ struct Pending {
     key: Option<String>,
     value: Value,
     before: Option<Value>,
+    draft_text: Option<String>,
 }
 
 fn catalog(app: &App) -> &[Value] {
@@ -236,6 +238,9 @@ impl App {
                 }
             }
             Screen::BuilderPlatform { id } => {
+                if self.builder.pending.is_some() {
+                    return true;
+                }
                 if selected == "create" {
                     if self.builder.pending.is_some() {
                         return true;
@@ -275,11 +280,15 @@ impl App {
                         self.request_dialog(dialogs::Request::Text {
                             title: browser::text(&entry, "label").into(),
                             label: browser::text(&entry, "label").into(),
-                            initial: if value.is_null() {
-                                String::new()
-                            } else {
-                                browser::value_label(&value)
-                            },
+                            initial: self.builder.drafts.get(selected).cloned().unwrap_or_else(
+                                || {
+                                    if value.is_null() {
+                                        String::new()
+                                    } else {
+                                        browser::value_label(&value)
+                                    }
+                                },
+                            ),
                             maximum: entry["maxLength"].as_u64().unwrap_or_default() as usize,
                             action: dialogs::TextAction::BuilderProperty {
                                 key: selected.into(),
@@ -319,11 +328,19 @@ impl App {
             self.builder.pending = Some(Pending {
                 request_id,
                 operation: operation.into(),
-                key,
+                key: key.clone(),
                 value,
                 before: current(self).cloned(),
+                draft_text: key
+                    .as_ref()
+                    .and_then(|key| self.builder.drafts.get(key))
+                    .cloned(),
             });
         }
+    }
+
+    pub(super) fn remember_builder_draft(&mut self, key: &str, value: &str) {
+        self.builder.drafts.insert(key.into(), value.into());
     }
 
     pub(super) fn set_builder_property(&mut self, key: &str, value: Value) {
@@ -333,6 +350,7 @@ impl App {
         }
         if let Some(draft) = &mut self.builder.draft {
             draft[key] = value.clone();
+            self.builder.drafts.remove(key);
             self.say(&display(&value, &descriptor(self, key)), true);
             self.refresh_screen();
             return;
@@ -355,6 +373,7 @@ impl App {
         let Some(key) = self.menu.selected() else {
             return;
         };
+        self.builder.drafts.remove(&key);
         if self.builder.pending.is_some() {
             self.builder.edits.push_back(Edit::Step(key, delta));
             return;
@@ -396,6 +415,13 @@ impl App {
                 }
                 self.say("Platform created.", true);
             } else if let Some(key) = pending.key {
+                if pending
+                    .draft_text
+                    .as_ref()
+                    .is_some_and(|draft| self.builder.drafts.get(&key) == Some(draft))
+                {
+                    self.builder.drafts.remove(&key);
+                }
                 let platform = packet["platformId"]
                     .as_str()
                     .and_then(|id| self.state.platforms.get(id));

@@ -302,11 +302,14 @@ try {
         Find-NamedElement $editor 'Title: Renamed Beacon' | Out-Null
         Write-Output 'PASS: real-grid login, protected password, native item property list, title editing and value-only confirmation.'
         if ($TestBuilder) {
-            function Edit-BuilderField([string]$Label,[string]$Current,[string]$New) {
+            function Edit-BuilderField([string]$Label,[string]$Current,[string]$New,$ExpectedDraft=$null) {
                 $list=Find-NamedElement $window 'Menu' -ControlType ([Windows.Automation.ControlType]::List)
                 Invoke-Element (Find-NamedElement $list "${Label}: $Current")
                 $dialog=Find-NamedElement $root $Label -ControlType ([Windows.Automation.ControlType]::Window)
-                (Editable-Value (Find-NamedElement $dialog $Label -ControlType ([Windows.Automation.ControlType]::Edit))).SetValue($New)
+                $value=Editable-Value (Find-NamedElement $dialog $Label -ControlType ([Windows.Automation.ControlType]::Edit))
+                if ($null -eq $ExpectedDraft) {$ExpectedDraft=$Current}
+                if ($value.Current.Value -ne $ExpectedDraft) {throw "Expected retained $Label draft '$ExpectedDraft', got '$($value.Current.Value)'."}
+                $value.SetValue($New)
                 Invoke-Element (Find-NamedElement $dialog 'Save' -ControlType ([Windows.Automation.ControlType]::Button))
                 Wait-DialogClosed $Label
             }
@@ -316,7 +319,8 @@ try {
             Invoke-Element (Find-NamedElement $list 'Platforms')
             Invoke-Element (Find-NamedElement $list 'Add platform')
             Edit-BuilderField 'Name' 'Platform' 'Native test island'
-            Edit-BuilderField 'Start X' '0' '100'
+            Edit-BuilderField 'Start X' '0' 'not a number'
+            Edit-BuilderField 'Start X' '0' '100' 'not a number'
             Edit-BuilderField 'Start Y' '0' '100'
             Edit-BuilderField 'End X' '0' '100'
             Edit-BuilderField 'End Y' '0' '100'
