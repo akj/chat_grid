@@ -37,6 +37,7 @@ from .acoustic_zones import (
 )
 from .region_service import RegionError, RegionService
 from .travelator_service import TravelatorError, TravelatorService
+from .movement import resolve_walk_step
 from .models import (
     TravelatorAddPacket,
     TravelatorUpdatePacket,
@@ -150,6 +151,7 @@ from .models import (
     UpdateFacingPacket,
     UpdateNicknamePacket,
     UpdatePositionPacket,
+    MovePacket,
     UserLeftPacket,
     WelcomeReadyPacket,
     WelcomePacket,
@@ -3092,6 +3094,15 @@ class SignalingServer:
         if await self._handle_ambiance_packet(client, packet):
             return
 
+        movement_intent = isinstance(packet, MovePacket)
+        if isinstance(packet, MovePacket):
+            dx, dy = resolve_walk_step(
+                packet.dx, packet.dy, client.facing_deg, packet.relativeToFacing
+            )
+            packet = UpdatePositionPacket(
+                type="update_position", x=client.x + dx, y=client.y + dy, z=client.z
+            )
+
         if isinstance(packet, UpdatePositionPacket):
             if self.item_runtime.is_teleporting(client):
                 await self.delivery.send(client, client_position_packet(client))
@@ -3166,7 +3177,7 @@ class SignalingServer:
                     x=client.x,
                     y=client.y,
                     z=client.z,
-                    exclude=client,
+                    exclude=None if movement_intent else client,
                 )
                 await self.delivery.send(client, client_position_packet(client))
                 return
@@ -3190,7 +3201,7 @@ class SignalingServer:
                     x=client.x,
                     y=client.y,
                     z=client.z,
-                    exclude=client,
+                    exclude=None if movement_intent else client,
                 )
             await self.item_runtime.sync_carried_items(client)
             return
@@ -3439,9 +3450,9 @@ class SignalingServer:
         x: int,
         y: int,
         z: int,
-        exclude: ClientConnection,
+        exclude: ClientConnection | None,
     ) -> None:
-        """Broadcast one validated wall impact/crossing sound to other users."""
+        """Broadcast validated wall contact, excluding clients that predict it locally."""
 
         sound = str(wall.contactSound).strip()
         if not sound:
