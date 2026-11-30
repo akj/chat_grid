@@ -8,6 +8,8 @@ The first milestone covers connecting, registration, login, movement, facing, pu
 
 Use `/msg Alex Hello` or `'Alex Hello` in chat. Quote full names containing spaces, for example `/msg "Alex Lee" Hello`. The server owns command syntax and recipient matching. Sending keeps the compose draft until the server confirms delivery. Validation or delivery errors keep it for correction, and changing focus while waiting does not redirect focus when the result arrives. The connected server must advertise `chat_submit` support before the native client transmits compose text.
 
+The floor map shows your current level. Right-click an item to open its actions. If several items occupy the same square, choose one from the list. You can edit an item remotely when you have permission. To pick it up, move onto a square it occupies.
+
 ## Building and checking
 
 On a voice-enabled grid, Windows joins the same LiveKit room as the browser. Press **M** to start transmitting on the default Windows microphone and press **M** again to mute. Microphone transmission starts muted on each connection. Remote voices use each speaker's confirmed grid position.
@@ -154,6 +156,7 @@ that mode when the playback device changes.
 
 Native user/item lists and property editors share the upstream `quiet-list` control. Stable server entity IDs retain the selected row through updates. The server catalog supplies the item types, property metadata and whiteboard interaction limits, while the server validates every action. Failed property and whiteboard text edits retain their drafts for another attempt. `C` reads overlapping region names from smallest to largest before the platform and coordinates.
 
+Interface cues use the same tones as the browser. Moving in a native list or selector and accepted arrow adjustments blip; accepted text or option changes confirm, and rejected changes or leaving a menu use the cancel tone. Tile discovery plays one item note and one door note in sequence when both share a square; moving within the same item footprint keeps it quiet until you leave and return. Interface sounds and master volume apply to every cue.
 ## Native World Builder
 
 Press Shift+W on the grid, or choose Grid > World Builder, to open the available authoring tools. Platform lists include all elevations. Add platform opens a draft at your current position; enter its coordinates and choose Create platform. Existing platforms use the same editor. Up and Down select a property, Left and Right adjust it, Enter edits text or opens choices, and Space reads the server-provided help, limits, and options. Changes remain subject to server permissions, overlap rules, and item support checks. Other native builder tools are being added in stages.

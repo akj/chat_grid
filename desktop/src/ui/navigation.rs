@@ -11,6 +11,7 @@ pub(super) struct PropertyRequest {
     pub value: Value,
     pub request_id: String,
     pub draft_text: Option<String>,
+    pub feedback: crate::sound::UiCue,
 }
 
 pub(super) struct BoardRequest {
@@ -151,10 +152,15 @@ impl App {
         self.open_screen_at(screen, selection);
     }
 
+    pub(super) fn open_screen_key(&mut self, screen: Screen, key: &str) {
+        self.open_screen_at(screen, Select::Key(key.into()));
+    }
+
     pub(super) fn open_screen_at(&mut self, screen: Screen, selection: Select<String>) {
         self.cancel_door_context();
         let rows = self.rows_for(&screen);
         if rows.is_empty() {
+            self.close_screen();
             self.say("No available entries.", true);
             return;
         }
@@ -191,6 +197,7 @@ impl App {
             selection,
         );
         self.grid.show(false);
+        self.map.show(false);
         self.update_floor_title();
         self.menu_label.show(true);
         self.menu.show(true);
@@ -225,6 +232,7 @@ impl App {
         self.menu.show(false);
         self.menu_label.show(false);
         self.grid.show(true);
+        self.map.show(self.state.player.is_some());
         self.panel.layout();
         self.grid.set_focus();
     }
@@ -267,12 +275,13 @@ impl App {
                     Screen::BuilderPlatforms => self.open_screen(Screen::Builder),
                     Screen::Checkpoints(page) => self.checkpoint_back(page),
                     Screen::Admin(page) => self.admin_back(page),
-                    Screen::PropertyOptions { item_id, .. } => {
-                        self.open_screen(Screen::Properties {
+                    Screen::PropertyOptions { item_id, key, .. } => self.open_screen_key(
+                        Screen::Properties {
                             item_id,
                             inspect: false,
-                        })
-                    }
+                        },
+                        &key,
+                    ),
                     Screen::Properties { item_id, .. } => {
                         self.open_screen(Screen::ItemActions { item_id })
                     }
@@ -281,6 +290,7 @@ impl App {
                     }
                     _ => self.close_screen(),
                 };
+                self.ui_cue(crate::sound::UiCue::Cancel);
                 true
             }
             code @ (WXK_LEFT | WXK_RIGHT) if self.screen == Screen::Users => {
@@ -329,7 +339,9 @@ impl App {
         };
         match self.screen {
             Screen::Users => self.open_screen(Screen::UserActions { user_id: id }),
-            Screen::Items => self.open_screen(Screen::ItemActions { item_id: id }),
+            Screen::Items | Screen::MapItems { .. } => {
+                self.open_screen(Screen::ItemActions { item_id: id })
+            }
             Screen::SelectItem { .. } => {
                 if let Some(browser::SelectionTarget::Item(item_id)) = self
                     .menu_rows
@@ -399,6 +411,7 @@ impl App {
             Screen::Items => {
                 self.teleport_to("item", &id);
             }
+            Screen::MapItems { .. } => self.open_screen(Screen::ItemActions { item_id: id }),
             Screen::SelectItem { purpose } => {
                 if let Some(row) = self.menu_rows.iter().find(|row| row.id == id).cloned() {
                     self.perform_selection_row(&row, purpose);
@@ -415,10 +428,13 @@ impl App {
                     .and_then(|index| options.get(index))
                 {
                     self.queue_property(&item_id, &key, value.clone());
-                    self.open_screen(Screen::Properties {
-                        item_id,
-                        inspect: false,
-                    });
+                    self.open_screen_key(
+                        Screen::Properties {
+                            item_id,
+                            inspect: false,
+                        },
+                        &key,
+                    );
                 }
             }
             Screen::AddItems => {
@@ -608,6 +624,16 @@ impl App {
     }
 
     pub(super) fn queue_property(&mut self, item_id: &str, key: &str, value: Value) {
+        self.queue_property_feedback(item_id, key, value, crate::sound::UiCue::Confirm);
+    }
+
+    fn queue_property_feedback(
+        &mut self,
+        item_id: &str,
+        key: &str,
+        value: Value,
+        feedback: crate::sound::UiCue,
+    ) {
         let request_id = self.next_request_id("property");
         let packet = if key == "title" {
             json!({"type":"item_update","itemId":item_id,"requestId":request_id,"title":value})
@@ -622,6 +648,7 @@ impl App {
                     key: key.into(),
                     value,
                     request_id,
+                    feedback,
                     draft_text: self
                         .property_drafts
                         .get(&(item_id.into(), key.into()))
@@ -664,7 +691,7 @@ impl App {
             let value = adjustment.value;
             let item_id = item_id.clone();
             self.property_drafts.remove(&(item_id.clone(), key.clone()));
-            self.queue_property(&item_id, &key, value);
+            self.queue_property_feedback(&item_id, &key, value, crate::sound::UiCue::Blip);
         }
     }
 
@@ -803,8 +830,10 @@ impl App {
                         self.property_drafts.remove(&key);
                     }
                     self.say(&browser::value_label(&request.value), true);
+                    self.ui_cue(request.feedback);
                 } else if let Some(message) = packet["message"].as_str() {
                     self.say(message, true);
+                    self.ui_cue(crate::sound::UiCue::Cancel);
                 }
             } else if packet["ok"] == true
                 && matches!(browser::text(packet, "action"), "use" | "secondary_use")
@@ -869,13 +898,13 @@ impl App {
                 .as_ref()
                 .is_some_and(|player| packet["id"] == player.id)
         {
-            let messages: Vec<String> = browser::tile_indicators(&self.state)
-                .into_iter()
-                .filter(|(id, _)| !previous_items.contains_key(id))
-                .map(|(_, label)| label)
-                .collect();
-            if !messages.is_empty() {
-                self.say(&messages.join(", "), false);
+            let discovery = browser::tile_discovery(&self.state, previous_items);
+            if !discovery.labels.is_empty() {
+                self.ui_cue(crate::sound::UiCue::TileDiscovery {
+                    has_item: discovery.has_item,
+                    has_door: discovery.has_door,
+                });
+                self.say(&discovery.labels.join(", "), false);
             }
         }
         self.refresh_screen();

@@ -7,6 +7,11 @@ use serde_json::{Value, json};
 pub(super) enum Screen {
     Admin(super::admin::Page),
     Grid,
+    MapItems {
+        x: i32,
+        y: i32,
+        z: i32,
+    },
     GridCommands,
     VoiceEffects,
     PianoCommands {
@@ -136,21 +141,25 @@ pub(super) fn held(state: &SessionState, item: &Value) -> bool {
 }
 
 pub(super) fn on_item(player: &Player, item: &Value) -> bool {
-    if !item["carrierId"].is_null() {
-        return false;
-    }
-    let within = |start: &str, end: &str, pos: i32| {
-        item[start]
-            .as_i64()
-            .is_some_and(|min| (min..=item[end].as_i64().unwrap_or(min)).contains(&i64::from(pos)))
-    };
-    let on_floor = match item["params"]["floorZs"].as_array() {
-        Some(stops) => stops
-            .iter()
-            .any(|stop| stop.as_i64() == Some(i64::from(player.z))),
-        None => within("z", "endZ", player.z),
-    };
-    if !on_floor {
+    item_at(item, player.x, player.y, player.z)
+}
+
+fn within_item_axis(item: &Value, start: &str, end: &str, pos: i32) -> bool {
+    item[start]
+        .as_i64()
+        .is_some_and(|min| (min..=item[end].as_i64().unwrap_or(min)).contains(&i64::from(pos)))
+}
+
+pub(super) fn item_on_floor(item: &Value, z: i32) -> bool {
+    item["carrierId"].is_null()
+        && match item["params"]["floorZs"].as_array() {
+            Some(stops) => stops.iter().any(|stop| stop.as_i64() == Some(i64::from(z))),
+            None => within_item_axis(item, "z", "endZ", z),
+        }
+}
+
+pub(super) fn item_at(item: &Value, x: i32, y: i32, z: i32) -> bool {
+    if !item_on_floor(item, z) {
         return false;
     }
     if ["endX", "endY", "endZ"]
@@ -160,15 +169,15 @@ pub(super) fn on_item(player: &Player, item: &Value) -> bool {
     {
         let dx = item["x"]
             .as_i64()
-            .and_then(|x| i64::from(player.x).checked_sub(x));
+            .and_then(|start| i64::from(x).checked_sub(start));
         let dy = item["y"]
             .as_i64()
-            .and_then(|y| i64::from(player.y).checked_sub(y));
+            .and_then(|start| i64::from(y).checked_sub(start));
         return offsets.iter().any(|offset| {
             dx.is_some() && dy.is_some() && dx == offset["x"].as_i64() && dy == offset["y"].as_i64()
         });
     }
-    within("x", "endX", player.x) && within("y", "endY", player.y)
+    within_item_axis(item, "x", "endX", x) && within_item_axis(item, "y", "endY", y)
 }
 
 pub(super) fn available_here(state: &SessionState, item: &Value) -> bool {
@@ -434,12 +443,14 @@ pub(super) fn rows(screen: &Screen, state: &SessionState) -> Vec<Row> {
                 "Write a private message to this user.",
             ),
         ],
-        Screen::Items | Screen::SelectItem { .. } => {
+        Screen::Items | Screen::SelectItem { .. } | Screen::MapItems { .. } => {
             let mut rows: Vec<Row> = state
                 .items
                 .values()
                 .filter(|item| {
-                    if let Screen::SelectItem { purpose } = screen {
+                    if let Screen::MapItems { x, y, z } = screen {
+                        item_at(item, *x, *y, *z)
+                    } else if let Screen::SelectItem { purpose } = screen {
                         available_here(state, item)
                             && match purpose {
                                 ItemPurpose::Edit => {
@@ -817,8 +828,51 @@ pub(super) fn elevator_floors(state: &SessionState, id: &str) -> Option<(String,
     Some((title, rows))
 }
 
+#[derive(Clone, Copy)]
+enum TileFeatureKind {
+    Item,
+    Door,
+}
+
+pub(super) struct TileDiscovery {
+    pub has_item: bool,
+    pub has_door: bool,
+    pub labels: Vec<String>,
+}
+
+pub(super) fn tile_discovery(
+    state: &SessionState,
+    previous: &std::collections::BTreeMap<String, String>,
+) -> TileDiscovery {
+    let mut discovery = TileDiscovery {
+        has_item: false,
+        has_door: false,
+        labels: Vec::new(),
+    };
+    for (id, (kind, label)) in tile_features(state) {
+        if previous.contains_key(&id) {
+            continue;
+        }
+        match kind {
+            TileFeatureKind::Item => discovery.has_item = true,
+            TileFeatureKind::Door => discovery.has_door = true,
+        }
+        discovery.labels.push(label);
+    }
+    discovery
+}
+
 /// Names on arrival are derived from one canonical snapshot, including adjacent doors.
 pub(super) fn tile_indicators(state: &SessionState) -> std::collections::BTreeMap<String, String> {
+    tile_features(state)
+        .into_iter()
+        .map(|(id, (_, label))| (id, label))
+        .collect()
+}
+
+fn tile_features(
+    state: &SessionState,
+) -> std::collections::BTreeMap<String, (TileFeatureKind, String)> {
     let mut indicators = std::collections::BTreeMap::new();
     let Some(player) = &state.player else {
         return indicators;
@@ -826,7 +880,7 @@ pub(super) fn tile_indicators(state: &SessionState) -> std::collections::BTreeMa
     for item in state.items.values().filter(|item| on_item(player, item)) {
         indicators.insert(
             format!("item/{}", text(item, "id")),
-            text(item, "title").into(),
+            (TileFeatureKind::Item, text(item, "title").into()),
         );
     }
     for door in adjacent_doors(state) {
@@ -837,7 +891,7 @@ pub(super) fn tile_indicators(state: &SessionState) -> std::collections::BTreeMa
             &door.label,
         ])
         .unwrap();
-        indicators.insert(key, door.label);
+        indicators.insert(key, (TileFeatureKind::Door, door.label));
     }
 
     indicators
@@ -908,6 +962,20 @@ pub(super) fn adjacent_doors(state: &SessionState) -> Vec<NearbyDoor> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn map_hit_testing_respects_volume_stops_and_carried_items() {
+        use super::item_at;
+        use serde_json::json;
+        let widget = json!({"x":4,"y":5,"z":6,"endX":6,"endY":8,"endZ":10});
+        assert!(item_at(&widget, 6, 8, 10));
+        assert!(!item_at(&widget, 6, 8, 11));
+        let mut lift = json!({"x":4,"y":5,"z":0,"params":{"floorZs":[0,40]},"occupiedOffsets":[{"x":0,"y":0},{"x":1,"y":1}]});
+        assert!(item_at(&lift, 5, 6, 40));
+        assert!(!item_at(&lift, 5, 5, 40));
+        assert!(!item_at(&lift, 5, 6, 20));
+        lift["carrierId"] = json!("peer");
+        assert!(!item_at(&lift, 5, 6, 40));
+    }
     #[test]
     fn passenger_falling_after_exit_is_heard_at_departure_and_inside_the_car() {
         use serde_json::json;
@@ -1062,6 +1130,28 @@ mod tests {
             location_description(&state).unwrap(),
             "1, 1, 0, Closet, Studio, Ground"
         );
+    }
+
+    #[test]
+    fn discovery_keeps_item_and_door_and_does_not_repeat_within_a_footprint() {
+        let mut state = state();
+        state.items.insert(
+            "item".into(),
+            json!({"id":"item","title":"Cabinet","x":1,"endX":2,"y":1,"z":0,"carrierId":null}),
+        );
+        state.structures.insert("wall".into(),json!({"id":"wall","floorZ":0,"startX":1,"startY":2,"orientation":"horizontal","doors":[{"id":"door","offset":0,"title":"Door"}]}));
+        let found = tile_discovery(&state, &Default::default());
+        assert!(found.has_item && found.has_door);
+        assert_eq!(found.labels.len(), 2);
+        let previous = tile_indicators(&state);
+        state.player.as_mut().unwrap().x = 2;
+        let moved = tile_discovery(&state, &previous);
+        assert!(!moved.has_item && !moved.has_door);
+        state.player.as_mut().unwrap().x = 3;
+        let outside = tile_indicators(&state);
+        state.player.as_mut().unwrap().x = 2;
+        let returned = tile_discovery(&state, &outside);
+        assert!(returned.has_item && !returned.has_door);
     }
 
     #[test]

@@ -1,0 +1,9 @@
+{
+  "default": { "rgb": [96, 165, 250], "letter": "D" },
+  "radio_station": { "rgb": [251, 191, 36], "letter": "R" },
+  "wheel": { "rgb": [249, 115, 22], "letter": "W" },
+  "piano": { "rgb": [196, 181, 253], "letter": "P" },
+  "clock": { "rgb": [134, 239, 172], "letter": "C" },
+  "elevator": { "rgb": [156, 163, 175], "letter": "E" },
+  "widget": { "rgb": [34, 211, 238], "letter": "B" }
+}

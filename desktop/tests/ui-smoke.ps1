@@ -6,7 +6,8 @@ param(
     [switch]$PianoScenario,
     [switch]$WritingScenario,
     [switch]$TestBuilder,
-    [switch]$TestDoors
+    [switch]$TestDoors,
+    [switch]$TestMap
 )
 
 $ErrorActionPreference = 'Stop'
@@ -42,6 +43,14 @@ public sealed class ChatGridTestDesktop : IDisposable {
     [DllImport("user32.dll")] public static extern uint GetMenuItemID(IntPtr menu, int position);
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetMenuString(IntPtr menu, uint item, StringBuilder text, int maximum, uint flags);
     [DllImport("user32.dll", SetLastError=true)] public static extern bool PostMessage(IntPtr window, uint message, IntPtr wparam, IntPtr lparam);
+    [StructLayout(LayoutKind.Sequential)] struct ClientRect { public int left,top,right,bottom; }
+    [DllImport("user32.dll", SetLastError=true)] static extern bool GetClientRect(IntPtr window,out ClientRect rect);
+    public static int[] ClientSize(IntPtr window) {
+        ClientRect rect;
+        if (!GetClientRect(window,out rect)) throw new Win32Exception();
+        return new [] {rect.right-rect.left,rect.bottom-rect.top};
+    }
+
     [DllImport("user32.dll", SetLastError=true)]
     static extern IntPtr SendMessageTimeout(IntPtr window, uint message, IntPtr wparam, IntPtr lparam, uint flags, uint timeout, out IntPtr result);
     [DllImport("user32.dll", EntryPoint="SendMessageTimeoutW", SetLastError=true)]
@@ -131,6 +140,7 @@ if (-not $OnTestDesktop) {
     $arguments = '-NoLogo -NoProfile -ExecutionPolicy Bypass -File "' + $PSCommandPath + '" -Executable "' + $executablePath + '" -OnTestDesktop -Report "' + $reportPath + '"'
     if ($TestBuilder) { $arguments += ' -TestBuilder' }
     if ($TestDoors) { $arguments += ' -TestDoors' }
+    if ($TestMap) { $arguments += ' -TestMap' }
     if ($ServerUrl) { $arguments += ' -ServerUrl "' + $ServerUrl + '"' }
     if ($PianoScenario) { $arguments += ' -PianoScenario' }
     if ($WritingScenario) { $arguments += ' -WritingScenario' }
@@ -490,6 +500,11 @@ try {
         }
         [void][ChatGridTestDesktop]::PostMessage([IntPtr]$commands.Current.NativeWindowHandle,0x0100,[IntPtr]27,[IntPtr]::Zero)
         foreach ($shortcut in @(75,121)) {
+            $deadline=[DateTime]::UtcNow.AddSeconds(5)
+            while (-not [ChatGridTestDesktop]::HasThreadFocus($gridHandle)) {
+                if ([DateTime]::UtcNow -ge $deadline) {throw 'Escape from the command palette did not return focus to the grid.'}
+                Start-Sleep -Milliseconds 50
+            }
             [ChatGridTestDesktop]::ShiftKey($gridHandle,$shortcut)
             Find-NamedElement $window 'Grid commands' -ControlType ([Windows.Automation.ControlType]::Text) | Out-Null
             $commands=Find-NamedElement $window 'Menu' -ControlType ([Windows.Automation.ControlType]::List)
@@ -658,7 +673,21 @@ try {
             Write-Output 'PASS: create role, assign role, ban and unban a fixture account, and cancel account deletion.'
         }
         Write-Output 'PASS: real-grid login, protected password, native item property list, title editing and value-only confirmation.'
+
+        if (-not $WritingScenario) {
+        Invoke-Element (Find-NamedElement $editor 'Emit effect: off')
+        $selector=Find-NamedElement $window 'Menu' -ControlType ([Windows.Automation.ControlType]::List)
+        Invoke-Element (Find-NamedElement $selector 'off')
+        $effect=Find-NamedElement $editor 'Emit effect: off'
+        $deadline=[DateTime]::UtcNow.AddSeconds(10)
+        while (-not $effect.Current.HasKeyboardFocus) {
+            if ([DateTime]::UtcNow -ge $deadline) {throw 'The selector did not return focus to the edited property.'}
+            Start-Sleep -Milliseconds 50
+        }
+        Write-Output 'PASS: property selector returns to the edited row without a duplicate item-name announcement.'
+        }
         if ($env:CHGRID_UI_RESTART_DIR) { . (Join-Path $PSScriptRoot 'reconnect-scenario.ps1') }
+        if ($TestMap) { . (Join-Path $PSScriptRoot 'map-scenario.ps1') }
         if ($PianoScenario -or $WritingScenario) {
             . (Join-Path $PSScriptRoot 'item-scenario.ps1')
             if ($WritingScenario) { . (Join-Path $PSScriptRoot 'writing-scenario.ps1') }
@@ -879,6 +908,24 @@ try {
             if ($null -ne $stop) { break }
             if ([DateTime]::UtcNow -ge $deadline) { throw 'Boarding the three-stop elevator did not open its accessible floor list.' }
         } while ($true)
+        if ($env:CHGRID_UI_ELEVATOR_MARKER) {
+            function Review-PeerNotice([string]$Expected) {
+                $deadline=[DateTime]::UtcNow.AddSeconds(10)
+                while (-not $transcript.DocumentRange.GetText(-1).Contains($Expected)) {
+                    if ([DateTime]::UtcNow -ge $deadline) {throw "Missing elevator peer notice: $Expected; got $($transcript.DocumentRange.GetText(-1))"}
+                    Start-Sleep -Milliseconds 50
+                }
+                $before=$transcript.DocumentRange.GetText(-1)
+                [void][ChatGridTestDesktop]::PostMessage($gridHandle,0x0100,[IntPtr]190,[IntPtr]::Zero)
+                Find-NamedElement $window $Expected -ControlType ([Windows.Automation.ControlType]::Text) | Out-Null
+                if ($transcript.DocumentRange.GetText(-1) -ne $before) {throw 'Reviewing an elevator peer notice appended history.'}
+            }
+            [IO.File]::WriteAllText($env:CHGRID_UI_ELEVATOR_MARKER,'enter')
+            Review-PeerNotice 'observer entered Test lift.'
+            [IO.File]::WriteAllText($env:CHGRID_UI_ELEVATOR_MARKER,'leave')
+            Review-PeerNotice 'observer left Test lift.'
+            Write-Output 'PASS: elevator peer entry/exit are reviewable without growing History.'
+        }
         Invoke-Element $stop
         $deadline = [DateTime]::UtcNow.AddSeconds(5)
         do {
