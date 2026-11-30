@@ -204,3 +204,35 @@ fn empty_event_cues_still_consume_a_bounded_cache_entry() {
     assert_eq!(events.clips.len(), CACHE_ENTRIES);
     assert!(events.clips.contains_key("/sounds/empty-511.ogg"));
 }
+
+#[test]
+fn a_detached_pending_use_cannot_migrate_to_a_new_login_with_the_same_world() {
+    fn context(host: &str) -> crate::session::HttpContext {
+        let context = crate::session::HttpContext::new(host).unwrap();
+        context.capture(&json!({"type":"auth_result","ok":true,"sessionToken":"test-token"}));
+        context
+    }
+    let mut cache = AssetCache::default();
+    cache.set_context(Some(context("https://first.example/grid/")));
+    let mut events = Events::default();
+    events.bind_scope(cache.live_scope());
+    let mut scene = AudioScene::default();
+    scene.update(&state(), AudioSettings::default());
+    let cue = cue();
+    events.defer(&cue, &scene);
+    let old = events.pending.pop_front().unwrap();
+    cache.set_context(Some(context("https://second.example/grid/")));
+    events.bind_scope(cache.live_scope());
+    events.insert(
+        cue.sound.clone(),
+        decode(
+            SoundData::Bundled(asset("chat.ogg").unwrap()),
+            &AtomicBool::new(false),
+        )
+        .unwrap(),
+    );
+    // Model an event temporarily removed from the queue when authentication changed.
+    events.pending.push_back(old);
+    assert!(events.ready_events(&scene, &mut cache).is_empty());
+    assert!(events.pending.is_empty());
+}

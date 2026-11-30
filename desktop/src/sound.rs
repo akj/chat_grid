@@ -212,6 +212,9 @@ impl SoundPlayer {
         if self.auth_scope.replace(scope) != scope {
             self.events.borrow_mut().bind_scope(scope);
             self.emitters.borrow_mut().reset();
+            if let Ok(mut scene) = self.scene.write() {
+                scene.reset_world();
+            }
         }
     }
 
@@ -244,8 +247,11 @@ impl SoundPlayer {
                     .ready_events(&scene, &mut self.assets.borrow_mut())
             })
             .unwrap_or_default();
-        for cue in ready {
-            let _ = self.play_world(&cue);
+        for event in ready {
+            self.sync_auth_scope();
+            if self.auth_scope.get() == event.scope {
+                let _ = self.play_world(&event.cue);
+            }
         }
         self.emitters
             .borrow_mut()

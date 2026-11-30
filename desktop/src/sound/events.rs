@@ -50,7 +50,13 @@ struct Request {
     urgent: bool,
     warm: bool,
 }
+pub(super) struct ReadyEvent {
+    pub cue: WorldSoundCue,
+    pub scope: Option<(u64, u64)>,
+}
+
 struct PendingUse {
+    scope: Option<(u64, u64)>,
     cue: WorldSoundCue,
     started: Instant,
     world: u64,
@@ -327,21 +333,20 @@ impl Events {
             self.pending.pop_front();
         }
         self.pending.push_back(PendingUse {
+            scope: self.scope,
             cue: cue.clone(),
             started: Instant::now(),
             world: scene.world_generation(),
             item,
         });
     }
-    pub fn ready_events(
-        &mut self,
-        scene: &AudioScene,
-        cache: &mut AssetCache,
-    ) -> Vec<WorldSoundCue> {
+    pub fn ready_events(&mut self, scene: &AudioScene, cache: &mut AssetCache) -> Vec<ReadyEvent> {
         self.pump(cache);
         let mut ready = Vec::new();
         for pending in std::mem::take(&mut self.pending) {
-            if pending.started.elapsed() > USE_MAX_AGE
+            if pending.scope != self.scope
+                || pending.scope != cache.live_scope()
+                || pending.started.elapsed() > USE_MAX_AGE
                 || scene.cue_mix(&pending.cue).gain <= 0.0
                 || pending.world != scene.world_generation()
                 || pending
@@ -353,13 +358,20 @@ impl Events {
             {
                 continue;
             }
-            if self
+            let available = self
                 .prepare(&pending.cue.sound, cache, true)
                 .ok()
                 .flatten()
-                .is_some()
-            {
-                ready.push(pending.cue);
+                .is_some();
+            // Authentication can rotate on the socket thread during preparation.
+            if pending.scope != self.scope || pending.scope != cache.live_scope() {
+                continue;
+            }
+            if available {
+                ready.push(ReadyEvent {
+                    cue: pending.cue,
+                    scope: pending.scope,
+                });
             } else {
                 self.pending.push_back(pending);
             }
