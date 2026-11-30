@@ -223,3 +223,38 @@ async def test_concurrent_axis_change_rejects_stale_geometry_atomically(world):
     )
     assert not invalid.ok and "platform" in invalid.message
     assert invalid.draft == changed.draft
+
+
+@pytest.mark.asyncio
+async def test_reply_refreshes_an_edit_that_changed_during_public_broadcast(
+    world, monkeypatch
+):
+    actor = world.join("builder")
+    created = await request(
+        world, actor, "create", draft=authoring.draft_values(belt())
+    )
+    original_broadcast = world.server.delivery.broadcast
+
+    async def broadcast_with_concurrent_edit(packet):
+        await original_broadcast(packet)
+        if isinstance(packet, TravelatorUpsertPacket):
+            world.server.travelator_service.update(
+                created.travelatorId, {"name": "Concurrent edit"}
+            )
+
+    monkeypatch.setattr(
+        world.server.delivery, "broadcast", broadcast_with_concurrent_edit
+    )
+    result = await request(
+        world,
+        actor,
+        "set",
+        travelatorId=created.travelatorId,
+        expectedRevision=created.revision,
+        field="name",
+        value="First edit",
+    )
+    assert result.ok
+    assert result.draft["name"] == "Concurrent edit"
+    canonical = world.server.travelator_service.travelators[created.travelatorId]
+    assert result.revision == authoring.revision(canonical)

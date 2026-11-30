@@ -2365,6 +2365,14 @@ class SignalingServer:
             ok = True
         except (ValueError, TypeError) as exc:
             message = str(exc)
+        belt_id = belt.id if existing and belt is not None else packet.travelatorId
+        if existing and belt is not None:
+            # Broadcasting yields to other builders. Never return a projection
+            # older than an upsert this caller could already have received.
+            belt = self.travelator_service.travelators.get(belt.id)
+            if belt is None:
+                ok = False
+                message = "Travelator no longer exists."
         await self.delivery.send(
             client,
             TravelatorAuthoringResultPacket(
@@ -2373,9 +2381,7 @@ class SignalingServer:
                 requestId=packet.requestId,
                 ok=ok,
                 message=message,
-                travelatorId=belt.id
-                if existing and belt is not None
-                else packet.travelatorId,
+                travelatorId=belt_id,
                 draft=travelator_authoring.draft_values(belt)
                 if belt is not None
                 else None,
