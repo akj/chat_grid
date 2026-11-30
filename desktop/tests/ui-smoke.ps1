@@ -286,6 +286,30 @@ try {
         Invoke-Element (Find-NamedElement $login 'Log in' -ControlType ([Windows.Automation.ControlType]::Button))
         Wait-DialogClosed 'Log in'
         Find-NamedElement $window 'Logged in' -ControlType ([Windows.Automation.ControlType]::Text) | Out-Null
+        $chat = Find-NamedElement $window 'Chat' -ControlType ([Windows.Automation.ControlType]::Edit)
+        $chatHandle = [IntPtr]$chat.Current.NativeWindowHandle
+        $history = Find-NamedElement $window 'History' -ControlType ([Windows.Automation.ControlType]::Document)
+        $transcript = $history.GetCurrentPattern([Windows.Automation.TextPattern]::Pattern)
+        foreach ($line in @('First review line', 'Second review line')) {
+            (Editable-Value $chat).SetValue($line)
+            [void][ChatGridTestDesktop]::PostMessage($chatHandle, 0x0100, [IntPtr]13, [IntPtr]::Zero)
+            $deadline = [DateTime]::UtcNow.AddSeconds(10)
+            while (-not $transcript.DocumentRange.GetText(-1).Contains("nativeui: $line")) {
+                if ([DateTime]::UtcNow -ge $deadline) { throw "Missing public chat echo for $line. Transcript: $($transcript.DocumentRange.GetText(-1))" }
+                Start-Sleep -Milliseconds 50
+            }
+        }
+        foreach ($review in @(@(188, 'First review line'), @(190, 'Second review line'))) {
+            [void][ChatGridTestDesktop]::PostMessage($gridHandle, 0x0100, [IntPtr]$review[0], [IntPtr]::Zero)
+            Find-NamedElement $window "nativeui: $($review[1])" -ControlType ([Windows.Automation.ControlType]::Text) | Out-Null
+        }
+        [void][ChatGridTestDesktop]::PostMessage($gridHandle, 0x0100, [IntPtr]80, [IntPtr]::Zero)
+        $deadline = [DateTime]::UtcNow.AddSeconds(10)
+        while ($transcript.DocumentRange.GetText(-1) -notmatch '(?m)^Ping \d+ ms\s*$') {
+            if ([DateTime]::UtcNow -ge $deadline) { throw 'The P shortcut did not report the signaling round-trip time.' }
+            Start-Sleep -Milliseconds 50
+        }
+        Write-Output 'PASS: two public chat echoes, previous and next history shortcuts, and a server round-trip ping.'
         [void][ChatGridTestDesktop]::PostMessage($gridHandle, 0x0100, [IntPtr]79, [IntPtr]::Zero)
         $editor = Find-NamedElement $window 'Menu' -ControlType ([Windows.Automation.ControlType]::List)
         $titleRow = Find-NamedElement $editor 'Title: Beacon'

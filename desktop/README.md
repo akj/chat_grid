@@ -27,6 +27,8 @@ The session test starts the actual signaling service with a temporary database a
 
 Run `python scripts/test_voice.py <path-to-livekit-server.exe>` for the media integration test. It starts a temporary local LiveKit server, sends a generated tone from a second participant, and checks stereo position and silence outside hearing range. CI pins the server binary and verifies its SHA-256 digest.
 
+With focus on the grid, press P for the signaling server's round-trip time in milliseconds. It plays the same short cue as the browser.
+
 After a network interruption, Windows retries your last authenticated grid up to eight times. A successful reconnect restores the session using an in-memory token. Choosing Disconnect cancels retries. When the server has revoked the session, log in again.
 
 ## World sound
