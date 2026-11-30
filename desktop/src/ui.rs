@@ -4,9 +4,14 @@ mod forms;
 
 use chatgrid::chat::{ChatAcknowledgement, ChatComposer};
 use chatgrid::session::{SavedServers, Session, SessionEvent, SessionState};
-use chatgrid::world_audio::{AudioSettings, WorldAudioRuntime};
+use chatgrid::teleport::{TeleportAction, TeleportPresentation};
+use chatgrid::world_audio::{
+    AudioLayer, AudioPosition, AudioSettings, FOOTSTEP_GAIN, HEARING_RADIUS, WorldAudioRuntime,
+    WorldSoundCue,
+};
 use serde_json::{Value, json};
 use std::collections::HashSet;
+use std::time::Duration;
 use std::{cell::RefCell, path::PathBuf, rc::Rc, sync::mpsc};
 use wxdragon::prelude::*;
 
@@ -32,6 +37,8 @@ struct App {
     disconnect_armed: bool,
     state: SessionState,
     world_audio: WorldAudioRuntime,
+    teleport: TeleportPresentation,
+    teleport_loop: Option<rodio::Player>,
     pressed_audio_keys: HashSet<i32>,
     speech: Option<prismer::Backend<'static>>,
     sounds: Option<crate::sound::SoundPlayer>,
@@ -81,6 +88,7 @@ impl App {
                 }
                 self.state = SessionState::default();
                 self.chat_composer.reset();
+                self.reset_teleport();
                 self.session = Some(session);
                 if let Err(error) = self
                     .servers
@@ -124,6 +132,7 @@ impl App {
         }
         self.state = SessionState::default();
         self.chat_composer.reset();
+        self.reset_teleport();
         self.update_audio_scene();
         self.status.set_label("Disconnected");
         self.grid.change_value("Connect to a grid to begin.");
@@ -141,6 +150,7 @@ impl App {
                     self.status.set_label("Disconnected");
                     self.state = SessionState::default();
                     self.chat_composer.reset();
+                    self.reset_teleport();
                     self.session = None;
                     self.update_audio_scene();
                     self.say(&format!("Disconnected. {reason}"), true);
@@ -161,6 +171,7 @@ impl App {
                 }
             }
         }
+        self.tick_teleport();
         if let Some(error) = self.chat_composer.expire(&self.chat.get_value()) {
             self.say(&error, true);
         }
@@ -210,6 +221,13 @@ impl App {
     fn present(&mut self, packet: &Value) {
         let kind = packet["type"].as_str().unwrap_or_default();
         match kind {
+            "teleport_transition" => self.handle_teleport(packet),
+            "auth_required" | "world_restored" => {
+                self.reset_teleport();
+                if let Some(message) = packet["message"].as_str() {
+                    self.say(message, false);
+                }
+            }
             "chat_submit_result" => match self
                 .chat_composer
                 .acknowledge(packet, &self.chat.get_value())
@@ -269,6 +287,94 @@ impl App {
         if let Some(player) = &self.state.player {
             self.grid
                 .change_value(&format!("{}, {}, {}", player.x, player.y, player.z));
+        }
+    }
+
+    fn reset_teleport(&mut self) {
+        self.teleport.reset();
+        self.teleport_loop = None;
+        if let Some(sounds) = &self.sounds {
+            let scene = sounds.scene();
+            if let Ok(mut scene) = scene.write() {
+                scene.reset_presentation();
+            }
+        }
+    }
+
+    fn handle_teleport(&mut self, packet: &Value) {
+        let listener = self.state.player.as_ref().map(AudioPosition::from);
+        match self.teleport.handle(packet, listener.as_ref()) {
+            TeleportAction::Started { fade } => {
+                self.teleport_loop = self
+                    .sounds
+                    .as_ref()
+                    .and_then(|sounds| sounds.loop_ui("teleport_start.ogg", 0.1).ok());
+                if let Some(sounds) = &self.sounds {
+                    let scene = sounds.scene();
+                    if let Ok(mut scene) = scene.write() {
+                        scene.reset_presentation();
+                        if let Some(duration) = fade {
+                            scene.set_transition_gain(0.0, duration);
+                        }
+                    }
+                }
+                self.tick_teleport();
+            }
+            TeleportAction::Arrived { fade } => {
+                if let Some(sounds) = &self.sounds {
+                    let scene = sounds.scene();
+                    if let Ok(mut scene) = scene.write() {
+                        scene.set_presentation_listener(None);
+                        if let Some(duration) = fade {
+                            scene.set_transition_gain(0.0, Duration::ZERO);
+                            scene.set_transition_gain(1.0, duration);
+                        }
+                    }
+                }
+            }
+            TeleportAction::Completed { message } => {
+                self.reset_teleport();
+                if self.preferences.sounds_enabled
+                    && let Some(sounds) = &self.sounds
+                {
+                    let _ = sounds.play_world(&WorldSoundCue {
+                        sound: "/sounds/teleport.ogg".into(),
+                        source: None,
+                        gain: FOOTSTEP_GAIN,
+                        range: HEARING_RADIUS,
+                        layer: AudioLayer::Feedback,
+                    });
+                }
+                if let Some(message) = message {
+                    self.say(&message, true);
+                } else {
+                    self.coordinates();
+                }
+            }
+            TeleportAction::Cancelled { message } => {
+                self.reset_teleport();
+                self.say(message.as_deref().unwrap_or("Teleport cancelled."), true);
+            }
+            TeleportAction::Ignored => {}
+        }
+    }
+
+    fn tick_teleport(&self) {
+        if !self.teleport.is_active() {
+            return;
+        }
+        if let Some(loop_player) = &self.teleport_loop {
+            loop_player.set_volume(if self.preferences.sounds_enabled {
+                1.0
+            } else {
+                0.0
+            });
+        }
+        if let Some(sounds) = &self.sounds {
+            let scene = sounds.scene();
+            if let Ok(mut scene) = scene.write() {
+                scene.set_presentation_listener(self.teleport.listener());
+            }
         }
     }
 
@@ -531,6 +637,8 @@ pub fn run() {
             disconnect_armed: false,
             state: SessionState::default(),
             world_audio: WorldAudioRuntime::default(),
+            teleport: TeleportPresentation::default(),
+            teleport_loop: None,
             pressed_audio_keys: HashSet::new(),
             speech,
             sounds: crate::sound::SoundPlayer::new().ok(),
