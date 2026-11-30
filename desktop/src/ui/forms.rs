@@ -351,8 +351,58 @@ pub(super) fn text(
     label: &str,
     initial: &str,
     max_length: usize,
+    controls: Option<chatgrid::property_controls::NumericEntry>,
+    adjusted: impl Fn(&chatgrid::property_controls::Adjustment) + 'static,
 ) -> Option<String> {
-    text_input(parent, title, label, initial, max_length, |_| {}, |_| true)
+    text_input(
+        parent,
+        title,
+        label,
+        initial,
+        max_length,
+        move |field| {
+            if let Some(controls) = controls {
+                let fallback = controls.fallback.clone();
+                numeric_keys(field, controls, move || Some(fallback.clone()), adjusted);
+            }
+        },
+        |_| true,
+    )
+}
+
+/// Bind numeric entry once; caller retains validation and optional live tuning.
+pub(super) fn numeric_keys(
+    field: TextCtrl,
+    controls: chatgrid::property_controls::NumericEntry,
+    fallback: impl Fn() -> Option<serde_json::Value> + 'static,
+    adjusted: impl Fn(&chatgrid::property_controls::Adjustment) + 'static,
+) {
+    field.on_key_down(move |event| {
+        let WindowEventData::Keyboard(key) = &event else {
+            return;
+        };
+        let Some(key) = key
+            .get_key_code()
+            .and_then(chatgrid::property_controls::PropertyKey::from_numeric_wx)
+        else {
+            event.skip(true);
+            return;
+        };
+        event.skip(false);
+        let Some(fallback) = fallback() else {
+            return;
+        };
+        if let Some(change) = chatgrid::property_controls::adjust_numeric_text(
+            &field.get_value(),
+            &controls.metadata,
+            &fallback,
+            key,
+        ) {
+            field.change_value(&change.value.to_string());
+            field.set_insertion_point_end();
+            adjusted(&change);
+        }
+    });
 }
 
 pub(super) fn text_input(

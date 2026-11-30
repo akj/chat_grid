@@ -155,6 +155,10 @@ The number-key audio toggles act once per press; holding a key does not toggle r
 - `ArrowUp` / `ArrowDown`: Step value
 - `PageUp` / `PageDown`: Step by 10 increments
 
+These controls also apply to Windows numeric forms, including microphone gain.
+Stepping places the caret at the end; subsequent typing appends. Left/Right keep
+ordinary caret movement, and Escape cancels the draft.
+
 ## Menu/List Navigation Modes
 
 Applies to effect select, user/item list modes, item selection, item property list, and the shared option selector.
@@ -277,6 +281,4 @@ Moving sidewalks use the server's belt clock in web and Windows clients. The ent
 
 In Windows, nearby elevator entry and exit notices share chat history, so the chat review keys can repeat them without adding another history line.
 Door property labels, options, limits and Space help come from the shared server builder catalog. The private four-digit PIN entry and confirmation interaction remains separate from ordinary text properties; existing PINs are never displayed.
-In the native grid, right-click or the Applications menu opens the current-square
-item actions outside piano mode. Edit and pickup actions follow the same ownership,
-carrier and permission checks as the item list.
+In the native grid, `Shift+K`, `Applications`, `Shift+F10` or right-click opens the grid command palette outside piano mode. It uses the shared command labels, shortcuts and Space help, and shows actions available in the current context. Selecting a command runs the same action as its keyboard shortcut. Escape returns focus to the grid. User and item list context menus and the piano command list keep their own actions.

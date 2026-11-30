@@ -36,7 +36,11 @@ impl App {
     }
 
     fn rows_for(&self, screen: &Screen) -> Vec<browser::Row> {
-        let mut rows = self.navigation_rows(screen);
+        let mut rows = if *screen == Screen::GridCommands {
+            self.grid_command_rows()
+        } else {
+            self.navigation_rows(screen)
+        };
         if *screen == Screen::Users {
             let (grid, listener) = self.listen_scope();
             for row in &mut rows {
@@ -170,6 +174,7 @@ impl App {
             Screen::BuilderOptions { .. } => "Choose value",
             Screen::Admin(ref page) => page.title(),
             Screen::ElevatorFloors { .. } => "Choose floor",
+            Screen::GridCommands => "Grid commands",
             Screen::PianoCommands { .. } => "Piano commands",
             Screen::Users => "Users",
             Screen::VoiceEffects => "Effects",
@@ -355,6 +360,13 @@ impl App {
             return;
         }
         match self.screen.clone() {
+            Screen::GridCommands => {
+                let available = self.grid_command_rows().iter().any(|row| row.id == id);
+                self.close_screen();
+                if available {
+                    self.execute_grid_command(&id);
+                }
+            }
             Screen::VoiceEffects => {
                 if let Some(preset) = chatgrid::effects::PRESETS
                     .iter()
@@ -725,6 +737,10 @@ impl App {
             label,
             initial,
             maximum,
+            controls: chatgrid::property_controls::NumericEntry::from_field(
+                metadata,
+                current.clone(),
+            ),
             action: dialogs::TextAction::Property {
                 item_id: item_id.into(),
                 key: key.into(),
@@ -775,6 +791,7 @@ impl App {
             label: "Message".into(),
             initial,
             maximum,
+            controls: None,
             action: dialogs::TextAction::Whiteboard {
                 item_id: item_id.into(),
                 entry_id: entry_id.map(str::to_owned),
