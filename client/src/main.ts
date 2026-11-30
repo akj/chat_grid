@@ -1911,6 +1911,12 @@ async function connectLiveKit(url: string, token: string): Promise<void> {
 }
 
 const onAppMessage = createOnMessageHandler({
+  handleLocalPosition: (position) => {
+    if (!activeTeleport || (position.x === activeTeleport.startX && position.y === activeTeleport.startY && position.z === activeTeleport.startZ)) return;
+    activeTeleport = null;
+    stopTeleportLoopAudio();
+    activeTeleportLoopToken += 1;
+  },
   handleChatSubmitResult: (message) => chatSubmission.handleResult(message),
   getWorldGridSize: () => worldGridSize,
   setWorldGridSize: (size) => {
