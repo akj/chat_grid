@@ -76,6 +76,10 @@ fn epoch_millis() -> u64 {
 }
 
 impl App {
+    fn can_send_voice(&self) -> bool {
+        self.state.permitted("voice.send")
+    }
+
     fn say(&self, text: &str, interrupt: bool) {
         self.history.append_text(&format!("{text}\n"));
         self.speak(text, interrupt);
@@ -275,6 +279,14 @@ impl App {
                     self.connection_lost(&reason);
                 }
                 SessionEvent::Packet(packet) => {
+                    if matches!(
+                        packet["type"].as_str(),
+                        Some("welcome" | "world_restored" | "auth_required")
+                    ) && let Some(sounds) = &self.sounds
+                    {
+                        sounds.reset_world();
+                    }
+                    let could_send_voice = self.can_send_voice();
                     let cues = self.world_audio.handle_packet(&self.state, &packet);
                     let previous_items = browser::tile_indicators(&self.state);
                     if let Err(error) = self.state.apply(&packet) {
@@ -282,6 +294,23 @@ impl App {
                         continue;
                     }
                     self.update_audio_scene();
+                    if packet["type"] == "auth_permissions"
+                        && could_send_voice != self.can_send_voice()
+                    {
+                        // Publish permission belongs to the token. Rejoin with the server's current grants.
+                        if let Some(voice) = self.voice.take() {
+                            voice.mute();
+                        }
+                        self.send(json!({"type":"livekit_token_request"}));
+                        self.say(
+                            if self.can_send_voice() {
+                                "Voice send permission granted."
+                            } else {
+                                "Voice send permission revoked."
+                            },
+                            true,
+                        );
+                    }
                     if let Some(sounds) = &self.sounds {
                         for cue in &cues {
                             let _ = sounds.play_world(cue);
@@ -291,6 +320,9 @@ impl App {
                     self.present_navigation(&packet, &previous_items);
                 }
             }
+        }
+        if let Some(sounds) = &self.sounds {
+            sounds.tick_world();
         }
         if let Some(error) = self.chat_composer.expire(&self.chat.get_value()) {
             self.say(&error, true);
@@ -607,7 +639,9 @@ impl App {
         }
         match (code, letter, key.shift_down()) {
             (_, 'm', false) => {
-                if let Some(voice) = &self.voice {
+                if !self.can_send_voice() {
+                    self.say("Voice send is disabled for this account.", true);
+                } else if let Some(voice) = &self.voice {
                     voice.toggle_microphone();
                 } else {
                     self.send(json!({"type":"livekit_token_request"}));

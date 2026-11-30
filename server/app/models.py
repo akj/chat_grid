@@ -660,6 +660,7 @@ class RemoteUser(BaseModel):
     z: int
     facingDeg: FacingDeg
     acousticZoneId: str
+    ridingTravelatorId: str | None = None
 
 
 class WelcomePacket(BasePacket):
@@ -726,6 +727,7 @@ class BroadcastPositionPacket(BasePacket):
     z: int
     facingDeg: FacingDeg
     acousticZoneId: str
+    ridingTravelatorId: str | None = None
     travelatorId: str | None = None
 
 
