@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import os
 from pathlib import Path
 import secrets
@@ -14,6 +15,9 @@ import time
 
 def main() -> None:
     """Run from the project's declared Python environment with Cargo on PATH."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--release", action="store_true")
+    release = parser.parse_args().release
     desktop = Path(__file__).resolve().parents[1]
     server = desktop.parent / "server"
     with socket.socket() as reservation:
@@ -65,6 +69,7 @@ def main() -> None:
                         "cargo",
                         "test",
                         "--locked",
+                        *(["--release"] if release else []),
                         "--test",
                         "server_session",
                         "--",

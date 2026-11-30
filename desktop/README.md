@@ -8,6 +8,8 @@ Use `/msg Alex Hello` or `'Alex Hello` in chat. Quote full names containing spac
 
 ## Building and checking
 
+On a voice-enabled grid, Windows joins the same LiveKit room as the browser. Press **M** to start transmitting on the default Windows microphone and press **M** again to mute. Microphone transmission starts muted on each connection. Remote voices use each speaker's confirmed grid position.
+
 Install the x64 MSVC Build Tools with the Windows SDK and redistributables, Rust via rustup, CMake and Ninja. Run these commands in `desktop`. Rustup reads the pinned version from `rust-toolchain.toml`.
 
 ```powershell
@@ -16,10 +18,12 @@ cargo fmt --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 uv run --project ../server --frozen --all-groups python scripts/test_session.py
-./tests/ui-smoke.ps1 -Executable ./target/debug/chatgrid.exe
+./tests/ui-smoke.ps1 -Executable ./target/x86_64-pc-windows-msvc/debug/chatgrid.exe
 ```
 
 The session test starts the actual signaling service with a temporary database and two independent logins. UI Automation checks native accessible controls on an interactive Windows desktop. Use headphones and a screen reader for the listening and speech checks.
+
+Run `python scripts/test_voice.py <path-to-livekit-server.exe>` for the media integration test. It starts a temporary local LiveKit server, sends a generated tone from a second participant, and checks stereo position and silence outside hearing range. CI pins the server binary and verifies its SHA-256 digest.
 
 ## World sound
 
@@ -37,6 +41,6 @@ For a public release, set the Cargo package version, build and test that version
 
 The desktop client uses the existing grid WebSocket under the selected URL, including path-based deployments. The server authenticates users, checks permissions, validates actions, and publishes the resulting state. The desktop process owns Windows controls, focus, speech, and sound playback. Shared help, changelog, and bundled Ogg recordings come directly from `client/public`.
 
-Web parity work includes the full item and builder menus, travelator and elevator controls, positional world and streaming audio, LiveKit microphone and remote voice tracks, and device calibration. Keep the server authoritative for actions in both clients. Where the browser predicts movement for responsiveness, native input should consume a confirmed outcome before reporting it.
+Web parity work includes the full item and builder menus, travelator and elevator controls, continuous item and ambiance playback, radio streams, HRTF, and device calibration. Keep the server authoritative for actions in both clients. Where the browser predicts movement for responsiveness, native input should consume a confirmed outcome before reporting it.
 
 The native window routes world and item one-shot cues through the shared positional renderer. The listener and acoustic scene follow confirmed server updates, including platform footsteps and elevator zones. Settings contains master volume and separate interface, world, item and voice switches. The grid uses the web commands `1`, `2`, `4`, `-` and `=` for these layers and master volume. Number toggles act once per keypress.
