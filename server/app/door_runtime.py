@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections import deque
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import logging
 from typing import Literal
 import uuid
@@ -31,7 +31,8 @@ class KeypadSession:
     action: KeypadAction
     revision: int
     last_input_ms: int
-    digits: str = ""
+    session_id: str = field(default_factory=lambda: uuid.uuid4().hex)
+    digits: str = field(default="", repr=False)
     checking: bool = False
 
 
@@ -114,6 +115,7 @@ class DoorRuntime:
         *,
         ok: bool = True,
         keypad: KeypadAction | None = None,
+        session_id: str | None = None,
     ) -> DoorActionResultPacket:
         return DoorActionResultPacket(
             type="door_action_result",
@@ -122,6 +124,8 @@ class DoorRuntime:
             message=message,
             structureId=packet.structureId,
             doorId=packet.doorId,
+            requestId=packet.requestId,
+            keypadSessionId=session_id,
             keypadActive=keypad is not None,
             keypadAction=keypad,
         )
@@ -151,6 +155,7 @@ class DoorRuntime:
                         message="Keypad entry ended.",
                         structureId=session.wall_id,
                         doorId=door_id,
+                        keypadSessionId=session.session_id,
                     ),
                 )
         for wall in list(self.structures.structures.values()):
@@ -189,11 +194,22 @@ class DoorRuntime:
         side = self.structures.door_side(wall, door, client)
         if packet.revision is not None and packet.revision != door.revision:
             raise StructureError("Door changed. Try again.")
+        if packet.action == "interact":
+            if packet.manualLock:
+                operation = "unlock" if door.isLocked else "lock"
+            else:
+                operation = "close" if door.isOpen else "open"
+            packet = packet.model_copy(update={"action": operation})
         if packet.action == "keypad_cancel":
             session = self.sessions.get(door.id)
             if session is not None and session.client is client:
+                if (
+                    packet.keypadSessionId is not None
+                    and packet.keypadSessionId != session.session_id
+                ):
+                    raise StructureError("Keypad session changed. Try again.")
                 del self.sessions[door.id]
-            return self._result(packet, "Cancelled.")
+            return self._result(packet, "Cancelled.", session_id=packet.keypadSessionId)
         if packet.action == "keypad_digit":
             return await self._digit(client, packet, wall, door)
         if packet.action == "open":
@@ -263,11 +279,21 @@ class DoorRuntime:
             if current.client is not client:
                 raise StructureError("Keypad in use.")
             # Repeated Enter preserves the original inactivity deadline.
-            return self._result(packet, "Enter four-digit PIN.", keypad=current.action)
+            return self._result(
+                packet,
+                "Enter four-digit PIN.",
+                keypad=current.action,
+                session_id=current.session_id,
+            )
         self.sessions[door.id] = KeypadSession(
             client, packet.structureId, action, door.revision, self.now_ms()
         )
-        return self._result(packet, "Enter four-digit PIN.", keypad=action)
+        return self._result(
+            packet,
+            "Enter four-digit PIN.",
+            keypad=action,
+            session_id=self.sessions[door.id].session_id,
+        )
 
     def _attempt_allowed(self, client: ClientConnection, door: WallDoor) -> bool:
         owner_key = f"{door.id}:{client.user_id or client.id}"
@@ -289,6 +315,11 @@ class DoorRuntime:
                 "Start keypad entry first." if session is None else "Keypad in use."
             )
         if (
+            packet.keypadSessionId is not None
+            and packet.keypadSessionId != session.session_id
+        ):
+            raise StructureError("Keypad session changed. Try again.")
+        if (
             packet.digit is None
             or len(packet.digit) != 1
             or packet.digit not in "0123456789"
@@ -298,7 +329,10 @@ class DoorRuntime:
         session.last_input_ms = self.now_ms()
         if len(session.digits) < 4:
             return self._result(
-                packet, f"{len(session.digits)} digits entered.", keypad=session.action
+                packet,
+                f"{len(session.digits)} digits entered.",
+                keypad=session.action,
+                session_id=session.session_id,
             )
         if not self._attempt_allowed(client, door):
             self.sessions.pop(door.id, None)
@@ -335,6 +369,7 @@ class DoorRuntime:
         return self._result(
             packet,
             "Locked." if session.action == "lock" else "Unlocked. Press Enter to open.",
+            session_id=session.session_id,
         )
 
     def _set_lock(self, door: WallDoor, action: KeypadAction) -> None:

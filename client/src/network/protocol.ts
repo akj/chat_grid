@@ -84,7 +84,7 @@ export const platformSchema = z.object({
   teleportable: z.boolean().default(true),
 });
 
-const doorOperation = z.enum(['add','update','remove','open','close','lock','unlock','keypad_begin','keypad_digit','keypad_cancel']);
+const doorOperation = z.enum(['add','update','remove','interact','open','close','lock','unlock','keypad_begin','keypad_digit','keypad_cancel']);
 export const doorSchema = z.object({
   id: z.string(), offset: z.number().int().nonnegative(), title: z.string(),
   isOpen: z.boolean(), isLocked: z.boolean(), hasPin: z.boolean(),
@@ -96,6 +96,7 @@ const doorResultSchema = z.object({
   type: z.literal('door_action_result'), ok: z.boolean(), action: doorOperation, message: z.string(),
   structureId: z.string(), doorId: z.string().nullish(), keypadActive: z.boolean().nullish(),
   keypadAction: z.enum(['lock','unlock']).nullish(),
+  requestId: z.string().nullish(), keypadSessionId: z.string().nullish(),
 });
 
 export const wallStructureSchema = z.object({
@@ -735,6 +736,7 @@ export type IncomingMessage = z.infer<typeof incomingMessageSchema>;
 export type DoorAction = {
   type: 'door_action'; structureId: string; action: z.infer<typeof doorOperation>;
   doorId?: string; revision?: number; offset?: number; title?: string; pin?: string; digit?: string;
+  manualLock?: boolean; requestId?: string; keypadSessionId?: string;
   unlockMode?: 'none' | 'keypad'; keypadSides?: 'negative' | 'positive' | 'both';
   pinRequiredFor?: 'lock' | 'unlock' | 'both'; unlockTimeoutSeconds?: number;
 };

@@ -51,7 +51,7 @@ Press Shift+4 to toggle headphone HRTF. In this mode Q and E turn, movement foll
 
 With NSIS on PATH, run `./installer/package.ps1`. The per-user installer is written to `dist/ChatGrid-<version>-windows-x64.exe`. You can also pass the path to `makensis.exe` with `-MakeNsis`. The Windows CI workflow builds the installer as a downloadable artifact.
 
-For a public release, set the Cargo package version, build and test that version, then attach the installer to a published GitHub release tagged `windows-v<version>`. **Help → Check for updates** checks the ChatGrid repository independently of any connected server. An update requires user confirmation. The client verifies the release asset's size and SHA-256 digest before running setup.
+For a public release, set the Cargo package version, build and test that version, then attach the installer to a published GitHub release tagged `windows-v<version>`. **Help â†’ Check for updates** checks the ChatGrid repository independently of any connected server. An update requires user confirmation. The client verifies the release asset's size and SHA-256 digest before running setup.
 
 ## Shared behavior
 
@@ -85,7 +85,31 @@ per-item DSP effect/tempo controls remain follow-up parity work.
 
 Server teleport phases drive the same start loop and arrival recording as the web client. Item teleporters fade location audio out and back in. List travel animates the listening position while retained coordinates continue to reflect the server. Completion, cancellation, disconnection and world restores clear the listening override and stop the loop.
 
+Settings lists microphone and playback devices by their current friendly names,
+including System default. Saved choices use stable backend IDs, so renaming/reordering
+devices does not select a different endpoint. A missing selected device falls back
+to the current system default; the chosen ID stays saved for a later reconnection.
+Cancelling Settings leaves both devices and saved preferences untouched.
+If playback is unavailable and its selection is unchanged, independent local settings
+can still be saved. Explicit device changes retain their normal validation.
+
+Applying a microphone change keeps the current transmit mute choice and restarts
+active local monitoring through the shared capture hub. Preparing a replacement
+must succeed before the old device is interrupted. Playback replacements keep the
+same application mixer, so active voice, media and world streams keep their routing
+and current state. A failed replacement retains the working sink; device errors
+retry the selected/default output. The device fixture tests are explicitly opt-in
+because they require actual capture/playback endpoints.
+
+Mono output folds the full application mix, including interface cues, and retains
+that mode when the playback device changes.
+
 Native user/item lists and property editors share the upstream `quiet-list` control. Stable server entity IDs retain the selected row through updates. The server catalog supplies the item types, property metadata and whiteboard interaction limits, while the server validates every action. Failed property and whiteboard text edits retain their drafts for another attempt. `C` reads overlapping region names from smallest to largest before the platform and coordinates.
+
+## Native World Builder
+
+Press Shift+W on the grid, or choose Grid > World Builder, to open the available authoring tools. Platform lists include all elevations. Add platform opens a draft at your current position; enter its coordinates and choose Create platform. Existing platforms use the same editor. Up and Down select a property, Left and Right adjust it, Enter edits text or opens choices, and Space reads the server-provided help, limits, and options. Changes remain subject to server permissions, overlap rules, and item support checks. Other native builder tools are being added in stages.
+
 Native travelator presentation follows the server's canonical `ridingTravelatorId`.
 The rider and nearby listeners hear its start and moving slide loop; automatic belt
 steps stay silent, while manual walking retains footsteps. Landing on an entrance
@@ -95,6 +119,12 @@ centered for occupants, and positional through the timed open/close door fade ou
 Cabin loops start at a random nonzero recording offset, matching the browser.
 
 Press V to adjust microphone gain. Type a value from 0.5 to 4, use Up or Down for 0.05 steps, or use Page Up and Page Down for 0.5 steps. You hear the adjustments through local monitoring when an input and output are available. Enter saves the gain and Escape cancels. Either returns monitoring to its previous state.
+
+If every playback device is lost, one paced background null output keeps the same
+mixer clock moving. It prevents old event cues or stopped streams from building up
+for later replay, and is stopped/joined before a recovered device consumes the mix.
+New one-shot cues are skipped while output is unavailable. Shutdown also joins this
+consumer; it never competes with the physical sink.
 
 Playback budgets prioritize currently audible sources ahead of silent preload.
 Compressed loops use at most 64 outputs and 128 MiB of active encoded data; radios use

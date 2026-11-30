@@ -56,7 +56,7 @@ describe('door controls', () => {
     const controls = createDoorControls({
       send: vi.fn(), blip: vi.fn(), textState: { nicknameInput: '', cursorPos: 0 },
       applyTextInputEdit: vi.fn(), setReplaceTextOnNextType: vi.fn(), setMode: vi.fn(),
-      getWall: () => edited, choose, confirm: vi.fn(), status, normal: vi.fn(),
+      getMode: () => 'normal', getWall: () => edited, choose, confirm: vi.fn(), status, normal: vi.fn(),
       focusGrid: vi.fn(), hasPlatform: (x, y) => x >= 0 && y >= 0 && x < 41 && y < 41, cue: vi.fn(),
       keypadSound: vi.fn().mockResolvedValue(undefined),
     });
@@ -93,8 +93,8 @@ describe('door controls', () => {
 
   it('uses the approach side, movement state and acoustics of the selected edge', () => {
     const [protectedSide] = adjacentDoors([wall], 1, 1, 0);
-    expect(protectedSide).toMatchObject({ direction: 'north', freeSide: false });
-    expect(adjacentDoors([wall], 1, 2, 0)[0]).toMatchObject({ direction: 'south', freeSide: true });
+    expect(protectedSide).toMatchObject({ direction: 'north' });
+    expect(adjacentDoors([wall], 1, 2, 0)[0]).toMatchObject({ direction: 'south' });
     expect(adjacentDoors([wall], 1, 2, 40)).toEqual([]);
     expect(adjacentWallDescriptions([wall], 1, 1, 0)).toEqual(['Studio, north, closed, locked']);
     const listener = { x: 1, y: 1, z: 0 };
@@ -119,7 +119,7 @@ describe('door controls', () => {
       applyTextInputEdit: vi.fn(),
       setReplaceTextOnNextType: vi.fn(),
       setMode,
-      getWall: () => wall,
+      getMode: () => 'normal', getWall: () => wall,
       choose: vi.fn(),
       confirm: vi.fn(),
       status,
@@ -131,7 +131,7 @@ describe('door controls', () => {
     });
     const [target] = adjacentDoors([wall], 1, 1, 0);
     controls.use(target, false);
-    expect(send.mock.lastCall?.[0].action).toBe('unlock');
+    expect(send.mock.lastCall?.[0]).toMatchObject({ action: 'interact', manualLock: false });
     const result = {
       type: 'door_action_result',
       action: 'unlock',
@@ -139,7 +139,7 @@ describe('door controls', () => {
       message: 'Enter PIN.',
       structureId: 'w',
       doorId: 'd',
-      keypadAction: 'unlock',
+      keypadAction: 'unlock', requestId: send.mock.lastCall?.[0].requestId, keypadSessionId: 'session-one',
     } as const;
     controls.result({ ...result, keypadActive: true });
     expect(document.querySelector('dialog')).toBeNull();
@@ -161,6 +161,68 @@ describe('door controls', () => {
     expect(keypadSound.mock.lastCall).toEqual([ok ? 'keypad_good' : 'keypad_bad']);
     if (!ok) return;
     controls.use({ ...target, door: { ...target.door, isLocked: false } }, false);
-    expect(send.mock.lastCall?.[0].action).toBe('open');
+    expect(send.mock.lastCall?.[0]).toMatchObject({ action: 'interact', manualLock: false });
+  });
+});
+
+
+function interactionSetup() {
+  const send = vi.fn();
+  const status = vi.fn();
+  let mode: import('../state/gameState').GameMode = 'normal';
+  const setMode = vi.fn((value: typeof mode) => { mode = value; });
+  const controls = createDoorControls({
+    send, status, setMode, getMode: () => mode,
+    blip: vi.fn(), textState: { nicknameInput: '', cursorPos: 0 },
+    applyTextInputEdit: vi.fn(), setReplaceTextOnNextType: vi.fn(),
+    getWall: () => wall, choose: vi.fn(), confirm: vi.fn(), normal: () => { mode = 'normal'; },
+    focusGrid: vi.fn(), hasPlatform: () => true, cue: vi.fn(), keypadSound: vi.fn().mockResolvedValue(undefined),
+  });
+  const [target] = adjacentDoors([wall], 1, 1, 0);
+  const begin = (requestId: string, keypadSessionId: string) => controls.result({
+    type: 'door_action_result', action: 'open', ok: true, message: 'Enter PIN.',
+    structureId: 'w', doorId: 'd', requestId, keypadSessionId, keypadActive: true, keypadAction: 'unlock',
+  });
+  return { controls, target, send, status, setMode, begin };
+}
+
+describe('authoritative door intent', () => {
+  it.each([true, false])('sends manualLock=%s without resolving door state locally', (manualLock) => {
+    const { controls, target, send } = interactionSetup();
+    for (const isOpen of [true, false]) for (const isLocked of [true, false]) {
+      controls.use({ ...target, door: { ...target.door, isOpen, isLocked } }, manualLock);
+      expect(send.mock.lastCall?.[0]).toMatchObject({ action: 'interact', manualLock, revision: 4 });
+    }
+    controls.close();
+  });
+
+  it('ignores old interaction replies and old keypad expiry after another session starts', () => {
+    const { controls, target, send, status, begin } = interactionSetup();
+    controls.use(target, false);
+    const old = send.mock.lastCall![0].requestId;
+    controls.use(target, false);
+    const current = send.mock.lastCall![0].requestId;
+    begin(old, 'old-session');
+    expect(controls.getKeypadTextEntry()).toBeNull();
+    begin(current, 'current-session');
+    status.mockClear();
+    controls.result({ type: 'door_action_result', action: 'keypad_cancel', ok: false, message: 'Expired.', structureId: 'w', doorId: 'd', keypadSessionId: 'old-session', keypadActive: false });
+    controls.result({ type: 'door_action_result', action: 'keypad_digit', ok: false, message: 'Incorrect PIN.', structureId: 'w', doorId: 'd', keypadSessionId: 'old-session', keypadActive: false });
+    expect(controls.getKeypadTextEntry()).not.toBeNull();
+    expect(status).not.toHaveBeenCalled();
+    controls.handleKeypadInput('Digit0', '0');
+    expect(send.mock.lastCall?.[0]).toMatchObject({ action: 'keypad_digit', keypadSessionId: 'current-session', digit: '0' });
+    controls.close();
+  });
+
+  it('releases a keypad reply when the user has already opened another mode', () => {
+    const { controls, target, send, setMode, begin } = interactionSetup();
+    controls.use(target, false);
+    const requestId = send.mock.lastCall![0].requestId;
+    setMode('itemProperties');
+    begin(requestId, 'session');
+    expect(controls.getKeypadTextEntry()).toBeNull();
+    expect(setMode).toHaveBeenLastCalledWith('itemProperties');
+    expect(send.mock.lastCall?.[0]).toMatchObject({ action: 'keypad_cancel', keypadSessionId: 'session' });
   });
 });
