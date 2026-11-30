@@ -19,6 +19,12 @@ uv run --project ../server --frozen --all-groups python scripts/test_session.py
 
 The session test starts the actual signaling service with a temporary database and two independent logins. UI Automation checks native accessible controls on an interactive Windows desktop. Use headphones and a screen reader for the listening and speech checks.
 
+## World sound
+
+Walking uses confirmed server movement. Local footsteps use the landing platform's sound set, and a travelator entrance replaces its normal step recording. Nearby users' footsteps and canonical world sounds use the web client's three-dimensional distance falloff, stereo positioning, wall filtering, and elevator cabin transmission. Opening and closing cabin doors fade cross-zone sound using the same timing as the browser.
+
+The shared renderer also exposes canonical per-user gain, pan, and filtering for native voice tracks. Sound settings apply to active sources as well as new recordings.
+
 ## Installer and updates
 
 With NSIS on PATH, run `./installer/package.ps1`. The per-user installer is written to `dist/ChatGrid-<version>-windows-x64.exe`. You can also pass the path to `makensis.exe` with `-MakeNsis`. The Windows CI workflow builds the installer as a downloadable artifact.

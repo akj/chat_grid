@@ -92,13 +92,13 @@ impl Session {
         self.send(packet)
     }
 
-    /// Build a move from the latest server position, without predicting its outcome.
+    /// Request a step from the server's canonical position, without local prediction.
     pub fn move_by(&self, dx: i32, dy: i32, dz: i32, state: &SessionState) -> Result<(), String> {
-        let player = state.player.as_ref().ok_or("Join a grid first.")?;
-        let x = player.x.checked_add(dx).ok_or("Coordinate is too large.")?;
-        let y = player.y.checked_add(dy).ok_or("Coordinate is too large.")?;
-        let z = player.z.checked_add(dz).ok_or("Coordinate is too large.")?;
-        self.send(json!({"type":"update_position", "x":x, "y":y, "z":z}))
+        state.player.as_ref().ok_or("Join a grid first.")?;
+        if !(-1..=1).contains(&dx) || !(-1..=1).contains(&dy) || dz != 0 {
+            return Err("Walking requires a horizontal one-square step.".into());
+        }
+        self.send(json!({"type":"move", "dx":dx, "dy":dy}))
     }
 
     pub fn turn(&self, direction: &str) -> Result<(), String> {
@@ -295,10 +295,7 @@ mod tests {
             socket.send(Message::Text(json!({"type":"welcome","player":{"id":"self","nickname":"User","x":1,"y":2,"z":40,"facingDeg":0,"acousticZoneId":"floor:40"}}).to_string().into())).unwrap();
             let movement: Value =
                 serde_json::from_str(socket.read().unwrap().to_text().unwrap()).unwrap();
-            assert_eq!(
-                movement,
-                json!({"type":"update_position", "x":2,"y":2,"z":40})
-            );
+            assert_eq!(movement, json!({"type":"move", "dx":1,"dy":0}));
             let chat: Value =
                 serde_json::from_str(socket.read().unwrap().to_text().unwrap()).unwrap();
             assert_eq!(chat, json!({"type":"chat_message", "message":"Hello"}));

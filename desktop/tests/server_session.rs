@@ -55,7 +55,10 @@ fn real_server_registration_login_movement_and_chat() {
         assert_eq!(chat["message"], "Hello from the native client");
     }
     let before = state.player.as_ref().unwrap().clone();
-    session.move_by(0, 0, 1, &state).unwrap();
+    assert!(session.move_by(0, 0, 1, &state).is_err());
+    session
+        .send(json!({"type":"update_position","x":before.x,"y":before.y,"z":before.z+1}))
+        .unwrap();
     wait_for(&session, &mut state, "update_position");
     assert_eq!(
         state.player.as_ref().unwrap().z,
