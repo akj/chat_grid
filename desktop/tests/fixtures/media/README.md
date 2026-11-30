@@ -18,3 +18,8 @@ packet variant. The decoder tests compare a cached seek with linear playback,
 reset after EOF, fragmented input, byte-limited input and nonseekable streams.
 HTTP tests drop playback while the bounded PCM queue is full and verify the
 worker and reader are released.
+
+The Ogg and WebM Vorbis metadata variants contain a 200,000-byte comment. Their HTTP tests keep
+the existing 128 KiB read-ahead window and verifies that container probing does
+not require rewinding back through that large header. Vorbis output and cached
+seeking are compared directly with the original Rodio backend.

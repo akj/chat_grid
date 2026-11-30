@@ -2,6 +2,14 @@
 use rodio::Source;
 pub(crate) const SUPPORTED: &[(&str, &[u8])] = &[
     (
+        "metadata-vorbis.webm",
+        include_bytes!("../../tests/fixtures/media/metadata-vorbis.webm"),
+    ),
+    (
+        "metadata-vorbis.ogg",
+        include_bytes!("../../tests/fixtures/media/metadata-vorbis.ogg"),
+    ),
+    (
         "opus120.ogg",
         include_bytes!("../../tests/fixtures/media/opus120.ogg"),
     ),
