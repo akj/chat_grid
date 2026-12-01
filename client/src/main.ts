@@ -1,4 +1,5 @@
 import './styles.css';
+import { closeItemSessionUi } from './input/itemSessionLifecycle';
 import { MOVEMENT_KEYS, resolveMovementIntent, WALKING_LETTERS } from './input/movement';
 import { TravelatorPresentation, isTravelatorEntrance, travelatorAt } from './input/travelatorMovement';
 import { PeerTravelatorAudio } from './audio/peerTravelatorAudio';
@@ -1851,7 +1852,12 @@ const onAppMessage = createOnMessageHandler({
   handleItemActionResultStatus: (message) => itemPropertyEditor.handleActionResult(message) || itemBehaviorRegistry.onActionResultStatus(message),
   handleItemBehaviorIncomingMessage: (message) => {
     const handled = itemBehaviorRegistry.onIncomingMessage(message);
-    if (handled && state.mode === 'commandPalette' && itemBehaviorRegistry.canOpenModeCommandPalette(commandPaletteReturnMode)) {
+    if (message.type === 'item_session_closed') {
+      const routes = closeItemSessionUi({ mode: state.mode, commandPaletteReturnMode, helpViewerReturnMode }, message.kind, handled);
+      state.mode = routes.mode;
+      commandPaletteReturnMode = routes.commandPaletteReturnMode;
+      helpViewerReturnMode = routes.helpViewerReturnMode;
+    } else if (handled && state.mode === 'commandPalette' && itemBehaviorRegistry.canOpenModeCommandPalette(commandPaletteReturnMode)) {
       const selected = commandPaletteCommands[commandPaletteIndex]?.id;
       const next = getAvailableCommandPaletteEntriesForMode(commandPaletteReturnMode);
       commandPaletteCommands.splice(0, commandPaletteCommands.length, ...next);

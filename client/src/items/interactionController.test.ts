@@ -4,6 +4,8 @@ import { createInitialState, type WorldItem } from '../state/gameState';
 import { itemInteractionViewSchema } from '../network/protocol';
 import { createConfirmationController } from '../input/confirmationController';
 import { createInteractionController } from './interactionController';
+import { closeItemSessionUi } from '../input/itemSessionLifecycle';
+import { handleListControlKey } from '../input/listController';
 function setup(kind = 'whiteboard') {
   const state = createInitialState();
   state.player.id = 'self';
@@ -105,6 +107,16 @@ describe('server-authored ordinary interactions', () => {
 
 
 describe('authoritative interaction lifecycle', () => {
+  it.each(['commandPalette', 'helpView'] as const)('Escape cannot return from %s to an ended session; stale closures preserve it', (mode) => {
+    const t = setup(); t.show(list); t.state.mode = mode;
+    const routes = { mode, commandPaletteReturnMode: 'itemInteraction' as const, helpViewerReturnMode: 'itemInteraction' as const };
+    const packet = { type: 'item_session_closed' as const, kind: 'interaction' as const, itemId: 'item', sessionId: 'old', reason: '' };
+    expect(closeItemSessionUi(routes, 'interaction', t.controller.closed(packet))).toEqual(routes);
+    const closed = closeItemSessionUi(routes, 'interaction', t.controller.closed({ ...packet, sessionId: 'session' }));
+    expect(handleListControlKey('Escape', '', [row], 0, entry => entry.label).type).toBe('cancel');
+    expect(mode === 'commandPalette' ? closed.commandPaletteReturnMode : closed.helpViewerReturnMode).toBe('normal');
+    expect(closed.mode).toBe(mode === 'commandPalette' ? 'normal' : 'helpView');
+  });
   it('retains a multisquare view until the matching server close, ignoring old sessions', () => {
     const t = setup('widget');
     t.item.endX = t.item.x + 2;

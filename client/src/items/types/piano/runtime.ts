@@ -476,10 +476,11 @@ export class PianoController {
   }
 
   /** Apply only a close addressed to this opened server session. */
-  onSessionClosed(message: { kind: string; itemId: string; sessionId: string; reason: string }): void {
-    if (message.kind !== 'piano' || message.itemId !== this.activePianoItemId || message.sessionId !== this.activePianoSessionId) return;
+  onSessionClosed(message: { kind: string; itemId: string; sessionId: string; reason: string }): boolean {
+    if (message.kind !== 'piano' || message.itemId !== this.activePianoItemId || message.sessionId !== this.activePianoSessionId) return false;
     this.stopUseMode(false, false);
     if (message.reason) this.deps.updateStatus(message.reason);
+    return true;
   }
 
   /** Applies live preview hooks for editable piano properties in item property menus. */

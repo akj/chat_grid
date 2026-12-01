@@ -20,8 +20,7 @@ export function createInteractionBehavior(deps: ItemBehaviorDeps): ItemBehavior 
     onIncomingMessage: (message) => {
       if (message.type === 'item_session_closed') {
         if (message.kind !== 'interaction') return false;
-        controller.closed(message);
-        return true;
+        return controller.closed(message);
       }
       if (message.type !== 'item_interaction_result')
         return false;
