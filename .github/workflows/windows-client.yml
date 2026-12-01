@@ -75,7 +75,10 @@ jobs:
           function Test-InstalledGridUi {
             $PSNativeCommandUseErrorActionPreference = $false
             uv run --project ../server --frozen --all-groups python scripts/test_ui.py @args --executable "$app/chatgrid.exe"
-            if ($LASTEXITCODE -ne 0) { $failedScenarios.Add(($args -join ' ')) }
+            $code = $LASTEXITCODE
+            $scenario = $args -join ' '
+            Write-Host "Installed UI $scenario exited with $code"
+            if ($code -ne 0) { $failedScenarios.Add($scenario) }
           }
           Test-InstalledGridUi --admin
           Test-InstalledGridUi --world-builders
