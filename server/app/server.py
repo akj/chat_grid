@@ -1554,9 +1554,8 @@ class SignalingServer:
                 ),
             )
 
-    async def _send_authenticated_welcome(self, client: ClientConnection) -> None:
-        """Prepare authenticated client state and send welcome before world activation."""
-
+    def _prepare_client_nickname(self, client: ClientConnection) -> None:
+        """Reserve and persist canonical spelling before any identity packet is sent."""
         try:
             nickname = normalize_nickname(client.nickname)
         except ValueError:
@@ -1570,6 +1569,11 @@ class SignalingServer:
         if nickname != client.nickname and client.user_id:
             self.auth_service.set_last_nickname(client.user_id, nickname)
         client.nickname = nickname
+
+    async def _send_authenticated_welcome(self, client: ClientConnection) -> None:
+        """Prepare authenticated client state and send welcome before world activation."""
+
+        self._prepare_client_nickname(client)
         saved_x = getattr(client, "saved_x", None)
         saved_y = getattr(client, "saved_y", None)
         saved_z = getattr(client, "saved_z", None)
@@ -1753,6 +1757,7 @@ class SignalingServer:
             client.permissions = set(session.user.permissions)
             client.session_token = session.token
             client.nickname = session.user.last_nickname or client.nickname
+            self._prepare_client_nickname(client)
             client.saved_x = session.user.last_x
             client.saved_y = session.user.last_y
             client.saved_z = session.user.last_z
