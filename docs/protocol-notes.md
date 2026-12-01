@@ -5,6 +5,8 @@ name length, fade distance, lock timeout, and travelator interval increments. Gr
 limits while existing clients continue to read their snapshots.
 The `command_menu` request contains `requestId`, `supportedIds` and `localFacts`. The server returns ordered `command_menu_result.actions` with IDs, labels, shortcuts, tooltips and sections. It accepts only local help/history facts, computes permissions and world availability from canonical item, door, builder and presence rules, and filters to the supplied supported semantic IDs. A client supports new server presentation independently of its local keyboard dispatch. An explicitly empty action list stays empty. Both clients correlate the result with the open menu and discard stale replies. Normal command metadata in welcome remains under `uiDefinitions.commandMetadata.mainModeActions`.
 
+Shortcut labels describe the existing client bindings. Changing a physical shortcut requires the corresponding client update alongside the server's displayed label. Supported semantic IDs let a server omit actions that an installed client cannot execute.
+
 ## Item action availability
 
 `item_actions` accepts a correlated `requestId`, an optional `itemId`, and `nearby` to select held items and items on the caller's square. The grid replies with `item_actions_result`, containing an `items` map from item ID to ordered action rows with stable `id`, `label` and `tooltip` values. A missing item produces an empty map. A present item with no applicable actions has an empty list.
