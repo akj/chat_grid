@@ -291,7 +291,9 @@ reset, replacement and disconnect clear identity before piano note/recording
 cleanup awaits. Cleanup releases accepted notes even after permission revocation,
 without recursively closing the session when finalizing a recording updates its
 item. Clients render the targeted closure rather than infer its validity from
-local coordinates; no polling or per-frame requests are required.
+local coordinates; no polling or per-frame requests are required. Local command
+palette and help return paths also discard only a matching ended session, so
+Escape cannot reenter its old mode.
 
 Platform and region public snapshots attach transient server editor projections.
 Existing editor writes carry the displayed entity revision and a semantic scalar

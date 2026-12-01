@@ -1,5 +1,6 @@
 import { formatLandingAnnouncement, formatLocationReadout } from './state/locationReadout';
 import './styles.css';
+import { closeItemSessionUi } from './input/itemSessionLifecycle';
 import { MOVEMENT_KEYS, resolveArrowMovement, WALKING_LETTERS } from './input/movement';
 import { TravelatorPresentation, isTravelatorEntrance, travelatorAt } from './input/travelatorMovement';
 import { PeerTravelatorAudio } from './audio/peerTravelatorAudio';
@@ -1971,7 +1972,16 @@ const onAppMessage = createOnMessageHandler({
     void worldAudio.playSequence(urls, source);
   },
   handleItemActionResultStatus: (message) => itemPropertyEditor.handleActionResult(message) || itemBehaviorRegistry.onActionResultStatus(message),
-  handleItemBehaviorIncomingMessage: (message) => itemBehaviorRegistry.onIncomingMessage(message),
+  handleItemBehaviorIncomingMessage: (message) => {
+    const handled = itemBehaviorRegistry.onIncomingMessage(message);
+    if (message.type === 'item_session_closed') {
+      const routes = closeItemSessionUi({ mode: state.mode, commandPaletteReturnMode, helpViewerReturnMode }, message.kind, handled);
+      state.mode = routes.mode;
+      commandPaletteReturnMode = routes.commandPaletteReturnMode;
+      helpViewerReturnMode = routes.helpViewerReturnMode;
+    }
+    return handled;
+  },
   handleItemBehaviorPeerLeft: (senderId) => itemBehaviorRegistry.onPeerLeft(senderId),
   TELEPORT_SOUND_URL,
   getAudioLayers: () => audioLayers,

@@ -65,8 +65,7 @@ export function createPianoBehavior(deps: ItemBehaviorDeps): ItemBehavior {
     onIncomingMessage: (message) => {
       if (message.type === 'item_session_closed') {
         if (message.kind !== 'piano') return false;
-        controller.onSessionClosed(message);
-        return true;
+        return controller.onSessionClosed(message);
       }
       if (message.type === 'item_piano_note') {
         if (message.on) {

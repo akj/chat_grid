@@ -53,10 +53,11 @@ export function createInteractionController(deps: Deps) {
       deps.state.cursorPos = 0;
     }
   }
-  function closed(message: Extract<IncomingMessage, { type: 'item_session_closed' }>): void {
-    if (message.kind !== 'interaction' || message.itemId !== itemId || message.sessionId !== sessionId) return;
+  function closed(message: Extract<IncomingMessage, { type: 'item_session_closed' }>): boolean {
+    if (message.kind !== 'interaction' || message.itemId !== itemId || message.sessionId !== sessionId) return false;
     close(false);
     if (message.reason) deps.status(message.reason);
+    return true;
   }
   function send(action: ItemInteractionAction, value?: string): void {
     if (!itemId || pending)
