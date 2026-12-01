@@ -674,13 +674,6 @@ fn sort(rows: &mut [Row]) {
     rows.sort_by_key(|row| (row.label.to_lowercase(), row.id.clone()));
 }
 
-pub(super) fn item_label(state: &SessionState, item: &Value) -> String {
-    let kind = item_type(state, item)
-        .and_then(|definition| definition["label"].as_str())
-        .unwrap_or_else(|| text(item, "type"));
-    format!("{} ({kind})", text(item, "title"))
-}
-
 pub(super) fn user_list_label(
     state: &SessionState,
     user: &Value,
@@ -716,6 +709,18 @@ fn item_list_rows(state: &SessionState) -> Vec<Row> {
             )
         })
         .collect()
+}
+
+fn contains_position(rectangle: &Value, x: i64, y: i64, z: i64) -> bool {
+    rectangle
+        .get("floorZ")
+        .or_else(|| rectangle.get("z"))
+        .and_then(Value::as_i64)
+        == Some(z)
+        && rectangle["startX"].as_i64().is_some_and(|start| x >= start)
+        && rectangle["endX"].as_i64().is_some_and(|end| x <= end)
+        && rectangle["startY"].as_i64().is_some_and(|start| y >= start)
+        && rectangle["endY"].as_i64().is_some_and(|end| y <= end)
 }
 
 pub(super) fn occupied_elevator(state: &SessionState) -> Option<&str> {

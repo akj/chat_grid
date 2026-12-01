@@ -1,5 +1,4 @@
-//! Read-only unit-edge presentation shared by C and nearby-door interaction.
-use super::browser;
+//! Read-only unit-edge presentation for nearby-door interaction.
 use chatgrid::session::SessionState;
 use serde_json::Value;
 
