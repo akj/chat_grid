@@ -6,16 +6,15 @@ import { WORLD_FOOTSTEP_GAIN, type WorldSoundSource } from '../audio/worldAudio'
 import { announcePropertyValue } from '../input/propertyControls';
 import { resolveWorldItemSourcePosition } from '../audio/worldItemPosition';
 import { worldItemAcousticZoneId } from '../audio/acousticZones';
-import { landingDoorLabels } from '../state/structureGeometry';
-import { formatLandingAnnouncement } from '../state/locationReadout';
 
 /**
  * Dependency contract for creating a message handler without hard-coupling to `main.ts`.
  */
 type MessageHandlerDeps = {
+  handleWorldReadout?: (message: Extract<IncomingMessage, { type: 'world_readout_result' }>) => void;
+  handleLocationArrival?: (message: Extract<IncomingMessage, { type: 'location_arrival' }>) => void;
   handleLocate: (message: Extract<IncomingMessage, { type: 'locate_result' }>) => void;
   handleLocalPosition?: (message: Extract<IncomingMessage, { type: 'update_position' }>) => void;
-  handleTravelatorLanding?: (previous: { x: number; y: number; z: number }) => void;
   handlePrivateRecipientResult?: (message: Extract<IncomingMessage, { type: 'private_recipient_result' }>) => void;
   handleChatSubmitResult?: (message: Extract<IncomingMessage, { type: 'chat_submit_result' }>) => void;
   handleElevatorStatus?: (message: Extract<IncomingMessage, { type: 'item_elevator_status' }>) => void;
@@ -124,10 +123,16 @@ type MessageHandlerDeps = {
  * Builds the websocket message dispatcher used by the signaling client.
  */
 export function createOnMessageHandler(deps: MessageHandlerDeps): (message: IncomingMessage) => Promise<void> {
-  let elevatorLanding: { itemId: string; x: number; y: number; z: number } | null = null;
 
   return async function onMessage(message: IncomingMessage): Promise<void> {
     switch (message.type) {
+      case 'world_readout_result':
+        deps.handleWorldReadout?.(message);
+        break;
+      case 'location_arrival':
+        if (message.x === deps.state.player.x && message.y === deps.state.player.y && message.z === deps.state.player.z
+          && message.acousticZoneId === deps.state.player.acousticZoneId) deps.handleLocationArrival?.(message);
+        break;
       case 'item_actions_result':
         deps.handleItemActions?.(message);
         break;
@@ -167,7 +172,6 @@ export function createOnMessageHandler(deps: MessageHandlerDeps): (message: Inco
         deps.handleCheckpointResult?.(message);
         break;
       case 'world_restored':
-        elevatorLanding = null;
         deps.handleWorldRestored?.();
         if (message.platforms) deps.state.platforms = new Map(message.platforms.map((p) => [p.id, p]));
         deps.state.items = new Map(message.items.map((item) => [item.id, item]));
@@ -247,7 +251,6 @@ export function createOnMessageHandler(deps: MessageHandlerDeps): (message: Inco
         break;
 
       case 'welcome':
-        elevatorLanding = null;
         if (message.worldConfig?.gridSize && Number.isInteger(message.worldConfig.gridSize) && message.worldConfig.gridSize > 0) {
           deps.setWorldGridSize(message.worldConfig.gridSize);
         }
@@ -324,10 +327,6 @@ export function createOnMessageHandler(deps: MessageHandlerDeps): (message: Inco
       case 'update_position': {
         if (message.id === deps.state.player.id) {
           deps.handleLocalPosition?.(message);
-          const previousPosition = { x: deps.state.player.x, y: deps.state.player.y, z: deps.state.player.z };
-          if (elevatorLanding && (message.x !== elevatorLanding.x || message.y !== elevatorLanding.y || message.z !== elevatorLanding.z)) {
-            elevatorLanding = null;
-          }
           const facingChanged = deps.state.player.facingDeg !== message.facingDeg;
           const floorChanged = deps.state.player.z !== message.z;
           deps.state.player.x = message.x;
@@ -344,9 +343,6 @@ export function createOnMessageHandler(deps: MessageHandlerDeps): (message: Inco
           }
           if (facingChanged) {
             deps.updateStatus(getFacingDirection(message.facingDeg));
-          }
-          if (message.travelatorId && (previousPosition.x !== message.x || previousPosition.y !== message.y || previousPosition.z !== message.z)) {
-            deps.handleTravelatorLanding?.(previousPosition);
           }
           break;
         }
@@ -522,15 +518,7 @@ export function createOnMessageHandler(deps: MessageHandlerDeps): (message: Inco
       case 'item_elevator_status': {
         const previousElevatorItemId = deps.state.elevatorItemId;
         deps.state.elevatorItemId = message.event === 'exited' ? null : message.itemId;
-        const doors = message.event === 'exited'
-          ? landingDoorLabels(deps.state.structures.values(), deps.state.player.x, deps.state.player.y, deps.state.player.z)
-          : [];
-        elevatorLanding = message.event === 'exited' && !message.message && doors.length
-          ? { itemId: message.itemId, x: deps.state.player.x, y: deps.state.player.y, z: deps.state.player.z }
-          : null;
-        if (message.message) {
-          deps.updateStatus(formatLandingAnnouncement(message.message, doors));
-        }
+        if (message.message) deps.updateStatus(message.message);
         deps.handleElevatorStatus?.(message);
         if (previousElevatorItemId !== deps.state.elevatorItemId) {
           deps.refreshAcousticModel();
@@ -553,19 +541,11 @@ export function createOnMessageHandler(deps: MessageHandlerDeps): (message: Inco
       }
 
       case 'item_action_result': {
-        const landing = elevatorLanding;
-        if (landing && message.itemId === landing.itemId) elevatorLanding = null;
         const handledByItemBehavior = deps.handleItemActionResultStatus(message);
         if (handledByItemBehavior) {
           break;
         }
-        let text = message.message.trim();
-        if (landing && message.ok && message.action === 'use' && message.itemId === landing.itemId
-          && deps.state.player.x === landing.x && deps.state.player.y === landing.y && deps.state.player.z === landing.z
-          && !deps.state.elevatorItemId) {
-          const doors = landingDoorLabels(deps.state.structures.values(), landing.x, landing.y, landing.z);
-          text = formatLandingAnnouncement(text, doors);
-        }
+        const text = message.message.trim();
         if (message.ok) {
           if (message.action === 'use' || message.action === 'secondary_use') {
             if (text) {

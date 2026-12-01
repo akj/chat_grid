@@ -281,3 +281,16 @@ Existing editor writes carry the displayed entity revision and a semantic scalar
 field. The server checks that revision before applying canonical geometry and
 returns fresh controls on rejection. Typed edits and confirmations retain their
 original revision while incoming world packets continue to be processed.
+
+C, connected-user and item lists, held-item announcements and nearest-target
+readouts request a canonical opening-time snapshot from the grid. Navigation
+stays local after the response. A late response from a previous screen or world
+is discarded. Selecting a target still resolves its current position and grants
+on the server. This avoids regenerating all users' item and location lists for
+every movement packet.
+
+Arrival discovery is projected only for the player whose canonical placement
+changed, after the position packet. Its server-maintained feature IDs prevent
+repeated item announcements while crossing a multisquare widget and permit a
+fresh announcement after leaving and returning. Item and door flags can both
+be true, preserving their combined audio cues.

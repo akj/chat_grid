@@ -410,3 +410,26 @@ after the server accepts them.
 Platform creation uses the shared catalog and validates its complete draft on
 the server. Region creation keeps the existing one-square placement behavior.
 Public item snapshots carry ordered `editorFields` with field IDs and raw current values. The welcome catalog supplies their control metadata. To edit, send `item_update.fieldEdit` with a field and operation. Absolute `set` requests include the observed item version and a value. Relative `next`, `previous`, `pageUp`, and `pageDown` operations adjust the current authoritative value. The server checks edit permission, field visibility and validation again when applying the change.
+
+Read-only world descriptions are requested when their UI opens using
+`world_readout` with a correlated request ID and kind `location`, `users`, `items`,
+`people` or `held`. Results contain canonical text or ordered identity/position
+entries with location, relative direction and carrying descriptions. Region
+names are ordered by area, then case-folded name and stable ID, before the
+platform name. `locate_result.target.description` uses the same formatter.
+Clients retain local voice gain/mute indicators and locator audio rendering.
+
+Nearby `item_actions_result` replies include explicit `itemOrder` and an optional
+`defaultUseItemId`. Held items precede placed targets. Cabin interactions expose
+the current elevator plus the actor's held items, keeping floor targets outside
+the cabin out of keyboard selection. The default preserves Enter using the
+current car directly. Eligibility is rechecked when the selected action runs.
+
+A successful delivery of the actor's own canonical position can produce one
+private `location_arrival` follow-up with feature labels and item/door/user cue
+flags. Unchanged positions and repeated squares inside the same item footprint
+retain feature identities. Other recipients' movement does not recompute this
+actor's discovery. Welcome and world restore seed fresh baselines silently.
+Arrival people are filtered by acoustic zone so a cabin and landing remain
+separate. Clients play the existing indicator tones and render these labels,
+without inferring a second discovery from their local geometry.

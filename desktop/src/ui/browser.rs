@@ -493,21 +493,11 @@ pub(super) fn rows(screen: &Screen, state: &SessionState) -> Vec<Row> {
         Screen::ElevatorFloors { item_id } => elevator_floors(state, item_id)
             .map(|(_, rows)| rows)
             .unwrap_or_default(),
-        Screen::Users => {
-            let mut rows: Vec<Row> = state
-                .users
-                .values()
-                .map(|user| {
-                    row(
-                        text(user, "id"),
-                        user_list_label(state,user,1.0,false),
-                        "Enter teleports to this user. Left and Right adjust their voice volume. Applications opens their actions.",
-                    )
-                })
-                .collect();
-            sort(&mut rows);
-            rows
-        }
+        Screen::Users => state.readouts.get("users").into_iter().flatten()
+            .filter_map(|entry| state.users.get(text(entry, "id")))
+            .map(|user| row(text(user, "id"), user_list_label(state,user,1.0,false),
+                "Enter teleports to this user. Left and Right adjust their voice volume. Applications opens their actions."))
+            .collect(),
         Screen::UserActions { .. } => vec![
             row("teleport", "Teleport", "Travel to this user's location."),
             row(
@@ -518,15 +508,18 @@ pub(super) fn rows(screen: &Screen, state: &SessionState) -> Vec<Row> {
         ],
         Screen::Items => item_list_rows(state),
         Screen::SelectItem { .. } | Screen::MapItems { .. } => {
-            let mut rows: Vec<Row> = state
-                .items
-                .values()
+            let candidates: Vec<&Value> = if matches!(screen, Screen::SelectItem { .. }) {
+                state.item_action_order.iter().filter_map(|id| state.items.get(id)).collect()
+            } else {
+                state.items.values().collect()
+            };
+            let mut rows: Vec<Row> = candidates.into_iter()
                 .filter(|item| {
                     if let Screen::MapItems { x, y, z } = screen {
                         item_at(item, *x, *y, *z)
                     } else if let Screen::SelectItem { purpose } = screen {
                         if *purpose == ItemPurpose::Inspect {
-                            available_here(state, item)
+                            true
                         } else {
                             super::item_actions::permits(state, item, *purpose)
                         }
@@ -572,7 +565,9 @@ pub(super) fn rows(screen: &Screen, state: &SessionState) -> Vec<Row> {
                     }
                 }
             }
-            sort(&mut rows);
+            if matches!(screen, Screen::MapItems { .. }) {
+                sort(&mut rows);
+            }
             rows
         }
         Screen::AddItems => {
@@ -686,166 +681,41 @@ pub(super) fn item_label(state: &SessionState, item: &Value) -> String {
     format!("{} ({kind})", text(item, "title"))
 }
 
-pub(super) fn carrying_suffix(state: &SessionState, carrier: &str) -> String {
-    let titles = state
-        .items
-        .values()
-        .filter(|item| item["carrierId"] == carrier)
-        .filter_map(|item| item["title"].as_str())
-        .collect::<Vec<_>>();
-    if titles.is_empty() {
-        String::new()
-    } else {
-        format!(", carrying {}", format_titles(&titles))
-    }
-}
-
 pub(super) fn user_list_label(
     state: &SessionState,
     user: &Value,
     gain: f32,
     muted: bool,
 ) -> String {
-    let (x, y, z) = (
-        user["x"].as_i64().unwrap_or_default() as i32,
-        user["y"].as_i64().unwrap_or_default() as i32,
-        user["z"].as_i64().unwrap_or_default() as i32,
-    );
-    let direction = state
-        .player
-        .as_ref()
-        .filter(|player| player.z == z)
-        .map_or_else(
-            || "different floor".into(),
-            |player| {
-                super::locate::distance_direction(
-                    f64::from(x) - f64::from(player.x),
-                    f64::from(y) - f64::from(player.y),
-                )
-            },
-        );
+    let entry = state
+        .readouts
+        .get("users")
+        .and_then(|rows| rows.iter().find(|row| row["id"] == user["id"]));
+    let location = entry.map_or("", |row| text(row, "location"));
+    let direction = entry.map_or("", |row| text(row, "direction"));
+    let carrying = entry.map_or("", |row| text(row, "carrying"));
     format!(
-        "{}{}, last seen now, volume {gain}, {direction}, {}{}",
-        text(user, "nickname"),
+        "{}{}, last seen now, volume {gain}, {direction}, {location}{carrying}",
+        entry.map_or(text(user, "nickname"), |row| text(row, "label")),
         if muted { ", voice muted for you" } else { "" },
-        location_at(state, x, y, z),
-        carrying_suffix(state, text(user, "id"))
     )
 }
 
-fn nearest_item_position(item: &Value, x: i32, y: i32) -> Option<(i32, i32)> {
-    let (x, y) = (f64::from(x), f64::from(y));
-    let mut nearest = None;
-    let mut distance = f64::INFINITY;
-    for (x0, y0, x1, y1) in super::grid_map::item_shapes(item) {
-        if x1 < x0 || y1 < y0 {
-            continue;
-        }
-        let position = (x.clamp(x0, x1), y.clamp(y0, y1));
-        let candidate = (position.0 - x).hypot(position.1 - y);
-        if candidate < distance {
-            distance = candidate;
-            nearest = Some((position.0 as i32, position.1 as i32));
-        }
-    }
-    nearest
-}
-
 fn item_list_rows(state: &SessionState) -> Vec<Row> {
-    let Some(player) = &state.player else {
-        return vec![];
-    };
-    let mut entries = state
-        .items
-        .values()
-        .filter(|item| item_on_floor(item, player.z))
-        .filter_map(|item| {
-            nearest_item_position(item, player.x, player.y).map(|position| (item, position))
-        })
-        .collect::<Vec<_>>();
-    let distance = |(x, y): (i32, i32)| {
-        (f64::from(x) - f64::from(player.x)).hypot(f64::from(y) - f64::from(player.y))
-    };
-    entries.sort_by(|a, b| distance(a.1).total_cmp(&distance(b.1)));
-    entries
+    state
+        .readouts
+        .get("items")
         .into_iter()
-        .map(|(item, (x, y))| {
+        .flatten()
+        .filter(|entry| state.items.contains_key(text(entry, "id")))
+        .map(|entry| {
             row(
-                text(item, "id"),
-                format!(
-                    "{}, {}, {}",
-                    item_label(state, item),
-                    super::locate::distance_direction(
-                        f64::from(x) - f64::from(player.x),
-                        f64::from(y) - f64::from(player.y)
-                    ),
-                    location_at(state, x, y, player.z)
-                ),
+                text(entry, "id"),
+                text(entry, "description"),
                 "Enter teleports to this item. Applications opens item actions.",
             )
         })
         .collect()
-}
-
-pub(super) fn format_titles(titles: &[&str]) -> String {
-    match titles {
-        [] => String::new(),
-        [one] => (*one).into(),
-        [first, last] => format!("{first} and {last}"),
-        [rest @ .., last] => format!("{}, and {last}", rest.join(", ")),
-    }
-}
-
-pub(super) fn location_description(state: &SessionState) -> Option<String> {
-    let player = state.player.as_ref()?;
-    Some(location_at(state, player.x, player.y, player.z))
-}
-
-pub(super) fn location_at(state: &SessionState, x: i32, y: i32, z: i32) -> String {
-    let mut regions: Vec<&Value> = state
-        .regions
-        .values()
-        .filter(|region| contains_position(region, x.into(), y.into(), z.into()))
-        .collect();
-    regions.sort_by_key(|region| {
-        (
-            (region["endX"].as_i64().unwrap_or(0) - region["startX"].as_i64().unwrap_or(0) + 1)
-                .saturating_mul(
-                    region["endY"].as_i64().unwrap_or(0) - region["startY"].as_i64().unwrap_or(0)
-                        + 1,
-                ),
-            text(region, "name").to_lowercase(),
-        )
-    });
-    let mut labels: Vec<String> = regions
-        .iter()
-        .map(|region| text(region, "name").to_owned())
-        .filter(|name| !name.is_empty())
-        .collect();
-    if let Some(platform) = state
-        .platforms
-        .values()
-        .find(|platform| contains_position(platform, x.into(), y.into(), z.into()))
-    {
-        let name = text(platform, "name");
-        if !name.is_empty() {
-            labels.push(name.into());
-        }
-    }
-    labels.insert(0, format!("{x}, {y}, {z}"));
-    labels.join(", ")
-}
-
-fn contains_position(rectangle: &Value, x: i64, y: i64, z: i64) -> bool {
-    rectangle
-        .get("floorZ")
-        .or_else(|| rectangle.get("z"))
-        .and_then(Value::as_i64)
-        == Some(z)
-        && rectangle["startX"].as_i64().is_some_and(|start| x >= start)
-        && rectangle["endX"].as_i64().is_some_and(|end| x <= end)
-        && rectangle["startY"].as_i64().is_some_and(|start| y >= start)
-        && rectangle["endY"].as_i64().is_some_and(|end| y <= end)
 }
 
 pub(super) fn occupied_elevator(state: &SessionState) -> Option<&str> {
@@ -912,75 +782,6 @@ pub(super) fn elevator_floors(state: &SessionState, id: &str) -> Option<(String,
         })
         .collect();
     Some((title, rows))
-}
-
-#[derive(Clone, Copy)]
-enum TileFeatureKind {
-    Item,
-    Door,
-}
-
-pub(super) struct TileDiscovery {
-    pub has_item: bool,
-    pub has_door: bool,
-    pub labels: Vec<String>,
-}
-
-pub(super) fn tile_discovery(
-    state: &SessionState,
-    previous: &std::collections::BTreeMap<String, String>,
-) -> TileDiscovery {
-    let mut discovery = TileDiscovery {
-        has_item: false,
-        has_door: false,
-        labels: Vec::new(),
-    };
-    for (id, (kind, label)) in tile_features(state) {
-        if previous.contains_key(&id) {
-            continue;
-        }
-        match kind {
-            TileFeatureKind::Item => discovery.has_item = true,
-            TileFeatureKind::Door => discovery.has_door = true,
-        }
-        discovery.labels.push(label);
-    }
-    discovery
-}
-
-/// Names on arrival are derived from one canonical snapshot, including adjacent doors.
-pub(super) fn tile_indicators(state: &SessionState) -> std::collections::BTreeMap<String, String> {
-    tile_features(state)
-        .into_iter()
-        .map(|(id, (_, label))| (id, label))
-        .collect()
-}
-
-fn tile_features(
-    state: &SessionState,
-) -> std::collections::BTreeMap<String, (TileFeatureKind, String)> {
-    let mut indicators = std::collections::BTreeMap::new();
-    let Some(player) = &state.player else {
-        return indicators;
-    };
-    for item in state.items.values().filter(|item| on_item(player, item)) {
-        indicators.insert(
-            format!("item/{}", text(item, "id")),
-            (TileFeatureKind::Item, text(item, "title").into()),
-        );
-    }
-    for door in adjacent_doors(state) {
-        let key = serde_json::to_string(&[
-            "door",
-            &door.target.structure_id,
-            &door.target.door_id,
-            &door.label,
-        ])
-        .unwrap();
-        indicators.insert(key, (TileFeatureKind::Door, door.label));
-    }
-
-    indicators
 }
 
 pub(super) fn adjacent_doors(state: &SessionState) -> Vec<NearbyDoor> {
@@ -1136,53 +937,6 @@ mod tests {
     }
 
     #[test]
-    fn smallest_regions_precede_platform_and_coordinates() {
-        let mut state = state();
-        state.regions.insert(
-            "large".into(),
-            json!({"name":"Studio","floorZ":0,"startX":0,"startY":0,"endX":10,"endY":10}),
-        );
-        state.regions.insert(
-            "small".into(),
-            json!({"name":"Closet","floorZ":0,"startX":1,"startY":1,"endX":2,"endY":2}),
-        );
-        state.regions.insert(
-            "upper".into(),
-            json!({"name":"Above","floorZ":1,"startX":1,"startY":1,"endX":1,"endY":1}),
-        );
-        state.platforms.insert(
-            "platform".into(),
-            json!({"name":"Ground","z":0,"startX":0,"startY":0,"endX":40,"endY":40}),
-        );
-        assert_eq!(
-            location_description(&state).unwrap(),
-            "1, 1, 0, Closet, Studio, Ground"
-        );
-    }
-
-    #[test]
-    fn discovery_keeps_item_and_door_and_does_not_repeat_within_a_footprint() {
-        let mut state = state();
-        state.items.insert(
-            "item".into(),
-            json!({"id":"item","title":"Cabinet","x":1,"endX":2,"y":1,"z":0,"carrierId":null}),
-        );
-        state.structures.insert("wall".into(),json!({"id":"wall","floorZ":0,"startX":1,"startY":2,"orientation":"horizontal","length":1,"doors":[{"id":"door","offset":0,"title":"Door"}]}));
-        let found = tile_discovery(&state, &Default::default());
-        assert!(found.has_item && found.has_door);
-        assert_eq!(found.labels.len(), 2);
-        let previous = tile_indicators(&state);
-        state.player.as_mut().unwrap().x = 2;
-        let moved = tile_discovery(&state, &previous);
-        assert!(!moved.has_item && !moved.has_door);
-        state.player.as_mut().unwrap().x = 3;
-        let outside = tile_indicators(&state);
-        state.player.as_mut().unwrap().x = 2;
-        let returned = tile_discovery(&state, &outside);
-        assert!(returned.has_item && !returned.has_door);
-    }
-
-    #[test]
     fn multisquare_occupancy_includes_every_cell_but_excludes_carried_items() {
         let mut state = state();
         let player = state.player.as_mut().unwrap();
@@ -1274,103 +1028,59 @@ mod tests {
         assert_eq!(rows[0].tooltip, "Enter writes a short note.");
     }
     #[test]
-    fn user_list_readout_keeps_volume_direction_places_and_carried_items() {
-        let mut state = SessionState {
-            player: Some(Player {
-                id: "self".into(),
-                x: 10,
-                y: 10,
-                z: 40,
-                ..Default::default()
-            }),
-            ..Default::default()
-        };
-        let user = json!({"id":"peer","nickname":"Alex","x":13,"y":14,"z":40});
-        state.platforms.insert(
-            "platform".into(),
-            json!({"name":"Studio","startX":0,"startY":0,"endX":40,"endY":40,"z":40}),
-        );
-        state.regions.insert(
-            "region".into(),
-            json!({"name":"Closet","startX":13,"startY":14,"endX":13,"endY":14,"floorZ":40}),
-        );
+    fn canonical_readout_fixture_controls_locations_order_and_personal_voice_presentation() {
+        let fixture: Value = serde_json::from_str(include_str!(
+            "../../../client/src/state/fixtures/worldReadouts.json"
+        ))
+        .unwrap();
+        let mut state = state();
         state
-            .items
-            .insert("1".into(), json!({"title":"Lantern","carrierId":"peer"}));
+            .readouts
+            .insert("users".into(), fixture["users"].as_array().unwrap().clone());
         state
-            .items
-            .insert("2".into(), json!({"title":"Map","carrierId":"peer"}));
-        assert_eq!(
-            user_list_label(&state, &user, 1.25, true),
-            "Alex, voice muted for you, last seen now, volume 1.25, 5 squares northeast, 13, 14, 40, Closet, Studio, carrying Lantern and Map"
+            .readouts
+            .insert("items".into(), fixture["items"].as_array().unwrap().clone());
+        state.users.insert(
+            "peer".into(),
+            json!({"id":"peer","nickname":"Alex","x":100,"y":100,"z":40}),
         );
-        let mut lower = user.clone();
-        lower["z"] = json!(0);
+        state.items.insert(
+            "box".into(),
+            json!({"id":"box","title":"Cabinet","type":"widget","x":100,"y":100,"z":40}),
+        );
         assert_eq!(
-            user_list_label(&state, &lower, 1.0, false),
-            "Alex, last seen now, volume 1, different floor, 13, 14, 0, carrying Lantern and Map"
+            rows(&Screen::Items, &state)[0].label,
+            fixture["items"][0]["description"].as_str().unwrap()
+        );
+        let peer = state.users.get("peer").unwrap();
+        assert_eq!(
+            user_list_label(&state, peer, 0.5, true),
+            "Alex, voice muted for you, last seen now, volume 0.5, 1 square directly east, 2, 1, 0, Studio, Ground floor"
         );
     }
 
     #[test]
-    fn item_list_filters_carried_and_other_floors_and_orders_by_nearest_footprint() {
-        let mut state = SessionState {
-            player: Some(Player {
-                id: "self".into(),
-                x: 10,
-                y: 10,
-                z: 40,
-                ..Default::default()
-            }),
-            ..Default::default()
-        };
-        for (id, item) in [
-            (
-                "wide",
-                json!({"id":"wide","title":"Wide","type":"widget","x":0,"y":10,"z":40,"endX":10,"endY":10}),
-            ),
-            (
-                "point",
-                json!({"id":"point","title":"Point","type":"widget","x":11,"y":10,"z":40}),
-            ),
-            (
-                "offset",
-                json!({"id":"offset","title":"Offset","type":"elevator","x":8,"y":8,"z":0,"params":{"floorZs":[0,40]},"occupiedOffsets":[{"x":3,"y":3}]}),
-            ),
-            (
-                "above",
-                json!({"id":"above","title":"Above","type":"widget","x":10,"y":10,"z":41}),
-            ),
-            (
-                "held",
-                json!({"id":"held","title":"Held","type":"widget","x":10,"y":10,"z":40,"carrierId":"peer"}),
-            ),
-            (
-                "between",
-                json!({"id":"between","title":"Between","type":"elevator","x":10,"y":10,"z":0,"params":{"floorZs":[0,20]}}),
-            ),
-        ] {
-            state.items.insert(id.into(), item);
+    fn nearby_selector_keeps_the_server_order_despite_local_geometry_or_map_order() {
+        let mut state = state();
+        for id in ["a", "z"] {
+            state.items.insert(
+                id.into(),
+                json!({"id":id,"title":id,"x":100,"y":100,"z":40}),
+            );
         }
-        let entries = rows(&Screen::Items, &state);
+        state.item_action_order = vec!["z".into(), "a".into()];
+        let selected = rows(
+            &Screen::SelectItem {
+                purpose: ItemPurpose::Inspect,
+            },
+            &state,
+        );
         assert_eq!(
-            entries
+            selected
                 .iter()
                 .map(|row| row.id.as_str())
                 .collect::<Vec<_>>(),
-            vec!["wide", "point", "offset"]
+            vec!["[\"item\",\"z\"]", "[\"item\",\"a\"]"]
         );
-        assert_eq!(entries[0].label, "Wide (widget), here, 10, 10, 40");
-        assert_eq!(
-            entries[1].label,
-            "Point (widget), 1 square directly east, 11, 10, 40"
-        );
-        assert_eq!(
-            entries[2].label,
-            "Offset (elevator), 1 square northeast, 11, 11, 40"
-        );
-        assert!(entries.iter().all(|row| row.target.is_none()));
-        state.player.as_mut().unwrap().z = 99;
-        assert!(rows(&Screen::Items, &state).is_empty());
     }
 }

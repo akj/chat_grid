@@ -34,6 +34,7 @@ from .auth_service import AuthError, AuthService, AuthSession, VerifiedLogin
 from .chat_submission import parse_chat_submission
 from .teleport_targets import TeleportTargetRuntime, TeleportTargetCallbacks
 from .names import nickname_key, normalize_username
+from .world_readouts import entry as readout_entry, readout, project_arrival
 from .acoustic_zones import (
     client_acoustic_zone_id,
     client_position_packet,
@@ -148,6 +149,10 @@ from .models import (
     LiveKitTokenRequestPacket,
     NicknameResultPacket,
     LocatePacket,
+    BroadcastPositionPacket,
+    ItemUpsertPacket,
+    ItemRemovePacket,
+    WorldReadoutPacket,
     PingPacket,
     PongPacket,
     RemoteUser,
@@ -465,6 +470,16 @@ class SignalingServer:
             publish=self._publish_door_wall,
             notify=self.delivery.send,
             sound=self._play_door_sound,
+        )
+        self.delivery.register_projection(
+            (
+                BroadcastPositionPacket,
+                WelcomePacket,
+                WorldRestoredPacket,
+                ItemUpsertPacket,
+                ItemRemovePacket,
+            ),
+            lambda actor, event: project_arrival(self, actor, event),
         )
 
     async def _publish_door_wall(self, wall: WallStructure) -> None:
@@ -3511,10 +3526,19 @@ class SignalingServer:
             )
             return
 
+        if isinstance(packet, WorldReadoutPacket):
+            await self.delivery.send(client, readout(self, client, packet))
+            return
+
         if isinstance(packet, LocatePacket):
             result = locate(
                 client, packet.kind, self.clients.values(), self.items.values()
             )
+            if result.target is not None:
+                target = result.target
+                target.description = readout_entry(
+                    self, client, packet.kind, target.id, target.x, target.y, target.z
+                ).description
             await self.delivery.send(client, result)
             return
 

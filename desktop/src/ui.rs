@@ -21,6 +21,7 @@ mod mic_gain;
 mod navigation;
 mod piano;
 mod pin_entry;
+mod readouts;
 mod region_builder;
 mod structures;
 mod teleport;
@@ -83,6 +84,7 @@ struct App {
     world_generation: u64,
     builder: builder::Builder,
     item_action_request: Option<item_actions::Request>,
+    readout_request: Option<readouts::Pending>,
     entity_builder: entity_builder::Editor,
     region_builder: region_builder::RegionBuilder,
     travelator_builder: travelator_builder::TravelatorBuilder,
@@ -532,7 +534,6 @@ impl App {
                     {
                         cues.retain(|cue| cue.layer != AudioLayer::Feedback);
                     }
-                    let previous_items = browser::tile_indicators(&self.state);
                     let previous_facing = self.state.player.as_ref().map(|p| p.facing_deg);
 
                     if let Err(error) = self.state.apply(&packet) {
@@ -602,7 +603,7 @@ impl App {
                     {
                         self.present(&packet);
                     }
-                    self.present_navigation(&packet, &previous_items);
+                    self.present_navigation(&packet);
                 }
             }
         }
@@ -704,6 +705,8 @@ impl App {
         let kind = packet["type"].as_str().unwrap_or_default();
         match kind {
             "locate_result" => self.locate_result(packet),
+            "world_readout_result" => self.readout_result(packet),
+            "location_arrival" => self.arrival(packet),
             "item_clock_announce" => {
                 if let Some(sounds) = &self.sounds {
                     sounds.play_clock(packet);
@@ -974,13 +977,6 @@ impl App {
         true
     }
 
-    fn coordinates(&self) {
-        if let Some((description, near_structure)) = structures::coordinate_readout(&self.state) {
-            self.say(&description, true);
-            self.ui_cue(crate::sound::UiCue::Coordinates { near_structure });
-        }
-    }
-
     fn grid_key(&mut self, event: &WindowEventData) {
         let WindowEventData::Keyboard(key) = event else {
             return;
@@ -1215,6 +1211,7 @@ pub fn run() {
             world_generation: 0,
             builder: builder::Builder::default(),
             item_action_request: None,
+            readout_request: None,
             entity_builder: entity_builder::Editor::default(),
             region_builder: region_builder::RegionBuilder::default(),
             travelator_builder: travelator_builder::TravelatorBuilder::default(),

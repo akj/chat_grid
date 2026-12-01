@@ -1,4 +1,3 @@
-import { formatLandingAnnouncement, formatLocationReadout } from './state/locationReadout';
 import './styles.css';
 import { MOVEMENT_KEYS, resolveArrowMovement, WALKING_LETTERS } from './input/movement';
 import { TravelatorPresentation, isTravelatorEntrance, travelatorAt } from './input/travelatorMovement';
@@ -34,14 +33,13 @@ import {
 } from './input/textInput';
 import { formatCommandMenuLabel, type CommandDescriptor, type ModeInput } from './input/commandTypes';
 import { getAvailableMainModeCommands } from './input/mainModeCommands';
-import { describeHeldItems, formatCarryingSuffix, getCarriedItems } from './items/carriedItems';
-import { getInteractionItems } from './items/itemTargets';
+import { getCarriedItems } from './items/carriedItems';
 import { resolveMainModeCommand, type MainModeCommand } from './input/mainCommandRouter';
 import { dispatchModeInput } from './input/modeDispatcher';
 import { handleListControlKey, handleMenuRowKey } from './input/listController';
 import { createAdminController, type AdminMenuAction } from './input/adminController';
 import { createDoorControls } from './input/doorControls';
-import { adjacentDoors, landingDoorLabels } from './state/structureGeometry';
+import { adjacentDoors } from './state/structureGeometry';
 import { createWorldBuilderController } from './input/worldBuilderController';
 import { setupKeyboardInputHandlers } from './input/keyboardController';
 import {
@@ -68,10 +66,7 @@ import {
   GRID_SIZE,
   MOVE_COOLDOWN_MS,
   createInitialState,
-  getDirection,
   getFacingDirection,
-  getNearestItemPosition,
-  isItemOnFloor,
   itemOccupiesPosition,
   type StructurePreset,
   type GameMode,
@@ -79,7 +74,6 @@ import {
   type WorldItem,
 } from './state/gameState';
 import {
-  adjacentWallDescriptions,
   blockingWallForMove,
   buildWallEdgeIndex,
   wallsCrossedForMove,
@@ -106,6 +100,7 @@ import { SettingsStore } from './settings/settingsStore';
 import { VoiceMutePreferences } from './settings/voiceMutePreferences';
 import { getItemActions } from './input/itemActions';
 import { createItemActionRequests } from './items/itemActionRequests';
+import { createWorldReadouts } from './input/worldReadouts';
 import { getUserActions } from './input/userActions';
 import { CHAT_COMPOSE_MAX_LENGTH, PRIVATE_MESSAGE_MAX_LENGTH, ChatSubmissionController } from './input/chatSubmission';
 import { createAuthController } from './session/authController';
@@ -548,7 +543,7 @@ const teleportTransition = new TeleportTransitionController({
     activeTeleportLoopToken += 1;
     void audio.playSample(TELEPORT_SOUND_URL, WORLD_FOOTSTEP_GAIN);
     void refreshAudioSubscriptions(true);
-    announceLanding(event.message);
+    if (event.message) updateStatus(event.message);
   },
   onCancel: (event) => {
     activeTeleport = null;
@@ -768,6 +763,10 @@ const worldBuilderController = createWorldBuilderController({
 const itemActionRequests = createItemActionRequests({
   send: (packet) => signaling.send(packet),
   context: () => `${state.mode}:${state.player.id}`,
+});
+const worldReadouts = createWorldReadouts({
+  send: (packet) => signaling.send(packet),
+  context: () => `${state.mode}:${state.player.id}:${state.running}`,
 });
 const itemInteractionController = createItemInteractionController({
   onBeginProperties: () => itemPropertyEditor.reset(),
@@ -1231,13 +1230,6 @@ function updateDeviceSummary(): void {
   mediaSession.updateDeviceSummary();
 }
 
-/** Returns peer nicknames currently occupying the given grid cell. */
-function getPeerNamesAtPosition(x: number, y: number): string[] {
-  return Array.from(state.peers.values())
-    .filter((peer) => peer.x === x && peer.y === y && peer.z === state.player.z)
-    .map((peer) => peer.nickname);
-}
-
 /** Returns a user-facing item label including type information. */
 function itemLabel(item: WorldItem): string {
   return `${item.title} (${itemTypeLabel(item.type)})`;
@@ -1278,14 +1270,9 @@ function getItemsAtPosition(x: number, y: number): WorldItem[] {
   );
 }
 
-/** Formats a complete world location for speech and lists. */
-function locationPhrase(x: number, y: number, z: number): string {
-  return formatLocationReadout(state, { x, y, z });
-}
-
 /** Returns held items and items occupying the current square for action selection. */
 function getCurrentInteractionItems(): WorldItem[] {
-  return getInteractionItems(state.items.values(), state.player);
+  return itemActionRequests.order().map(id => state.items.get(id)).filter((item): item is WorldItem => Boolean(item));
 }
 
 /** Opens the shared item-selection flow for the provided context and items. */
@@ -1428,19 +1415,6 @@ function applyTextInputEdit(code: string, key: string, maxLength: number, ctrlKe
   }
 }
 
-/** Returns singular/plural square wording for distance announcements. */
-function squareWord(distance: number): string {
-  return distance === 1 ? 'square' : 'squares';
-}
-
-/** Builds a spoken distance+direction phrase between two grid coordinates. */
-function distanceDirectionPhrase(px: number, py: number, tx: number, ty: number): string {
-  const distance = Math.round(Math.hypot(tx - px, ty - py));
-  const direction = getDirection(px, py, tx, ty);
-  if (direction === 'here') return 'here';
-  return `${distance} ${squareWord(distance)} ${direction}`;
-}
-
 /** Picks one random footstep sample URL. */
 function randomFootstepUrl(x: number, y: number, z: number): string {
   const travelator = travelatorAt(state.travelators.values(), { x, y, z });
@@ -1577,9 +1551,6 @@ function attemptMovement(dx: number, dy: number, now: number): void {
     }
   }
 
-  const itemsToAnnounce = getItemsAtPosition(nextX, nextY).filter(
-    (item) => item.type !== 'widget' || !itemOccupiesPosition(item, state.player.x, state.player.y, state.player.z),
-  );
   state.player.x = nextX;
   state.player.y = nextY;
   lastWallCollisionDirection = null;
@@ -1592,21 +1563,7 @@ function attemptMovement(dx: number, dy: number, now: number): void {
   signaling.send({ type: 'update_position', x: nextX, y: nextY, z: state.player.z });
   travelatorPresentation.observe(audioLayers.world);
 
-  const namesOnTile = getPeerNamesAtPosition(nextX, nextY);
-  if (namesOnTile.length > 0) {
-    audio.sfxTileUserPing();
-  }
-  announceLanding(namesOnTile.join(', '), itemsToAnnounce.map(itemLabel));
-}
 
-/** Speak one arrival message and play the discovery tones for its items and doors. */
-function announceLanding(prefix = '', itemLabels: string[] = []): void {
-  const { x, y, z } = state.player;
-  const doors = landingDoorLabels(state.structures.values(), x, y, z);
-  const features = [...itemLabels, ...doors];
-  audio.sfxTileDiscoveryPing({ hasItem: itemLabels.length > 0, hasDoor: doors.length > 0 });
-  const message = formatLandingAnnouncement(prefix, features);
-  if (message) updateStatus(message);
 }
 
 /** Checks microphone permission state when Permissions API support is available. */
@@ -1873,6 +1830,7 @@ function cancelReconnect(): void {
 function disconnect(): void {
   chatSubmission.reset();
   itemActionRequests.reset();
+  worldReadouts.reset();
   privateChatTarget = null;
   privateNicknameCompose = false;
   itemPropertyEditor.reset();
@@ -1911,15 +1869,11 @@ async function connectLiveKit(url: string, token: string): Promise<void> {
 
 const onAppMessage = createOnMessageHandler({
   handleLocate,
-  handleTravelatorLanding: (previous) => {
-    const { x, y } = state.player;
-    const items = getItemsAtPosition(x, y).filter((item) => item.type !== 'widget'
-      || !itemOccupiesPosition(item, previous.x, previous.y, previous.z));
-    const names = getPeerNamesAtPosition(x, y);
-    if (names.length) audio.sfxTileUserPing();
-    announceLanding(names.join(', '), items.map(itemLabel));
-    travelatorPresentation.observe(audioLayers.world);
-    void refreshAudioSubscriptions(true);
+  handleWorldReadout: worldReadouts.handle,
+  handleLocationArrival: message => {
+    audio.sfxTileDiscoveryPing({ hasItem: message.hasItem, hasDoor: message.hasDoor });
+    if (message.hasUser) audio.sfxTileUserPing();
+    if (message.labels.length) updateStatus(message.labels.join(', '));
   },
   handleLocalPosition: (position) => {
     if (!activeTeleport || (position.x === activeTeleport.startX && position.y === activeTeleport.startY && position.z === activeTeleport.startZ)) return;
@@ -2160,12 +2114,14 @@ function getCurrentSquareItems(): WorldItem[] {
   return getItemsAtPosition(state.player.x, state.player.y);
 }
 
-function getUsableInteractionItems(): WorldItem[] {
-  if (state.elevatorItemId) {
-    const elevator = state.items.get(state.elevatorItemId);
-    return elevator ? [elevator] : [];
+function getUsableInteractionItems(secondary = false): WorldItem[] {
+  const defaultUseId = itemActionRequests.defaultUse();
+  if (defaultUseId) {
+    const item = state.items.get(defaultUseId);
+    return item ? [item] : [];
   }
-  return getCurrentInteractionItems().filter((item) => item.capabilities.includes('usable'));
+  return getCurrentInteractionItems().filter(item => itemActionRequests.get(item.id).some(action =>
+    action.id === (secondary ? 'secondary_use' : 'use')));
 }
 
 function getManageableInteractionItems(): WorldItem[] {
@@ -2243,15 +2199,10 @@ function speakFacingCommand(): void {
 }
 
 function speakCoordinatesCommand(): void {
-  const adjacentWalls = adjacentWallDescriptions(
-    state.structures.values(),
-    state.player.x,
-    state.player.y,
-    state.player.z,
-  );
-  const structurePhrase = adjacentWalls.length > 0 ? ` Structures: ${adjacentWalls.join(', ')}.` : '';
-  updateStatus(`${locationPhrase(state.player.x, state.player.y, state.player.z)}.${structurePhrase}`);
-  audio.sfxUiBlip(adjacentWalls.length ? 880 : undefined);
+  worldReadouts.request('location', result => {
+    updateStatus(result.text);
+    audio.sfxUiBlip(result.hasStructures ? 880 : undefined);
+  });
 }
 
 function openMicGainEditCommand(): void {
@@ -2294,7 +2245,7 @@ function localDoors() {
 function chooseDoorOrItem(secondary: boolean): boolean {
   const doors = localDoors().filter(({door}) => !secondary || door.unlockMode === 'keypad');
   if (!doors.length) return false;
-  const items = getUsableInteractionItems();
+  const items = getUsableInteractionItems(secondary);
   if (doors.length === 1 && items.length === 0) {
     doorControls.use(doors[0], secondary);
     return true;
@@ -2320,40 +2271,41 @@ function chooseDoorOrItem(secondary: boolean): boolean {
 }
 
 function useItemCommand(): void {
-  if (chooseDoorOrItem(false)) return;
-  const usable = getUsableInteractionItems();
-  if (usable.length === 0) {
-    updateStatus('No usable items here.');
-    audio.sfxUiCancel();
-    return;
-  }
-  if (usable.length === 1) {
-    useItem(usable[0]);
-    return;
-  }
-  beginItemSelection('use', usable);
+  itemActionRequests.request(undefined, true, () => {
+    if (chooseDoorOrItem(false)) return;
+    const usable = getUsableInteractionItems();
+    if (usable.length === 0) {
+      updateStatus('No usable items here.');
+      audio.sfxUiCancel();
+      return;
+    }
+    if (usable.length === 1) {
+      useItem(usable[0]);
+      return;
+    }
+    beginItemSelection('use', usable);
+  });
 }
 
 function secondaryUseItemCommand(): void {
-  if (chooseDoorOrItem(true)) return;
-  const usable = getUsableInteractionItems();
-  if (usable.length === 0) {
-    updateStatus('No usable items here.');
-    audio.sfxUiCancel();
-    return;
-  }
-  if (usable.length === 1) {
-    secondaryUseItem(usable[0]);
-    return;
-  }
-  beginItemSelection('secondaryUse', usable);
+  itemActionRequests.request(undefined, true, () => {
+    if (chooseDoorOrItem(true)) return;
+    const usable = getUsableInteractionItems(true);
+    if (usable.length === 0) {
+      updateStatus('No usable items here.');
+      audio.sfxUiCancel();
+      return;
+    }
+    if (usable.length === 1) {
+      secondaryUseItem(usable[0]);
+      return;
+    }
+    beginItemSelection('secondaryUse', usable);
+  });
 }
 
 function speakUsersCommand(): void {
-  const allUsers = [state.player.nickname, ...Array.from(state.peers.values()).map((peer) => peer.nickname)];
-  const label = allUsers.length === 1 ? 'user' : 'users';
-  updateStatus(`${allUsers.length} ${label}: ${allUsers.join(', ')}`);
-  audio.sfxUiBlip();
+  worldReadouts.request('people', result => { updateStatus(result.text); audio.sfxUiBlip(); });
 }
 
 function addItemCommand(): void {
@@ -2369,34 +2321,13 @@ function addItemCommand(): void {
 }
 
 function listItemsCommand(): void {
-  state.sortedItemIds = Array.from(state.items.entries())
-    .filter(([, item]) => !item.carrierId && isItemOnFloor(item, state.player.z))
-    .sort((a, b) => {
-      const positionA = getNearestItemPosition(a[1], state.player.x, state.player.y);
-      const positionB = getNearestItemPosition(b[1], state.player.x, state.player.y);
-      return Math.hypot(positionA.x - state.player.x, positionA.y - state.player.y)
-        - Math.hypot(positionB.x - state.player.x, positionB.y - state.player.y);
-    })
-    .map(([id]) => id);
-  if (state.sortedItemIds.length === 0) {
-    updateStatus('No items to list.');
-    audio.sfxUiCancel();
-    return;
-  }
-  state.itemListIndex = 0;
-  state.mode = 'listItems';
-  const first = state.items.get(state.sortedItemIds[0]);
-  if (!first) {
-    audio.sfxUiCancel();
-    return;
-  }
-  const firstPosition = getNearestItemPosition(first, state.player.x, state.player.y);
-  const itemCount = state.sortedItemIds.length;
-  const itemLabelText = itemCount === 1 ? 'item' : 'items';
-  announceMenuEntry(
-    `${itemCount} ${itemLabelText}`,
-    `${itemLabel(first)}, ${distanceDirectionPhrase(state.player.x, state.player.y, firstPosition.x, firstPosition.y)}, ${locationPhrase(firstPosition.x, firstPosition.y, state.player.z)}`,
-  );
+  worldReadouts.request('items', result => {
+    state.sortedItemIds = result.entries.map(entry => entry.id);
+    if (!result.entries.length) { updateStatus('No items to list.'); audio.sfxUiCancel(); return; }
+    state.itemListIndex = 0;
+    state.mode = 'listItems';
+    announceMenuEntry(`${result.entries.length} ${result.entries.length === 1 ? 'item' : 'items'}`, result.entries[0].description);
+  });
 }
 
 function handleLocate(result: Extract<IncomingMessage, { type: 'locate_result' }>): void {
@@ -2409,9 +2340,7 @@ function handleLocate(result: Extract<IncomingMessage, { type: 'locate_result' }
     return;
   }
   audio.sfxLocate({ x: target.x - state.player.x, y: target.y - state.player.y });
-  const label = item ? itemLabel(item) : peer!.nickname;
-  const carrying = peer ? formatCarryingSuffix(state.items.values(), peer.id) : '';
-  updateStatus(`${label}, ${distanceDirectionPhrase(state.player.x, state.player.y, target.x, target.y)}, ${locationPhrase(target.x, target.y, target.z)}${carrying}`);
+  updateStatus(target.description);
 }
 
 /** Sends pickup or drop intent for the selected item using its current server state. */
@@ -2426,9 +2355,9 @@ function pickupDropItem(item: WorldItem): void {
 /** Ask the grid for candidates before showing a keyboard item selector. */
 function selectActionItems(context: 'pickupDrop' | 'manage' | 'edit', ids: string[], empty: string, perform: (item: WorldItem) => void): void {
   itemActionRequests.request(undefined, true, (projection) => {
-    const items = Object.entries(projection)
-      .filter(([, actions]) => actions.some((action) => ids.includes(action.id)))
-      .map(([id]) => state.items.get(id)).filter((item): item is WorldItem => Boolean(item));
+    const items = itemActionRequests.order()
+      .filter(id => projection[id]?.some(action => ids.includes(action.id)))
+      .map(id => state.items.get(id)).filter((item): item is WorldItem => Boolean(item));
     if (!items.length) { updateStatus(empty); audio.sfxUiCancel(); return; }
     if (items.length === 1) perform(items[0]);
     else beginItemSelection(context, items);
@@ -2448,17 +2377,19 @@ function editItemCommand(): void {
 }
 
 function inspectItemCommand(): void {
-  const items = getCurrentInteractionItems();
-  if (items.length === 0) {
-    updateStatus('No item to inspect.');
-    audio.sfxUiCancel();
-    return;
-  }
-  if (items.length === 1) {
-    beginItemProperties(items[0], true);
-    return;
-  }
-  beginItemSelection('inspect', items);
+  itemActionRequests.request(undefined, true, () => {
+    const items = getCurrentInteractionItems();
+    if (items.length === 0) {
+      updateStatus('No item to inspect.');
+      audio.sfxUiCancel();
+      return;
+    }
+    if (items.length === 1) {
+      beginItemProperties(items[0], true);
+      return;
+    }
+    beginItemSelection('inspect', items);
+  });
 }
 
 function pingServerCommand(): void {
@@ -2475,31 +2406,19 @@ function userListLabel(peer: PeerState): string {
 
 function describeUserListRow(peer: PeerState): string {
   const volume = formatSteppedNumber(getPeerListenGainForNickname(peer.nickname), MIC_INPUT_GAIN_STEP);
-  const direction = peer.z === state.player.z
-    ? distanceDirectionPhrase(state.player.x, state.player.y, peer.x, peer.y)
-    : 'different floor';
-  return `${userListLabel(peer)}, ${formatLastSeen(null, true)}, volume ${volume}, ${direction}, ${locationPhrase(peer.x, peer.y, peer.z)}${formatCarryingSuffix(state.items.values(), peer.id)}`;
+  const entry = worldReadouts.get('users', peer.id);
+  return `${userListLabel(peer)}, ${formatLastSeen(null, true)}, volume ${volume}, ${entry?.direction ?? ''}, ${entry?.location ?? ''}${entry?.carrying ?? ''}`;
 }
 
 function listUsersCommand(): void {
-  if (state.peers.size === 0) {
-    updateStatus('No users to list.');
-    audio.sfxUiCancel();
-    return;
-  }
-  state.sortedPeerIds = Array.from(state.peers.entries())
-    .sort((a, b) => a[1].nickname.localeCompare(b[1].nickname, undefined, { sensitivity: 'base' }))
-    .map(([id]) => id);
-  state.listIndex = 0;
-  state.mode = 'listUsers';
-  const first = state.peers.get(state.sortedPeerIds[0]);
-  if (!first) {
-    audio.sfxUiCancel();
-    return;
-  }
-  const userCount = state.sortedPeerIds.length;
-  const userLabelText = userCount === 1 ? 'user' : 'users';
-  announceMenuEntry(`${userCount} ${userLabelText}`, describeUserListRow(first));
+  worldReadouts.request('users', result => {
+    state.sortedPeerIds = result.entries.map(entry => entry.id);
+    if (!result.entries.length) { updateStatus('No users to list.'); audio.sfxUiCancel(); return; }
+    state.listIndex = 0;
+    state.mode = 'listUsers';
+    const first = state.peers.get(state.sortedPeerIds[0]);
+    if (first) announceMenuEntry(`${result.entries.length} ${result.entries.length === 1 ? 'user' : 'users'}`, describeUserListRow(first));
+  });
 }
 
 function openHelpCommand(): void {
@@ -2571,7 +2490,7 @@ const mainModeCommandHandlers: Record<MainModeCommand, () => void> = {
   locateNearestItem: () => signaling.send({ type: 'locate', kind: 'item' }),
   listItems: listItemsCommand,
   pickupDropItem: pickupDropItemCommand,
-  speakHeldItems: () => updateStatus(describeHeldItems(state.items.values(), state.player.id)),
+  speakHeldItems: () => worldReadouts.request('held', result => updateStatus(result.text)),
   openItemManagement: openItemManagementCommand,
   editItem: editItemCommand,
   inspectItem: inspectItemCommand,
@@ -2972,10 +2891,7 @@ function handleListItemsModeInput(code: string, key: string): void {
     state.itemListIndex = control.index;
     const item = state.items.get(state.sortedItemIds[state.itemListIndex]);
     if (!item) return;
-    const position = getNearestItemPosition(item, state.player.x, state.player.y);
-    updateStatus(
-      `${itemLabel(item)}, ${distanceDirectionPhrase(state.player.x, state.player.y, position.x, position.y)}, ${locationPhrase(position.x, position.y, state.player.z)}`,
-    );
+    updateStatus(worldReadouts.get('items', item.id)?.description ?? itemLabel(item));
     if (control.reason === 'initial') {
       audio.sfxUiBlip();
     }

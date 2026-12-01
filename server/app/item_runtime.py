@@ -25,6 +25,7 @@ from .item_catalog import (
 )
 from .item_service import ItemService
 from .item_editor import editor_fields, resolve_edit
+from .item_targets import nearby_items
 from .item_geometry import (
     END_COORDINATES,
     ITEM_DIMENSIONS,
@@ -327,22 +328,29 @@ class ItemRuntime:
         """Route an item-domain packet and report whether it was consumed."""
 
         if isinstance(packet, ItemActionsPacket):
+            candidates = (
+                nearby_items(self.items.values(), client)
+                if packet.nearby
+                else list(self.items.values())
+            )
             items = [
                 item
-                for item in self.items.values()
+                for item in candidates
                 if packet.itemId is None or item.id == packet.itemId
             ]
+            actions = {item.id: self.available_actions(client, item) for item in items}
+            default_use = client.elevator_id
+            if not any(
+                action.id == "use" for action in actions.get(default_use or "", [])
+            ):
+                default_use = None
             await self.delivery.send(
                 client,
                 ItemActionsResultPacket(
                     requestId=packet.requestId,
-                    items={
-                        item.id: self.available_actions(client, item)
-                        for item in items
-                        if not packet.nearby
-                        or item.carrierId == client.id
-                        or self.item_is_on_client_square(item, client)
-                    },
+                    itemOrder=[item.id for item in items],
+                    defaultUseItemId=default_use,
+                    items=actions,
                 ),
             )
             return True
