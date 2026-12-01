@@ -1016,7 +1016,7 @@ try {
             }
             [void][ChatGridTestDesktop]::PostMessage($gridHandle, 0x0100, [IntPtr]13, [IntPtr]::Zero)
             $choices = Find-NamedElement $window 'Menu' -ControlType ([Windows.Automation.ControlType]::List)
-            Invoke-Element (Find-NamedElement $choices 'Door north')
+            Invoke-Element (Find-NamedElement $choices 'Door, north')
             Wait-HistoryLine 'Enter four-digit PIN.'
             $history = $window.FindFirst([Windows.Automation.TreeScope]::Descendants, $documentCondition)
             $beforeDigits = $history.GetCurrentPattern([Windows.Automation.TextPattern]::Pattern).DocumentRange.GetText(-1)
@@ -1029,11 +1029,11 @@ try {
             if ($afterDigits -ne $beforeDigits) { throw 'Keypad digits or result were announced instead of beep-only feedback.' }
             [void][ChatGridTestDesktop]::PostMessage($gridHandle, 0x0100, [IntPtr]13, [IntPtr]::Zero)
             $choices = Find-NamedElement $window 'Menu' -ControlType ([Windows.Automation.ControlType]::List)
-            Invoke-Element (Find-NamedElement $choices 'Door north')
+            Invoke-Element (Find-NamedElement $choices 'Door, north')
             Wait-HistoryLine 'Door open.'
             [void][ChatGridTestDesktop]::PostMessage($gridHandle, 0x0100, [IntPtr]13, [IntPtr]::Zero)
             $choices = Find-NamedElement $window 'Menu' -ControlType ([Windows.Automation.ControlType]::List)
-            Invoke-Element (Find-NamedElement $choices 'Door north')
+            Invoke-Element (Find-NamedElement $choices 'Door, north')
             Wait-HistoryLine 'Door closed.'
             Write-Output 'PASS: mixed door/item selection, inline PIN beep-only feedback, unlock then open and close.'
         }
