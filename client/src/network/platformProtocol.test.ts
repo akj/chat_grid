@@ -11,6 +11,14 @@ describe('signed platform world coordinates', () => {
     expect(incomingMessageSchema.parse({ type: 'platform_action_result', ok: false, message: 'Platform overlaps Island.' })).toMatchObject({ ok: false });
   });
 
+  it('accepts grid-authored names and fade distances beyond the stock editor limits', () => {
+    const name = 'a'.repeat(128);
+    const region = { id: 'large', name, floorZ: 0, startX: 0, startY: 0, endX: 1, endY: 1 };
+    expect(namedRegionSchema.parse(region)).toEqual(region);
+    const ambiance = { ...region, soundId: 'rain', volume: 50, fadeDistance: 200 };
+    expect(ambianceRegionSchema.parse(ambiance)).toEqual(ambiance);
+  });
+
   it('defaults teleportable to true for older platform payloads', () => {
     const platform = { id: 'legacy', name: 'Legacy', startX: 0, startY: 0, endX: 1, endY: 1, z: 0 };
     expect(incomingMessageSchema.parse({ type: 'platform_upsert', platform })).toMatchObject({ platform: { teleportable: true } });

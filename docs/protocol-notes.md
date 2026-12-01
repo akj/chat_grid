@@ -1,5 +1,9 @@
 # Protocol Notes
 
+Clients check incoming world data for a usable shape. The server validates builder policy, including
+name length, fade distance, lock timeout, and travelator interval increments. Grids can adjust those
+limits while existing clients continue to read their snapshots.
+
 ## Item action availability
 
 `item_actions` accepts a correlated `requestId`, an optional `itemId`, and `nearby` to select held items and items on the caller's square. The grid replies with `item_actions_result`, containing an `items` map from item ID to ordered action rows with stable `id`, `label` and `tooltip` values. A missing item produces an empty map. A present item with no applicable actions has an empty list.
