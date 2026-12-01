@@ -296,3 +296,9 @@ server validates and reserves stored display names before welcome, using the
 same Unicode lookup key for duplicate checks and private-message addressing.
 Clients use welcome text-policy limits and display canonical nickname packets
 without local character removal or truncation.
+Door choices are projected from the four neighboring canonical wall edges.
+Delivery has narrowly registered event projections for position and authored
+world changes. After a selected event reaches a client, its changed door choices
+are delivered directly to that client. Follow-up packets do not trigger another
+projection. Unrelated traffic and other players' walking do not refresh the
+listener's door choices.

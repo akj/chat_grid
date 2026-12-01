@@ -531,7 +531,7 @@ pub(super) fn rows(screen: &Screen, state: &SessionState) -> Vec<Row> {
                     row.target = Some(SelectionTarget::Item(item_id));
                 }
                 if matches!(purpose, ItemPurpose::Use | ItemPurpose::SecondaryUse) {
-                    for door in adjacent_doors(state) {
+                    for door in projected_doors(state, *purpose == ItemPurpose::SecondaryUse) {
                         let id = serde_json::to_string(&[
                             "door",
                             &door.target.structure_id,
@@ -952,8 +952,50 @@ pub(super) fn adjacent_doors(state: &SessionState) -> Vec<NearbyDoor> {
         .collect()
 }
 
+pub(super) fn projected_doors(state: &SessionState, secondary: bool) -> Vec<NearbyDoor> {
+    state
+        .door_actions
+        .iter()
+        .filter_map(|target| {
+            let label = if secondary {
+                target["secondaryLabel"].as_str()?
+            } else {
+                target["label"].as_str()?
+            };
+            Some(NearbyDoor {
+                target: chatgrid::door_input::DoorTarget {
+                    structure_id: target["structureId"].as_str()?.into(),
+                    door_id: target["doorId"].as_str()?.into(),
+                    revision: target["revision"].as_u64()?,
+                },
+                label: label.into(),
+            })
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_server_projected_keypad_doors_offer_secondary_use() {
+        use serde_json::json;
+        let mut state = super::SessionState {
+            door_actions: vec![
+                json!({"structureId":"wall","doorId":"plain","revision":1,"label":"Plain door"}),
+                json!({"structureId":"wall","doorId":"locked","revision":2,"label":"Studio","secondaryLabel":"Unlock Studio"}),
+            ],
+            ..Default::default()
+        };
+        assert_eq!(super::projected_doors(&state, false).len(), 2);
+        let secondary = super::projected_doors(&state, true);
+        assert_eq!(secondary.len(), 1);
+        assert_eq!(secondary[0].target.door_id, "locked");
+        assert_eq!(secondary[0].label, "Unlock Studio");
+        state
+            .apply(&json!({"type":"door_actions","targets":[]}))
+            .unwrap();
+        assert!(super::projected_doors(&state, false).is_empty());
+    }
     #[test]
     fn map_hit_testing_respects_volume_stops_and_carried_items() {
         use super::item_at;

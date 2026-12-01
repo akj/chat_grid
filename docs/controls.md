@@ -320,3 +320,8 @@ option list, and text and numeric fields use their declared entry controls.
 Arrow and Page adjustments announce the value once.
 Add door uses the available positions published by the grid. Creation checks
 the wall revision shown when placement began.
+Door keypad entry uses the grid's PIN length and prompts, with one beep per
+digit and the existing pause before the result sound. Inactivity ends when the
+grid reports that the private entry session expired. Builder PIN entry uses the
+same policy and asks for confirmation. Shift+Enter offers lock or unlock only
+for nearby doors where the grid currently makes that action available.

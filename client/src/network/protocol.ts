@@ -1,5 +1,7 @@
 import { z } from 'zod';
 import { builderFieldSchema, builderFieldsSchema, builderProjectionSchema } from '../state/builderCatalog';
+import { pinPolicySchema } from '../state/pinPolicy';
+import { doorActionTargetSchema } from '../state/doorActions';
 import { TRAVELATOR_SPEED } from '../state/travelators';
 
 export const facingDegSchema = z.union([
@@ -109,7 +111,11 @@ const doorResultSchema = z.object({
   type: z.literal('door_action_result'), ok: z.boolean(), action: doorOperation, message: z.string(),
   structureId: z.string(), doorId: z.string().nullish(), keypadActive: z.boolean().nullish(),
   keypadAction: z.enum(['lock','unlock']).nullish(),
+  keypadPolicy: pinPolicySchema.nullish(), keypadDeadlineMs: z.number().int().nullish(),
   requestId: z.string().nullish(), keypadSessionId: z.string().nullish(),
+});
+const doorActionsSchema = z.object({
+  type: z.literal('door_actions'), targets: z.array(doorActionTargetSchema),
 });
 
 export const wallStructureSchema = z.object({
@@ -162,6 +168,7 @@ function omitUnknownItemControls(input: unknown): unknown {
 
 export const welcomeMessageSchema = z.object({
   type: z.literal('welcome'),
+  doorActions: z.array(doorActionTargetSchema).optional(),
   id: z.string(),
   player: z.object({
     id: z.string(),
@@ -777,6 +784,7 @@ export type BuilderAuthoring = {
 };
 
 export const incomingMessageSchema = z.discriminatedUnion('type', [
+  doorActionsSchema,
   builderAuthoringResultSchema,
   itemInteractionResultSchema,
   authRequiredSchema,

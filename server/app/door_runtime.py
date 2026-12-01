@@ -13,10 +13,12 @@ import uuid
 from argon2 import PasswordHasher
 from argon2.exceptions import VerificationError
 
+from .door_actions import available_actions as available_door_actions
 from .runtime_tasks import cancel_and_join
 from .client import ClientConnection
 from .models import DoorActionPacket, DoorActionResultPacket, WallDoor, WallStructure
 from .structure_service import StructureError, StructureService
+from .door_policy import PIN_LENGTH, PIN_POLICY, KEYPAD_IDLE_TIMEOUT_MS, valid_pin
 
 LOGGER = logging.getLogger("chgrid.server.doors")
 KeypadAction = Literal["lock", "unlock"]
@@ -117,6 +119,7 @@ class DoorRuntime:
         keypad: KeypadAction | None = None,
         session_id: str | None = None,
     ) -> DoorActionResultPacket:
+        session = self.sessions.get(packet.doorId or "")
         return DoorActionResultPacket(
             type="door_action_result",
             ok=ok,
@@ -128,7 +131,15 @@ class DoorRuntime:
             keypadSessionId=session_id,
             keypadActive=keypad is not None,
             keypadAction=keypad,
+            keypadPolicy=PIN_POLICY if keypad else None,
+            keypadDeadlineMs=session.last_input_ms + KEYPAD_IDLE_TIMEOUT_MS
+            if keypad and session
+            else None,
         )
+
+    def available_actions(self, client: ClientConnection) -> list[dict]:
+        """Return canonical adjacent door choices for one player."""
+        return available_door_actions(self.structures, client)
 
     async def expire(self) -> None:
         """Release abandoned keypads and relock expired doors without moving them."""
@@ -140,7 +151,7 @@ class DoorRuntime:
                 self.structures.door_side(wall, door, session.client)
                 active = (
                     session.revision == door.revision
-                    and now - session.last_input_ms < 10_000
+                    and now - session.last_input_ms < KEYPAD_IDLE_TIMEOUT_MS
                 )
             except StructureError:
                 active = False
@@ -152,7 +163,9 @@ class DoorRuntime:
                         type="door_action_result",
                         ok=False,
                         action="keypad_cancel",
-                        message="Keypad entry ended.",
+                        message="Keypad timed out."
+                        if now - session.last_input_ms >= KEYPAD_IDLE_TIMEOUT_MS
+                        else "Keypad entry ended.",
                         structureId=session.wall_id,
                         doorId=door_id,
                         keypadSessionId=session.session_id,
@@ -281,7 +294,7 @@ class DoorRuntime:
             # Repeated Enter preserves the original inactivity deadline.
             return self._result(
                 packet,
-                "Enter four-digit PIN.",
+                PIN_POLICY["entryPrompt"],
                 keypad=current.action,
                 session_id=current.session_id,
             )
@@ -290,7 +303,7 @@ class DoorRuntime:
         )
         return self._result(
             packet,
-            "Enter four-digit PIN.",
+            PIN_POLICY["entryPrompt"],
             keypad=action,
             session_id=self.sessions[door.id].session_id,
         )
@@ -327,7 +340,7 @@ class DoorRuntime:
             raise StructureError("Enter one digit.")
         session.digits += packet.digit
         session.last_input_ms = self.now_ms()
-        if len(session.digits) < 4:
+        if len(session.digits) < PIN_LENGTH:
             return self._result(
                 packet,
                 f"{len(session.digits)} digits entered.",
@@ -408,14 +421,8 @@ class DoorRuntime:
             message = "Door saved."
             was_keypad = door.unlockMode == "keypad"
             had_pin = door.hasPin
-            if packet.pin is not None and (
-                packet.pin
-                and (
-                    len(packet.pin) != 4
-                    or any(digit not in "0123456789" for digit in packet.pin)
-                )
-            ):
-                raise StructureError("A PIN must contain exactly four digits.")
+            if packet.pin and not valid_pin(packet.pin):
+                raise StructureError(PIN_POLICY["invalidMessage"])
             for name in (
                 "title",
                 "unlockMode",
@@ -435,7 +442,7 @@ class DoorRuntime:
                 door.unlockMode = "keypad" if packet.pin else "none"
             if door.unlockMode == "keypad" and not door.hasPin:
                 raise StructureError(
-                    "Set a four-digit PIN before enabling keypad mode."
+                    f"Set a {PIN_POLICY['label'].lower()} before enabling keypad mode."
                 )
             if door.unlockMode == "keypad" and not was_keypad:
                 if (

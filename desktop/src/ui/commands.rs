@@ -321,7 +321,8 @@ impl App {
                     purpose: ItemPurpose::Use,
                 }) || browser::occupied_elevator(&self.state).is_some()
             }
-            "nearbyDoorCount" | "nearbyKeypad" => !browser::adjacent_doors(&self.state).is_empty(),
+            "nearbyDoorCount" => !self.state.door_actions.is_empty(),
+            "nearbyKeypad" => !browser::projected_doors(&self.state, true).is_empty(),
             "manageableItemCount" => has(Screen::SelectItem {
                 purpose: ItemPurpose::Manage,
             }),

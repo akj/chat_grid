@@ -196,6 +196,10 @@ from .models import (
     BuilderAuthoringPacket,
     BuilderAuthoringResultPacket,
     DoorActionPacket,
+    DoorActionsPacket,
+    BroadcastPositionPacket,
+    BroadcastTeleportCompletePacket,
+    ItemElevatorStatusPacket,
     DoorActionResultPacket,
     WallDoor,
 )
@@ -488,6 +492,39 @@ class SignalingServer:
             notify=self.delivery.send,
             sound=self._play_door_sound,
         )
+        self._door_action_snapshots: dict[str, list[dict]] = {}
+        self.delivery.register_projection(
+            (
+                BroadcastPositionPacket,
+                BroadcastTeleportCompletePacket,
+                ItemElevatorStatusPacket,
+                StructureUpsertPacket,
+                StructureRemovePacket,
+                PlatformUpsertPacket,
+                PlatformRemovePacket,
+                WorldRestoredPacket,
+            ),
+            self._project_door_actions,
+        )
+
+    def _project_door_actions(
+        self, client: ClientConnection, event: object
+    ) -> DoorActionsPacket | None:
+        """Push nearby choices after their canonical position or authored event changes."""
+        if not client.authenticated:
+            return None
+        if (
+            isinstance(
+                event, (BroadcastPositionPacket, BroadcastTeleportCompletePacket)
+            )
+            and event.id != client.id
+        ):
+            return None
+        targets = self.door_runtime.available_actions(client)
+        if self._door_action_snapshots.get(client.id, []) == targets:
+            return None
+        self._door_action_snapshots[client.id] = targets
+        return DoorActionsPacket(targets=targets)
 
     async def _publish_door_wall(self, wall: WallStructure) -> None:
         """Save and broadcast one authoritative wall after a door transition."""
@@ -1470,6 +1507,7 @@ class SignalingServer:
         """Retire presence/runtime state exactly once while holding the world gate."""
 
         self.media_authorization.change(client.id, None, client.media_token_expires_at)
+        self._door_action_snapshots.pop(client.id, None)
         if self.authenticated_clients.get(client.websocket) is client:
             self.authenticated_clients.pop(client.websocket, None)
         websocket = client.websocket
@@ -1546,8 +1584,11 @@ class SignalingServer:
             for ws, other in self.clients.items()
             if ws is not client.websocket
         ]
+        door_actions = self.door_runtime.available_actions(client)
+        self._door_action_snapshots[client.id] = door_actions
         packet = WelcomePacket(
             type="welcome",
+            doorActions=door_actions,
             id=client.id,
             player=RemoteUser(
                 id=client.id,

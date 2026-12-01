@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { pinPolicySchema } from './pinPolicy';
 
 export const builderFieldSchema = z.object({
   id: z.string().min(1),
@@ -10,6 +11,7 @@ export const builderFieldSchema = z.object({
   range: z.object({ min: z.number(), max: z.number(), step: z.number().optional(), anchor: z.number().optional() }).optional(),
   options: z.array(z.object({ id: z.string(), label: z.string() })).optional(),
   maxLength: z.number().int().positive().optional(),
+  pinPolicy: pinPolicySchema.optional(),
   default: z.union([z.string(), z.number(), z.boolean()]).optional(),
   context: z.enum(['list', 'draft', 'existing']).optional(),
 });

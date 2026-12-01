@@ -1,6 +1,6 @@
 //! Private PIN configuration stays inline and emits tones rather than digit counts.
 use super::{App, browser::Screen, entity_builder::Target};
-use chatgrid::door_input::DoorEffect;
+use chatgrid::door_input::{DoorEffect, PinPolicy};
 use std::time::{Duration, Instant};
 use wxdragon::prelude::{WXK_BACK, WXK_ESCAPE};
 
@@ -11,6 +11,7 @@ pub(super) struct Entry {
     digits: String,
     wait: Option<Instant>,
     submitted: bool,
+    policy: Option<PinPolicy>,
 }
 #[derive(Default)]
 struct Output {
@@ -19,14 +20,13 @@ struct Output {
     cancel: Option<(Target, bool)>,
 }
 impl Entry {
-    fn start(&mut self, target: Target, properties: bool) -> Output {
+    fn start(&mut self, target: Target, properties: bool, policy: PinPolicy) -> Output {
         *self = Self::default();
         self.context = Some((target, properties));
+        let prompt = policy.setup_prompt.clone();
+        self.policy = Some(policy);
         Output {
-            audio: vec![
-                DoorEffect::BeginAudio,
-                DoorEffect::Speak("Enter a new four-digit PIN.".into()),
-            ],
+            audio: vec![DoorEffect::BeginAudio, DoorEffect::Speak(prompt)],
             ..Output::default()
         }
     }
@@ -53,10 +53,12 @@ impl Entry {
         }
         if code == WXK_BACK {
             self.digits.pop();
-        } else if letter.is_ascii_digit() && self.digits.len() < 4 {
+        } else if letter.is_ascii_digit()
+            && self.digits.len() < self.policy.as_ref().unwrap().length
+        {
             self.digits.push(letter);
             output.audio.push(DoorEffect::Sample("keypad.ogg"));
-            if self.digits.len() == 4 {
+            if self.digits.len() == self.policy.as_ref().unwrap().length {
                 self.wait = Some(now + Duration::from_millis(300));
                 output.audio.push(DoorEffect::Pause);
             }
@@ -84,7 +86,7 @@ impl Entry {
                 Output {
                     audio: vec![
                         DoorEffect::Sample("keypad_bad.ogg"),
-                        DoorEffect::Speak("PINs did not match. Enter a new four-digit PIN.".into()),
+                        DoorEffect::Speak(self.policy.as_ref().unwrap().mismatch_message.clone()),
                     ],
                     ..Output::default()
                 }
@@ -92,7 +94,9 @@ impl Entry {
         } else {
             self.first = Some(std::mem::take(&mut self.digits));
             Output {
-                audio: vec![DoorEffect::Speak("Confirm the new four-digit PIN.".into())],
+                audio: vec![DoorEffect::Speak(
+                    self.policy.as_ref().unwrap().confirmation_prompt.clone(),
+                )],
                 ..Output::default()
             }
         }
@@ -100,8 +104,17 @@ impl Entry {
 }
 impl App {
     pub(super) fn start_builder_pin(&mut self, target: Target, properties: bool) {
+        let policy = self.entity_builder.projection["fields"]
+            .as_array()
+            .and_then(|fields| fields.iter().find(|field| field["id"] == "pin"))
+            .and_then(|field| serde_json::from_value::<PinPolicy>(field["pinPolicy"].clone()).ok())
+            .filter(|policy| policy.length > 0);
+        let Some(policy) = policy else {
+            self.say("This grid did not provide PIN controls.", true);
+            return;
+        };
         self.cancel_door_context();
-        let output = self.entity_builder.pin.start(target, properties);
+        let output = self.entity_builder.pin.start(target, properties, policy);
         self.close_screen();
         self.apply_pin_output(output);
     }
@@ -164,6 +177,7 @@ mod tests {
                 parent: Some("wall".into()),
             },
             false,
+            serde_json::from_str(include_str!("../../../server/app/door_policy.json")).unwrap(),
         );
         entry
     }
@@ -177,6 +191,20 @@ mod tests {
                     .audio
             })
             .collect()
+    }
+    #[test]
+    fn a_grid_policy_controls_pin_length_and_confirmation_prompt() {
+        let mut entry = entry();
+        let policy = entry.policy.as_mut().unwrap();
+        policy.length = 6;
+        policy.confirmation_prompt = "Confirm the grid code.".into();
+        let now = Instant::now();
+        assert!(!digits(&mut entry, "1234", now).contains(&DoorEffect::Pause));
+        assert!(digits(&mut entry, "56", now).contains(&DoorEffect::Pause));
+        assert_eq!(
+            entry.tick(now + Duration::from_secs(1), true).audio,
+            vec![DoorEffect::Speak("Confirm the grid code.".into())]
+        );
     }
     #[test]
     fn configuration_beeps_and_waits_for_the_queue_after_digit_four() {

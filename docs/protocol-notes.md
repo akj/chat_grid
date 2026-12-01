@@ -455,3 +455,16 @@ Clients send these drafts unchanged for canonical validation.
 Elevator snapshots include `elevatorControls` with a selector title, ordered destination `options` and `autoOpen` on entry. These rows use the actual current or target landing, platform names and configured stops. Clients render the projection and submit the selected elevation through `elevator_select_floor`; the server rechecks cabin occupancy and the destination.
 
 `item_piano_status.controls` supplies per-client piano action rows with labels, shortcuts and help. Recording actions carry `recordingActions`; setting actions carry a `field` and either a relative `operation` or a `value`. `item_piano_recording` accepts `action: "controls"` to request a fresh projection, returned with status event `controls`. Permission changes and other nearby recording transitions refresh the projection. Clients keep held keys, note releases, key repeat and local synthesis. Existing server recording and item-field validation apply when commands execute.
+Door keypad sessions publish `keypadPolicy` and `keypadDeadlineMs` in active
+`door_action_result` packets. The canonical policy in `server/app/door_policy.json`
+supplies PIN length and prompts for both operation and confirmed builder entry.
+The builder PIN field carries the same policy. The server expires inactivity and
+notifies the matching private session through `keypad_cancel`; clients close
+entry when that notification arrives.
+
+Welcome includes `doorActions`. Later `door_actions` packets replace the receiving
+player's nearby choices after canonical position, elevator, structure, platform
+or restore events change them. Each target includes its door revision, compass
+direction, discovery label and an optional `secondaryLabel` for an available
+lock/unlock action. Clients use those choices for their action menus and command
+availability. Actual door operations still recheck adjacency, state and revision.
