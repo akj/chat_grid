@@ -1,6 +1,6 @@
 use super::{SoundPlayer, decode_sample};
 use crate::audio_render::StandardSource;
-use crate::world_audio::{AudioLayer, AudioPosition, HEARING_RADIUS, SharedAudioScene};
+use crate::world_audio::{AudioLayer, AudioPosition, SharedAudioScene};
 use rodio::Source;
 use serde_json::Value;
 
@@ -16,7 +16,9 @@ impl SoundPlayer {
 
 fn clock_phrase(packet: &Value, scene: SharedAudioScene) -> Option<impl Source + use<>> {
     let position = AudioPosition::from_packet(packet)?;
-    let range = packet["range"].as_f64().unwrap_or(HEARING_RADIUS);
+    let range = packet["range"]
+        .as_f64()
+        .unwrap_or(scene.read().ok()?.hearing_radius());
     let generation = scene.read().ok()?.world_generation();
     let words = packet["sounds"]
         .as_array()?

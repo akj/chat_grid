@@ -13,7 +13,17 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 
-pub const HEARING_RADIUS: f64 = 20.0;
+pub const DEFAULT_HEARING_RADIUS: f64 = include!("../../server/app/default_hearing_radius.json");
+
+/// Standard range for world sounds and speech, measured in grid squares.
+pub fn grid_hearing_radius(state: &SessionState) -> f64 {
+    state
+        .welcome
+        .as_ref()
+        .and_then(|packet| packet["worldConfig"]["hearingRadius"].as_f64())
+        .filter(|value| value.is_finite() && *value > 0.0)
+        .unwrap_or(DEFAULT_HEARING_RADIUS)
+}
 pub const FOOTSTEP_GAIN: f32 = 0.7;
 
 #[derive(Clone, Debug, Deserialize)]
@@ -132,6 +142,7 @@ struct Cabin {
 /// Reusable acoustic state for positional recordings and remote voice tracks.
 #[derive(Default)]
 pub struct AudioScene {
+    hearing_radius: Option<f64>,
     voice_gains: BTreeMap<String, f32>,
     heading: f32,
     listener: Option<AudioPosition>,
@@ -152,6 +163,9 @@ pub struct AudioScene {
 pub type SharedAudioScene = Arc<RwLock<AudioScene>>;
 
 impl AudioScene {
+    pub fn hearing_radius(&self) -> f64 {
+        self.hearing_radius.unwrap_or(DEFAULT_HEARING_RADIUS)
+    }
     pub fn update(&mut self, state: &SessionState, settings: AudioSettings) {
         self.update_at(state, settings, Instant::now());
     }
@@ -161,6 +175,7 @@ impl AudioScene {
         if listener_id != self.listener_id {
             self.reset_world();
         }
+        self.hearing_radius = Some(grid_hearing_radius(state));
         self.listener_id = listener_id;
         self.heading = state.player.as_ref().map_or(0.0, |p| p.facing_deg as f32);
         self.listener = state.player.as_ref().map(AudioPosition::from);
@@ -362,7 +377,7 @@ impl AudioScene {
 
     pub fn local_mix(&self, gain: f32, layer: AudioLayer) -> SpatialMix {
         self.listener()
-            .map(|listener| self.mix(listener, HEARING_RADIUS, gain, layer))
+            .map(|listener| self.mix(listener, self.hearing_radius(), gain, layer))
             .unwrap_or_default()
     }
 
@@ -555,7 +570,7 @@ impl WorldAudioRuntime {
                     sound: "/sounds/teleport.ogg".into(),
                     source: Some(source),
                     gain: 1.0,
-                    range: HEARING_RADIUS,
+                    range: grid_hearing_radius(state),
                     layer: AudioLayer::World,
                 })
                 .into_iter()
@@ -598,7 +613,9 @@ impl WorldAudioRuntime {
                     sound: sound.into(),
                     source: Some(source),
                     gain: packet["gain"].as_f64().unwrap_or(1.0) as f32,
-                    range: packet["range"].as_f64().unwrap_or(HEARING_RADIUS),
+                    range: packet["range"]
+                        .as_f64()
+                        .unwrap_or_else(|| grid_hearing_radius(state)),
                     layer: AudioLayer::World,
                 }]
             }
@@ -638,7 +655,7 @@ impl WorldAudioRuntime {
             sound,
             source: (!local).then_some(position),
             gain: FOOTSTEP_GAIN,
-            range: HEARING_RADIUS,
+            range: grid_hearing_radius(state),
             layer: if local && !entered {
                 AudioLayer::Feedback
             } else {
@@ -695,7 +712,7 @@ fn rider_start(state: &SessionState, packet: &Value) -> Option<WorldSoundCue> {
         source: (!local).then_some(position),
         preserve_stereo_at_source: false,
         gain: FOOTSTEP_GAIN,
-        range: HEARING_RADIUS,
+        range: grid_hearing_radius(state),
         layer: AudioLayer::World,
     })
 }

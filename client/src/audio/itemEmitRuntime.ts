@@ -1,5 +1,5 @@
 import { resolveEmitRates as resolveRates } from './emitRates';
-import { HEARING_RADIUS, type WorldItem } from '../state/gameState';
+import { hearingRadius, type WorldItem } from '../state/gameState';
 import { getItemTypeGlobalProperties } from '../items/itemRegistry';
 import { AudioEngine } from './audioEngine';
 import { connectEffectChain, disconnectEffectRuntime, type EffectId, type EffectRuntime } from './effects';
@@ -428,7 +428,7 @@ export class ItemEmitRuntime {
         dx: sourcePosition.x - playerPosition.x,
         dy: sourcePosition.y - playerPosition.y,
         dz: sourcePosition.z - playerPosition.z,
-        range: Math.max(1, spatialConfig.range || HEARING_RADIUS),
+        range: Math.max(1, spatialConfig.range || hearingRadius),
         baseGain: ITEM_EMIT_BASE_GAIN,
         nearFieldDistance: 1,
         nearFieldGain: 1,
@@ -461,7 +461,7 @@ export class ItemEmitRuntime {
     if (listenerPositions.length === 0) return false;
     if (!this.isAcousticallyReachable(item)) return false;
     const spatialConfig = this.getSpatialConfig(item);
-    const baseRange = Math.max(1, spatialConfig.range || HEARING_RADIUS);
+    const baseRange = Math.max(1, spatialConfig.range || hearingRadius);
     const threshold = baseRange + (currentlyActive ? UNSUBSCRIBE_HYSTERESIS_SQUARES : SUBSCRIBE_PRELOAD_SQUARES);
     return listenerPositions.some((listener) => itemInListenerRange(item, listener, threshold));
   }

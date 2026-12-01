@@ -1,8 +1,15 @@
+import defaultHearingRadius from '../../../server/app/default_hearing_radius.json';
 import type { BuilderProjection } from './builderCatalog';
 import { type Platform } from './platformGeometry';
 
 export const GRID_SIZE = 41;
-export const HEARING_RADIUS = 20;
+
+export let hearingRadius = defaultHearingRadius;
+
+/** Install the current grid's distance scale before presenting world audio. */
+export function setGridHearingRadius(value: number | undefined): void {
+  hearingRadius = value ?? defaultHearingRadius;
+}
 export const MOVE_COOLDOWN_MS = 200;
 
 export type ItemType = string;

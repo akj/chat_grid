@@ -1,6 +1,6 @@
 //! Server catalog defaults and geometry for generic item and ambiance emitters.
 
-use super::{AudioLayer, AudioPosition, AudioScene, HEARING_RADIUS, SpatialMix};
+use super::{AudioLayer, AudioPosition, AudioScene, SpatialMix, grid_hearing_radius};
 use crate::{effects::Effect, emit_rates::EmitRates, session::SessionState};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -191,11 +191,16 @@ pub(super) fn collect_emitters(state: &SessionState) -> BTreeMap<String, Emitter
             .and_then(|types| types.iter().find(|entry| entry["type"] == "elevator"))
             .map(|entry| &entry["globalProperties"])
             .unwrap_or(&Value::Null);
-        let range = parameter(&item["params"], defaults, "emitRange", HEARING_RADIUS);
+        let range = parameter(
+            &item["params"],
+            defaults,
+            "emitRange",
+            grid_hearing_radius(state),
+        );
         let range = if range > 0.0 {
             range.max(1.0)
         } else {
-            HEARING_RADIUS
+            grid_hearing_radius(state)
         };
         emitters.insert(
             format!("cabin:{id}"),
@@ -264,7 +269,7 @@ pub(super) fn collect_emitters(state: &SessionState) -> BTreeMap<String, Emitter
                     floors: Vec::new(),
                 },
                 volume: super::FOOTSTEP_GAIN,
-                range: HEARING_RADIUS,
+                range: grid_hearing_radius(state),
                 directional: false,
                 facing: 0.0,
             },
@@ -311,7 +316,7 @@ pub(super) fn collect_emitters(state: &SessionState) -> BTreeMap<String, Emitter
                 },
                 volume: (number(&region["volume"]).unwrap_or(25.0).clamp(0.0, 100.0) / 100.0)
                     as f32,
-                range: HEARING_RADIUS.max(fade).max(1.0),
+                range: grid_hearing_radius(state).max(fade).max(1.0),
                 directional: false,
                 facing: 0.0,
             },

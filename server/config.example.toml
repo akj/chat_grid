@@ -16,6 +16,10 @@ max_message_bytes = 2000000
 # Secure-by-default: TLS is required unless you explicitly set this to true for local/dev.
 allow_insecure_ws = false
 
+[world]
+# Standard hearing range for voice and world sounds, in three-dimensional grid squares.
+hearing_radius = 20
+
 [tls]
 # Required when allow_insecure_ws = false.
 cert_file = ""

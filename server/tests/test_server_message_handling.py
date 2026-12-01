@@ -382,7 +382,7 @@ async def test_update_facing_does_not_sync_carried_items(
 
 @pytest.mark.asyncio
 async def test_welcome_presence_includes_facing(make_world) -> None:
-    world = make_world(grid_size=41)
+    world = make_world(grid_size=41, hearing_radius=32.5)
     server, transport = world.server, world.transport
     observer = world.join("observer", x=40, y=40, facing_deg=315)
     client = world.join("tester", x=5, y=5, client_id="u1", facing_deg=225)
@@ -391,6 +391,8 @@ async def test_welcome_presence_includes_facing(make_world) -> None:
 
     welcome = transport.last_packet_of_type(client, WelcomePacket)
     assert welcome.player.facingDeg == 225
+    assert welcome.worldConfig is not None
+    assert welcome.worldConfig["hearingRadius"] == 32.5
     assert welcome.users[0].id == observer.id
     assert welcome.users[0].facingDeg == 315
     assert welcome.serverInfo is not None

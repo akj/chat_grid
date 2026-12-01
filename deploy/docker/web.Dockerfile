@@ -3,6 +3,7 @@ WORKDIR /build/client
 COPY client/package.json client/package-lock.json ./
 RUN npm ci
 COPY client/ ./
+COPY server/app/default_hearing_radius.json /build/server/app/default_hearing_radius.json
 RUN npm run build
 
 FROM php:8.4-apache-bookworm

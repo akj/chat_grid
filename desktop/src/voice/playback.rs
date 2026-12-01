@@ -1,8 +1,4 @@
-use chatgrid::{
-    audio_render::StandardSource,
-    pcm::PcmSource,
-    world_audio::{HEARING_RADIUS, SharedAudioScene},
-};
+use chatgrid::{audio_render::StandardSource, pcm::PcmSource, world_audio::SharedAudioScene};
 use futures_util::StreamExt;
 use livekit::{prelude::RemoteAudioTrack, webrtc::audio_stream::native::NativeAudioStream};
 use rodio::mixer::Mixer;
@@ -19,13 +15,10 @@ pub async fn receive(track: RemoteAudioTrack, id: String, mixer: Mixer, scene: S
         NonZeroU32::new(RATE).unwrap(),
         6,
     );
-    mixer.add(StandardSource::for_user(
-        source,
-        scene,
-        id,
-        HEARING_RADIUS,
-        1.0,
-    ));
+    let Ok(range) = scene.read().map(|scene| scene.hearing_radius()) else {
+        return;
+    };
+    mixer.add(StandardSource::for_user(source, scene, id, range, 1.0));
     let mut stream = NativeAudioStream::new(track.rtc_track(), RATE as i32, 1);
     while let Some(frame) = stream.next().await {
         if let Err(mpsc::TrySendError::Disconnected(_)) = tx.try_send(
