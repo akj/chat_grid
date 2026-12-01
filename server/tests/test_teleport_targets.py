@@ -27,6 +27,19 @@ async def request(world, actor, kind, target_id, **extra):
 
 
 @pytest.mark.asyncio
+async def test_grid_reports_existing_landing_for_user_and_multisquare_item(world):
+    actor = world.join("Actor", x=5, y=5)
+    peer = world.join("Peer", x=5, y=5)
+    widget = world.server.item_service.default_item(actor, "widget")
+    widget.x = 4
+    widget.endX = 6
+    world.server.item_service.add_item(widget)
+    for kind, target in (("user", peer.id), ("item", widget.id)):
+        result = await request(world, actor, kind, target)
+        assert not result.ok and result.message == "Already here."
+
+
+@pytest.mark.asyncio
 async def test_user_snapshot_preserves_timing_facing_and_carried_items(world):
     actor = world.join("Actor", x=5, y=5, facing_deg=225)
     target = world.join("Target", x=9, y=8)

@@ -65,7 +65,6 @@ import {
   MOVE_COOLDOWN_MS,
   createInitialState,
   getFacingDirection,
-  itemOccupiesPosition,
   type StructurePreset,
   type GameMode,
   type PeerState,
@@ -2735,6 +2734,12 @@ function handleEffectSelectModeInput(code: string, key: string): void {
   }
 }
 
+function travelToListTarget(targetKind: 'user' | 'item', targetId: string | undefined): void {
+  if (!targetId) return;
+  state.mode = 'normal';
+  signaling.send({ type: 'teleport_to', targetKind, targetId });
+}
+
 /** Handles list navigation for nearby/known users and teleport-on-select. */
 function handleListModeInput(code: string, key: string): void {
   if (state.sortedPeerIds.length === 0) {
@@ -2776,14 +2781,7 @@ function handleListModeInput(code: string, key: string): void {
   }
 
   if (control.type === 'select') {
-    const entry = state.peers.get(state.sortedPeerIds[state.listIndex]);
-    if (!entry) return;
-    if (state.player.x === entry.x && state.player.y === entry.y && state.player.z === entry.z) {
-      updateStatus('Already here.');
-      return;
-    }
-    state.mode = 'normal';
-    signaling.send({ type: 'teleport_to', targetKind: 'user', targetId: entry.id });
+    travelToListTarget('user', state.sortedPeerIds[state.listIndex]);
     return;
   }
 
@@ -2816,14 +2814,7 @@ function handleListItemsModeInput(code: string, key: string): void {
     return;
   }
   if (control.type === 'select') {
-    const item = state.items.get(state.sortedItemIds[state.itemListIndex]);
-    if (!item) return;
-    if (itemOccupiesPosition(item, state.player.x, state.player.y, state.player.z)) {
-      updateStatus('Already here.');
-      return;
-    }
-    state.mode = 'normal';
-    signaling.send({ type: 'teleport_to', targetKind: 'item', targetId: item.id });
+    travelToListTarget('item', state.sortedItemIds[state.itemListIndex]);
     return;
   }
   if (control.type === 'cancel') {
