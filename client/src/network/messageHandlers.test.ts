@@ -82,25 +82,15 @@ it('dispatches a replaced session without treating it as ordinary chat or a reco
 });
 
 describe('other elevator passengers', () => {
-  const position = { type: 'update_position' as const, id: 'peer-1', x: 4, y: 4, facingDeg: 0 as const };
-  it('announces boarding and leaving once to a fellow passenger, including an exit over a gap', async () => {
-    const { handler, state, pushChatMessage } = setupRemoteMovement();
-    state.items.set('car-1', { id: 'car-1', title: 'West lift', type: 'elevator' } as WorldItem);
-    for (const z of [0, 1, 40]) {
-      await handler({ ...position, z, acousticZoneId: 'elevator:car-1' });
-    }
+  it('presents server notices once and does not infer a duplicate from movement', async () => {
+    const { handler, pushChatMessage } = setupRemoteMovement();
+    const position = { type: 'update_position' as const, id: 'peer-1', x: 4, y: 4, z: 40, facingDeg: 0 as const };
+    await handler({ ...position, acousticZoneId: 'elevator:car-1' });
+    const notice = { type: 'elevator_passenger', itemId: 'car-1', playerId: 'peer-1', event: 'entered', message: 'Other user entered West lift.' };
+    await handler(incomingMessageSchema.parse(notice));
     await handler({ ...position, z: 0, acousticZoneId: 'floor:0' });
+    await handler(incomingMessageSchema.parse({ ...notice, event: 'left', message: 'Other user left West lift.' }));
     expect(pushChatMessage.mock.calls).toEqual([['Other user entered West lift.'], ['Other user left West lift.']]);
-  });
-
-  it.each([
-    ['floor:40', 24, 1], ['floor:40', 25, 0], ['floor:0', 4, 0], ['elevator:other', 4, 0],
-  ] as const)('checks the departure doorway for listener %s at x=%d', async (zone, x, count) => {
-    const { handler, state, pushChatMessage } = setupRemoteMovement();
-    Object.assign(state.player, { x, y: 4, z: zone === 'floor:0' ? 0 : 40, acousticZoneId: zone });
-    Object.assign(state.peers.get('peer-1')!, { z: 40, acousticZoneId: 'elevator:car-1' });
-    await handler({ ...position, z: 0, acousticZoneId: 'floor:0' });
-    expect(pushChatMessage).toHaveBeenCalledTimes(count);
   });
 });
 

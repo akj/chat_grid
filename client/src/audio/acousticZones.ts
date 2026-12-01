@@ -1,13 +1,8 @@
-import { HEARING_RADIUS, type WorldItem } from '../state/gameState';
+import { type WorldItem } from '../state/gameState';
 import { resolveWorldItemSourcePosition } from './worldItemPosition';
 
-const ELEVATOR_OPEN_SECONDS = 2.563107;
-const ELEVATOR_CLOSE_SECONDS = 3.765601;
-
-type Transition = {
-  state: string;
-  startedAtMs: number;
-};
+type Phase = NonNullable<WorldItem['elevatorAcousticPhase']>;
+type Transition = { phase: Phase; receivedAtMs: number };
 
 /** Returns the acoustic zone occupied by a user standing on a floor. */
 export function floorAcousticZoneId(z: number): string {
@@ -35,28 +30,6 @@ function parseElevatorZone(zoneId: string): string | null {
   return zoneId.startsWith('elevator:') ? zoneId.slice('elevator:'.length) || null : null;
 }
 
-type ZonedPosition = { x: number; y: number; z: number; acousticZoneId: string };
-
-/** Report another passenger crossing the doorway to the cabin and its nearby landing. */
-export function elevatorPresenceNotice(
-  previous: ZonedPosition & { nickname: string },
-  next: ZonedPosition,
-  listener: ZonedPosition,
-  items: ReadonlyMap<string, WorldItem>,
-): string | undefined {
-  if (previous.acousticZoneId === next.acousticZoneId || previous.nickname === 'user...') return;
-  const entering = parseElevatorZone(next.acousticZoneId);
-  const cabinId = entering ?? parseElevatorZone(previous.acousticZoneId);
-  if (!cabinId) return;
-  // An exit can land the passenger several floors below the doorway.
-  const doorway = entering ? next : previous;
-  if (listener.acousticZoneId !== doorway.acousticZoneId && (
-    listener.acousticZoneId !== floorAcousticZoneId(doorway.z)
-    || Math.hypot(listener.x - doorway.x, listener.y - doorway.y) > HEARING_RADIUS
-  )) return;
-  return `${previous.nickname} ${entering ? 'entered' : 'left'} ${items.get(cabinId)?.title || 'the elevator'}.`;
-}
-
 /** Tracks local door progress and resolves transmission between acoustic zones. */
 export class AcousticZoneRuntime {
   private readonly transitions = new Map<string, Transition>();
@@ -66,11 +39,10 @@ export class AcousticZoneRuntime {
     for (const item of items) {
       if (item.type !== 'elevator') continue;
       validIds.add(item.id);
-      const state = String(item.params.state ?? 'idle');
+      const phase = item.elevatorAcousticPhase;
       const previous = this.transitions.get(item.id);
-      if (!previous || previous.state !== state) {
-        this.transitions.set(item.id, { state, startedAtMs: nowMs });
-      }
+      if (!phase) this.transitions.delete(item.id);
+      else if (previous?.phase !== phase) this.transitions.set(item.id, { phase, receivedAtMs: nowMs });
     }
     for (const itemId of this.transitions.keys()) {
       if (!validIds.has(itemId)) this.transitions.delete(itemId);
@@ -81,13 +53,11 @@ export class AcousticZoneRuntime {
     const state = String(item.params.state ?? 'idle');
     if (state === 'door_open') return 1;
     const transition = this.transitions.get(item.id);
-    const elapsedSeconds = Math.max(0, (nowMs - (transition?.startedAtMs ?? nowMs)) / 1000);
-    if (state === 'opening' || state === 'arriving') {
-      return Math.min(1, elapsedSeconds / ELEVATOR_OPEN_SECONDS);
-    }
-    if (state === 'closing') {
-      return Math.max(0, 1 - elapsedSeconds / ELEVATOR_CLOSE_SECONDS);
-    }
+    if (!transition || transition.phase.state !== state) return 0;
+    const { phase, receivedAtMs } = transition;
+    const progress = Math.min(1, Math.max(0, phase.elapsedMs + nowMs - receivedAtMs) / phase.durationMs);
+    if (state === 'opening' || state === 'arriving') return progress;
+    if (state === 'closing') return 1 - progress;
     return 0;
   }
 

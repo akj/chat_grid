@@ -327,6 +327,8 @@ fn cabin_ambience_is_centered_for_riders_and_fades_through_real_door_phases() {
     let mut scene = scene(&state);
     assert!(scene.playback_specs(&BTreeSet::new()).is_empty());
     state.items.get_mut("lift").unwrap()["params"]["state"] = json!("opening");
+    state.items.get_mut("lift").unwrap()["elevatorAcousticPhase"] =
+        json!({"id":1,"state":"opening","elapsedMs":0,"durationMs":2600});
     let now = Instant::now();
     scene.update_at(&state, AudioSettings::default(), now);
     assert!(scene.mix_emitter("cabin:lift").gain < 0.001);
@@ -337,7 +339,7 @@ fn cabin_ambience_is_centered_for_riders_and_fades_through_real_door_phases() {
         1.0,
         0.0,
         AudioLayer::Item,
-        now + Duration::from_secs_f32(super::super::OPEN_SECONDS / 2.0),
+        now + Duration::from_millis(1300),
     );
     assert!((halfway.gain - 0.5).abs() < 0.001);
     state.items.get_mut("lift").unwrap()["params"]["state"] = json!("moving");

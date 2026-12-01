@@ -385,3 +385,10 @@ Metadata hides dependent controls with `visibleWhen: {"emitSound": "!"}`. Facing
 An `item_update` can target a ground item anywhere in the world or an item held by the caller. The server checks the current carrier, ownership and edit permissions on each request.
 
 Item catalog entries may include `interactionMetadata` for controls outside the property editor. `secondaryUse` reports whether an item plugin has a secondary-use handler. Whiteboards expose `maxEntries` and `maxMessageLength` from their authoritative item definition. Web and native clients use these values for add availability and text entry limits. The server validates every operation against the same definition.
+
+
+Outbound elevator items may include `elevatorAcousticPhase`, with the server's
+phase `id`, `state`, sampled `elapsedMs` and total `durationMs`. This transient
+presentation data is excluded from persisted items and checkpoint data. The
+server refreshes it for full world snapshots and item upserts. Clients use it to
+continue cabin transmission fades across late joins and reconnects.

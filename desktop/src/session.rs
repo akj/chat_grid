@@ -494,8 +494,26 @@ mod tests {
             ] {
                 let _ = socket.send(Message::Text(packet.to_string().into()));
             }
-            assert!(matches!(socket.read(), Ok(Message::Close(_))));
-            let _ = socket.flush();
+            // The terminal client may drop the TCP stream with this fixture's
+            // late world frame still unread. Windows can report that as a reset
+            // instead of delivering the already-written WebSocket close frame.
+            match socket.read() {
+                Ok(Message::Close(_)) => {
+                    let _ = socket.flush();
+                }
+                Err(tungstenite::Error::ConnectionClosed | tungstenite::Error::AlreadyClosed) => {}
+                Err(tungstenite::Error::Protocol(
+                    tungstenite::error::ProtocolError::ResetWithoutClosingHandshake,
+                )) => {}
+                Err(tungstenite::Error::Io(error))
+                    if matches!(
+                        error.kind(),
+                        std::io::ErrorKind::ConnectionReset
+                            | std::io::ErrorKind::ConnectionAborted
+                            | std::io::ErrorKind::UnexpectedEof
+                    ) => {}
+                other => panic!("Expected terminal socket closure, received {other:?}"),
+            }
         });
         let session = Session::connect(&format!("http://{address}/grid/")).unwrap();
         assert!(matches!(next_event(&session), SessionEvent::Connected));

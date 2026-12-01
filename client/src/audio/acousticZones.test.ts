@@ -44,18 +44,35 @@ describe('AcousticZoneRuntime', () => {
   it('ramps transmission in while opening and out while closing', () => {
     const runtime = new AcousticZoneRuntime();
     const opening = elevator('opening');
+    opening.elevatorAcousticPhase = { id: 1, state: 'opening', elapsedMs: 0, durationMs: 2600 };
     const items = new Map([['car-1', opening]]);
     runtime.sync(items.values(), 0);
 
     const cabin = elevatorAcousticZoneId('car-1');
     const floor = floorAcousticZoneId(0);
     expect(runtime.transmission(cabin, floor, items, 0)).toBe(0);
-    expect(runtime.transmission(cabin, floor, items, 1300)).toBeGreaterThan(0.5);
+    expect(runtime.transmission(cabin, floor, items, 1300)).toBe(0.5);
 
     opening.params.state = 'closing';
+    opening.elevatorAcousticPhase = { id: 2, state: 'closing', elapsedMs: 0, durationMs: 3700 };
     runtime.sync(items.values(), 3000);
     expect(runtime.transmission(cabin, floor, items, 3000)).toBe(1);
     expect(runtime.transmission(cabin, floor, items, 7000)).toBe(0);
+  });
+
+  it('joins and reconnects partway through the server phase without restarting its fade', () => {
+    const item = elevator('arriving');
+    item.elevatorAcousticPhase = { id: 10, state: 'arriving', elapsedMs: 1500, durationMs: 3000 };
+    const first = new AcousticZoneRuntime();
+    first.sync([item], 100);
+    expect(first.doorTransmission(item, 100)).toBe(0.5);
+    first.sync([item], 600);
+    expect(first.doorTransmission(item, 600)).toBeCloseTo(2 / 3);
+    item.elevatorAcousticPhase = { id: 10, state: 'arriving', elapsedMs: 2250, durationMs: 3000 };
+    const reconnected = new AcousticZoneRuntime();
+    reconnected.sync([item], 0);
+    expect(reconnected.doorTransmission(item, 0)).toBe(0.75);
+    expect(reconnected.doorTransmission(item, 750)).toBe(1);
   });
 
   it('keeps a closed landed cabin subscribed but disconnects it while moving', () => {

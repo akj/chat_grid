@@ -920,44 +920,6 @@ pub(super) fn occupied_elevator(state: &SessionState) -> Option<&str> {
         .map(|_| id)
 }
 
-/// Announce crossings to riders and to people within hearing range of that doorway.
-pub(super) fn elevator_notice(state: &SessionState, packet: &Value) -> Option<String> {
-    if packet["type"] != "update_position" {
-        return None;
-    }
-    let listener = state.player.as_ref()?;
-    let previous = state.users.get(packet["id"].as_str()?)?;
-    let name = previous["nickname"].as_str()?;
-    let old = previous["acousticZoneId"].as_str()?;
-    let new = packet["acousticZoneId"].as_str()?;
-    if old == new || name == "user..." {
-        return None;
-    }
-    let (id, doorway, verb) = if let Some(id) = new.strip_prefix("elevator:") {
-        (id, packet, "entered")
-    } else {
-        (old.strip_prefix("elevator:")?, previous, "left")
-    };
-    let zone = doorway["acousticZoneId"].as_str()?;
-    if listener.acoustic_zone_id != zone {
-        let z = doorway["z"].as_i64()?;
-        let dx = f64::from(listener.x) - doorway["x"].as_f64()?;
-        let dy = f64::from(listener.y) - doorway["y"].as_f64()?;
-        if listener.acoustic_zone_id != format!("floor:{z}")
-            || dx.hypot(dy) > chatgrid::world_audio::HEARING_RADIUS
-        {
-            return None;
-        }
-    }
-    let title = state
-        .items
-        .get(id)
-        .and_then(|item| item["title"].as_str())
-        .filter(|s| !s.is_empty())
-        .unwrap_or("the elevator");
-    Some(format!("{name} {verb} {title}."))
-}
-
 pub(super) fn elevator_floors(state: &SessionState, id: &str) -> Option<(String, Vec<Row>)> {
     if occupied_elevator(state)? != id {
         return None;
@@ -1120,21 +1082,6 @@ mod tests {
         assert!(!item_at(&lift, 5, 6, 20));
         lift["carrierId"] = json!("peer");
         assert!(!item_at(&lift, 5, 6, 40));
-    }
-    #[test]
-    fn passenger_falling_after_exit_is_heard_at_departure_and_inside_the_car() {
-        use serde_json::json;
-        let mut state = super::SessionState::default();
-        state.apply(&json!({"type":"welcome","player":{"id":"self","x":0,"y":0,"z":20,"facingDeg":0,"acousticZoneId":"floor:20"},"users":[{"id":"peer","nickname":"Alex","x":3,"y":4,"z":20,"acousticZoneId":"elevator:c"}],"items":[{"id":"c","type":"elevator","title":"Studio lift"}]})).unwrap();
-        let exit = json!({"type":"update_position","id":"peer","x":3,"y":4,"z":0,"acousticZoneId":"floor:0"});
-        assert_eq!(
-            super::elevator_notice(&state, &exit).as_deref(),
-            Some("Alex left Studio lift.")
-        );
-        state.player.as_mut().unwrap().acoustic_zone_id = "elevator:c".into();
-        assert!(super::elevator_notice(&state, &exit).is_some());
-        state.player.as_mut().unwrap().acoustic_zone_id = "floor:0".into();
-        assert!(super::elevator_notice(&state, &exit).is_none());
     }
     #[test]
     fn rider_floor_choices_follow_the_car_and_distinguish_open_air() {

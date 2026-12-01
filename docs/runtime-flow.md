@@ -256,3 +256,12 @@ the item editor. Repeated adjustments start from each accepted canonical value.
 The client does not alter item parameters or preview a setting before acceptance;
 permission failures leave the shared item unchanged. Replies from an earlier use
 session cannot announce, preview, or consume a newer session's pending change.
+
+
+Elevator door phases begin on the server before their state and sounds are
+published. Outbound items sample that phase's elapsed and total duration, so a
+listener joining or reconnecting during a phase renders the remaining fade.
+Both clients interpolate locally for continuous playback. Cabin and landing
+passenger notices are targeted by the server when boarding or leaving succeeds,
+including an exit that falls to a lower platform. Chimes and door recordings
+continue to use the existing server sound packets and direction selection.

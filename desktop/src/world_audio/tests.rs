@@ -96,7 +96,10 @@ fn cabin_transmission_follows_real_open_close_timing_and_never_leaks_in_transit(
     );
     state.items.get_mut("car").unwrap()["params"]["state"] = json!("opening");
     scene.update_at(&state, AudioSettings::default(), now);
-    let halfway = now + Duration::from_secs_f32(OPEN_SECONDS / 2.0);
+    state.items.get_mut("car").unwrap()["elevatorAcousticPhase"] =
+        json!({"id":1,"state":"opening","elapsedMs":0,"durationMs":2600});
+    scene.update_at(&state, AudioSettings::default(), now);
+    let halfway = now + Duration::from_millis(1300);
     assert!(
         (scene
             .mix_at(&outside, 20.0, 1.0, AudioLayer::Voice, halfway)
@@ -106,6 +109,8 @@ fn cabin_transmission_follows_real_open_close_timing_and_never_leaks_in_transit(
             < 0.001
     );
     state.items.get_mut("car").unwrap()["params"]["state"] = json!("closing");
+    state.items.get_mut("car").unwrap()["elevatorAcousticPhase"] =
+        json!({"id":2,"state":"closing","elapsedMs":0,"durationMs":3700});
     scene.update_at(&state, AudioSettings::default(), halfway);
     assert_eq!(
         scene
@@ -395,4 +400,49 @@ fn boarding_starts_once_forced_steps_are_silent_and_manual_steps_remain() {
     state.apply(&packet).unwrap();
     packet["ridingTravelatorId"] = Value::Null;
     assert!(runtime.handle_packet(&state, &packet).is_empty());
+}
+
+#[test]
+fn late_join_and_reconnect_continue_the_server_door_timeline() {
+    let mut state = world();
+    state.player.as_mut().unwrap().acoustic_zone_id = "elevator:car".into();
+    state.items.insert("car".into(), json!({"id":"car","type":"elevator","params":{"state":"arriving"},"elevatorAcousticPhase":{"id":10,"state":"arriving","elapsedMs":1500,"durationMs":3000}}));
+    let now = Instant::now();
+    let outside = source(0.0, 0.0, 0.0, "floor:0");
+    let mut scene = AudioScene::default();
+    scene.update_at(&state, AudioSettings::default(), now);
+    assert_eq!(
+        scene
+            .mix_at(&outside, 20.0, 1.0, AudioLayer::Voice, now)
+            .gain,
+        0.5
+    );
+    scene.update_at(
+        &state,
+        AudioSettings::default(),
+        now + Duration::from_millis(500),
+    );
+    assert!(
+        (scene
+            .mix_at(
+                &outside,
+                20.0,
+                1.0,
+                AudioLayer::Voice,
+                now + Duration::from_millis(500)
+            )
+            .gain
+            - 2.0 / 3.0)
+            .abs()
+            < 0.001
+    );
+    state.items.get_mut("car").unwrap()["elevatorAcousticPhase"]["elapsedMs"] = json!(2250);
+    let mut reconnected = AudioScene::default();
+    reconnected.update_at(&state, AudioSettings::default(), now);
+    assert_eq!(
+        reconnected
+            .mix_at(&outside, 20.0, 1.0, AudioLayer::Voice, now)
+            .gain,
+        0.75
+    );
 }
