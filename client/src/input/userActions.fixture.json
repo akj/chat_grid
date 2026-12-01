@@ -1,0 +1,7 @@
+[
+  { "id": "message", "label": "Write privately", "tooltip": "Send private text." },
+  { "id": "mute", "label": "Mute voice for me", "tooltip": "Mute this person." },
+  { "id": "unknown", "label": "Future action" },
+  { "id": "unmute", "label": "Unmute voice for me" },
+  { "id": "teleport", "label": "Visit", "tooltip": "Go to this person." }
+]

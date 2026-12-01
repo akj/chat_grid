@@ -63,6 +63,35 @@ ADMIN_MENU_ACTION_DEFINITIONS: tuple[AdminMenuActionDefinition, ...] = (
     },
 )
 
+_USER_ACTIONS = (
+    {
+        "id": "mute",
+        "label": "Mute voice for me",
+        "tooltip": "Turn off this person's voice for you.",
+    },
+    {
+        "id": "unmute",
+        "label": "Unmute voice for me",
+        "tooltip": "Turn on this person's voice for you.",
+    },
+    {
+        "id": "teleport",
+        "label": "Teleport",
+        "tooltip": "Travel to this user's location.",
+    },
+    {
+        "id": "message",
+        "label": "Send private message",
+        "tooltip": "Send a message only to this person.",
+    },
+)
+
+
+def user_actions(can_chat: bool) -> list[dict[str, str]]:
+    """Describe user-list actions for the listener's current grants."""
+    return [row for row in _USER_ACTIONS if can_chat or row["id"] != "message"]
+
+
 ITEM_MANAGEMENT_ACTION_DEFINITIONS: tuple[ItemManagementActionDefinition, ...] = (
     {
         "id": "duplicate",

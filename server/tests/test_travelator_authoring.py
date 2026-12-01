@@ -40,6 +40,17 @@ def test_projection_owns_axes_ranges_reversal_and_turning():
     assert authoring.new_draft(1000000, 0, 0).endX == 999999
 
 
+def test_relative_adjustments_resolve_from_projected_values_and_boundaries():
+    east = belt()
+    moved = authoring.set_field(east, "setEnd", None, "next")
+    assert moved.endX == east.endX + 1
+    page = authoring.set_field(east, "secondsPerSquare", None, "pageUp")
+    assert page.secondsPerSquare > east.secondsPerSquare
+    assert authoring.set_field(east, "direction", None, "previous").direction == (0, 1)
+    with pytest.raises(TravelatorError):
+        authoring.set_field(east, "name", None, "next")
+
+
 async def request(world, actor, action, **values):
     world.transport.clear()
     await world.server._handle_message(
@@ -223,6 +234,72 @@ async def test_concurrent_axis_change_rejects_stale_geometry_atomically(world):
     )
     assert not invalid.ok and "platform" in invalid.message
     assert invalid.draft == changed.draft
+
+
+@pytest.mark.asyncio
+async def test_relative_operation_uses_live_revision_and_live_value(world):
+    actor = world.join("builder")
+    created = await request(
+        world, actor, "create", draft=authoring.draft_values(belt())
+    )
+    changed = await request(
+        world,
+        actor,
+        "set",
+        travelatorId=created.travelatorId,
+        expectedRevision=created.revision,
+        field="setEnd",
+        operation="next",
+    )
+    assert changed.ok and changed.draft["endX"] == 5
+    stale = await request(
+        world,
+        actor,
+        "set",
+        travelatorId=created.travelatorId,
+        expectedRevision=created.revision,
+        field="setEnd",
+        operation="next",
+    )
+    assert not stale.ok and stale.draft == changed.draft
+
+
+@pytest.mark.asyncio
+async def test_relative_boundary_rejection_returns_canonical_projection_for_existing_and_draft(
+    world,
+):
+    actor = world.join("builder")
+    edge_draft = authoring.draft_values(belt(startX=999997, endX=1000000))
+    failed_draft = await request(
+        world, actor, "set", draft=edge_draft, field="setEnd", operation="next"
+    )
+    assert not failed_draft.ok
+    assert failed_draft.draft == edge_draft and failed_draft.fields
+
+    created = await request(
+        world, actor, "create", draft=authoring.draft_values(belt())
+    )
+    changed = await request(
+        world,
+        actor,
+        "set",
+        travelatorId=created.travelatorId,
+        expectedRevision=created.revision,
+        field="secondsPerSquare",
+        value=1.0,
+    )
+    assert changed.ok
+    boundary = await request(
+        world,
+        actor,
+        "set",
+        travelatorId=created.travelatorId,
+        expectedRevision=changed.revision,
+        field="secondsPerSquare",
+        operation="next",
+    )
+    assert not boundary.ok and boundary.draft == changed.draft
+    assert boundary.revision == changed.revision
 
 
 @pytest.mark.asyncio

@@ -53,7 +53,7 @@ describe('platform coordinate editing', () => {
       { id: 'caption', label: 'Caption', tooltip: '', valueType: 'text', maxLength: 50, value: 'Old caption' },
     );
     test.controller.handleActions('Enter', 'Enter');
-    expect(test.send.mock.lastCall![0]).toMatchObject({ field: 'futureToggle', value: false });
+    expect(test.send.mock.lastCall![0]).toMatchObject({ field: 'futureToggle', operation: 'next' });
     test.controller.handleActionResult({ ok: true, requestId: test.send.mock.lastCall![0].requestId, message: '', platformId: 'ground' });
     test.controller.handleActions('ArrowDown', 'ArrowDown');
     test.controller.handleActions('Enter', 'Enter');
@@ -74,10 +74,10 @@ describe('platform coordinate editing', () => {
     expect(updateStatus.mock.lastCall?.[0]).toContain('Choose the footstep sounds');
     updateStatus.mockClear();
     controller.handleActions('ArrowRight', 'ArrowRight');
-    expect(send.mock.lastCall?.[0]).toMatchObject({ type: 'platform_update', field: 'footstepSet', value: 'wood', expectedRevision: expect.any(String) });
+    expect(send.mock.lastCall?.[0]).toMatchObject({ type: 'platform_update', field: 'footstepSet', operation: 'next', expectedRevision: expect.any(String) });
     expect(updateStatus).not.toHaveBeenCalled();
     state.platforms.set('ground', { ...state.platforms.get('ground')!, footstepSet: 'wood' });
-    controller.handleActionResult({ ok: true, requestId: send.mock.lastCall![0].requestId, platformId: 'ground', message: '' });
+    controller.handleActionResult({ ok: true, requestId: send.mock.lastCall![0].requestId, platformId: 'ground', message: 'Wood' });
     expect(updateStatus).toHaveBeenLastCalledWith('Wood');
     controller.handleActions('Enter', 'Enter');
     const selector = openOptionSelector.mock.lastCall![0];
@@ -116,14 +116,24 @@ describe('platform coordinate editing', () => {
     expect(updateStatus.mock.lastCall?.[0]).toContain('Range: -1000000 to 1000000 step 1.');
     updateStatus.mockClear();
     controller.handleActions('ArrowLeft', 'ArrowLeft');
-    expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'platform_update', platformId: 'ground', field: 'startX', value: -1, expectedRevision: expect.any(String) }));
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'platform_update', platformId: 'ground', field: 'startX', operation: 'previous', expectedRevision: expect.any(String) }));
     expect(updateStatus).not.toHaveBeenCalled();
     state.platforms.set('ground', { ...state.platforms.get('ground')!, startX: -1 });
-    controller.handleActionResult({ ok: true, requestId: send.mock.lastCall![0].requestId, platformId: 'ground', message: 'Platform saved.' });
+    controller.handleActionResult({ ok: true, requestId: send.mock.lastCall![0].requestId, platformId: 'ground', message: '-1' });
     expect(updateStatus).toHaveBeenLastCalledWith('-1');
     controller.handleActions('ArrowRight', 'ArrowRight');
     controller.handleActionResult({ ok: false, requestId: send.mock.lastCall![0].requestId, message: 'Platform overlaps Bridge.' });
     expect(updateStatus).toHaveBeenLastCalledWith('Platform overlaps Bridge.');
+  });
+
+  it('sends a relative arrow intent at the projected platform coordinate bound', () => {
+    const { controller, state, send } = setup();
+    state.platforms.set('ground', { ...state.platforms.get('ground')!, startX: 1000000, endX: 1000000 });
+    controller.openList(); controller.handleList('ArrowDown', 'ArrowDown'); controller.handleList('Enter', 'Enter');
+    controller.handleActions('ArrowDown', 'ArrowDown');
+    controller.handleActions('ArrowRight', 'ArrowRight');
+    expect(send.mock.lastCall![0]).toMatchObject({ type: 'platform_update', field: 'startX', operation: 'next' });
+    expect(send.mock.lastCall![0]).not.toHaveProperty('value');
   });
 
   it('edits teleportable with shared boolean help, Enter, and confirmed value echo', () => {
@@ -137,10 +147,10 @@ describe('platform coordinate editing', () => {
     expect(updateStatus.mock.lastCall?.[0]).toContain('Whether list travel and item teleports may land on this platform.');
     updateStatus.mockClear();
     controller.handleActions('Enter', 'Enter');
-    expect(send.mock.lastCall?.[0]).toMatchObject({ type: 'platform_update', platformId: 'ground', field: 'teleportable', value: false, expectedRevision: expect.any(String) });
+    expect(send.mock.lastCall?.[0]).toMatchObject({ type: 'platform_update', platformId: 'ground', field: 'teleportable', operation: 'next', expectedRevision: expect.any(String) });
     expect(updateStatus).not.toHaveBeenCalled();
     state.platforms.set('ground', { ...state.platforms.get('ground')!, teleportable: false });
-    controller.handleActionResult({ ok: true, requestId: send.mock.lastCall![0].requestId, platformId: 'ground', message: '' });
+    controller.handleActionResult({ ok: true, requestId: send.mock.lastCall![0].requestId, platformId: 'ground', message: 'off' });
     expect(updateStatus).toHaveBeenLastCalledWith('off');
   });
 
@@ -206,7 +216,7 @@ describe('platform coordinate editing', () => {
     expect(state.mode).toBe('worldBuilderPlatformActions');
     expect(updateStatus).not.toHaveBeenCalled();
     state.platforms.set('ground', { ...state.platforms.get('ground')!, name: 'Studio' });
-    controller.handleActionResult({ ok: true, requestId: newRequestId, platformId: 'ground', message: 'Saved.' });
+    controller.handleActionResult({ ok: true, requestId: newRequestId, platformId: 'ground', message: 'Studio' });
     expect(updateStatus).toHaveBeenLastCalledWith('Studio');
   });
 
@@ -232,7 +242,7 @@ describe('platform coordinate editing', () => {
     const afterReset = send.mock.lastCall![0].requestId;
     controller.handleActionResult({ ok: false, requestId: beforeReset, message: 'Old response.' });
     state.platforms.set('ground', { ...state.platforms.get('ground')!, startX: -1 });
-    controller.handleActionResult({ ok: true, requestId: afterReset, platformId: 'ground', message: 'Saved.' });
+    controller.handleActionResult({ ok: true, requestId: afterReset, platformId: 'ground', message: '-1' });
     expect(updateStatus).toHaveBeenLastCalledWith('-1');
   });
 
@@ -246,7 +256,7 @@ describe('platform coordinate editing', () => {
     state.nicknameInput = '100';
     controller.handleEdit('Enter', 'Enter');
     state.platforms.set('ground', { ...state.platforms.get('ground')!, startX: 40, endX: 100 });
-    controller.handleActionResult({ ok: true, requestId: send.mock.lastCall![0].requestId, platformId: 'ground', message: 'Saved.' });
+    controller.handleActionResult({ ok: true, requestId: send.mock.lastCall![0].requestId, platformId: 'ground', message: '40 to 100' });
     expect(updateStatus).toHaveBeenLastCalledWith('40 to 100');
   });
 
@@ -274,9 +284,9 @@ describe('platform coordinate editing', () => {
     for (let i = 0; i < 3; i++) controller.handleActions('ArrowLeft', 'ArrowLeft');
     expect(send).toHaveBeenCalledTimes(1);
     for (let value = -1; value >= -3; value--) {
-      expect(send.mock.lastCall![0].value).toBe(value);
+      expect(send.mock.lastCall![0]).toMatchObject({ field: 'startX', operation: 'previous' });
       state.platforms.set('ground', { ...state.platforms.get('ground')!, startX: value });
-      controller.handleActionResult({ ok: true, requestId: send.mock.lastCall![0].requestId, platformId: 'ground', message: '' });
+      controller.handleActionResult({ ok: true, requestId: send.mock.lastCall![0].requestId, platformId: 'ground', message: String(value) });
     }
     expect(send).toHaveBeenCalledTimes(3);
     expect(updateStatus).toHaveBeenLastCalledWith('-3');
@@ -310,9 +320,9 @@ describe('platform coordinate editing', () => {
     updateStatus.mockClear();
 
     for (const [property, value] of [['startX', -1], ['startX', -2], ['startY', -1], ['startY', -2]] as const) {
-      expect(send.mock.lastCall![0]).toMatchObject({ field: property, value });
+      expect(send.mock.lastCall![0]).toMatchObject({ field: property, operation: 'previous' });
       state.platforms.set('ground', { ...state.platforms.get('ground')!, [property]: value });
-      controller.handleActionResult({ ok: true, requestId: send.mock.lastCall![0].requestId, platformId: 'ground', message: '' });
+      controller.handleActionResult({ ok: true, requestId: send.mock.lastCall![0].requestId, platformId: 'ground', message: String(value) });
     }
 
     expect(send).toHaveBeenCalledTimes(4);
@@ -336,14 +346,14 @@ describe('platform coordinate editing', () => {
     controller.handleActionResult({ ok: false, requestId: send.mock.lastCall![0].requestId, message: 'Would strand an item.' });
     expect(updateStatus).toHaveBeenLastCalledWith('Would strand an item.');
     expect(send).toHaveBeenCalledTimes(2);
-    expect(send.mock.lastCall![0]).toMatchObject({ field: 'startY', value: -1 });
+    expect(send.mock.lastCall![0]).toMatchObject({ field: 'startY', operation: 'previous' });
     state.platforms.set('ground', { ...state.platforms.get('ground')!, startY: -1 });
-    controller.handleActionResult({ ok: true, requestId: send.mock.lastCall![0].requestId, platformId: 'ground', message: '' });
+    controller.handleActionResult({ ok: true, requestId: send.mock.lastCall![0].requestId, platformId: 'ground', message: '-1' });
     expect(send).toHaveBeenCalledTimes(2);
     expect(updateStatus).toHaveBeenLastCalledWith('-1');
   });
 
-  it('silently skips a queued boundary on a property the user has left', () => {
+  it('sends queued boundary intents for server rejection and continues other rows', () => {
     const { controller, state, send, cancel } = setup();
     state.platforms.set('ground', { ...state.platforms.get('ground')!, startX: -999999 });
     controller.openList();
@@ -356,9 +366,11 @@ describe('platform coordinate editing', () => {
     controller.handleActions('ArrowLeft', 'ArrowLeft');
 
     state.platforms.set('ground', { ...state.platforms.get('ground')!, startX: -1000000 });
-    controller.handleActionResult({ ok: true, requestId: send.mock.lastCall![0].requestId, platformId: 'ground', message: '' });
-    expect(cancel).not.toHaveBeenCalled();
-    expect(send.mock.lastCall![0]).toMatchObject({ field: 'startY', value: -1 });
+    controller.handleActionResult({ ok: true, requestId: send.mock.lastCall![0].requestId, platformId: 'ground', message: '-1000000' });
+    expect(send.mock.lastCall![0]).toMatchObject({ field: 'startX', operation: 'previous' });
+    controller.handleActionResult({ ok: false, requestId: send.mock.lastCall![0].requestId, message: 'End of range.' });
+    expect(cancel).toHaveBeenCalled();
+    expect(send.mock.lastCall![0]).toMatchObject({ field: 'startY', operation: 'previous' });
   });
 
   it('calculates a queued property adjustment from the normalized server bounds', () => {
@@ -376,11 +388,11 @@ describe('platform coordinate editing', () => {
     updateStatus.mockClear();
 
     state.platforms.set('ground', { ...state.platforms.get('ground')!, startX: 40, endX: 100 });
-    controller.handleActionResult({ ok: true, requestId: send.mock.lastCall![0].requestId, platformId: 'ground', message: '' });
-    expect(send.mock.lastCall![0]).toMatchObject({ field: 'endX', value: 101 });
+    controller.handleActionResult({ ok: true, requestId: send.mock.lastCall![0].requestId, platformId: 'ground', message: '40 to 100' });
+    expect(send.mock.lastCall![0]).toMatchObject({ field: 'endX', operation: 'next' });
     expect(updateStatus).not.toHaveBeenCalled();
     state.platforms.set('ground', { ...state.platforms.get('ground')!, endX: 101 });
-    controller.handleActionResult({ ok: true, requestId: send.mock.lastCall![0].requestId, platformId: 'ground', message: '' });
+    controller.handleActionResult({ ok: true, requestId: send.mock.lastCall![0].requestId, platformId: 'ground', message: '101' });
     expect(updateStatus).toHaveBeenLastCalledWith('101');
   });
   it('keeps the displayed revision while a typed edit is open', () => {

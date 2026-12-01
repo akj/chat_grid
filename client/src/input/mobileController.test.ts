@@ -101,6 +101,8 @@ function setupHarness(privateMessageAction = false) {
           ]
         : mode === 'listUsers'
           ? privateMessageAction ? getUserActions(peer.id, {
+              actions: [{ id: 'message', label: 'Send private message' }],
+              teleport: vi.fn(),
               getPeer: () => peer,
               isMuted: () => false,
               toggleMute: vi.fn(),
@@ -329,7 +331,7 @@ describe('mobile controls', () => {
       const row = element('selectedUserRow');
       row.focus();
       row.dispatchEvent(new Event('contextmenu', { bubbles: true, cancelable: true }));
-      element('commandList').querySelector<HTMLButtonElement>('[data-command-id="sendPrivateMessage"]')!.click();
+      element('commandList').querySelector<HTMLButtonElement>('[data-command-id="message"]')!.click();
       expect(harness.getMode()).toBe('chat');
       expect(document.activeElement).toBe(element('canvas'));
       expect(element('container').classList.contains('hidden')).toBe(true);

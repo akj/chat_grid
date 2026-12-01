@@ -6,6 +6,7 @@ import pytest
 from pydantic import ValidationError
 
 from app.config import RateLimitsConfigSection
+from app.builder_list import sort_key
 from app.models import (
     Travelator,
     TravelatorActionResultPacket,
@@ -99,7 +100,12 @@ async def test_authorized_mutations_and_public_hydration(world):
         isinstance(p, TravelatorUpsertPacket)
         for _, p in world.transport.all_deliveries()
     )
-    assert public_world(world.server)["travelators"] == [belt.model_dump()]
+    public_belt = public_world(world.server)["travelators"][0]
+    assert {
+        key: value for key, value in public_belt.items() if key != "sortKey"
+    } == belt.model_dump(exclude={"sortKey"})
+    assert public_belt["sortKey"] == sort_key(belt.floorZ, belt.name, belt.id)
+    assert "sortKey" not in world.server.travelator_service.dump_state()[0]
     await world.server._handle_message(
         builder,
         json.dumps(

@@ -18,6 +18,7 @@ export type AdminRoleSummary = {
   isSystem: boolean;
   userCount: number;
   permissions: string[];
+  deleteAction: { label: string; tooltip: string; unavailableMessage?: string };
 };
 
 export type AdminUserSummary = {
@@ -120,8 +121,8 @@ export function createAdminController(deps: AdminControllerDeps): {
   }
 
   function handleAdminRolesList(message: Extract<IncomingMessage, { type: 'admin_roles_list' }>): void {
-    adminRoles = [...message.roles].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
-    adminPermissionKeys = [...message.permissionKeys].sort((a, b) => a.localeCompare(b));
+    adminRoles = message.roles;
+    adminPermissionKeys = message.permissionKeys;
     adminPermissionTooltips = { ...(message.permissionTooltips ?? {}) };
     if (adminPendingUserAction === 'set_role' && adminSelectedUsername) {
       deps.state.mode = 'adminUserRoleSelect';
@@ -153,7 +154,7 @@ export function createAdminController(deps: AdminControllerDeps): {
   }
 
   function handleAdminUsersList(message: Extract<IncomingMessage, { type: 'admin_users_list' }>): void {
-    adminUsers = [...message.users].sort((a, b) => a.username.localeCompare(b.username, undefined, { sensitivity: 'base' }));
+    adminUsers = message.users;
     if (adminUsers.length === 0) {
       deps.updateStatus('No users available.');
       deps.sfxUiCancel();
@@ -356,13 +357,13 @@ export function createAdminController(deps: AdminControllerDeps): {
       deps.state.mode = 'adminRoleList';
       return;
     }
-    const entries = [...adminPermissionKeys, '__delete_role__'];
+    const entries = [...adminPermissionKeys, '__delete_role__'] as const;
     const control = handleMenuRowKey(code, key, entries, adminRolePermissionIndex, {
       label: (entry) => entry === '__delete_role__'
-        ? `Delete role ${role.name}.`
+        ? role.deleteAction.label
         : formatPropertyRow(entry, role.permissions.includes(entry) ? 'on' : 'off'),
       tooltip: (entry) => entry === '__delete_role__'
-        ? 'Delete the current role and reassign affected users.'
+        ? role.deleteAction.tooltip
         : adminPermissionTooltips[entry],
       updateStatus: deps.updateStatus,
       blip: deps.sfxUiBlip,
@@ -376,8 +377,8 @@ export function createAdminController(deps: AdminControllerDeps): {
     if (control.type === 'select') {
       const value = entries[adminRolePermissionIndex];
       if (value === '__delete_role__') {
-        if (role.name === 'admin' || role.name === 'user') {
-          deps.updateStatus('Admin and user roles cannot be deleted.');
+        if (role.deleteAction.unavailableMessage) {
+          deps.updateStatus(role.deleteAction.unavailableMessage);
           deps.sfxUiCancel();
           return;
         }

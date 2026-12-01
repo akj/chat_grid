@@ -47,7 +47,7 @@ For saved platforms and items, you can press adjustment keys again or move to an
 - `/`: Start chat
 - Each regular chat message plays a sound, including your own when it arrives.
 - To message one online user, type `/msg Alex Hello` in chat, or press the apostrophe key during play and type `Alex Hello`. In chat, `'Alex Hello` works too. Match the full displayed nickname, ignoring case. Quote a name with spaces, for example `/msg "Alex Lee" Hello`. Inside a quoted name, use `\"` for a literal quote and `\\` for a literal backslash. Unquoted names are read literally.
-- You can also open the user's **Actions** menu and choose **Send private message**. Enter sends and Escape cancels. On touch, use the same action and the native text field.
+- The user's **Actions** menu offers **Mute voice for me** (or **Unmute voice for me**), **Teleport**, and, when you have chat permission, **Send private message** on web and Windows. In the message field, Enter sends and Escape cancels. On touch, use the same action and the native text field.
 - A delivered private message plays a distinct sound. The sender hears “Private to” and the recipient hears “Private from.” Use the ordinary chat history keys to review either line.
 - In chat, commands are supported when `/` is the first character:
   - `/me <action>`: Send action text without `name:`
@@ -208,7 +208,7 @@ The Windows command list stays open while its current server result is pending, 
   - role list includes role user-counts
   - `Enter` on role opens permission toggles
   - `Enter` on `Add role` opens role name editor
-  - role delete prompts replacement role selection
+  - every role shows **Delete role**. Selecting it on a protected role reads the grid's reason. For a deletable role, choose a replacement for its members.
 
 ## Piano Use Mode
 

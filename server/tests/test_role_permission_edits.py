@@ -4,7 +4,11 @@ import json
 
 import pytest
 
-from app.models import AdminActionResultPacket, AdminRolesListResultPacket
+from app.models import (
+    AdminActionResultPacket,
+    AdminRolesListResultPacket,
+    AuthPermissionsPacket,
+)
 
 
 @pytest.fixture
@@ -46,6 +50,30 @@ async def test_two_role_editors_receive_only_their_accepted_field(world):
     assert {"chat.send", "voice.send"} <= set(current["permissions"])
 
 
+async def test_user_menu_follows_live_chat_grant(world):
+    auth = world.server.auth_service
+    auth.create_role("visitor")
+    account = auth.register("visitor", "password99", role="visitor").user
+    actor = world.join(
+        "Visitor",
+        user_id=account.id,
+        role=account.role,
+        permissions=set(account.permissions),
+    )
+    actions = world.server._build_ui_definitions(actor)["userActions"]
+    assert [row["id"] for row in actions] == ["mute", "unmute", "teleport"]
+    for granted in (True, False):
+        auth.set_role_permission("visitor", "chat.send", granted)
+        await world.server._send_auth_permissions(actor)
+        refresh = world.transport.last_packet_of_type(actor, AuthPermissionsPacket)
+        expected = ["mute", "unmute", "teleport"] + (["message"] if granted else [])
+        assert [row["id"] for row in refresh.userActions or []] == expected
+        assert (
+            refresh.userActions
+            == world.server._build_ui_definitions(actor)["userActions"]
+        )
+
+
 async def test_delegation_choices_and_mutations_share_current_grants(world):
     auth = world.server.auth_service
     auth.create_role("manager")
@@ -85,3 +113,28 @@ async def test_delegation_choices_and_mutations_share_current_grants(world):
     await send({**edit, "permission": "chat.send"})
     assert not world.transport.last_packet_of_type(actor, AdminActionResultPacket).ok
     assert auth.get_role_by_name("stage") is not None
+
+
+async def test_protected_role_delete_action_is_listed_and_denied_by_server(world):
+    auth = world.server.auth_service
+    actor = world.join(
+        "Admin", user_id=auth.register("rootuser", "password99", role="admin").user.id
+    )
+    await world.server._handle_message(actor, json.dumps({"type": "admin_roles_list"}))
+    catalog = world.transport.last_packet_of_type(actor, AdminRolesListResultPacket)
+    admin_role = next(role for role in catalog.roles if role.name == "admin")
+    assert admin_role.deleteAction.model_dump(exclude_none=True) == {
+        "label": "Delete role admin",
+        "tooltip": "Delete the current role and reassign affected users.",
+        "unavailableMessage": "Admin and user roles cannot be deleted.",
+    }
+
+    await world.server._handle_message(
+        actor,
+        json.dumps(
+            {"type": "admin_role_delete", "role": "admin", "replacementRole": "user"}
+        ),
+    )
+    denial = world.transport.last_packet_of_type(actor, AdminActionResultPacket)
+    assert not denial.ok
+    assert denial.message == "Admin and user roles cannot be deleted."

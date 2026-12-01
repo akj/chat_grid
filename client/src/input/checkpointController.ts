@@ -57,6 +57,7 @@ export function createCheckpointController(deps: WorldBuilderDeps, back: () => v
     const rows = checkpoints.map((checkpoint) => ({ id: checkpoint.id, label: label(checkpoint), tooltip: `Saved by ${checkpoint.createdBy}. Press Enter to preview changes.` }));
     if (page > 0) rows.push({ id: 'previous', label: 'Previous page', tooltip: 'Show the previous 25 checkpoints.' });
     if (hasNext) rows.push({ id: 'next', label: 'Next page', tooltip: 'Show the next 25 checkpoints.' });
+    if (rows.length === 0) rows.push({ id: 'empty', label: 'No saved checkpoints.', tooltip: 'Escape returns to World checkpoints.' });
     return rows;
   }
   function showList() {
@@ -126,6 +127,7 @@ export function createCheckpointController(deps: WorldBuilderDeps, back: () => v
       } else requestList(0);
     } else if (mode === 'checkpointList') {
       if (row.id === 'previous' || row.id === 'next') { index = 0; requestList(page + (row.id === 'next' ? 1 : -1)); }
+      else if (row.id === 'empty') return;
       else {
         listIndex = index;
         request({ action: 'preview', checkpointId: row.id });

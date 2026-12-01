@@ -7,7 +7,7 @@ import type { MobileTextEntry } from './mobileController';
 import { createBuilderFieldSession, type ProjectedBuilderField } from './builderFieldSession';
 import { handleMenuRowKey } from './listController';
 import { applyTextInput, mapTextInputKey } from './textInput';
-import { adjustPropertyValue, applyNumericPropertyKey, formatPropertyRow, describePropertyHelp } from './propertyControls';
+import { applyNumericPropertyKey, formatPropertyRow, describePropertyHelp } from './propertyControls';
 import { acceptsPinInput } from '../state/pinPolicy';
 
 type Property = 'title' | 'unlockMode' | 'clearPin' | 'pin' | 'keypadSides' | 'pinRequiredFor' | 'unlockTimeoutSeconds';
@@ -43,7 +43,6 @@ export function createDoorSettingsController(deps: Deps) {
   let cursor = 0;
   let replace = false;
   let newPin = '';
-  let enableKeypad = false;
   let digitSounds = Promise.resolve();
 
   function beep(count = 1) {
@@ -80,7 +79,6 @@ export function createDoorSettingsController(deps: Deps) {
     text = newPin = '';
     cursor = 0;
     editing = null;
-    enableKeypad = false;
   }
 
   function menu() {
@@ -107,7 +105,7 @@ export function createDoorSettingsController(deps: Deps) {
   function send(update: Partial<DoorAction>) {
     if (!door() || !selection) { menu(); return; }
     for (const [key, value] of Object.entries(update)) {
-      if (key === 'pin') fields.set('pin', undefined, String(value), !('unlockMode' in update));
+      if (key === 'pin') fields.set('pin', undefined, String(value));
       else fields.set(key, value as string | number | boolean);
     }
     clearInput();
@@ -140,11 +138,6 @@ export function createDoorSettingsController(deps: Deps) {
   }
 
   function chooseValue(property: Property, value: string) {
-    if (property === 'unlockMode' && value === 'keypad' && !door()?.hasPin) {
-      enableKeypad = true;
-      beginEdit('pin');
-      return;
-    }
     send({ [property]: value });
   }
 
@@ -164,11 +157,6 @@ export function createDoorSettingsController(deps: Deps) {
     }
     index = Math.min(index, rows.length - 1);
     const property = rows[index].id;
-    if (property === 'unlockMode' && !current.hasPin) {
-      const row = fields.field(property)!;
-      const adjustment = adjustPropertyValue(code, row.value, row);
-      if (adjustment && adjustment.value === 'keypad') { chooseValue(property, 'keypad'); return; }
-    }
     if (fields.adjust(property, code)) return;
     const control = handleMenuRowKey(code, key, rows, index, {
       label: (row) => row.label,
@@ -225,7 +213,7 @@ export function createDoorSettingsController(deps: Deps) {
           deps.status(policy.mismatchMessage);
           return;
         }
-        send({ pin: text, ...(enableKeypad ? { unlockMode: 'keypad' } : {}) });
+        send({ pin: text });
         return;
       }
       if (editing === 'title') {
@@ -291,7 +279,13 @@ export function createDoorSettingsController(deps: Deps) {
       else handleEdit(code, key, ctrlKey);
     },
     result(_reply: Extract<IncomingMessage, { type: 'door_action_result' }>) { return false; },
-    handleAuthoringResult: fields.result,
+    handleAuthoringResult(reply: Extract<IncomingMessage, { type: 'builder_authoring_result' }>) {
+      return fields.result(reply, (result) => {
+        if (!result.pinSetupRequired) return false;
+        beginEdit('pin');
+        return true;
+      });
+    },
     reconcileWorld: fields.refresh,
     getTextEntry(): MobileTextEntry | null {
       if (!editing) return null;

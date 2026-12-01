@@ -313,6 +313,7 @@ class AuthService:
                 "id": int(row["id"]),
                 "name": str(row["name"]),
                 "isSystem": bool(int(row["is_system"])),
+                "deleteAction": self.role_delete_action(str(row["name"])),
                 "userCount": int(row["user_count"]),
                 "permissions": sorted(
                     list(permissions_by_role.get(int(row["id"]), set()))
@@ -320,6 +321,18 @@ class AuthService:
             }
             for row in rows
         ]
+
+    def role_delete_action(self, role_name: str) -> dict[str, str]:
+        """Return the shared presentation and availability for deleting a role."""
+
+        normalized = self._normalize_role_name(role_name)
+        action = {
+            "label": f"Delete role {normalized}",
+            "tooltip": "Delete the current role and reassign affected users.",
+        }
+        if normalized in {"admin", "user"}:
+            action["unavailableMessage"] = "Admin and user roles cannot be deleted."
+        return action
 
     def create_role(self, name: str) -> dict[str, object]:
         """Create one custom role with no permissions."""
@@ -397,8 +410,11 @@ class AuthService:
 
         normalized_role = self._normalize_role_name(role_name)
         normalized_replacement = self._normalize_role_name(replacement_role_name)
-        if normalized_role in {"admin", "user"}:
-            raise AuthError("Admin and user roles cannot be deleted.")
+        unavailable_message = self.role_delete_action(normalized_role).get(
+            "unavailableMessage"
+        )
+        if unavailable_message:
+            raise AuthError(unavailable_message)
         if normalized_role == normalized_replacement:
             raise AuthError("Replacement role must differ from deleted role.")
 

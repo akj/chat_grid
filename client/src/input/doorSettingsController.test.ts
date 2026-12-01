@@ -63,7 +63,7 @@ function setup(keypad = true, fields = sharedDoorFields) {
     },
   });
   let revision = 0;
-  function respond(packet: BuilderAuthoring, ok = true) {
+  function respond(packet: BuilderAuthoring, ok = true, pinSetupRequired = false) {
     const projected: ProjectedBuilderField[] = fields.filter((field) => field.context !== 'list' && field.context !== 'draft' && field.id !== 'delete'
       && (door.hasPin || field.id !== 'clearPin')
       && (door.unlockMode === 'keypad' || !['keypadSides', 'pinRequiredFor', 'unlockTimeoutSeconds'].includes(field.id)))
@@ -72,14 +72,14 @@ function setup(keypad = true, fields = sharedDoorFields) {
         ...(field.id === 'keypadSides' ? { options: [{ id: 'both', label: 'Both' }, { id: 'negative', label: 'South' }, { id: 'positive', label: 'North' }] } : {}) }));
     const reply: Extract<IncomingMessage, { type: 'builder_authoring_result' }> = {
       type: 'builder_authoring_result', requestId: packet.requestId, action: packet.action, kind: 'door',
-      ok, message: ok ? '' : 'The door changed. Try again.', targetId: 'd', parentId: 'w',
+      ok, message: ok ? '' : 'The door changed. Try again.', pinSetupRequired, targetId: 'd', parentId: 'w',
       entity: { ...door }, fields: projected, revision: String(++revision),
     };
     controller.handleAuthoringResult(reply);
   }
   controller.open(wall, door, back);
   const key = (code: string, value = code) => controller.handleInput(mode, code, value);
-  const reply = (ok = true) => respond(send.mock.lastCall![0], ok);
+  const reply = (ok = true, pinSetupRequired = false) => respond(send.mock.lastCall![0], ok, pinSetupRequired);
   return { door, wall, edit, controller, send, choose, status, keypadSound, back, key, reply, mode: () => mode };
 }
 
@@ -92,7 +92,7 @@ describe('native door settings', () => {
     expect(test.status).toHaveBeenLastCalledWith('Door settings. Door label, Studio');
     for (let i = 0; i < 6; i++) test.key('ArrowDown');
     test.key('ArrowRight');
-    expect(test.send).toHaveBeenLastCalledWith(expect.objectContaining({ field: 'unlockTimeoutSeconds', value: 2 }));
+    expect(test.send).toHaveBeenLastCalledWith(expect.objectContaining({ field: 'unlockTimeoutSeconds', operation: 'next' }));
   });
 
   it('reads help for the selected keypad property without editing it', () => {
@@ -121,7 +121,7 @@ describe('native door settings', () => {
     test.reply();
     test.key('ArrowDown');
     test.key('ArrowRight');
-    expect(test.send).toHaveBeenLastCalledWith(expect.objectContaining({ field: 'unlockMode', value: 'none', expectedRevision: '2' }));
+    expect(test.send).toHaveBeenLastCalledWith(expect.objectContaining({ field: 'unlockMode', operation: 'next', expectedRevision: '2' }));
   });
 
   it('opens shared selectors and names keypad sides for the wall orientation', () => {
@@ -167,18 +167,23 @@ describe('native door settings', () => {
     expect(test.edit).toHaveBeenCalledWith('ArrowLeft', 'ArrowLeft', 80, true, true);
   });
 
-  it('applies the clamped timeout value once and stops at its boundary', () => {
+  it('requests the clamped timeout step and cancels when the server rejects the boundary', () => {
     const test = setup();
     test.door.unlockTimeoutSeconds = 295;
     test.controller.reconcileWorld();
     for (let i = 0; i < 6; i++) test.key('ArrowDown');
     test.key('PageUp');
-    expect(test.send).toHaveBeenLastCalledWith(expect.objectContaining({ field: 'unlockTimeoutSeconds', value: 300 }));
+    expect(test.send).toHaveBeenLastCalledWith(expect.objectContaining({ field: 'unlockTimeoutSeconds', operation: 'pageUp' }));
     test.door.unlockTimeoutSeconds = 300;
     test.door.revision++;
     test.reply();
     test.key('PageUp');
-    expect(test.send).toHaveBeenCalledTimes(1);
+    expect(test.send).toHaveBeenCalledTimes(2);
+    expect(test.send).toHaveBeenLastCalledWith(expect.objectContaining({
+      field: 'unlockTimeoutSeconds', operation: 'pageUp', expectedRevision: '3',
+    }));
+    test.reply(false);
+    expect(test.status).toHaveBeenLastCalledWith('The door changed. Try again.');
   });
 
   it('uses the builder field policy for PIN length and private input hints', () => {
@@ -187,7 +192,8 @@ describe('native door settings', () => {
       : field);
     const test = setup(false, fields);
     test.key('ArrowDown');
-    test.key('ArrowRight');
+    test.key('ArrowDown');
+    test.key('Enter');
     expect(test.controller.getTextEntry()).toMatchObject({ maxLength: 6, label: 'Enter the grid code.' });
     test.controller.setText('1234', 4);
     test.key('Enter');
@@ -200,12 +206,15 @@ describe('native door settings', () => {
     expect(test.send).toHaveBeenLastCalledWith(expect.objectContaining({ field: 'pin', pin: '123456' }));
   });
 
-  it('requires and confirms a private four-digit PIN before enabling keypad mode', async () => {
+  it('asks the server before collecting a PIN and submits only the confirmed PIN once', async () => {
     const test = setup(false);
     test.key('ArrowDown');
     test.key('ArrowRight');
+    expect(test.send).toHaveBeenLastCalledWith(expect.objectContaining({
+      field: 'unlockMode', operation: 'next', expectedRevision: '1',
+    }));
+    test.reply(true, true);
     expect(test.mode()).toBe('doorSettingsEdit');
-    expect(test.send).not.toHaveBeenCalled();
     test.status.mockClear();
     for (const digit of '0042') test.key('Digit' + digit, digit);
     expect(test.status).not.toHaveBeenCalled();
@@ -218,21 +227,38 @@ describe('native door settings', () => {
     expect(test.controller.getTextEntry()).toMatchObject({ value: '', label: sharedPinPolicy.confirmationPrompt });
     test.controller.setText('0042', 4);
     test.key('Enter');
-    expect(test.send).toHaveBeenCalledTimes(1);
     expect(test.send).toHaveBeenLastCalledWith(
       expect.objectContaining({ field: 'pin', pin: '0042' }),
     );
+    expect(test.send).toHaveBeenCalledTimes(2);
+    expect(test.send.mock.calls[1][0]).not.toHaveProperty('unlockMode');
     expect(test.controller.getTextEntry()).toBeNull();
     test.door.hasPin = true;
+    test.door.unlockMode = 'keypad';
     test.reply();
-    expect(test.send).toHaveBeenLastCalledWith(expect.objectContaining({ field: 'unlockMode', value: 'keypad' }));
     await vi.waitFor(() => expect(test.keypadSound.mock.calls.flat()).toEqual(Array(8).fill('keypad')));
+  });
+
+  it('also asks the server before collecting a PIN from an Enter option choice', () => {
+    const test = setup(false);
+    test.key('ArrowDown');
+    test.key('Enter');
+    const request = test.choose.mock.lastCall![0];
+    request.onSelect('keypad');
+    expect(test.send).toHaveBeenLastCalledWith(expect.objectContaining({
+      field: 'unlockMode', value: 'keypad', expectedRevision: '1',
+    }));
+    expect(test.mode()).toBe('doorSettings');
+    test.reply(true, true);
+    expect(test.mode()).toBe('doorSettingsEdit');
+    expect(test.controller.getTextEntry()).toMatchObject({ label: sharedPinPolicy.setupPrompt, secret: true });
   });
 
   it('discards mismatched and cancelled PIN edits without sending them', () => {
     const test = setup(false);
     test.key('ArrowDown');
     test.key('ArrowRight');
+    test.reply(true, true);
     test.controller.setText('1234', 4);
     test.key('Enter');
     test.controller.setText('1235', 4);
@@ -240,7 +266,9 @@ describe('native door settings', () => {
     expect(test.controller.getTextEntry()).toMatchObject({ value: '', label: sharedPinPolicy.setupPrompt });
     test.key('Escape');
     expect(test.controller.getTextEntry()).toBeNull();
-    expect(test.send).not.toHaveBeenCalled();
+    expect(test.send).toHaveBeenCalledTimes(1);
+    expect(test.send.mock.calls[0][0]).toMatchObject({ field: 'unlockMode', operation: 'next' });
+    expect(test.send.mock.calls.some(([packet]) => packet.field === 'pin')).toBe(false);
     test.key('Escape');
     expect(test.back).toHaveBeenCalledOnce();
   });
@@ -249,7 +277,7 @@ describe('native door settings', () => {
     const test = setup();
     for (let i = 0; i < 6; i++) test.key('ArrowDown');
     test.key('PageUp');
-    expect(test.send).toHaveBeenLastCalledWith(expect.objectContaining({ field: 'unlockTimeoutSeconds', value: 10 }));
+    expect(test.send).toHaveBeenLastCalledWith(expect.objectContaining({ field: 'unlockTimeoutSeconds', operation: 'pageUp' }));
     expect(test.door.unlockTimeoutSeconds).toBe(0);
     test.reply(false);
     test.key('Enter');

@@ -5,7 +5,9 @@ from typing import TYPE_CHECKING, TypeVar, cast
 
 from .builder_authoring import _validate_value, revision
 from .builder_catalog import builder_catalog
+from .builder_list import with_sort_key
 from .models import BuilderProjection, COORDINATE_LIMIT, NamedRegion, Platform
+from .property_controls import display_value, resolve_adjustment
 
 Rectangle = TypeVar("Rectangle", Platform, NamedRegion)
 
@@ -38,7 +40,7 @@ def project(
     """Project ordered controls with live values, choices and geometry limits."""
     kind = "platform" if isinstance(entity, Platform) else "region"
     fields = []
-    values = entity.model_dump(exclude={"editor"})
+    values = entity.model_dump(exclude={"editor", "sortKey"})
     for row in deepcopy(builder_catalog(server.platform_service.footstep_sets)[kind]):
         if row.get("context") in {"draft", "list"}:
             continue
@@ -55,12 +57,15 @@ def project(
             row["displayValue"] = f"{start} to {end}"
             row["range"].update(max=COORDINATE_LIMIT - (end - start))
         fields.append(row)
-    return BuilderProjection(revision=revision(entity), fields=fields)
+    return BuilderProjection(
+        revision=revision(entity),
+        fields=fields,
+    )
 
 
 def public_entity(server: "SignalingServer", entity: Rectangle) -> Rectangle:
     """Attach transient metadata without changing live or persisted geometry."""
-    return entity.model_copy(update={"editor": project(server, entity)})
+    return with_sort_key(entity.model_copy(update={"editor": project(server, entity)}))
 
 
 def check_revision(entity: Platform | NamedRegion, expected: str | None) -> None:
@@ -77,6 +82,7 @@ def set_field(
     field: str,
     value: object,
     expected: str | None,
+    operation: str | None = None,
 ) -> dict:
     """Validate a semantic field and translate geometry using the current rectangle."""
     projection = project(server, entity)
@@ -84,6 +90,8 @@ def set_field(
     row = next((row for row in projection.fields if row["id"] == field), None)
     if row is None:
         raise ValueError("This property is not currently editable.")
+    if operation is not None:
+        value = resolve_adjustment(row.get("value"), row, operation)
     _validate_value(row, value)
     if field in {"slideX", "slideY"}:
         axis = field[-1]
@@ -93,3 +101,23 @@ def set_field(
             "end" + axis: int(cast(int, value)) + end - start,
         }
     return {field: value.strip() if isinstance(value, str) else value}
+
+
+def accepted_field_value(
+    server: "SignalingServer",
+    entity: Platform | NamedRegion,
+    field: str,
+    requested: object,
+) -> str:
+    """Format the accepted canonical value, including normalized platform corners."""
+    projection = project(server, entity)
+    row = next(row for row in projection.fields if row["id"] == field)
+    value = getattr(entity, field)
+    if (
+        isinstance(entity, Platform)
+        and field in {"startX", "startY", "endX", "endY"}
+        and requested != value
+    ):
+        axis = field[-1]
+        return f"{getattr(entity, 'start' + axis)} to {getattr(entity, 'end' + axis)}"
+    return display_value(value, row)

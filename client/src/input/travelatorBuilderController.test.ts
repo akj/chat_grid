@@ -50,7 +50,8 @@ describe('server-projected travelator builder', () => {
     const { open, down, controller, send } = setup();
     open(); down();
     controller.handleActions('ArrowRight', 'ArrowRight');
-    expect(send.mock.lastCall![0]).toMatchObject({ type: 'travelator_authoring', action: 'set', field: 'setStart', value: 1, travelatorId: 'belt', expectedRevision: 'revision-1' });
+    expect(send.mock.lastCall![0]).toMatchObject({ type: 'travelator_authoring', action: 'set', field: 'setStart', operation: 'next', travelatorId: 'belt', expectedRevision: 'revision-1' });
+    expect(send.mock.lastCall![0]).not.toHaveProperty('value');
     expect(send.mock.lastCall![0]).not.toHaveProperty('startX');
   });
 
@@ -65,7 +66,7 @@ describe('server-projected travelator builder', () => {
     Object.assign(fields!.find((field) => field.id === 'setStart')!, { value: 1, displayValue: '1, 0, 0' });
     reply({ draft: { ...fixture.draft, startX: 1 }, fields, revision: 'revision-2' });
     expect(updateStatus.mock.lastCall![0]).toBe('1, 0, 0');
-    expect(send.mock.lastCall![0]).toMatchObject({ field: 'setStart', value: 2, expectedRevision: 'revision-2' });
+    expect(send.mock.lastCall![0]).toMatchObject({ field: 'setStart', operation: 'next', expectedRevision: 'revision-2' });
   });
 
   it('uses server-provided numeric boundaries and help', () => {
@@ -77,7 +78,10 @@ describe('server-projected travelator builder', () => {
     controller.handleActions('Space', ' ');
     expect(updateStatus.mock.lastCall![0]).toContain('Server geometry help.');
     controller.handleActions('ArrowRight', 'ArrowRight');
-    expect(cancel).toHaveBeenCalled(); expect(send).not.toHaveBeenCalled();
+    expect(send.mock.lastCall![0]).toMatchObject({ field: 'setStart', operation: 'next' });
+    controller.handleAuthoringResult({ type: 'travelator_authoring_result', action: 'set', requestId: send.mock.lastCall![0].requestId,
+      ok: false, message: 'End of range.', draft: fixture.draft, fields, revision: 'revision-1' });
+    expect(cancel).toHaveBeenCalled();
   });
 
   it('retains typed text after rejection and refreshes the server revision', () => {
@@ -103,7 +107,7 @@ describe('server-projected travelator builder', () => {
   it('previews a draft on the server without modifying canonical world state', () => {
     const { open, down, controller, send, reply, state } = setup();
     open(false); down(3); controller.handleActions('ArrowRight', 'ArrowRight');
-    expect(send.mock.lastCall![0]).toMatchObject({ action: 'set', field: 'slide', value: 1, draft: fixture.draft });
+    expect(send.mock.lastCall![0]).toMatchObject({ action: 'set', field: 'slide', operation: 'next', draft: fixture.draft });
     reply({ draft: { ...fixture.draft, startY: 1, endY: 1 } });
     expect(state.travelators.get('belt')!.startY).toBe(0);
   });

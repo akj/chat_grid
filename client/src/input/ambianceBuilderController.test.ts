@@ -64,7 +64,7 @@ describe('ambiance field projections', () => {
     expect(test.status).toHaveBeenLastCalledWith(expect.stringContaining('Range: -100 to 96 step 1.'));
     test.controller.handleAmbianceActions('ArrowRight', 'ArrowRight');
     expect(test.send.mock.lastCall![0]).toMatchObject({ type: 'builder_authoring', kind: 'ambiance', action: 'set',
-      targetId: 'area', field: 'slideX', value: 5, expectedRevision: '1' });
+      targetId: 'area', field: 'slideX', operation: 'next', expectedRevision: '1' });
     expect(test.area.startX).toBe(4);
   });
 
@@ -79,7 +79,7 @@ describe('ambiance field projections', () => {
     test.area.volume = 30;
     test.reply();
     expect(test.status.mock.calls).toEqual([['30']]);
-    expect(test.send.mock.lastCall![0]).toMatchObject({ field: 'volume', value: 35, expectedRevision: '2' });
+    expect(test.send.mock.lastCall![0]).toMatchObject({ field: 'volume', operation: 'next', expectedRevision: '2' });
     test.reply(false, 'Object changed.');
     expect(test.status).toHaveBeenLastCalledWith('Object changed.');
   });

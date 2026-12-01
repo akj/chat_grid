@@ -72,17 +72,7 @@ pub(super) fn rows(app: &App, screen: &Screen) -> Option<Vec<Row>> {
                 })
                 .collect::<Vec<_>>();
             let mut belts = app.state.travelators.values().collect::<Vec<_>>();
-            belts.sort_by(|a, b| {
-                a["floorZ"]
-                    .as_i64()
-                    .cmp(&b["floorZ"].as_i64())
-                    .then_with(|| {
-                        browser::text(a, "name")
-                            .to_lowercase()
-                            .cmp(&browser::text(b, "name").to_lowercase())
-                    })
-                    .then_with(|| browser::text(a, "id").cmp(browser::text(b, "id")))
-            });
+            belts.sort_by(|a, b| browser::compare_builder_sort_keys(a, b));
             rows.extend(belts.into_iter().map(|v| {
                 browser::row(
                     browser::text(v, "id"),
@@ -266,7 +256,10 @@ impl App {
     }
     pub(super) fn adjust_travelator(&mut self, delta: browser::PropertyKey) {
         if let Some(key) = self.menu.selected() {
-            self.queue_travelator(Edit::Step(key, delta));
+            let entry = field(self, &key);
+            if chatgrid::property_controls::supports_adjustment(&browser::control_metadata(entry)) {
+                self.queue_travelator(Edit::Step(key, delta));
+            }
         }
     }
     fn queue_travelator(&mut self, edit: Edit) {
@@ -284,28 +277,17 @@ impl App {
             self.travelator_builder.edits.clear();
             return;
         }
-        let (key, value) = match edit {
-            Edit::Value(key, value) => (key, value),
-            Edit::Step(key, delta) => {
-                let entry = field(self, &key);
-                let Some(change) = browser::adjust(
-                    &entry["value"],
-                    &browser::control_metadata(entry.clone()),
-                    delta,
-                ) else {
-                    self.next_travelator_edit();
-                    return;
-                };
-                if change.hit_boundary {
-                    self.ui_cue(crate::sound::UiCue::Cancel);
-                    self.next_travelator_edit();
-                    return;
-                }
-                (key, change.value)
-            }
+        let (key, value, operation) = match edit {
+            Edit::Value(key, value) => (key, Some(value), None),
+            Edit::Step(key, delta) => (key, None, Some(delta.operation())),
         };
         let projection = &self.travelator_builder.projection;
-        let mut packet = json!({"action":"set","field":key,"value":value});
+        let mut packet = operation
+            .map(|operation| chatgrid::property_controls::relative_edit_packet(&key, operation))
+            .unwrap_or_else(|| json!({"action":"set","field":key}));
+        if let Some(value) = value {
+            packet["value"] = value;
+        }
         if projection["travelatorId"].is_string() {
             packet["travelatorId"] = projection["travelatorId"].clone();
             packet["expectedRevision"] = projection["revision"].clone();
@@ -336,6 +318,9 @@ impl App {
                 self.say("Travelator deleted.", true);
             }
         } else {
+            if pending.field.is_some() && pending.action == "set" {
+                self.ui_cue(crate::sound::UiCue::Cancel);
+            }
             self.say(
                 packet["message"]
                     .as_str()

@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, TypedDict
 from .acoustic_zones import client_position_packet
 from .models import WorldRestoredPacket
 from .rectangle_editor import public_entity
+from .builder_list import with_sort_key
 
 if TYPE_CHECKING:
     from .server import SignalingServer
@@ -30,20 +31,25 @@ def public_world(server: SignalingServer) -> PublicWorld:
             public_entity(server, value).model_dump(exclude_none=True)
             for value in server.platform_service.platforms.values()
         ],
-        travelators=server.travelator_service.dump_state(),
+        travelators=[
+            with_sort_key(value).model_dump(exclude_none=True)
+            for value in server.travelator_service.travelators.values()
+        ],
         items=[
             server.item_runtime.outbound_item(item).model_dump(exclude_none=True)
             for item in server.items.values()
         ],
         structures=[
-            wall.model_dump() for wall in server.structure_service.structures.values()
+            with_sort_key(wall).model_dump(exclude_none=True)
+            for wall in server.structure_service.structures.values()
         ],
         regions=[
             public_entity(server, region).model_dump(exclude_none=True)
             for region in server.region_service.regions.values()
         ],
         ambiances=[
-            entry.model_dump() for entry in server.ambiance_service.ambiances.values()
+            with_sort_key(entry).model_dump(exclude_none=True)
+            for entry in server.ambiance_service.ambiances.values()
         ],
     )
 

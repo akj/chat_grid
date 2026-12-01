@@ -277,7 +277,10 @@ class AmbianceService:
     def dump_state(self) -> list[dict]:
         """Encode the durable dataset used by live saves and checkpoints."""
 
-        return [region.model_dump(mode="json") for region in self.ambiances.values()]
+        return [
+            region.model_dump(mode="json", exclude={"editor", "sortKey"})
+            for region in self.ambiances.values()
+        ]
 
     def restore_state(self, raw: object) -> None:
         """Validate a complete dataset before replacing the live map."""

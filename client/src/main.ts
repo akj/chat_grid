@@ -36,7 +36,7 @@ import { formatCommandMenuLabel, type CommandDescriptor, type ModeInput } from '
 import { createMainCommandMenu, type MainPaletteCommand } from './input/mainModeCommands';
 import { resolveMainModeCommand, type MainModeCommand } from './input/mainCommandRouter';
 import { dispatchModeInput } from './input/modeDispatcher';
-import { handleListControlKey, handleMenuRowKey } from './input/listController';
+import { handleListControlKey, handleMenuRowKey, restoreMenuRowIndex } from './input/listController';
 import { createAdminController } from './input/adminController';
 import { createDoorControls } from './input/doorControls';
 import { createWorldBuilderController } from './input/worldBuilderController';
@@ -448,6 +448,7 @@ let helpViewerReturnMode: GameMode = 'normal';
 const commandPaletteCommands: Array<CommandDescriptor & { run: () => void | Promise<void> }> = [];
 let commandPaletteIndex = 0;
 let commandPaletteReturnMode: GameMode = 'normal';
+let commandPalettePeerId: string | undefined;
 let mainCommandOwner: string | null = null;
 let mainCommandRows: Array<CommandDescriptor<MainPaletteCommand>> = [];
 const mainCommandMenu = createMainCommandMenu({
@@ -1640,6 +1641,7 @@ async function handleAuthResult(message: Extract<IncomingMessage, { type: 'auth_
 /** Handles server-pushed role/permission refresh events for the current session. */
 function handleAuthPermissions(message: Extract<IncomingMessage, { type: 'auth_permissions' }>): void {
   authController.handleAuthPermissions(message);
+  if (state.mode === 'commandPalette' && commandPaletteReturnMode === 'listUsers') refreshCommandPalette();
 }
 
 /** Handles server role-list response for admin menu flows. */
@@ -1858,12 +1860,7 @@ const onAppMessage = createOnMessageHandler({
       commandPaletteReturnMode = routes.commandPaletteReturnMode;
       helpViewerReturnMode = routes.helpViewerReturnMode;
     } else if (handled && state.mode === 'commandPalette' && itemBehaviorRegistry.canOpenModeCommandPalette(commandPaletteReturnMode)) {
-      const selected = commandPaletteCommands[commandPaletteIndex]?.id;
-      const next = getAvailableCommandPaletteEntriesForMode(commandPaletteReturnMode);
-      commandPaletteCommands.splice(0, commandPaletteCommands.length, ...next);
-      const selectedIndex = next.findIndex(row => row.id === selected);
-      commandPaletteIndex = selectedIndex >= 0 ? selectedIndex : Math.min(commandPaletteIndex, Math.max(0, next.length - 1));
-      if (selectedIndex < 0 && next.length) updateStatus(formatCommandMenuLabel(next[commandPaletteIndex]));
+      refreshCommandPalette();
     }
     return handled;
   },
@@ -2469,10 +2466,12 @@ function openItemContext(itemId: string): void {
   });
 }
 
-function getAvailableCommandPaletteEntriesForMode(mode: GameMode): Array<CommandDescriptor & { run: () => void | Promise<void> }> {
+function getAvailableCommandPaletteEntriesForMode(mode: GameMode, peerId = state.sortedPeerIds[state.listIndex]): Array<CommandDescriptor & { run: () => void | Promise<void> }> {
   if (mode === 'listItems') return itemContextActions(state.sortedItemIds[state.itemListIndex]);
   if (mode === 'listUsers') {
-    return getUserActions(state.sortedPeerIds[state.listIndex], {
+    return getUserActions(peerId, {
+      get actions() { return state.userActions ?? []; },
+      teleport: (peer) => travelToListTarget('user', peer.id),
       getPeer: (id) => state.peers.get(id),
       isMuted: (peer) => voiceMutes.isMuted(peer),
       toggleMute: (peer) => {
@@ -2504,6 +2503,14 @@ function canOpenCommandPaletteInMode(mode: GameMode): boolean {
   return mode === 'normal' || mode === 'listUsers' || mode === 'listItems' || mode === 'commandPalette' || itemBehaviorRegistry.canOpenModeCommandPalette(mode);
 }
 
+function refreshCommandPalette(): void {
+  const selected = commandPaletteCommands[commandPaletteIndex]?.id;
+  const next = getAvailableCommandPaletteEntriesForMode(commandPaletteReturnMode, commandPalettePeerId);
+  commandPaletteCommands.splice(0, commandPaletteCommands.length, ...next);
+  commandPaletteIndex = restoreMenuRowIndex(next, selected, commandPaletteIndex);
+  if (next.length && next[commandPaletteIndex].id !== selected) updateStatus(formatCommandMenuLabel(next[commandPaletteIndex]));
+}
+
 function openCommandPalette(): void {
   if (state.mode === 'listItems') { openItemContext(state.sortedItemIds[state.itemListIndex]); return; }
   const sourceMode = state.mode;
@@ -2523,7 +2530,8 @@ function openCommandPalette(): void {
     return;
   }
   itemBehaviorRegistry.onModeCommandsOpen(sourceMode);
-  const commands = getAvailableCommandPaletteEntriesForMode(sourceMode);
+  commandPalettePeerId = sourceMode === 'listUsers' ? state.sortedPeerIds[state.listIndex] : undefined;
+  const commands = getAvailableCommandPaletteEntriesForMode(sourceMode, commandPalettePeerId);
   if (commands.length === 0) {
     updateStatus('No commands available in this mode.');
     audio.sfxUiCancel();

@@ -9,6 +9,7 @@ from pydantic import ValidationError
 
 from .builder_catalog import builder_catalog
 from .models import COORDINATE_LIMIT, Travelator
+from .property_controls import resolve_adjustment
 from .travelator_service import TravelatorError
 
 _DIRECTIONS = {"north": (0, 1), "east": (1, 0), "south": (0, -1), "west": (-1, 0)}
@@ -17,6 +18,8 @@ _DIRECTIONS = {"north": (0, 1), "east": (1, 0), "south": (0, -1), "west": (-1, 0
 def candidate(values: Mapping[str, object]) -> Travelator:
     """Validate global geometry without requiring a draft to have platform support."""
     values = dict(values)
+    values.pop("sortKey", None)
+    values.pop("editor", None)
     if isinstance(values.get("name"), str):
         values["name"] = str(values["name"]).strip()
     try:
@@ -32,13 +35,15 @@ def candidate(values: Mapping[str, object]) -> Travelator:
 
 def draft_values(belt: Travelator) -> dict[str, object]:
     """Share the live schema with previews, excluding the persisted identity."""
-    return belt.model_dump(exclude={"id"})
+    return belt.model_dump(exclude={"id", "editor", "sortKey"})
 
 
 def revision(belt: Travelator) -> str:
     """Bind axis-dependent edits to the exact canonical projection the actor saw."""
     encoded = json.dumps(
-        belt.model_dump(), sort_keys=True, separators=(",", ":")
+        belt.model_dump(exclude={"editor", "sortKey"}),
+        sort_keys=True,
+        separators=(",", ":"),
     ).encode()
     return hashlib.sha256(encoded).hexdigest()
 
@@ -101,12 +106,24 @@ def project(belt: Travelator, *, existing: bool) -> list[dict]:
     return result
 
 
-def set_field(belt: Travelator, field: str | None, value: object) -> Travelator:
+def set_field(
+    belt: Travelator,
+    field: str | None,
+    value: object,
+    operation: str | None = None,
+) -> Travelator:
     """Apply a scalar field using the projected axis and the shared model contract."""
     rows = {row["id"]: row for row in project(belt, existing=False)}
     row = rows.get(field or "")
     if row is None or "valueType" not in row:
         raise TravelatorError("Unknown travelator property.")
+    if operation is not None:
+        if operation not in {"previous", "next", "pageUp", "pageDown"}:
+            raise TravelatorError("Invalid travelator adjustment.")
+        try:
+            value = resolve_adjustment(row["value"], row, operation)
+        except ValueError as exc:
+            raise TravelatorError(str(exc)) from exc
     if row["valueType"] == "number":
         if isinstance(value, bool) or not isinstance(value, (int, float)):
             raise TravelatorError("Enter a number for this property.")

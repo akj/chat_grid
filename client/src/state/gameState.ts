@@ -54,6 +54,7 @@ export type AmbianceRegion = {
   endY: number;
   volume: number;
   fadeDistance: number;
+  sortKey?: string;
 };
 
 export type NamedRegion = {
@@ -65,6 +66,7 @@ export type NamedRegion = {
   endX: number;
   endY: number;
   editor?: BuilderProjection;
+  sortKey?: string;
 };
 
 /** Ordered endpoints of a one-square-wide moving sidewalk. */
@@ -89,6 +91,7 @@ export type WallStructure = {
   height: number;
   preset: string;
   contactSound: string;
+  sortKey?: string;
 };
 
 export type StructurePreset = Omit<WallStructure, 'id' | 'floorZ' | 'startX' | 'startY' | 'orientation' | 'length' | 'preset' | 'doors'> & {
@@ -187,6 +190,7 @@ export type TextPolicy = {
 
 export type GameState = {
   textPolicy?: TextPolicy;
+  userActions?: import('../input/optionSelector').OptionSelectorEntry[];
   serverCapabilities: string[];
   builderCatalog: import('./builderCatalog').BuilderCatalog;
   running: boolean;

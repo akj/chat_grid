@@ -1,3 +1,4 @@
+import type { RelativePropertyOperation } from '../network/protocol';
 import { formatSteppedNumber, snapNumberToStep } from './numeric';
 
 export type PropertyOption = { id: string; label: string };
@@ -8,6 +9,9 @@ export type PropertyControlMetadata = {
   maxLength?: number;
   options?: readonly (string | PropertyOption)[];
   range?: { min: number; max: number; step?: number; anchor?: number };
+};
+const KEY_OPERATIONS: Record<string, RelativePropertyOperation> = {
+  ArrowLeft: 'previous', ArrowRight: 'next', PageUp: 'pageUp', PageDown: 'pageDown',
 };
 
 export type PropertyAdjustment = {
@@ -138,6 +142,17 @@ export function adjustPropertyValue(
     displayValue: formatSteppedNumber(value, step),
     hitBoundary: Math.abs(value - current) < 1e-9 || Math.abs(value - attempted) > 1e-9,
   };
+}
+
+/** Map a supported property key to a relative server operation without predicting its value. */
+export function propertyOperation(
+  code: string,
+  metadata: PropertyControlMetadata | undefined,
+  axis: 'horizontal' | 'vertical' = 'horizontal',
+): RelativePropertyOperation | null {
+  if (axis !== 'horizontal' || !['ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown'].includes(code)) return null;
+  if (!getPropertyOptions(metadata).length && metadata?.valueType !== 'number' && metadata?.valueType !== 'boolean') return null;
+  return KEY_OPERATIONS[code] ?? null;
 }
 
 /** Parse, range-check, and step-normalize numeric property input. */

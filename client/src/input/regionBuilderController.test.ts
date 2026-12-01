@@ -98,7 +98,7 @@ describe('named region builder', () => {
     acknowledge({ ok: true, action: 'update', regionId: region.id, message: 'Studio' });
     controller.handleRegionActions('ArrowDown', 'ArrowDown');
     controller.handleRegionActions('ArrowLeft', 'ArrowLeft');
-    expect(send).toHaveBeenLastCalledWith({ requestId: expect.any(String), type: 'region_update', regionId: region.id, field: 'startX', value: 0, expectedRevision: expect.any(String) });
+    expect(send).toHaveBeenLastCalledWith({ requestId: expect.any(String), type: 'region_update', regionId: region.id, field: 'startX', operation: 'previous', expectedRevision: expect.any(String) });
     expect(state.regions.get(region.id)).toEqual(region);
   });
 
@@ -111,6 +111,16 @@ describe('named region builder', () => {
     state.nicknameInput = '0';
     controller.handleRegionEdit('Enter', 'Enter');
     expect(send.mock.lastCall![0]).toMatchObject({ type: 'region_update', field: 'startX', value: 0, expectedRevision: expect.any(String) });
+  });
+
+  it('sends a relative operation at the live region edge bound', () => {
+    const { controller, state, send } = setup();
+    state.regions.set('region', { id: 'region', name: 'Den', floorZ: 0, startX: 2, startY: 1, endX: 2, endY: 2 });
+    editFirstRegion(controller);
+    controller.handleRegionActions('ArrowDown', 'ArrowDown');
+    controller.handleRegionActions('ArrowRight', 'ArrowRight');
+    expect(send.mock.lastCall![0]).toMatchObject({ type: 'region_update', field: 'startX', operation: 'next' });
+    expect(send.mock.lastCall![0]).not.toHaveProperty('value');
   });
 
   it('uses confirmation for removal and detects a stale selected region', () => {
@@ -192,7 +202,7 @@ describe('server region descriptors', () => {
     editFirstRegion(controller);
     expect(announceMenuEntry).toHaveBeenLastCalledWith('Den', 'End Y: 2');
     controller.handleRegionActions('ArrowRight', 'ArrowRight');
-    expect(send).toHaveBeenLastCalledWith({ requestId: expect.any(String), type: 'region_update', regionId: 'region', field: 'endY', value: 3, expectedRevision: expect.any(String) });
+    expect(send).toHaveBeenLastCalledWith({ requestId: expect.any(String), type: 'region_update', regionId: 'region', field: 'endY', operation: 'next', expectedRevision: expect.any(String) });
   });
 
   it('reports unavailable definitions without opening an empty editor', () => {

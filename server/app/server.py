@@ -29,7 +29,7 @@ from websockets.http11 import Request as HttpRequest, Response as HttpResponse
 from websockets.typing import Origin
 from websockets.protocol import State
 
-from . import builder_authoring, rectangle_editor, command_palette
+from . import builder_authoring, builder_list, rectangle_editor, command_palette
 from .auth_service import AuthError, AuthService, AuthSession, VerifiedLogin
 from .chat_submission import parse_chat_submission
 from .teleport_targets import TeleportTargetRuntime, TeleportTargetCallbacks
@@ -212,6 +212,7 @@ from .models import (
 from .ui_metadata import (
     ADMIN_MENU_ACTION_DEFINITIONS,
     ITEM_MANAGEMENT_ACTION_DEFINITIONS,
+    user_actions,
 )
 from .version import format_server_version
 
@@ -558,7 +559,10 @@ class SignalingServer:
 
         self._request_state_save()
         await self.delivery.broadcast(
-            StructureUpsertPacket(type="structure_upsert", structure=wall)
+            StructureUpsertPacket(
+                type="structure_upsert",
+                structure=builder_list.with_sort_key(wall),
+            )
         )
 
     async def _play_door_sound(
@@ -932,6 +936,9 @@ class SignalingServer:
                 role=client.role,
                 permissions=permissions,
                 builderMenu=builder_menu(set(permissions)),
+                userActions=user_actions(
+                    self._client_has_permission(client, "chat.send")
+                ),
                 adminMenuActions=self._build_admin_menu_actions_for_client(client),
             ),
         )
@@ -2128,6 +2135,9 @@ class SignalingServer:
             "itemTypeOrder": list(ITEM_TYPE_SEQUENCE),
             "itemTypes": item_types,
             "commandMetadata": {"mainModeActions": command_palette.COMMANDS},
+            "userActions": user_actions(
+                client is not None and self._client_has_permission(client, "chat.send")
+            ),
             "itemManagement": {"actions": list(ITEM_MANAGEMENT_ACTION_DEFINITIONS)},
             "adminMenu": {"actions": self._build_admin_menu_actions_for_client(client)},
         }
@@ -2274,7 +2284,10 @@ class SignalingServer:
 
         self._request_state_save()
         await self.delivery.broadcast(
-            StructureUpsertPacket(type="structure_upsert", structure=wall)
+            StructureUpsertPacket(
+                type="structure_upsert",
+                structure=builder_list.with_sort_key(wall),
+            )
         )
         await self.delivery.send(
             client,
@@ -2412,7 +2425,10 @@ class SignalingServer:
 
         self._request_state_save()
         await self.delivery.broadcast(
-            AmbianceUpsertPacket(type="ambiance_upsert", ambiance=ambiance)
+            AmbianceUpsertPacket(
+                type="ambiance_upsert",
+                ambiance=builder_list.with_sort_key(ambiance),
+            )
         )
         await self.delivery.send(
             client,
@@ -2570,6 +2586,7 @@ class SignalingServer:
                     "requestId",
                     "field",
                     "value",
+                    "operation",
                     "expectedRevision",
                 },
             )
@@ -2580,7 +2597,12 @@ class SignalingServer:
                 if previous is None:
                     raise ValueError("Platform not found.")
                 values = rectangle_editor.set_field(
-                    self, previous, packet.field, packet.value, packet.expectedRevision
+                    self,
+                    previous,
+                    packet.field,
+                    packet.value,
+                    packet.expectedRevision,
+                    packet.operation,
                 )
             elif (
                 previous is not None
@@ -2653,6 +2675,10 @@ class SignalingServer:
                 if removed
                 else f"Added {platform.name}."
                 if platform_id is None
+                else rectangle_editor.accepted_field_value(
+                    self, platform, packet.field, values.get(packet.field)
+                )
+                if isinstance(packet, PlatformUpdatePacket) and packet.field is not None
                 else ""
             )
             await self.delivery.send(
@@ -2722,8 +2748,10 @@ class SignalingServer:
                         "This travelator changed. Review its current values and try again."
                     )
                 base = belt or travelator_authoring.candidate(packet.draft or {})
+                if belt is None:
+                    belt = base
                 edited = travelator_authoring.set_field(
-                    base, packet.field, packet.value
+                    base, packet.field, packet.value, packet.operation
                 )
                 if packet.travelatorId is not None:
                     if not self._consume_rate_limit(client, "item_updates"):
@@ -2752,7 +2780,10 @@ class SignalingServer:
             if existing and packet.action in ("set", "create"):
                 self._request_state_save()
                 await self.delivery.broadcast(
-                    TravelatorUpsertPacket(type="travelator_upsert", travelator=belt)
+                    TravelatorUpsertPacket(
+                        type="travelator_upsert",
+                        travelator=builder_list.with_sort_key(belt),
+                    )
                 )
             ok = True
         except (ValueError, TypeError) as exc:
@@ -2832,7 +2863,8 @@ class SignalingServer:
                     else self.travelator_service.update(packet.travelatorId, values)
                 )
                 change = TravelatorUpsertPacket(
-                    type="travelator_upsert", travelator=belt
+                    type="travelator_upsert",
+                    travelator=builder_list.with_sort_key(belt),
                 )
                 message = f"Added {belt.name}." if action == "add" else belt.name
             belt_id = belt.id
@@ -2913,7 +2945,12 @@ class SignalingServer:
                 if current is None:
                     raise RegionError("Region not found.")
                 values = rectangle_editor.set_field(
-                    self, current, packet.field, packet.value, packet.expectedRevision
+                    self,
+                    current,
+                    packet.field,
+                    packet.value,
+                    packet.expectedRevision,
+                    packet.operation,
                 )
                 region = self.region_service.update_properties(packet.regionId, values)
                 row = next(

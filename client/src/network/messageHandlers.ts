@@ -33,6 +33,7 @@ type MessageHandlerDeps = {
   applyServerItemUiDefinitions: (defs: unknown) => boolean;
   state: {
     builderCatalog: BuilderCatalog;
+    userActions?: import('../state/gameState').GameState['userActions'];
     serverCapabilities?: string[];
     textPolicy?: import('../state/gameState').TextPolicy;
     addItemTypeIndex: number;
@@ -161,6 +162,7 @@ export function createOnMessageHandler(deps: MessageHandlerDeps): (message: Inco
         await deps.handleAuthResult(message);
         break;
       case 'auth_permissions':
+        if (message.userActions) deps.state.userActions = message.userActions;
         if (message.builderMenu) deps.state.builderCatalog.root = message.builderMenu;
         deps.handleAuthPermissions(message);
         break;
@@ -279,6 +281,7 @@ export function createOnMessageHandler(deps: MessageHandlerDeps): (message: Inco
         deps.rendererSetGridSize(deps.getWorldGridSize());
         const schemaReady = deps.applyServerItemUiDefinitions(message.uiDefinitions);
         deps.state.builderCatalog = message.uiDefinitions?.builderCatalog ?? {};
+        deps.state.userActions = message.uiDefinitions?.userActions;
         deps.state.serverCapabilities = [...(message.serverInfo?.capabilities ?? [])];
         if (!schemaReady) {
           deps.updateStatus('Item schema missing from server. Item menus unavailable.');

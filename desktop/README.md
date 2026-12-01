@@ -73,7 +73,7 @@ The desktop client uses the existing grid WebSocket under the selected URL, incl
 
 World Builder → World checkpoints lets authorized users save a named checkpoint or browse previous saves. Select one to hear the server’s comparison and any warnings. Restoring affects everyone and requires a separate confirmation. The server saves a recovery checkpoint first.
 
-Web parity work includes the full item and builder menus, travelator and elevator controls, continuous item and ambiance playback, radio streams, HRTF, and device calibration. Keep the server authoritative for actions in both clients. Where the browser predicts movement for responsiveness, native input should consume a confirmed outcome before reporting it.
+Web and Windows use the same grid actions for items, World Builder, travelators, and elevators. Both send walking intents and report the grid's confirmed movement. Each client handles its audio devices, HRTF, and playback timing.
 
 The native window routes world and item one-shot cues through the shared positional renderer. The listener and acoustic scene follow confirmed server updates, including platform footsteps and elevator zones. Settings contains master volume and separate interface, world, item, media and voice switches. The grid uses the web commands `1`, `2`, `3`, `4`, `-` and `=` for these layers and master volume. Number toggles act once per keypress.
 

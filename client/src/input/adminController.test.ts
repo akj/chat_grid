@@ -62,12 +62,32 @@ describe('admin controller registered-user list', () => {
 });
 
 describe('admin controller role mutations', () => {
+  it('uses projected delete availability and help without checking role names', () => {
+    const deps = createDeps();
+    const controller = createAdminController(deps);
+    controller.handleAdminRolesList({
+      type: 'admin_roles_list',
+      roles: [{ id: 1, name: 'custom-locked', isSystem: false, userCount: 1, permissions: [], deleteAction: {
+        label: 'Delete role custom-locked', tooltip: 'Delete the current role and reassign affected users.',
+        unavailableMessage: 'This role cannot be deleted.',
+      } }],
+      permissionKeys: [],
+    });
+    controller.handleAdminRoleListModeInput('Enter', 'Enter');
+    controller.handleAdminRolePermissionListModeInput('Space', ' ');
+    expect(deps.updateStatus).toHaveBeenLastCalledWith('Delete the current role and reassign affected users.');
+    controller.handleAdminRolePermissionListModeInput('Enter', 'Enter');
+    expect(deps.updateStatus).toHaveBeenLastCalledWith('This role cannot be deleted.');
+    expect(deps.signalingSend).not.toHaveBeenCalled();
+    expect(deps.state.mode).not.toBe('adminRoleDeleteReplacement');
+  });
+
   it('announces the permission while navigating and only its value when toggling', () => {
     const deps = createDeps();
     const controller = createAdminController(deps);
     controller.handleAdminRolesList({
       type: 'admin_roles_list',
-      roles: [{ id: 1, name: 'builder', isSystem: false, userCount: 0, permissions: ['build'] }],
+      roles: [{ id: 1, name: 'builder', isSystem: false, userCount: 0, permissions: ['build'], deleteAction: { label: 'Delete role builder', tooltip: 'Delete the current role and reassign affected users.' } }],
       permissionKeys: ['build', 'chat'],
       permissionTooltips: { build: 'Create and edit world structures.' },
     });

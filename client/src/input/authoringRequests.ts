@@ -2,7 +2,7 @@
 export function createAuthoringRequests<Property extends string>(prefix: string, options: { concurrent?: boolean } = {}) {
   type Operation = {
     kind: 'add' | 'update' | 'delete'; requestId: string; session: number; sequence: number;
-    objectId?: string; property?: Property; value?: string | number | boolean;
+    objectId?: string; property?: Property;
   };
   let sequence = 0;
   let session = 0;
@@ -13,10 +13,10 @@ export function createAuthoringRequests<Property extends string>(prefix: string,
     get operations() { return [...pending.values()]; },
     get session() { return session; },
     reset() { session += 1; pending.clear(); steps = []; },
-    begin(kind: Operation['kind'], objectId: string | null, property?: Property, value?: string | number | boolean): string {
+    begin(kind: Operation['kind'], objectId: string | null, property?: Property): string {
       const requestId = `${prefix}-${++sequence}`;
       if (!options.concurrent) pending.clear();
-      pending.set(requestId, { kind, requestId, sequence, session, objectId: objectId ?? undefined, property, value });
+      pending.set(requestId, { kind, requestId, sequence, session, objectId: objectId ?? undefined, property });
       return requestId;
     },
     takeResult(requestId?: string): Operation | null {

@@ -328,7 +328,7 @@ class StructureService:
 
         payload = []
         for wall in self.structures.values():
-            entry = wall.model_dump()
+            entry = wall.model_dump(exclude={"editor", "sortKey"})
             entry["doorPins"] = {
                 door.id: self.door_pins[door.id]
                 for door in wall.doors

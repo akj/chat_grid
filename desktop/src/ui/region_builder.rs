@@ -76,17 +76,7 @@ pub(super) fn rows(app: &App, screen: &Screen) -> Option<Vec<Row>> {
                 })
                 .collect::<Vec<_>>();
             let mut regions = app.state.regions.values().collect::<Vec<_>>();
-            regions.sort_by(|a, b| {
-                a["floorZ"]
-                    .as_i64()
-                    .cmp(&b["floorZ"].as_i64())
-                    .then_with(|| {
-                        browser::text(a, "name")
-                            .to_lowercase()
-                            .cmp(&browser::text(b, "name").to_lowercase())
-                    })
-                    .then_with(|| browser::text(a, "id").cmp(browser::text(b, "id")))
-            });
+            regions.sort_by(|a, b| browser::compare_builder_sort_keys(a, b));
             rows.extend(regions.into_iter().map(|region| {
                 browser::row(
                     &format!("region:{}", browser::text(region, "id")),
@@ -268,7 +258,7 @@ impl App {
         let Some(key) = self.menu.selected() else {
             return;
         };
-        if descriptor(self, &key)["valueType"] != "number" {
+        if !chatgrid::property_controls::supports_adjustment(&descriptor(self, &key)) {
             return;
         }
         self.region_builder
@@ -286,20 +276,12 @@ impl App {
                 self.region_builder.steps.clear();
                 return;
             }
-            let entry = descriptor(self, &key);
-            let Some(change) = browser::adjust(&entry["value"], &entry, adjustment) else {
-                continue;
-            };
-            if change.hit_boundary {
-                self.ui_cue(crate::sound::UiCue::Cancel);
-                continue;
-            }
             let revision = self
                 .state
                 .regions
                 .get(&id)
                 .map(|region| region["editor"]["revision"].clone());
-            self.send_region(json!({"type":"region_update","regionId":id,"field":key,"value":change.value,"expectedRevision":revision}), "update", Some(id), Some(key), None);
+            self.send_region(json!({"type":"region_update","regionId":id,"field":key,"operation":adjustment.operation(),"expectedRevision":revision}), "update", Some(id), Some(key), None);
         }
     }
 
@@ -343,6 +325,9 @@ impl App {
             }
         } else {
             self.region_builder.steps.clear();
+            if pending.property.is_some() {
+                self.ui_cue(crate::sound::UiCue::Cancel);
+            }
             if let Some(message) = packet["message"].as_str() {
                 self.say(message, true);
             }

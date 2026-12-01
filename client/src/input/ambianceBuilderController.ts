@@ -1,6 +1,7 @@
 import type { OutgoingMessage } from '../network/protocol';
 import { createAuthoringRequests } from './authoringRequests';
 import { createBuilderFieldSession } from './builderFieldSession';
+import { compareBuilderSortKeys } from './builderSort';
 import { handleMenuRowKey, restoreMenuRowIndex } from './listController';
 import { getEditSessionAction } from './editSession';
 import { builderField } from './builderDefinitions';
@@ -79,8 +80,7 @@ export function createAmbianceBuilderController(deps: WorldBuilderDeps & { onBac
   }
 
   function refreshList(focusId = ambiances[listIndex - 1]?.id): void {
-    ambiances = [...deps.state.ambiances.values()].sort((left, right) => left.floorZ - right.floorZ
-      || left.name.localeCompare(right.name) || left.id.localeCompare(right.id));
+    ambiances = [...deps.state.ambiances.values()].sort((left, right) => compareBuilderSortKeys(left.sortKey ?? left.id, right.sortKey ?? right.id));
     if (focusId !== undefined && ambiances.length > 0) {
       listIndex = restoreMenuRowIndex(ambiances, focusId, Math.max(0, listIndex - 1)) + 1;
     } else listIndex = 0;
