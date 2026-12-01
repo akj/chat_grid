@@ -19,6 +19,7 @@ from .client import ClientConnection, RateLimitName
 from .delivery import Delivery
 from .item_catalog import (
     get_item_definition,
+    get_item_interaction_metadata,
     get_item_use_cooldown_ms,
     is_known_item_type,
 )
@@ -49,6 +50,9 @@ from .models import (
     BroadcastChatMessagePacket,
     ClientPacket,
     ItemActionResultPacket,
+    ItemActionsPacket,
+    ItemActionsResultPacket,
+    ItemActionDescriptor,
     ItemAddPacket,
     ItemDeletePacket,
     ItemDropPacket,
@@ -76,6 +80,14 @@ from .models import (
 )
 
 LOGGER = logging.getLogger("chgrid.server")
+
+_ACTION_TEXT = {
+    "use": ("Use", "Use this item."),
+    "secondary_use": ("Secondary action", "Use this item's secondary action."),
+    "edit": ("Edit item", "Open this item's editable properties."),
+    "pickup": ("Pick up item", "Pick up this item on your square."),
+    "drop": ("Drop item", "Drop this held item on your square."),
+}
 
 
 class ItemRuntimeHost(Protocol):
@@ -313,6 +325,26 @@ class ItemRuntime:
     ) -> bool:
         """Route an item-domain packet and report whether it was consumed."""
 
+        if isinstance(packet, ItemActionsPacket):
+            items = [
+                item
+                for item in self.items.values()
+                if packet.itemId is None or item.id == packet.itemId
+            ]
+            await self.delivery.send(
+                client,
+                ItemActionsResultPacket(
+                    requestId=packet.requestId,
+                    items={
+                        item.id: self.available_actions(client, item)
+                        for item in items
+                        if not packet.nearby
+                        or item.carrierId == client.id
+                        or self.item_is_on_client_square(item, client)
+                    },
+                ),
+            )
+            return True
         if isinstance(packet, ItemAddPacket):
             await self._handle_add(client, packet)
             return True
@@ -370,6 +402,93 @@ class ItemRuntime:
             await self._handle_update(client, packet)
             return True
         return False
+
+    def available_actions(
+        self, client: ClientConnection, item: WorldItem
+    ) -> list[ItemActionDescriptor]:
+        """Project currently applicable item actions from the grid's live state."""
+
+        from .ui_metadata import ITEM_MANAGEMENT_ACTION_DEFINITIONS
+
+        if item.carrierId not in (None, client.id):
+            return []
+        nearby = item.carrierId == client.id or self.item_is_on_client_square(
+            item, client
+        )
+        actions: list[ItemActionDescriptor] = []
+
+        def add(action: str) -> None:
+            label, tooltip = _ACTION_TEXT[action]
+            actions.append(
+                ItemActionDescriptor(id=action, label=label, tooltip=tooltip)
+            )
+
+        if (
+            nearby
+            and "usable" in item.capabilities
+            and self.client_has_permission(client, "item.use")
+        ):
+            add("use")
+            if get_item_interaction_metadata(item.type).get("secondaryUse"):
+                add("secondary_use")
+        if "editable" in item.capabilities and self._item_permission(
+            client, item, "edit"
+        ):
+            add("edit")
+        if (
+            nearby
+            and "carryable" in item.capabilities
+            and self._can_pickup_drop_item(client, item)
+        ):
+            if item.carrierId == client.id:
+                add("drop")
+            elif self._can_receive_carried_item(client, item):
+                add("pickup")
+        for definition in ITEM_MANAGEMENT_ACTION_DEFINITIONS:
+            action = definition["id"]
+            allowed = self.client_has_permission(
+                client, definition["anyPermission"]
+            ) or (
+                self._owns_item(client, item)
+                and self.client_has_permission(client, definition["ownPermission"])
+            )
+            if action == "delete":
+                allowed = allowed and nearby and not self._elevator_busy(item)
+            elif action == "hand":
+                allowed = (
+                    allowed
+                    and item.carrierId == client.id
+                    and "carryable" in item.capabilities
+                )
+            elif action == "duplicate":
+                allowed = allowed and (
+                    not client.user_id
+                    or self._owned_item_count(client.user_id)
+                    < self.host.max_items_per_user
+                )
+            if allowed:
+                actions.append(
+                    ItemActionDescriptor(
+                        id=action,
+                        label=definition["label"],
+                        tooltip=definition["tooltip"],
+                    )
+                )
+        return actions
+
+    def _item_permission(
+        self, client: ClientConnection, item: WorldItem, action: str
+    ) -> bool:
+        return self.client_has_permission(client, f"item.{action}.any") or (
+            self._owns_item(client, item)
+            and self.client_has_permission(client, f"item.{action}.own")
+        )
+
+    def _elevator_busy(self, item: WorldItem) -> bool:
+        return item.type == "elevator" and (
+            item.params.get("state") == "moving"
+            or any(other.elevator_id == item.id for other in self.clients.values())
+        )
 
     async def _handle_add(
         self, client: ClientConnection, packet: ItemAddPacket
@@ -598,11 +717,7 @@ class ItemRuntime:
                 pickup_item.id,
             )
             return
-        can_pickup_any = self.client_has_permission(client, "item.pickup_drop.any")
-        can_pickup_own = self.client_has_permission(
-            client, "item.pickup_drop.own"
-        ) and self._owns_item(client, pickup_item)
-        if not can_pickup_any and not can_pickup_own:
+        if not self._item_permission(client, pickup_item, "pickup_drop"):
             await self.send_result(
                 client,
                 False,
@@ -664,11 +779,7 @@ class ItemRuntime:
                 drop_item.id,
             )
             return
-        can_drop_any = self.client_has_permission(client, "item.pickup_drop.any")
-        can_drop_own = self.client_has_permission(
-            client, "item.pickup_drop.own"
-        ) and self._owns_item(client, drop_item)
-        if not can_drop_any and not can_drop_own:
+        if not self._item_permission(client, drop_item, "pickup_drop"):
             await self.send_result(
                 client,
                 False,
@@ -737,12 +848,7 @@ class ItemRuntime:
                 delete_item.id,
             )
             return
-        if delete_item.type == "elevator" and (
-            str(delete_item.params.get("state", "idle")) == "moving"
-            or any(
-                other.elevator_id == delete_item.id for other in self.clients.values()
-            )
-        ):
+        if self._elevator_busy(delete_item):
             await self.send_result(
                 client,
                 False,
@@ -762,11 +868,7 @@ class ItemRuntime:
                 delete_item.id,
             )
             return
-        can_delete_any = self.client_has_permission(client, "item.delete.any")
-        can_delete_own = self.client_has_permission(
-            client, "item.delete.own"
-        ) and self._owns_item(client, delete_item)
-        if not can_delete_any and not can_delete_own:
+        if not self._item_permission(client, delete_item, "delete"):
             await self.send_result(
                 client,
                 False,
@@ -821,11 +923,7 @@ class ItemRuntime:
                 item.id,
             )
             return None
-        can_transfer_any = self.client_has_permission(client, "item.transfer.any")
-        can_transfer_own = self.client_has_permission(
-            client, "item.transfer.own"
-        ) and self._owns_item(client, item)
-        if not can_transfer_any and not can_transfer_own:
+        if not self._item_permission(client, item, "transfer"):
             await self.send_result(
                 client,
                 False,
@@ -1472,11 +1570,7 @@ class ItemRuntime:
                 update_item.id,
             )
             return
-        can_edit_any = self.client_has_permission(client, "item.edit.any")
-        can_edit_own = self.client_has_permission(
-            client, "item.edit.own"
-        ) and self._owns_item(client, update_item)
-        if not can_edit_any and not can_edit_own:
+        if not self._item_permission(client, update_item, "edit"):
             await send_result(
                 client,
                 False,
@@ -1762,10 +1856,7 @@ class ItemRuntime:
     def _can_pickup_drop_item(self, client: ClientConnection, item: WorldItem) -> bool:
         """Return whether a client may receive or hand one item."""
 
-        return self.client_has_permission(client, "item.pickup_drop.any") or (
-            self.client_has_permission(client, "item.pickup_drop.own")
-            and self._owns_item(client, item)
-        )
+        return self._item_permission(client, item, "pickup_drop")
 
     def _can_receive_carried_item(
         self, client: ClientConnection, item: WorldItem

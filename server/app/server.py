@@ -1512,6 +1512,7 @@ class SignalingServer:
                     "piano_demo",
                     "door_interact",
                     "builder_authoring",
+                    "item_actions",
                 ],
                 "releaseVersion": self.release_version,
                 "serverVersion": self.server_version,

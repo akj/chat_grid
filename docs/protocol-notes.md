@@ -1,5 +1,11 @@
 # Protocol Notes
 
+## Item action availability
+
+`item_actions` accepts a correlated `requestId`, an optional `itemId`, and `nearby` to select held items and items on the caller's square. The grid replies with `item_actions_result`, containing an `items` map from item ID to ordered action rows with stable `id`, `label` and `tooltip` values. A missing item produces an empty map. A present item with no applicable actions has an empty list.
+
+The web and Windows clients request this projection for item menus and keyboard selection, then refresh the selected item's eligibility when an action is activated. Remote edit, duplication and transfer follow the current grants. Pickup requires proximity. Delete is omitted for a moving elevator or one occupied by any player. Inspection remains available locally. Existing mutation packets validate the live state again when executed, including after a confirmation or target-selection screen.
+
 ## Replaced login sessions
 
 `session_replaced` carries the server's sign-out `message`. The browser stops automatic reconnect and any pending connection, clears this tab's account and private history, tears down local/remote media and the world, and returns focus to login. It announces the reason once. Replacement and failed resume do not clear the shared HttpOnly cookie: another tab may already have stored a newer login. A later login requires deliberately entered credentials.

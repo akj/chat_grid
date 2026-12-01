@@ -102,6 +102,7 @@ type MessageHandlerDeps = {
   handleAdminActionResult: (message: Extract<IncomingMessage, { type: 'admin_action_result' }>) => void;
   handleItemTransferTargets: (message: Extract<IncomingMessage, { type: 'item_transfer_targets' }>) => void;
   handleItemHandTargets: (message: Extract<IncomingMessage, { type: 'item_hand_targets' }>) => void;
+  handleItemActions?: (message: Extract<IncomingMessage, { type: 'item_actions_result' }>) => void;
   handleCheckpointResult?: (message: Extract<IncomingMessage, { type: 'checkpoint_result' }>) => void;
   handleWorldRestored?: () => void;
   handleDoorResult?: (message: Extract<IncomingMessage, {type: 'door_action_result'}>) => void;
@@ -126,6 +127,9 @@ export function createOnMessageHandler(deps: MessageHandlerDeps): (message: Inco
 
   return async function onMessage(message: IncomingMessage): Promise<void> {
     switch (message.type) {
+      case 'item_actions_result':
+        deps.handleItemActions?.(message);
+        break;
       case 'session_replaced':
         deps.handleSessionReplaced(message);
         break;

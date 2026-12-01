@@ -12,6 +12,7 @@ mod entity_builder;
 mod forms;
 mod grid_map;
 mod history;
+mod item_actions;
 mod listen;
 mod locate;
 mod mic_gain;
@@ -81,6 +82,7 @@ struct App {
     dialog_active: bool,
     world_generation: u64,
     builder: builder::Builder,
+    item_action_request: Option<item_actions::Request>,
     entity_builder: entity_builder::Editor,
     region_builder: region_builder::RegionBuilder,
     travelator_builder: travelator_builder::TravelatorBuilder,
@@ -1219,6 +1221,7 @@ pub fn run() {
             dialog_active: false,
             world_generation: 0,
             builder: builder::Builder::default(),
+            item_action_request: None,
             entity_builder: entity_builder::Editor::default(),
             region_builder: region_builder::RegionBuilder::default(),
             travelator_builder: travelator_builder::TravelatorBuilder::default(),

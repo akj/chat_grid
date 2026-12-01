@@ -46,6 +46,7 @@ pub struct AuthPolicy {
 
 #[derive(Default, Debug)]
 pub struct SessionState {
+    pub item_actions: BTreeMap<String, Vec<Value>>,
     pub auth_policy: Option<AuthPolicy>,
     pub player: Option<Player>,
     pub users: BTreeMap<String, Value>,

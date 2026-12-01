@@ -142,6 +142,14 @@ impl App {
     }
 
     pub(super) fn open_screen(&mut self, screen: Screen) {
+        if let Screen::ItemActions { item_id } = &screen {
+            self.request_item_actions(
+                Some(&item_id.clone()),
+                false,
+                super::item_actions::Intent::Menu(item_id.clone()),
+            );
+            return;
+        }
         let selection = if screen == Screen::VoiceEffects {
             chatgrid::effects::PRESETS
                 .iter()
@@ -253,6 +261,7 @@ impl App {
     }
 
     pub(super) fn close_screen(&mut self) {
+        self.item_action_request = None;
         self.abandon_admin();
         self.screen = Screen::Grid;
         self.menu_rows.clear();
@@ -265,6 +274,14 @@ impl App {
     }
 
     pub(super) fn select_here(&mut self, purpose: ItemPurpose) {
+        if purpose == ItemPurpose::Inspect {
+            self.select_here_loaded(purpose);
+        } else {
+            self.request_item_actions(None, true, super::item_actions::Intent::Select(purpose));
+        }
+    }
+
+    pub(super) fn select_here_loaded(&mut self, purpose: ItemPurpose) {
         if matches!(purpose, ItemPurpose::Use | ItemPurpose::SecondaryUse)
             && let Some(id) = browser::occupied_elevator(&self.state).map(str::to_owned)
         {
@@ -468,6 +485,20 @@ impl App {
         let Some(id) = self.menu.selected() else {
             return;
         };
+        if let Screen::ItemActions { item_id } = &self.screen
+            && id != "inspect"
+        {
+            self.request_item_actions(
+                Some(&item_id.clone()),
+                false,
+                super::item_actions::Intent::Activate(item_id.clone(), id),
+            );
+            return;
+        }
+        self.activate_menu_row(id);
+    }
+
+    pub(super) fn activate_menu_row(&mut self, id: String) {
         if self.entity_select(self.screen.clone(), &id)
             || self.travelator_select(self.screen.clone(), &id)
             || self.region_select(self.screen.clone(), &id)
@@ -706,6 +737,18 @@ impl App {
     }
 
     pub(super) fn perform_item(&mut self, item_id: &str, purpose: ItemPurpose) {
+        if matches!(purpose, ItemPurpose::Inspect | ItemPurpose::Manage) {
+            self.perform_allowed_item(item_id, purpose);
+        } else {
+            self.request_item_actions(
+                Some(item_id),
+                false,
+                super::item_actions::Intent::Perform(item_id.into(), purpose),
+            );
+        }
+    }
+
+    pub(super) fn perform_allowed_item(&mut self, item_id: &str, purpose: ItemPurpose) {
         let Some(item) = self.state.items.get(item_id) else {
             return;
         };
@@ -934,6 +977,10 @@ impl App {
         previous_items: &std::collections::BTreeMap<String, String>,
     ) {
         let kind = browser::text(packet, "type");
+        if kind == "item_actions_result" {
+            self.item_actions_result(packet);
+            return;
+        }
         if kind == "item_action_result" {
             let request_id = browser::text(packet, "requestId");
             let sequence = self
