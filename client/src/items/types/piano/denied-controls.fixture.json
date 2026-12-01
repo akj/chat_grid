@@ -1,0 +1,4 @@
+[
+  {"id":"playDemo","label":"Play demo","shortcut":"Enter","tooltip":"Play the piano demo melody.","unavailableMessage":"Stop recording before playback."},
+  {"id":"playbackRecording","label":"Play recording","shortcut":"X","tooltip":"Play the saved piano recording.","unavailableMessage":"Stop recording before playback."}
+]

@@ -6,6 +6,7 @@ import type { SpatialAudioPosition } from '../../../audio/audioEngine';
 import type { WorldItem } from '../../../state/gameState';
 import { PianoController } from './runtime';
 import controls from './controls.fixture.json';
+import deniedControls from './denied-controls.fixture.json';
 import { itemPianoStatusSchema } from '../../../network/protocol';
 
 const piano = vi.hoisted(() => {
@@ -72,16 +73,17 @@ function setup() {
   };
   const signalingSend = vi.fn();
   const requestPropertyChange = vi.fn();
+  const updateStatus = vi.fn();
   const controller = new PianoController({
     state,
     audio,
     signalingSend,
     requestPropertyChange,
-    updateStatus: vi.fn(),
+    updateStatus,
     openHelpViewer: vi.fn(),
     getWallAcousticMix: vi.fn(() => ({ gain: 1, lowpassHz: 20_000 })),
   });
-  return { state, audio, controller, item, items, listener, signalingSend, requestPropertyChange, transmission, updateSpatialAudio };
+  return { updateStatus, state, audio, controller, item, items, listener, signalingSend, requestPropertyChange, transmission, updateSpatialAudio };
 }
 
 function project(controller: PianoController, item: WorldItem, ids = controls.map(row => row.id)) {
@@ -239,14 +241,15 @@ describe('shared piano controls and authoritative demo', () => {
   });
 
   it.each(['recording', 'paused'] as const)('blocks keyboard demo and playback in %s state just like the palette', async (recordingState) => {
-    const { controller, item, signalingSend, audio } = setup();
+    const { controller, item, signalingSend, audio, updateStatus } = setup();
     await controller.startUseMode(item.id);
-    controller.onPianoStatus({ itemId: item.id, event: 'record_started', recordingState, controls: [] });
+    controller.onPianoStatus(itemPianoStatusSchema.parse({ type: 'item_piano_status', itemId: item.id, event: 'record_started', recordingState, controls: deniedControls }));
     controller.handleModeInput({ code: 'Enter', key: 'Enter', shiftKey: false, ctrlKey: false });
     controller.handleModeInput({ code: 'KeyX', key: 'x', shiftKey: false, ctrlKey: false });
     expect(signalingSend).not.toHaveBeenCalled();
     expect(audio.sfxUiCancel).toHaveBeenCalledTimes(2);
-    expect(controller.getModeCommands().map((command) => command.id)).not.toContain('playDemo');
+    expect(controller.getModeCommands()).toEqual([]);
+    expect(updateStatus.mock.calls.slice(-2)).toEqual([['Stop recording before playback.'], ['Stop recording before playback.']]);
   });
 
   it('uses the shared map for notes, ignores shifted notes and preserves release MIDI', async () => {
