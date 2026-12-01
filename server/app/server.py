@@ -68,7 +68,12 @@ from .models import (
 from .ambiance_service import AmbianceError, AmbianceService
 from .builder_catalog import builder_catalog, builder_menu
 from .client import ClientConnection, RateLimitName
-from .config import RateLimitsConfigSection, load_config, resolve_storage_paths
+from .config import (
+    DEFAULT_HEARING_RADIUS,
+    RateLimitsConfigSection,
+    load_config,
+    resolve_storage_paths,
+)
 from .delivery import Delivery, Transport, WebsocketTransport
 from .item_catalog import (
     ITEM_TYPE_EDITABLE_PROPERTIES,
@@ -266,6 +271,7 @@ class SignalingServer:
         max_message_size: int = 2_000_000,
         state_file: Path | None = None,
         grid_size: int = 41,
+        hearing_radius: float = DEFAULT_HEARING_RADIUS,
         structure_presets: dict[str, dict[str, object]] | None = None,
         state_save_debounce_ms: int = 200,
         state_save_max_delay_ms: int = 1000,
@@ -315,6 +321,7 @@ class SignalingServer:
             username_max_length=username_max_length,
         )
         self.grid_size = max(1, grid_size)
+        self.hearing_radius = hearing_radius
         if max_carried_items <= 0:
             raise ValueError("max_carried_items must be greater than zero.")
         self.max_carried_items = max_carried_items
@@ -1488,6 +1495,7 @@ class SignalingServer:
             worldConfig={
                 "gridSize": self.grid_size,
                 "movementTickMs": self.movement_tick_ms,
+                "hearingRadius": self.hearing_radius,
                 "movementMaxStepsPerTick": self.movement_max_steps_per_tick,
                 "floors": [
                     platform.model_dump(include={"id", "name", "z"})
@@ -4165,6 +4173,7 @@ def run() -> None:
         max_message_size=config.network.max_message_bytes,
         state_file=state_file,
         grid_size=config.world.grid_size,
+        hearing_radius=config.world.hearing_radius,
         structure_presets={
             preset_id: {
                 "title": preset.title,

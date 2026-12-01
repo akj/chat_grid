@@ -10,7 +10,7 @@ import {
 } from 'livekit-client';
 import { AudioEngine, type SpatialPeerRuntime } from '../audio/audioEngine';
 import type { RemoteUser } from '../network/protocol';
-import { HEARING_RADIUS } from '../state/gameState';
+import { hearingRadius } from '../state/gameState';
 import { SPATIAL_RAMP_SECONDS } from '../audio/spatial';
 
 export type PeerRuntime = SpatialPeerRuntime & {
@@ -418,7 +418,7 @@ export class PeerManager {
 
   private shouldSubscribe(peer: PeerRuntime): boolean {
     const { x, y, z } = this.listenerPosition;
-    return Math.hypot(peer.x - x, peer.y - y, peer.z - z) <= HEARING_RADIUS
+    return Math.hypot(peer.x - x, peer.y - y, peer.z - z) <= hearingRadius
       && this.subscriptionResolver(peer);
   }
 

@@ -2,6 +2,17 @@ use super::*;
 use serde_json::json;
 use std::time::Duration;
 
+#[test]
+fn switching_grids_replaces_the_standard_hearing_range() {
+    let mut state = world();
+    state.welcome.as_mut().unwrap()["worldConfig"]["hearingRadius"] = json!(9.5);
+    let mut scene = AudioScene::default();
+    scene.update(&state, AudioSettings::default());
+    assert_eq!(scene.hearing_radius(), 9.5);
+    scene.update(&world(), AudioSettings::default());
+    assert_eq!(scene.hearing_radius(), DEFAULT_HEARING_RADIUS);
+}
+
 fn world() -> SessionState {
     let mut state = SessionState::default();
     state.apply(&json!({"type":"welcome", "player":{"id":"self","x":0,"y":0,"z":0,"facingDeg":0,"acousticZoneId":"floor:0"}, "users":[{"id":"peer","x":2,"y":0,"z":0,"facingDeg":0,"acousticZoneId":"floor:0"}], "platforms":[{"id":"bridge","startX":0,"startY":0,"endX":10,"endY":10,"z":0,"footstepSet":"bridge"}], "worldConfig":{"footstepSets":[{"id":"default","urls":["/sounds/steps/default/step-1.ogg"]},{"id":"bridge","urls":["/sounds/steps/bridge/step-1.ogg"]}]}})).unwrap();

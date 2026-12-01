@@ -2,7 +2,7 @@
 
 use super::*;
 use chatgrid::teleport::TeleportAction;
-use chatgrid::world_audio::{AudioPosition, FOOTSTEP_GAIN, HEARING_RADIUS, WorldSoundCue};
+use chatgrid::world_audio::{AudioPosition, FOOTSTEP_GAIN, WorldSoundCue, grid_hearing_radius};
 
 impl App {
     pub(super) fn reset_teleport(&mut self) {
@@ -59,7 +59,7 @@ impl App {
                         sound: "/sounds/teleport.ogg".into(),
                         source: None,
                         gain: FOOTSTEP_GAIN,
-                        range: HEARING_RADIUS,
+                        range: grid_hearing_radius(&self.state),
                         layer: AudioLayer::Feedback,
                         preserve_stereo_at_source: true,
                     });

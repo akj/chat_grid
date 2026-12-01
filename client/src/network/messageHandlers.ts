@@ -1,4 +1,5 @@
 import { type IncomingMessage } from './protocol';
+import { setGridHearingRadius } from '../state/gameState';
 import type { BuilderCatalog } from '../state/builderCatalog';
 import { legacyPlatforms, type FootstepSet, type Platform } from '../state/platformGeometry';
 import { getFacingDirection, type NamedRegion, type Travelator, type AmbianceRegion, type AmbianceType, type StructurePreset, type WallStructure, type WorldItem } from '../state/gameState';
@@ -247,6 +248,7 @@ export function createOnMessageHandler(deps: MessageHandlerDeps): (message: Inco
         break;
 
       case 'welcome':
+        setGridHearingRadius(message.worldConfig?.hearingRadius);
         elevatorLanding = null;
         if (message.worldConfig?.gridSize && Number.isInteger(message.worldConfig.gridSize) && message.worldConfig.gridSize > 0) {
           deps.setWorldGridSize(message.worldConfig.gridSize);

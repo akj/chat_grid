@@ -1,4 +1,4 @@
-import { HEARING_RADIUS, type WorldItem } from '../../../state/gameState';
+import { hearingRadius, type WorldItem } from '../../../state/gameState';
 import { AudioEngine } from '../../../audio/audioEngine';
 import {
   applySpatialMixToNodes,
@@ -49,7 +49,7 @@ export function shouldPlayElevatorAmbience(
   const state = String(item.params.state ?? 'idle');
   if (!['opening', 'arriving', 'door_open', 'closing'].includes(state)) return false;
   return Math.hypot(item.x - listenerPosition.x, item.y - listenerPosition.y, Number(item.params.currentZ) - listenerPosition.z)
-    <= Math.max(1, range || HEARING_RADIUS) + SUBSCRIBE_PRELOAD_SQUARES;
+    <= Math.max(1, range || hearingRadius) + SUBSCRIBE_PRELOAD_SQUARES;
 }
 
 /** Plays the built-in elevator cabin ambience for riders and open nearby cars. */
@@ -208,7 +208,7 @@ export class ElevatorAudioRuntime {
             dx: item.x - playerPosition.x,
             dy: item.y - playerPosition.y,
             dz: currentZ - playerPosition.z,
-            range: Math.max(1, spatialConfig.range || HEARING_RADIUS),
+            range: Math.max(1, spatialConfig.range || hearingRadius),
             nearFieldDistance: 1,
             nearFieldCenterPan: true,
           });
@@ -236,7 +236,7 @@ export class ElevatorAudioRuntime {
     item: WorldItem,
     listenerPosition: { x: number; y: number; z: number },
   ): boolean {
-    const range = Math.max(1, this.getSpatialConfig(item).range || HEARING_RADIUS);
+    const range = Math.max(1, this.getSpatialConfig(item).range || hearingRadius);
     return shouldPlayElevatorAmbience(
       item,
       listenerPosition,

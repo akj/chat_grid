@@ -1,4 +1,4 @@
-import { HEARING_RADIUS } from '../state/gameState';
+import { hearingRadius } from '../state/gameState';
 import {
   AudioEngine,
   type SpatialAudioPosition,
@@ -40,7 +40,7 @@ export class WorldAudioRouter {
       audibleSource,
       this.getListenerPosition(),
       source.gain ?? 1,
-      source.range ?? HEARING_RADIUS,
+      source.range ?? hearingRadius,
     );
   }
 
@@ -53,7 +53,7 @@ export class WorldAudioRouter {
         this.sourceOnListenerSide(source),
         this.getListenerPosition(),
         source.gain ?? 1,
-        source.range ?? HEARING_RADIUS,
+        source.range ?? hearingRadius,
       );
     }
   }

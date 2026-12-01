@@ -63,6 +63,8 @@ beforeEach(() => {
 });
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
+import { setGridHearingRadius } from '../state/gameState';
+
 describe('LiveKit voice recovery', () => {
   it.each(['speaker', 'listener', 'cabin connectivity'])('keeps the stream through its spatial fade when %s leaves hearing range', async (change) => {
     const { manager, cleanupPeerAudio } = setup();
@@ -143,6 +145,13 @@ describe('LiveKit voice recovery', () => {
     expect(setSubscribed).toHaveBeenLastCalledWith(true);
     manager.setPeerPosition(peer.id, 20, 0, 1, 'cabin-a');
     expect(setSubscribed).toHaveBeenLastCalledWith(false);
+    try {
+      setGridHearingRadius(30);
+      manager.setPeerPosition(peer.id, 20, 0, 2, 'cabin-a');
+      expect(setSubscribed).toHaveBeenLastCalledWith(true);
+    } finally {
+      setGridHearingRadius(undefined);
+    }
     manager.setPeerPosition(peer.id, 0, 0, 20, 'cabin-a');
     expect(setSubscribed).toHaveBeenLastCalledWith(true);
     manager.setListenerPosition(0, 0, -1);

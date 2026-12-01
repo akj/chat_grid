@@ -1,4 +1,4 @@
-import { HEARING_RADIUS } from '../state/gameState';
+import { hearingRadius } from '../state/gameState';
 import { isTravelatorEntrance, travelatorAt, type TravelatorPath } from '../input/travelatorMovement';
 import type { SpatialAudioPosition, SpatialSampleLoop } from './audioEngine';
 import { resolveSpatialMix } from './spatial';
@@ -55,7 +55,7 @@ export class PeerTravelatorAudio {
       const audible = enabled && beltId !== null
         && (resolveSpatialMix({
           dx: peer.x - listener.x, dy: peer.y - listener.y, dz: peer.z - listener.z,
-          range: HEARING_RADIUS, baseGain: 1,
+          range: hearingRadius, baseGain: 1,
         })?.gain ?? 0) > 0
         && this.deps.canHear(rider.source, listener);
       if (boarded && audible) this.deps.playStart(rider.source);

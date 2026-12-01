@@ -51,6 +51,7 @@ Current defaults:
 - Mono output mode collapses pan to center.
 - Voice and item sounds use straight-line distance in X, Y, and Z. Five squares overhead has the same distance gain as five squares horizontally. Platforms and gaps do not block sound. Directional emitters use the horizontal compass bearing for their cone.
 - LiveKit subscribes to nearby voices across elevations. Closed elevator doors isolate cabin occupants from outside voices and items. Opening and closing doors fade transmission. Passengers in the same cabin can hear each other while traveling.
+- The grid sends `worldConfig.hearingRadius` at login, from `world.hearing_radius` in its config. Both clients apply it to voice subscriptions and standard world sounds. Item-specific ranges still come from the item. Interpolation, final gain, HRTF and device selection run locally.
 - Ambiance regions play at their authored elevation. Walls affect sound paths between points on their own elevation.
 - The dedicated client elevator runtime loops `/sounds/elevator_inside.ogg` from a randomized offset. A passenger hears it in every car state; a nearby landing listener hears it through the opening/closing door transmission while the car is at that floor.
 - An elevator's optional `emitSound` belongs to the multi-floor shaft and emits at its configured stops. A rider hears it through the door at the current landing.

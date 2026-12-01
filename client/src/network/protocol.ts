@@ -194,6 +194,7 @@ export const welcomeMessageSchema = z.object({
   platforms: z.array(platformSchema).optional(),
   worldConfig: z
     .object({
+      hearingRadius: z.number().positive().optional(),
       gridSize: z.number().int().positive(),
       movementTickMs: z.number().int().positive().optional(),
       movementMaxStepsPerTick: z.number().int().positive().optional(),

@@ -11,6 +11,9 @@ from pydantic import BaseModel, Field, StringConstraints
 
 StructurePresetId = Annotated[str, Field(min_length=1, max_length=40)]
 StoragePath = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+DEFAULT_HEARING_RADIUS = float(
+    Path(__file__).with_name("default_hearing_radius.json").read_text("utf-8")
+)
 
 
 class ServerConfigSection(BaseModel):
@@ -70,6 +73,9 @@ class WorldConfigSection(BaseModel):
     """Authoritative world geometry options."""
 
     grid_size: int = Field(default=41, ge=1)
+    hearing_radius: float = Field(
+        default=DEFAULT_HEARING_RADIUS, gt=0, allow_inf_nan=False
+    )
     structure_presets: dict[StructurePresetId, StructurePresetConfig] = Field(
         default_factory=lambda: {
             "brick": StructurePresetConfig(title="Brick"),
