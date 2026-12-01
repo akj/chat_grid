@@ -621,13 +621,6 @@ fn sort(rows: &mut [Row]) {
     rows.sort_by_key(|row| (row.label.to_lowercase(), row.id.clone()));
 }
 
-pub(super) fn item_label(state: &SessionState, item: &Value) -> String {
-    let kind = item_type(state, item)
-        .and_then(|definition| definition["label"].as_str())
-        .unwrap_or_else(|| text(item, "type"));
-    format!("{} ({kind})", text(item, "title"))
-}
-
 pub(super) fn user_list_label(
     state: &SessionState,
     user: &Value,
