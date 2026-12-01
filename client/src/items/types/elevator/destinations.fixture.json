@@ -1,0 +1,29 @@
+{
+  "parked": {
+    "title": "Choose floor, current stop Studio, 20",
+    "autoOpen": true,
+    "options": [
+      {"id":"0","label":"Ground, 0, down","tooltip":"Request this elevator stop at height 0."},
+      {"id":"40","label":"open air, 40, up","tooltip":"Request this elevator stop at height 40."},
+      {"id":"60","label":"open air, 60, up","tooltip":"Request this elevator stop at height 60."}
+    ]
+  },
+  "moving": {
+    "title": "Choose floor, traveling to open air, 40",
+    "autoOpen": true,
+    "options": [
+      {"id":"0","label":"Ground, 0, below destination","tooltip":"Request this elevator stop at height 0."},
+      {"id":"20","label":"Studio, 20, below destination","tooltip":"Request this elevator stop at height 20."},
+      {"id":"60","label":"open air, 60, above destination","tooltip":"Request this elevator stop at height 60."}
+    ]
+  },
+  "arrived": {
+    "title": "Choose floor, current stop open air, 40",
+    "autoOpen": true,
+    "options": [
+      {"id":"0","label":"Ground, 0, down","tooltip":"Request this elevator stop at height 0."},
+      {"id":"20","label":"Studio, 20, down","tooltip":"Request this elevator stop at height 20."},
+      {"id":"60","label":"open air, 60, up","tooltip":"Request this elevator stop at height 60."}
+    ]
+  }
+}

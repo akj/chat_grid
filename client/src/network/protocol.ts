@@ -1,6 +1,7 @@
 import { z } from 'zod';
-import { builderFieldSchema, builderProjectionSchema } from '../state/builderCatalog';
-import { TRAVELATOR_SPEED } from '../state/travelators';
+import { builderFieldSchema, builderFieldsSchema, builderProjectionSchema } from '../state/builderCatalog';
+import { pinPolicySchema } from '../state/pinPolicy';
+import { doorActionTargetSchema } from '../state/doorActions';
 
 export const facingDegSchema = z.union([
   z.literal(0),
@@ -19,6 +20,11 @@ const actionMetadataSchema = z.object({
   id: z.string(),
   label: z.string(),
   tooltip: z.string().optional(),
+});
+
+export const commandMenuResultSchema = z.object({
+  type: z.literal('command_menu_result'), requestId: z.string(),
+  actions: z.array(actionMetadataSchema.extend({ shortcut: z.string(), section: z.string() })),
 });
 
 export const itemSchema = z.object({
@@ -42,6 +48,7 @@ export const itemSchema = z.object({
   params: z.record(z.string(), z.unknown()),
   carrierId: z.string().nullable().optional(),
   display: z.record(z.string(), z.string()).optional(),
+  elevatorControls: z.object({ title: z.string(), autoOpen: z.boolean(), options: z.array(actionMetadataSchema) }).nullish(),
   elevatorAcousticPhase: z.object({
     id: z.number().int(), state: z.enum(['opening', 'arriving', 'closing']),
     elapsedMs: z.number().int().nonnegative(), durationMs: z.number().positive(),
@@ -59,7 +66,7 @@ export const itemSchema = z.object({
 
 export const ambianceRegionSchema = z.object({
   id: z.string(),
-  name: z.string().min(1).max(100),
+  name: z.string().min(1),
   soundId: z.string().min(1),
   floorZ: z.number().int(),
   startX: z.number().int(),
@@ -67,12 +74,12 @@ export const ambianceRegionSchema = z.object({
   endX: z.number().int(),
   endY: z.number().int(),
   volume: z.number().int().min(0).max(100),
-  fadeDistance: z.number().finite().min(0).max(100),
+  fadeDistance: z.number().finite().nonnegative(),
 });
 
 export const namedRegionSchema = z.object({
   id: z.string(),
-  name: z.string().min(1).max(100),
+  name: z.string().min(1),
   floorZ: z.number().int(),
   startX: z.number().int(),
   startY: z.number().int(),
@@ -82,14 +89,13 @@ export const namedRegionSchema = z.object({
 });
 
 export const travelatorSchema = namedRegionSchema.extend({
-  secondsPerSquare: z.number().finite().min(TRAVELATOR_SPEED.min).max(TRAVELATOR_SPEED.max)
-    .multipleOf(TRAVELATOR_SPEED.step).default(TRAVELATOR_SPEED.defaultValue),
+  secondsPerSquare: z.number().finite().positive().optional(),
 });
 
 export const ambianceTypeSchema = z.object({ id: z.string(), title: z.string(), url: z.string() });
 
 export const platformSchema = z.object({
-  id: z.string(), name: z.string().min(1).max(100),
+  id: z.string(), name: z.string().min(1),
   startX: z.number().int(), startY: z.number().int(), endX: z.number().int(), endY: z.number().int(), z: z.number().int(),
   footstepSet: z.string().min(1).optional(),
   teleportable: z.boolean().default(true),
@@ -101,14 +107,18 @@ export const doorSchema = z.object({
   id: z.string(), offset: z.number().int().nonnegative(), title: z.string(),
   isOpen: z.boolean(), isLocked: z.boolean(), hasPin: z.boolean(),
   unlockMode: z.enum(['none','keypad']), keypadSides: z.enum(['negative','positive','both']),
-  pinRequiredFor: z.enum(['unlock','lock','both']), unlockTimeoutSeconds: z.number().int().min(0).max(300),
+  pinRequiredFor: z.enum(['unlock','lock','both']), unlockTimeoutSeconds: z.number().int().nonnegative(),
   revision: z.number().int(), unlockDeadlineMs: z.number().nullable().optional(),
 });
 const doorResultSchema = z.object({
   type: z.literal('door_action_result'), ok: z.boolean(), action: doorOperation, message: z.string(),
   structureId: z.string(), doorId: z.string().nullish(), keypadActive: z.boolean().nullish(),
   keypadAction: z.enum(['lock','unlock']).nullish(),
+  keypadPolicy: pinPolicySchema.nullish(), keypadDeadlineMs: z.number().int().nullish(),
   requestId: z.string().nullish(), keypadSessionId: z.string().nullish(),
+});
+const doorActionsSchema = z.object({
+  type: z.literal('door_actions'), targets: z.array(doorActionTargetSchema),
 });
 
 export const wallStructureSchema = z.object({
@@ -161,6 +171,7 @@ function omitUnknownItemControls(input: unknown): unknown {
 
 export const welcomeMessageSchema = z.object({
   type: z.literal('welcome'),
+  doorActions: z.array(doorActionTargetSchema).optional(),
   id: z.string(),
   player: z.object({
     id: z.string(),
@@ -194,7 +205,15 @@ export const welcomeMessageSchema = z.object({
   platforms: z.array(platformSchema).optional(),
   worldConfig: z
     .object({
+      hearingRadius: z.number().positive().optional(),
       gridSize: z.number().int().positive(),
+      textPolicy: z.object({
+        nicknameMaxLength: z.number().int().positive(),
+        nicknameInputMaxLength: z.number().int().positive(),
+        messageMaxLength: z.number().int().positive(),
+        composeMaxLength: z.number().int().positive(),
+        lengthUnit: z.literal('unicodeCodePoints'),
+      }).optional(),
       movementTickMs: z.number().int().positive().optional(),
       movementMaxStepsPerTick: z.number().int().positive().optional(),
       floors: z.array(
@@ -241,7 +260,7 @@ export const welcomeMessageSchema = z.object({
   uiDefinitions: z
     .object({
       itemTypeOrder: z.array(z.string().min(1)),
-      builderCatalog: z.record(z.string(), z.array(builderFieldSchema)).optional(),
+      builderCatalog: z.record(z.string(), builderFieldsSchema).optional(),
       itemTypes: z.array(
         z.preprocess(omitUnknownItemControls, z.object({
           type: z.string().min(1),
@@ -367,6 +386,7 @@ export const updatePositionSchema = z.object({
   acousticZoneId: z.string().min(1),
   ridingTravelatorId: z.string().nullable().optional(),
   travelatorId: z.string().nullable().optional(),
+  movement: z.enum(['walk', 'travelator']).nullish(),
 });
 
 export const teleportTransitionSchema = z.object({
@@ -385,6 +405,21 @@ export const teleportTargetResultSchema = z.object({
   type: z.literal('teleport_target_result'), ok: z.boolean(), message: z.string(), requestId: z.string().optional(),
 });
 
+export const worldReadoutEntrySchema = z.object({
+  id: z.string(), label: z.string(), x: z.number().int(), y: z.number().int(), z: z.number().int(),
+  location: z.string(), direction: z.string(), carrying: z.string(), description: z.string(),
+});
+export const worldReadoutResultSchema = z.object({
+  type: z.literal('world_readout_result'), requestId: z.string(),
+  kind: z.enum(['location', 'users', 'items', 'people', 'held']), entries: z.array(worldReadoutEntrySchema),
+  text: z.string(), hasStructures: z.boolean(),
+});
+export const locationArrivalSchema = z.object({
+  type: z.literal('location_arrival'), x: z.number().int(), y: z.number().int(), z: z.number().int(),
+  acousticZoneId: z.string(), labels: z.array(z.string()),
+  hasItem: z.boolean(), hasDoor: z.boolean(), hasUser: z.boolean(),
+});
+
 export const teleportCompleteSchema = z.object({
   type: z.literal('teleport_complete'),
   id: z.string(),
@@ -398,7 +433,7 @@ export const teleportCompleteSchema = z.object({
 export const updateNicknameSchema = z.object({
   type: z.literal('update_nickname'),
   id: z.string(),
-  nickname: z.string().min(1).max(32),
+  nickname: z.string().min(1),
 });
 
 export const userLeftSchema = z.object({
@@ -433,7 +468,7 @@ export const privateRecipientResultSchema = z.object({
 const locateResultSchema = z.object({
   type: z.literal('locate_result'),
   kind: z.enum(['user', 'item']),
-  target: z.object({ id: z.string(), x: z.number().int(), y: z.number().int(), z: z.number().int() }).nullable(),
+  target: z.object({ id: z.string(), x: z.number().int(), y: z.number().int(), z: z.number().int(), description: z.string() }).nullable(),
 });
 
 export const pongSchema = z.object({
@@ -462,6 +497,8 @@ export const itemRemoveSchema = z.object({
 export const itemActionsResultSchema = z.object({
   type: z.literal('item_actions_result'),
   requestId: z.string(),
+  itemOrder: z.array(z.string()).optional(),
+  defaultUseItemId: z.string().nullish(),
   items: z.record(z.string(), z.array(z.object({ id: z.string(), label: z.string(), tooltip: z.string() }))),
 });
 
@@ -535,10 +572,18 @@ export const itemPianoNoteSchema = z.object({
   emitRange: z.number().int().min(1),
 });
 
+const pianoControlSchema = z.object({
+  id: z.string(), label: z.string(), shortcut: z.string(), tooltip: z.string(),
+  recordingActions: z.array(z.enum(['toggle_record', 'playback', 'stop_playback', 'stop_record', 'demo', 'stop_demo'])).optional(),
+  field: z.string().optional(), value: z.union([z.string(), z.number(), z.boolean()]).optional(), operation: z.enum(['previous', 'next']).optional(),
+});
+
 export const itemPianoStatusSchema = z.object({
   type: z.literal('item_piano_status'),
+  sessionId: z.string().nullish(),
   itemId: z.string(),
   event: z.enum([
+    'controls',
     'use_mode_entered',
     'record_started',
     'record_paused',
@@ -548,6 +593,10 @@ export const itemPianoStatusSchema = z.object({
     'playback_stopped',
   ]),
   recordingState: z.enum(['idle', 'recording', 'paused', 'playback']).optional(),
+  controls: z.array(z.unknown()).transform(rows => rows.flatMap(row => {
+    const parsed = pianoControlSchema.safeParse(row);
+    return parsed.success ? [parsed.data] : [];
+  })).optional(),
 });
 
 export const elevatorPassengerSchema = z.object({
@@ -567,7 +616,7 @@ export const authPermissionsSchema = z.object({
   type: z.literal('auth_permissions'),
   role: z.string(),
   permissions: z.array(z.string()),
-  builderMenu: z.array(builderFieldSchema).nullish(),
+  builderMenu: builderFieldsSchema.nullish(),
   adminMenuActions: z.array(actionMetadataSchema).optional(),
 });
 
@@ -614,6 +663,7 @@ export const adminActionResultSchema = z.object({
     'user_delete',
   ]),
   message: z.string(),
+  permissionValue: z.object({ role: z.string(), permission: z.string(), enabled: z.boolean() }).nullish(),
 });
 
 export const structureUpsertSchema = z.object({
@@ -658,7 +708,7 @@ export const travelatorAuthoringResultSchema = z.object({
   type: z.literal('travelator_authoring_result'), action: z.enum(['new', 'inspect', 'set', 'create']),
   requestId: z.string(), ok: z.boolean(), message: z.string(), travelatorId: z.string().optional(),
   draft: travelatorSchema.omit({ id: true }).optional(),
-  fields: z.array(builderFieldSchema.extend({ value: z.union([z.string(), z.number(), z.boolean()]).optional(), displayValue: z.string().optional() })).optional(),
+  fields: builderFieldsSchema.optional(),
   revision: z.string().optional(),
 });
 export const travelatorActionResultSchema = z.object({
@@ -674,6 +724,8 @@ export const platformUpsertSchema = z.object({ type: z.literal('platform_upsert'
 export const platformRemoveSchema = z.object({ type: z.literal('platform_remove'), platformId: z.string() });
 export const platformActionResultSchema = z.object({
   type: z.literal('platform_action_result'), ok: z.boolean(), message: z.string(), platformId: z.string().optional(), requestId: z.string().optional(),
+  draft: platformSchema.omit({ id: true, editor: true }).nullish(),
+  fields: builderFieldsSchema.nullish(),
 });
 export const regionRemoveSchema = z.object({
   type: z.literal('region_remove'),
@@ -735,7 +787,11 @@ export type ItemInteractionView = z.infer<typeof itemInteractionViewSchema>;
 export type ItemInteractionAction = z.infer<typeof itemInteractionActionSchema>;
 export const itemInteractionResultSchema = z.object({
   type:z.literal('item_interaction_result'),itemId:z.string(),requestId:z.string().nullish(),ok:z.boolean(),message:z.string().default(''),
-  view:itemInteractionViewSchema.nullish(),close:z.boolean().default(false),
+  view:itemInteractionViewSchema.nullish(),close:z.boolean().default(false),sessionId:z.string().nullish(),
+});
+export const itemSessionClosedSchema = z.object({
+  type: z.literal('item_session_closed'), itemId: z.string(), sessionId: z.string(),
+  kind: z.enum(['interaction', 'piano']), reason: z.string().default(''),
 });
 
 export const builderAuthoringResultSchema = z.object({
@@ -743,7 +799,7 @@ export const builderAuthoringResultSchema = z.object({
   kind: z.enum(['wall', 'door', 'ambiance']), action: z.enum(['inspect', 'set', 'create']),
   ok: z.boolean(), message: z.string(), targetId: z.string().nullish(), parentId: z.string().nullish(),
   entity: z.record(z.string(), z.unknown()).nullish(), revision: z.string().nullish(),
-  fields: z.array(builderFieldSchema.extend({ value: z.union([z.string(), z.number(), z.boolean()]).optional(), displayValue: z.string().optional() })).nullish(),
+  fields: builderFieldsSchema.nullish(),
   placement: builderFieldSchema.extend({ value: z.number(), displayValue: z.string() }).nullish(),
 });
 export type BuilderAuthoring = {
@@ -753,8 +809,13 @@ export type BuilderAuthoring = {
 };
 
 export const incomingMessageSchema = z.discriminatedUnion('type', [
+  doorActionsSchema,
+  commandMenuResultSchema,
+  worldReadoutResultSchema,
+  locationArrivalSchema,
   builderAuthoringResultSchema,
   itemInteractionResultSchema,
+  itemSessionClosedSchema,
   authRequiredSchema,
   authResultSchema,
   sessionReplacedSchema,
@@ -821,8 +882,10 @@ export type DoorAction = {
   pinRequiredFor?: 'lock' | 'unlock' | 'both'; unlockTimeoutSeconds?: number;
 };
 export type OutgoingMessage =
+  | { type: 'command_menu'; requestId: string; supportedIds: string[]; localFacts: Record<string, boolean> }
   | BuilderAuthoring
-  | { type: 'item_interaction'; itemId: string; requestId: string; action: ItemInteractionAction; value?: string }
+  | { type: 'item_interaction'; itemId: string; requestId: string; action: ItemInteractionAction; value?: string; sessionId?: string }
+  | { type: 'item_session_exit'; itemId: string; sessionId: string }
   | { type: 'elevator_select_floor'; itemId: string; z: number }
   | DoorAction
   | { type: 'checkpoint_action'; action: 'capture' | 'list' | 'preview' | 'restore'; requestId?: string; label?: string; checkpointId?: string; page?: number; worldRevision?: string }
@@ -834,13 +897,14 @@ export type OutgoingMessage =
   | { type: 'livekit_token_request' }
   | { type: 'admin_roles_list' }
   | { type: 'admin_role_create'; name: string }
-  | { type: 'admin_role_update_permissions'; role: string; permissions: string[] }
+  | { type: 'admin_role_update_permissions'; role: string; permission: string; enabled: boolean }
   | { type: 'admin_role_delete'; role: string; replacementRole: string }
   | { type: 'admin_users_list'; action?: 'set_role' | 'ban' | 'unban' | 'delete_account' }
   | { type: 'admin_user_set_role'; username: string; role: string }
   | { type: 'admin_user_ban'; username: string }
   | { type: 'admin_user_unban'; username: string }
   | { type: 'admin_user_delete'; username: string }
+  | { type: 'world_readout'; requestId: string; kind: 'location' | 'users' | 'items' | 'people' | 'held' }
   | { type: 'move'; dx: -1 | 0 | 1; dy: -1 | 0 | 1; relativeToFacing?: boolean }
   | { type: 'update_position'; x: number; y: number; z: number }
   | { type: 'update_facing'; facingDeg: FacingDeg }
@@ -870,6 +934,7 @@ export type OutgoingMessage =
   | { type: 'travelator_update'; travelatorId: string; name?: string; startX?: number; startY?: number; endX?: number; endY?: number; floorZ?: number; secondsPerSquare?: number; requestId?: string }
   | { type: 'travelator_delete'; travelatorId: string; requestId?: string }
   | { type: 'region_add'; requestId?: string }
+  | { type: 'platform_new'; requestId: string }
   | { type: 'platform_add'; requestId?: string; name: string; startX: number; startY: number; endX: number; endY: number; z: number; footstepSet?: string; teleportable?: boolean }
   | { type: 'platform_update'; platformId: string; field?: string; value?: string | number | boolean; expectedRevision?: string; requestId?: string; name?: string; startX?: number; startY?: number; endX?: number; endY?: number; z?: number; footstepSet?: string; teleportable?: boolean }
   | { type: 'platform_delete'; platformId: string; expectedRevision?: string; requestId?: string }
@@ -897,7 +962,7 @@ export type OutgoingMessage =
     }
   | { type: 'structure_delete'; structureId: string; requestId?: string }
   | { type: 'item_piano_note'; itemId: string; keyId: string; midi: number; on: boolean }
-  | { type: 'item_piano_recording'; itemId: string; action: 'toggle_record' | 'playback' | 'stop_playback' | 'stop_record' | 'demo' | 'stop_demo' }
+  | { type: 'item_piano_recording'; itemId: string; action: 'toggle_record' | 'playback' | 'stop_playback' | 'stop_record' | 'demo' | 'stop_demo' | 'controls' }
   | {
       type: 'item_update';
       itemId: string;

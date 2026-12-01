@@ -165,7 +165,7 @@ impl App {
         self.cancel_builder_pin();
         self.cancel_door_context();
         let rows = self.rows_for(&screen);
-        if rows.is_empty() && !matches!(screen, Screen::Interaction { .. }) {
+        if rows.is_empty() && !matches!(screen, Screen::Interaction { .. } | Screen::GridCommands) {
             self.close_screen();
             self.say(
                 match screen {
@@ -268,16 +268,12 @@ impl App {
     }
 
     pub(super) fn select_here(&mut self, purpose: ItemPurpose) {
-        if purpose == ItemPurpose::Inspect {
-            self.select_here_loaded(purpose);
-        } else {
-            self.request_item_actions(None, true, super::item_actions::Intent::Select(purpose));
-        }
+        self.request_item_actions(None, true, super::item_actions::Intent::Select(purpose));
     }
 
     pub(super) fn select_here_loaded(&mut self, purpose: ItemPurpose) {
         if matches!(purpose, ItemPurpose::Use | ItemPurpose::SecondaryUse)
-            && let Some(id) = browser::occupied_elevator(&self.state).map(str::to_owned)
+            && let Some(id) = self.state.item_default_use.clone()
         {
             self.perform_item(&id, purpose);
             return;
@@ -654,6 +650,10 @@ impl App {
                         let name = browser::text(user, "nickname").to_owned();
                         self.chat_composer.reset();
                         self.chat_target = Some(user_id.clone());
+                        self.chat.set_max_length(chatgrid::chat::text_control_limit(
+                            &self.state,
+                            "messageMaxLength",
+                        ));
                         self.chat.set_name(&format!("Private message to {name}"));
                         self.chat.change_value("");
                         self.close_screen();
@@ -966,12 +966,24 @@ impl App {
         });
     }
 
-    pub(super) fn present_navigation(
-        &mut self,
-        packet: &Value,
-        previous_items: &std::collections::BTreeMap<String, String>,
-    ) {
+    pub(super) fn present_navigation(&mut self, packet: &Value) {
         let kind = browser::text(packet, "type");
+        if kind == "auth_permissions" {
+            match self.screen.clone() {
+                Screen::Properties {
+                    item_id,
+                    inspect: false,
+                }
+                | Screen::PropertyOptions { item_id, .. } => {
+                    self.request_item_actions(
+                        Some(&item_id.clone()),
+                        false,
+                        super::item_actions::Intent::RefreshEditor(item_id),
+                    );
+                }
+                _ => {}
+            }
+        }
         if kind == "item_actions_result" {
             self.item_actions_result(packet);
             return;
@@ -1017,26 +1029,10 @@ impl App {
                 });
             }
         }
-        if kind == "item_interaction_result" {
+        if matches!(kind, "item_interaction_result" | "item_session_closed") {
             self.present_interaction(packet);
         }
         self.reconcile_interaction();
-        if matches!(kind, "update_position" | "teleport_complete")
-            && self
-                .state
-                .player
-                .as_ref()
-                .is_some_and(|player| packet["id"] == player.id)
-        {
-            let discovery = browser::tile_discovery(&self.state, previous_items);
-            if !discovery.labels.is_empty() {
-                self.ui_cue(crate::sound::UiCue::TileDiscovery {
-                    has_item: discovery.has_item,
-                    has_door: discovery.has_door,
-                });
-                self.say(&discovery.labels.join(", "), false);
-            }
-        }
         self.refresh_screen();
     }
 }

@@ -73,8 +73,10 @@ export function createItemPropertyEditor(deps: EditorDeps): {
   handleActionResult: (message: Extract<IncomingMessage, { type: 'item_action_result' }>) => boolean;
 } {
   type Change = ItemPropertyChange;
-  const queued: Change[] = [];
-  let pending: (Change & { requestId: string; previousStop: unknown }) | null = null;
+  type LocalChange = Change & { draftText?: string };
+  const queued: LocalChange[] = [];
+  const rejectedDrafts = new Map<string, { itemId: string; text: string }>();
+  let pending: (LocalChange & { requestId: string; previousStop: unknown }) | null = null;
   let requestSequence = 0;
   let session = 0;
   let draftVersion: number | undefined;
@@ -84,6 +86,7 @@ export function createItemPropertyEditor(deps: EditorDeps): {
     queued.length = 0;
     pending = null;
     draftVersion = undefined;
+    rejectedDrafts.clear();
   }
 
   function isEditing(itemId: string): boolean {
@@ -144,7 +147,7 @@ export function createItemPropertyEditor(deps: EditorDeps): {
     }
   }
 
-  function enqueue(change: Change): void {
+  function enqueue(change: LocalChange): void {
     if (pending && !isCurrent(pending)) {
       pending = null;
     }
@@ -160,6 +163,9 @@ export function createItemPropertyEditor(deps: EditorDeps): {
     const item = deps.state.items.get(change.itemId);
     if (!isCurrent(change) || !item) { sendNext(); return true; }
     if (!message.ok) {
+      if (change.draftText !== undefined) {
+        rejectedDrafts.set(change.key, { itemId: item.id, text: change.draftText });
+      }
       for (let index = queued.length - 1; index >= 0; index -= 1) {
         if (queued[index].itemId === change.itemId && queued[index].key === change.key) queued.splice(index, 1);
       }
@@ -169,6 +175,7 @@ export function createItemPropertyEditor(deps: EditorDeps): {
       return true;
     }
     const accepted = message.acceptedField?.id === change.key ? message.acceptedField : undefined;
+    if (change.draftText !== undefined) rejectedDrafts.delete(change.key);
     const value = accepted?.displayValue ?? deps.getItemPropertyValue(item, change.key);
     deps.onPreviewPropertyChange?.(item, change.key, accepted?.value ?? item.params[change.key] ?? value);
     const selectedKey = deps.state.itemPropertyKeys[deps.state.itemPropertyIndex];
@@ -283,6 +290,16 @@ export function createItemPropertyEditor(deps: EditorDeps): {
               : 'off'
             : String(item.editorFields?.find(row => row.id === selectedKey)?.value ?? item.params[selectedKey] ?? deps.getItemPropertyValue(item, selectedKey));
       deps.state.cursorPos = deps.state.nicknameInput.length;
+      const saved = rejectedDrafts.get(selectedKey);
+      if (saved?.itemId === itemId) {
+        const current = deps.state.nicknameInput;
+        deps.state.nicknameInput = saved.text;
+        deps.state.cursorPos = saved.text.length;
+        deps.setReplaceTextOnNextType(false);
+        deps.updateStatus(`Current value: ${current}. Your draft: ${saved.text}`);
+        deps.sfxUiBlip();
+        return;
+      }
       deps.setReplaceTextOnNextType(true);
       deps.updateStatus(`Edit ${deps.itemPropertyLabel(selectedKey)}: ${deps.state.nicknameInput}`);
       deps.sfxUiBlip();
@@ -337,7 +354,7 @@ export function createItemPropertyEditor(deps: EditorDeps): {
       const valueType = metadata?.valueType;
       const sendItemParams = (params: Record<string, unknown>): void => {
         for (const [key, nextValue] of Object.entries(params)) {
-          enqueue({ itemId, key, value: nextValue as string | number | boolean, expectedVersion: draftVersion });
+          enqueue({ itemId, key, value: nextValue as string | number | boolean, expectedVersion: draftVersion, draftText: deps.state.nicknameInput });
         }
       };
       const parseToggleValue = (raw: string, field: string): { ok: true; value: boolean } | { ok: false } => {
@@ -365,7 +382,7 @@ export function createItemPropertyEditor(deps: EditorDeps): {
           deps.sfxUiCancel();
           return;
         }
-        enqueue({ itemId, key: 'title', value, expectedVersion: draftVersion });
+        enqueue({ itemId, key: 'title', value, expectedVersion: draftVersion, draftText: deps.state.nicknameInput });
       } else if (valueType === 'boolean') {
         const toggle = parseToggleValue(value, propertyKey);
         if (!toggle.ok) return;
@@ -401,6 +418,7 @@ export function createItemPropertyEditor(deps: EditorDeps): {
       return;
     }
     if (editAction === 'cancel') {
+      rejectedDrafts.delete(propertyKey);
       deps.state.mode = 'itemProperties';
       deps.state.editingPropertyKey = null;
       deps.setReplaceTextOnNextType(false);

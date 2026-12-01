@@ -1,7 +1,9 @@
 import { URL as NodeURL } from 'node:url';
 import { readFileSync } from 'node:fs';
 import { builderFieldSchema } from '../state/builderCatalog';
+const sharedPinPolicy = JSON.parse(readFileSync(new NodeURL('../../../server/app/door_policy.json', import.meta.url), 'utf8'));
 const sharedDoorFields = builderFieldSchema.array().parse(JSON.parse(readFileSync(new NodeURL('../../../server/app/builder_fields/door.json', import.meta.url), 'utf8')));
+sharedDoorFields.find(row => row.id === 'pin')!.pinPolicy = sharedPinPolicy;
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createDoorControls } from './doorControls';
@@ -9,7 +11,6 @@ import {
   adjacentDoors,
   adjacentWallDescriptions,
   landingDoorLabels,
-  blockingWallForMove,
   wallAcousticMixBetween,
 } from '../state/structureGeometry';
 import type { WallStructure } from '../state/gameState';
@@ -53,6 +54,63 @@ afterEach(() => {
 });
 
 describe('door controls', () => {
+  it('uses grid placement choices and binds creation to the inspected wall revision', () => {
+    const choose = vi.fn<(request: OptionSelectorRequest) => void>();
+    const sendBuilder = vi.fn();
+    const controls = createDoorControls({
+      sendBuilder, getFields: () => sharedDoorFields, send: vi.fn(), blip: vi.fn(),
+      textState: { nicknameInput: '', cursorPos: 0 }, applyTextInputEdit: vi.fn(),
+      setReplaceTextOnNextType: vi.fn(), setMode: vi.fn(), getMode: () => 'normal',
+      getWall: () => wall, choose, confirm: vi.fn(), status: vi.fn(), normal: vi.fn(),
+      focusGrid: vi.fn(), cue: vi.fn(), keypadSound: vi.fn().mockResolvedValue(undefined),
+    });
+    controls.edit(wall, vi.fn());
+    choose.mock.lastCall![0].onSelect('add');
+    expect(sendBuilder.mock.lastCall![0]).toMatchObject({ kind: 'wall', action: 'inspect', targetId: wall.id });
+    controls.handleAuthoringResult({
+      type: 'builder_authoring_result', requestId: sendBuilder.mock.lastCall![0].requestId,
+      kind: 'wall', action: 'inspect', ok: true, message: '', revision: 'wall-v7',
+      placement: { id: 'position', label: 'Position', tooltip: 'Grid placement help',
+        value: 21, displayValue: '21, 2, 0', options: [{ id: '21', label: 'Grid selected edge' }] },
+    });
+    const placement = choose.mock.lastCall![0];
+    expect(placement.options).toEqual([{ id: '21', label: 'Grid selected edge' }]);
+    expect(placement.propertyHelp!()).toBe('Grid placement help');
+    placement.onSelect('21');
+    expect(sendBuilder.mock.lastCall![0]).toMatchObject({
+      kind: 'door', action: 'create', parentId: wall.id, value: 21, expectedRevision: 'wall-v7',
+    });
+  });
+
+  it('uses the session PIN length and waits for the server expiry notification', async () => {
+    vi.useFakeTimers();
+    const send = vi.fn();
+    const status = vi.fn();
+    const controls = createDoorControls({
+      sendBuilder: vi.fn(), getFields: () => sharedDoorFields, send, blip: vi.fn(),
+      textState: { nicknameInput: '', cursorPos: 0 }, applyTextInputEdit: vi.fn(),
+      setReplaceTextOnNextType: vi.fn(), setMode: vi.fn(), getMode: () => 'normal',
+      getWall: () => wall, choose: vi.fn(), confirm: vi.fn(), status, normal: vi.fn(),
+      focusGrid: vi.fn(), cue: vi.fn(), keypadSound: vi.fn().mockResolvedValue(undefined),
+    });
+    controls.use(adjacentDoors([wall], 1, 1, 0)[0], true);
+    const result = {
+      type: 'door_action_result', action: 'unlock', ok: true, message: 'Enter grid PIN.',
+      structureId: wall.id, doorId: 'd', requestId: send.mock.lastCall![0].requestId,
+      keypadSessionId: 'long-pin', keypadActive: true,
+      keypadPolicy: { ...sharedPinPolicy, length: 6, label: 'Grid PIN' },
+    } as const;
+    controls.result(result);
+    expect(controls.getKeypadTextEntry()).toMatchObject({ label: 'Grid PIN to unlock', maxLength: 6 });
+    controls.setKeypadText('12345');
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(controls.getKeypadTextEntry()?.value).toBe('12345');
+    expect(send.mock.calls.some(([packet]) => packet.action === 'keypad_cancel')).toBe(false);
+    controls.result({ ...result, action: 'keypad_cancel', ok: false, keypadActive: false, message: 'Keypad timed out.' });
+    expect(controls.getKeypadTextEntry()).toBeNull();
+    expect(status).toHaveBeenLastCalledWith('Keypad timed out.');
+  });
+
   it('suppresses unsolicited saved announcements while preserving errors', () => {
     const status = vi.fn();
     const choose = vi.fn<(request: OptionSelectorRequest) => void>();
@@ -61,7 +119,7 @@ describe('door controls', () => {
       send: vi.fn(), blip: vi.fn(), textState: { nicknameInput: '', cursorPos: 0 },
       applyTextInputEdit: vi.fn(), setReplaceTextOnNextType: vi.fn(), setMode: vi.fn(),
       getMode: () => 'normal', getWall: () => edited, choose, confirm: vi.fn(), status, normal: vi.fn(),
-      focusGrid: vi.fn(), hasPlatform: (x, y) => x >= 0 && y >= 0 && x < 41 && y < 41, cue: vi.fn(),
+      focusGrid: vi.fn(),  cue: vi.fn(),
       keypadSound: vi.fn().mockResolvedValue(undefined),
     });
     const reply = {
@@ -87,7 +145,7 @@ describe('door controls', () => {
     expect(landingDoorLabels([wall, crossing], 1, 1, 40)).toEqual([]);
   });
 
-  it('uses the approach side, movement state and acoustics of the selected edge', () => {
+  it('uses the approach side and acoustics of the selected edge', () => {
     const [protectedSide] = adjacentDoors([wall], 1, 1, 0);
     expect(protectedSide).toMatchObject({ direction: 'north' });
     expect(adjacentDoors([wall], 1, 2, 0)[0]).toMatchObject({ direction: 'south' });
@@ -97,8 +155,6 @@ describe('door controls', () => {
     const source = { x: 1, y: 2, z: 0 };
     expect(wallAcousticMixBetween([wall], listener, source).gain).toBe(wall.soundTransmission);
     const opened = { ...wall, doors: [{ ...protectedSide.door, isOpen: true }] };
-    expect(blockingWallForMove([opened], 1, 1, 0, 1, 2)).toBeNull();
-    expect(blockingWallForMove([opened], 0, 1, 0, 0, 2)).not.toBeNull();
     expect(wallAcousticMixBetween([opened], listener, source).gain).toBe(1);
   });
 
@@ -121,7 +177,7 @@ describe('door controls', () => {
       status,
       normal: vi.fn(),
       focusGrid: vi.fn(),
-      hasPlatform: (x, y) => x >= 0 && y >= 0 && x < 41 && y < 41,
+
       cue: vi.fn(),
       keypadSound,
     });
@@ -137,14 +193,14 @@ describe('door controls', () => {
       doorId: 'd',
       keypadAction: 'unlock', requestId: send.mock.lastCall?.[0].requestId, keypadSessionId: 'session-one',
     } as const;
-    controls.result({ ...result, keypadActive: true });
+    controls.result({ ...result, keypadActive: true, keypadPolicy: sharedPinPolicy });
     expect(document.querySelector('dialog')).toBeNull();
     expect(setMode).toHaveBeenLastCalledWith('doorKeypad');
     expect(controls.getKeypadTextEntry()).toMatchObject({ secret: true, inputMode: 'numeric' });
     status.mockClear();
     controls.handleKeypadInput('Digit0', '0');
     controls.handleKeypadInput('Digit0', '0');
-    controls.result({ ...result, action: 'keypad_digit', message: '2 of 4 digits.', keypadActive: true });
+    controls.result({ ...result, action: 'keypad_digit', message: '2 of 4 digits.', keypadActive: true, keypadPolicy: sharedPinPolicy });
     controls.setKeypadText('0042');
     expect(send.mock.calls.slice(1).map(([packet]) => packet.digit)).toEqual(['0', '0', '4', '2']);
     controls.result({ ...result, ok, action: 'keypad_digit', message: ok ? 'Unlocked.' : 'Incorrect PIN.', keypadActive: false });
@@ -172,12 +228,12 @@ function interactionSetup() {
     blip: vi.fn(), textState: { nicknameInput: '', cursorPos: 0 },
     applyTextInputEdit: vi.fn(), setReplaceTextOnNextType: vi.fn(),
     getWall: () => wall, choose: vi.fn(), confirm: vi.fn(), normal: () => { mode = 'normal'; },
-    focusGrid: vi.fn(), hasPlatform: () => true, cue: vi.fn(), keypadSound: vi.fn().mockResolvedValue(undefined),
+    focusGrid: vi.fn(),  cue: vi.fn(), keypadSound: vi.fn().mockResolvedValue(undefined),
   });
   const [target] = adjacentDoors([wall], 1, 1, 0);
   const begin = (requestId: string, keypadSessionId: string) => controls.result({
     type: 'door_action_result', action: 'open', ok: true, message: 'Enter PIN.',
-    structureId: 'w', doorId: 'd', requestId, keypadSessionId, keypadActive: true, keypadAction: 'unlock',
+    structureId: 'w', doorId: 'd', requestId, keypadSessionId, keypadActive: true, keypadPolicy: sharedPinPolicy, keypadAction: 'unlock',
   });
   return { controls, target, send, status, setMode, begin };
 }

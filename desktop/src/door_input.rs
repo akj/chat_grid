@@ -1,5 +1,15 @@
 //! Door input presentation follows server operation and keypad-session results.
+use serde::Deserialize;
 use serde_json::{Value, json};
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PinPolicy {
+    pub length: usize,
+    pub setup_prompt: String,
+    pub confirmation_prompt: String,
+    pub mismatch_message: String,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DoorTarget {
@@ -29,7 +39,8 @@ struct Pending {
 struct Keypad {
     target: DoorTarget,
     session_id: String,
-    digits: u8,
+    digits: usize,
+    length: usize,
 }
 
 #[derive(Default, Debug)]
@@ -81,12 +92,12 @@ impl DoorInput {
             return None;
         };
         let digit = key.as_bytes();
-        if digit.len() != 1 || !digit[0].is_ascii_digit() || keypad.digits >= 4 {
+        if digit.len() != 1 || !digit[0].is_ascii_digit() || keypad.digits >= keypad.length {
             return Some(vec![]);
         }
         keypad.digits += 1;
         let mut effects = vec![DoorEffect::Sample("keypad.ogg")];
-        if keypad.digits == 4 {
+        if keypad.digits == keypad.length {
             effects.push(DoorEffect::Pause);
         }
         let mut packet = json!({"type":"door_action","action":"keypad_digit","structureId":keypad.target.structure_id,"doorId":keypad.target.door_id,"keypadSessionId":keypad.session_id,"digit":key});
@@ -167,10 +178,19 @@ impl DoorInput {
                     "The grid did not provide a keypad session.".into(),
                 )]);
             };
+            let Some(length) = packet["keypadPolicy"]["length"]
+                .as_u64()
+                .filter(|length| *length > 0)
+            else {
+                return Some(vec![DoorEffect::Speak(
+                    "The grid did not provide keypad controls.".into(),
+                )]);
+            };
             self.state = State::Keypad(Keypad {
                 target: pending.target,
                 session_id: session_id.into(),
                 digits: 0,
+                length: length as usize,
             });
             return Some(vec![
                 DoorEffect::BeginAudio,
@@ -211,7 +231,7 @@ mod tests {
     }
     fn begin(input: &mut DoorInput) -> String {
         let packet = request(&input.interact(target(), false));
-        input.result(&json!({"type":"door_action_result","action":"open","ok":true,"structureId":"wall","doorId":"door","requestId":packet["requestId"],"keypadActive":true,"keypadSessionId":"session","message":"Enter four-digit PIN."}));
+        input.result(&json!({"type":"door_action_result","action":"open","ok":true,"structureId":"wall","doorId":"door","requestId":packet["requestId"],"keypadActive":true,"keypadPolicy":{"length":4},"keypadSessionId":"session","message":"Enter four-digit PIN."}));
         "session".into()
     }
     #[test]
@@ -242,7 +262,7 @@ mod tests {
         let old = request(&input.interact(target(), false));
         let new = request(&input.interact(target(), false));
         assert_ne!(old["requestId"], new["requestId"]);
-        assert!(input.result(&json!({"type":"door_action_result","action":"open","ok":true,"structureId":"wall","doorId":"door","requestId":old["requestId"],"keypadActive":true,"keypadSessionId":"old"})).unwrap().is_empty());
+        assert!(input.result(&json!({"type":"door_action_result","action":"open","ok":true,"structureId":"wall","doorId":"door","requestId":old["requestId"],"keypadActive":true,"keypadPolicy":{"length":4},"keypadSessionId":"old"})).unwrap().is_empty());
         assert!(input.is_pending());
         begin(&mut input);
         let old_timeout = json!({"type":"door_action_result","action":"keypad_cancel","ok":false,"structureId":"wall","doorId":"door","keypadSessionId":"old"});

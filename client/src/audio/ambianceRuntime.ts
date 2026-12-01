@@ -1,4 +1,4 @@
-import { HEARING_RADIUS, type AmbianceRegion, type AmbianceType } from '../state/gameState';
+import { hearingRadius, type AmbianceRegion, type AmbianceType } from '../state/gameState';
 import { applyAcousticLowpass, normalizeAcousticMix, OPEN_AIR_LOWPASS_HZ, type AcousticMix } from './acoustics';
 import { AudioEngine, type SpatialAudioPosition } from './audioEngine';
 import {
@@ -387,7 +387,7 @@ export class AmbianceRuntime {
     applyAcousticLowpass(audioCtx, output.occlusionFilter, acoustic.lowpassHz);
 
     const fadeDistance = clampNumber(region.fadeDistance, 0, 100, DEFAULT_FADE_DISTANCE);
-    const range = Math.max(1, HEARING_RADIUS, fadeDistance);
+    const range = Math.max(1, hearingRadius, fadeDistance);
     const baseMix = resolution.falloff > 0
       ? resolveSpatialMix({
           dx: resolution.source.x - listener.x,

@@ -29,8 +29,3 @@ export function platformAt(platforms: ReadonlyMap<string, Platform>, x: number, 
   }
   return undefined;
 }
-
-export function canWalkTo(platforms: ReadonlyMap<string, Platform>, x: number, y: number, z: number, toX: number, toY: number): boolean {
-  if (Math.abs(toX - x) > 1 || Math.abs(toY - y) > 1 || !platformAt(platforms, toX, toY, z)) return false;
-  return x === toX || y === toY || Boolean(platformAt(platforms, x, toY, z) && platformAt(platforms, toX, y, z));
-}

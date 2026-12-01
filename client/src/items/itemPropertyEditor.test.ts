@@ -9,7 +9,7 @@ function setup() {
     itemTypes: [
       {
         type: 'elevator',
-        editableProperties: ['speed', 'enabled', 'doorOpenSeconds'],
+        editableProperties: ['speed', 'enabled', 'doorOpenSeconds', 'title'],
         propertyMetadata: {
           enabled: { valueType: 'boolean' },
           speed: { valueType: 'number', range: { min: 0.1, max: 1000, step: 0.1 } },
@@ -67,6 +67,24 @@ function setup() {
 }
 
 describe('accepted item property feedback', () => {
+  it('restores rejected text and only retries against the reviewed version', () => {
+    const { editor, state, item, reply, signalingSend, updateStatus } = setup();
+    state.itemPropertyKeys = ['title'];
+    item.editorFields = [{ id: 'title', value: item.title }];
+    editor.handleItemPropertiesModeInput('Enter', 'Enter');
+    state.nicknameInput = 'My draft';
+    item.title = 'Another editor';
+    item.version++;
+    editor.handleItemPropertyEditModeInput('Enter', 'Enter', false);
+    expect(signalingSend.mock.lastCall![0].fieldEdit.expectedVersion).toBe(1);
+    reply(false, {}, 'Item changed.');
+    editor.handleItemPropertiesModeInput('Enter', 'Enter');
+    expect(state.nicknameInput).toBe('My draft');
+    expect(updateStatus.mock.lastCall![0]).toContain('Another editor');
+    expect(signalingSend).toHaveBeenCalledTimes(1);
+    editor.handleItemPropertyEditModeInput('Enter', 'Enter', false);
+    expect(signalingSend.mock.lastCall![0].fieldEdit).toMatchObject({ value: 'My draft', expectedVersion: 2 });
+  });
   it('sends relative edits for projected fields without predicting the new value', () => {
     const { editor, item, signalingSend } = setup();
     item.editorFields = [{ id: 'speed', value: 10 }];

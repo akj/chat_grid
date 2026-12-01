@@ -12,6 +12,7 @@ from pydantic import BaseModel, ValidationError
 
 from .builder_catalog import builder_catalog
 from .client import ClientConnection
+from .door_policy import valid_pin, PIN_POLICY
 from .models import (
     AmbianceRegion,
     AmbianceUpsertPacket,
@@ -166,11 +167,25 @@ def placement(
     start = wall.startX if horizontal else wall.startY
     end = start + wall.length - 1
     coordinate = min(end, max(start, client.x if horizontal else client.y))
+    positions = server.structure_service.door_positions(wall)
+    if positions:
+        coordinate = min(positions, key=lambda value: abs(value - coordinate))
     row["range"].update(min=start, max=end)
     row["value"] = coordinate
     row["displayValue"] = (
         f"{coordinate if horizontal else wall.startX}, {wall.startY if horizontal else coordinate}, {wall.floorZ}"
     )
+    row["options"] = [
+        {
+            "id": str(position),
+            "label": (
+                f"Edge {position - start + 1}, "
+                f"{position if horizontal else wall.startX}, "
+                f"{wall.startY if horizontal else position}"
+            ),
+        }
+        for position in positions
+    ]
     return row
 
 
@@ -374,14 +389,9 @@ async def handle(
                     if packet.field in {"pin", "clearPin"}:
                         values = {"pin": packet.pin if packet.field == "pin" else ""}
                         if packet.field == "pin" and (
-                            packet.pin is None
-                            or len(packet.pin) != 4
-                            or not packet.pin.isascii()
-                            or not packet.pin.isdecimal()
+                            packet.pin is None or not valid_pin(packet.pin)
                         ):
-                            raise StructureError(
-                                "A PIN must contain exactly four digits."
-                            )
+                            raise StructureError(PIN_POLICY["invalidMessage"])
                     await server.door_runtime.handle(
                         client,
                         DoorActionPacket.model_validate(

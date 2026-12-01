@@ -163,68 +163,6 @@ export function wallTransmissionBetween(
   return wallAcousticMixBetween(structures, listener, source, existingIndex).gain;
 }
 
-/** Resolve movement collision using the shared cardinal/diagonal corner rule. */
-export function wallsCrossedForMove(
-  structures: Iterable<WallStructure>,
-  x: number,
-  y: number,
-  floorZ: number,
-  nextX: number,
-  nextY: number,
-  existingIndex?: WallEdgeIndex,
-): WallStructure[] {
-  const index = existingIndex ?? buildWallEdgeIndex(structures);
-  const dx = nextX - x;
-  const dy = nextY - y;
-  const crossed: WallStructure[] = [];
-  if (dx !== 0) {
-    const wall = wallAt(index, floorZ, 'vertical', x + (dx > 0 ? 1 : 0), y);
-    if (wall) crossed.push(wall);
-  }
-  if (dy !== 0) {
-    const wall = wallAt(index, floorZ, 'horizontal', x, y + (dy > 0 ? 1 : 0));
-    if (wall) crossed.push(wall);
-  }
-  return crossed;
-}
-
-/** Resolve movement collision using the shared cardinal/diagonal corner rule. */
-export function blockingWallForMove(
-  structures: Iterable<WallStructure>,
-  x: number,
-  y: number,
-  floorZ: number,
-  nextX: number,
-  nextY: number,
-  existingIndex?: WallEdgeIndex,
-): WallStructure | null {
-  const dx = nextX - x;
-  const dy = nextY - y;
-  if (Math.abs(dx) > 1 || Math.abs(dy) > 1 || (dx === 0 && dy === 0)) return null;
-
-  const index = existingIndex ?? buildWallEdgeIndex(structures);
-  if (dx !== 0 && dy !== 0) {
-    const lineX = x + (dx > 0 ? 1 : 0);
-    const lineY = y + (dy > 0 ? 1 : 0);
-    const blockingAt = (
-      orientation: WallStructure['orientation'],
-      edgeX: number,
-      edgeY: number,
-    ): WallStructure | null => {
-      const wall = wallAt(index, floorZ, orientation, edgeX, edgeY);
-      return wall?.movementBlocked ? wall : null;
-    };
-    const xFirstRouteWall = blockingAt('vertical', lineX, y)
-      ?? blockingAt('horizontal', nextX, lineY);
-    const yFirstRouteWall = blockingAt('horizontal', x, lineY)
-      ?? blockingAt('vertical', lineX, nextY);
-    return xFirstRouteWall && yFirstRouteWall ? xFirstRouteWall : null;
-  }
-
-  return wallsCrossedForMove(structures, x, y, floorZ, nextX, nextY, index)
-    .find((wall) => wall.movementBlocked) ?? null;
-}
-
 export type NearbyDoor = { wall: WallStructure; door: WallDoor; direction: string };
 
 export function adjacentDoors(structures: Iterable<WallStructure>, x: number, y: number, z: number): NearbyDoor[] {

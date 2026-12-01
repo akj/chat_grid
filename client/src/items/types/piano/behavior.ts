@@ -35,9 +35,6 @@ export function createPianoBehavior(deps: ItemBehaviorDeps): ItemBehavior {
     onPropertyPreviewChange: (item, key, value) => {
       controller.onPreviewPropertyChange(item, key, value);
     },
-    onWorldUpdate: () => {
-      controller.syncAfterWorldUpdate();
-    },
     handleModeInput: (mode, input) => {
       if (mode !== 'pianoUse') return false;
       controller.handleModeInput(input);
@@ -52,6 +49,7 @@ export function createPianoBehavior(deps: ItemBehaviorDeps): ItemBehavior {
       controller.releaseHeldNotes();
     },
     canOpenModeCommandPalette: (mode) => mode === 'pianoUse',
+    onModeCommandsOpen: (mode) => { if (mode === 'pianoUse') controller.refreshControls(); },
     getModeKeyUpTarget: (activeMode, returnMode) => {
       if (activeMode === 'pianoUse') return 'pianoUse';
       if (activeMode === 'commandPalette' && returnMode === 'pianoUse') return 'pianoUse';
@@ -66,6 +64,10 @@ export function createPianoBehavior(deps: ItemBehaviorDeps): ItemBehavior {
       return controller.runModeCommand(commandId);
     },
     onIncomingMessage: (message) => {
+      if (message.type === 'item_session_closed') {
+        if (message.kind !== 'piano') return false;
+        return controller.onSessionClosed(message);
+      }
       if (message.type === 'item_piano_note') {
         if (message.on) {
           controller.playRemoteNote({

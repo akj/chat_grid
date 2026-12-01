@@ -175,6 +175,8 @@ Applies to effect select, user/item list modes, item selection, item property li
 
 ## Command Palette
 
+Opening the normal grid command list requests current rows from the server. The grid supplies their ordering, labels, shortcuts and Space help using current permissions and world targets. Clients report their supported commands and local help/history availability. Escape can dismiss a pending menu, and a late response cannot reopen it. Actions continue to recheck their world rules when selected.
+
 - Available in `normal` mode and `pianoUse` mode
 - With the grid focused, `Shift+K`, `Applications`, or `Shift+F10` opens the ChatGrid palette without showing the browser's context menu.
 - Shows only commands available in the current mode/context
@@ -224,6 +226,9 @@ Applies to effect select, user/item list modes, item selection, item property li
 
 Piano keyboard and command bindings are shared by browser and Windows clients.
 Shift+K, Applications, Shift+F10 or right-click opens the piano command list.
+The grid supplies the available actions, their labels and help. Opening the list refreshes recording ownership, saved recording and edit permissions. Keyboard shortcuts use the same accepted actions. Live note presses and releases remain responsive while the grid processes commands.
+
+Windows property editors open after the grid confirms the edit action and render the server's projected fields. A live permission change refreshes that action from the grid and closes an editor that has lost access. Rejected writes retain their draft and announce the server's reason. Numeric piano previews operate within the active piano or selected editor.
 Enter requests the server's demo; X requests the saved recording. Neither starts
 while recording or paused. Z starts, pauses or resumes recording; C stops playback
 and recording. Session commands act once per held key, while Minus and Equals can
@@ -312,3 +317,15 @@ refreshes its controls. Review the refreshed value before trying again.
 
 In platform and region property lists, Enter opens a typed coordinate using the
 row's server-provided numeric bounds. Escape returns to the selected row.
+
+Add platform requests its initial position, defaults and property rows from the
+grid. Enter on a boolean toggles its value. Enter on a choice opens the shared
+option list, and text and numeric fields use their declared entry controls.
+Arrow and Page adjustments announce the value once.
+Add door uses the available positions published by the grid. Creation checks
+the wall revision shown when placement began.
+Door keypad entry uses the grid's PIN length and prompts, with one beep per
+digit and the existing pause before the result sound. Inactivity ends when the
+grid reports that the private entry session expired. Builder PIN entry uses the
+same policy and asks for confirmation. Shift+Enter offers lock or unlock only
+for nearby doors where the grid currently makes that action available.

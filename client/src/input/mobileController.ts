@@ -169,7 +169,7 @@ export function setupMobileControls(deps: MobileControllerDeps): MobileControlle
     deps.dom.textLabel.textContent = config.label;
     deps.dom.textInput.type = config.secret ? 'password' : 'text';
     deps.dom.textInput.autocomplete = config.secret ? 'off' : 'on';
-    deps.dom.textInput.maxLength = config.maxLength;
+    deps.dom.textInput.maxLength = config.maxLength * 2;
     deps.dom.textInput.inputMode = config.inputMode;
     deps.dom.textInput.enterKeyHint = config.submitLabel === 'Send' ? 'send' : 'done';
     deps.dom.textSubmit.textContent = config.submitLabel;
@@ -338,7 +338,9 @@ export function setupMobileControls(deps: MobileControllerDeps): MobileControlle
   });
 
   function commitTextValue(): void {
-    deps.setTextEntry(deps.dom.textInput.value, deps.dom.textInput.selectionStart ?? deps.dom.textInput.value.length);
+    const config = deps.getTextEntry();
+    const value = config ? Array.from(deps.dom.textInput.value).slice(0, config.maxLength).join('') : deps.dom.textInput.value;
+    deps.setTextEntry(value, Math.min(value.length, deps.dom.textInput.selectionStart ?? value.length));
     const accepted = deps.getTextEntry();
     if (accepted && deps.dom.textInput.value !== accepted.value) deps.dom.textInput.value = accepted.value;
   }

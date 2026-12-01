@@ -13,6 +13,32 @@ from app.rectangle_editor import public_entity
 from app.world_restore import public_world
 
 
+async def test_platform_new_returns_server_defaults_and_has_no_world_side_effect(world):
+    actor = world.join("Builder", x=8, y=9, z=40)
+    before = world.server.platform_service.dump_state()
+    await world.server._handle_message(
+        actor, json.dumps({"type": "platform_new", "requestId": "draft"})
+    )
+    reply = world.transport.last_packet_of_type(actor, PlatformActionResultPacket)
+    assert reply.ok and reply.requestId == "draft"
+    assert reply.draft["startX"] == reply.draft["endX"] == 8
+    assert reply.draft["startY"] == reply.draft["endY"] == 9
+    assert reply.draft["z"] == 40
+    assert reply.draft["footstepSet"] == "default"
+    assert reply.draft["teleportable"] is True
+    assert (
+        next(row for row in reply.fields if row["id"] == "name")["value"]
+        == reply.draft["name"]
+    )
+    assert world.server.platform_service.dump_state() == before
+    visitor = world.join("Visitor", permissions=set())
+    await world.server._handle_message(
+        visitor, json.dumps({"type": "platform_new", "requestId": "denied"})
+    )
+    denied = world.transport.last_packet_of_type(visitor, PlatformActionResultPacket)
+    assert not denied.ok and denied.draft is None
+
+
 @pytest.mark.asyncio
 async def test_platform_field_rejects_stale_revision_and_returns_current_controls(
     world,

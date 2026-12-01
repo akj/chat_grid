@@ -44,6 +44,7 @@ pub(super) enum TextAction {
     },
     Interaction {
         action: Value,
+        session_id: String,
     },
 }
 
@@ -58,6 +59,7 @@ pub(super) enum Request {
         title: String,
         message: String,
         action: Value,
+        session_id: String,
     },
     MicrophoneGain,
     Server,
@@ -153,11 +155,12 @@ fn dispatch(state: &Rc<RefCell<App>>) {
             title,
             message,
             action,
+            session_id,
         } => {
             let accepted = forms::confirm(&frame, &title, &message);
             let mut app = state.borrow_mut();
             app.dialog_active = false;
-            if valid(&app, pending.generation) {
+            if valid(&app, pending.generation) && app.interaction_is_current(&session_id) {
                 if accepted {
                     app.send_interaction(action, None);
                 } else {
@@ -256,6 +259,11 @@ fn dispatch(state: &Rc<RefCell<App>>) {
             let mut app = state.borrow_mut();
             app.dialog_active = false;
             if valid(&app, pending.generation) {
+                if let TextAction::Interaction { session_id, .. } = &action
+                    && !app.interaction_is_current(session_id)
+                {
+                    return;
+                }
                 if let Some(value) = value {
                     apply_text(&mut app, action, value);
                 } else if matches!(action, TextAction::Interaction { .. }) {
@@ -371,7 +379,11 @@ fn apply_text(app: &mut App, action: TextAction, value: String) {
             };
             app.queue_property_at_version(&item_id, &key, value, expected_version);
         }
-        TextAction::Interaction { action } => app.send_interaction(action, Some(value)),
+        TextAction::Interaction { action, session_id } => {
+            if app.interaction_is_current(&session_id) {
+                app.send_interaction(action, Some(value));
+            }
+        }
     }
 }
 

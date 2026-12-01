@@ -114,6 +114,38 @@ class ElevatorRuntime:
         """Describe the actual landing, destination and direction for this shaft."""
         return describe_car(item, self.callbacks.floor_name)
 
+    def destination_controls(self, item: WorldItem) -> dict:
+        """Project the ordered destination selector from the car's actual travel state."""
+        moving = item.params.get("state") == "moving"
+        reference = int(item.params["targetZ"] if moving else item.params["currentZ"])
+
+        def name(z: int) -> str:
+            label = self.callbacks.floor_name(item.x, item.y, z)
+            return "open air" if label == f"open air at z {z}" else label
+
+        options = []
+        for z in self._floor_elevations(item):
+            if z == reference:
+                continue
+            direction = (
+                ("above destination" if z > reference else "below destination")
+                if moving
+                else ("up" if z > reference else "down")
+            )
+            options.append(
+                {
+                    "id": str(z),
+                    "label": f"{name(z)}, {z}, {direction}",
+                    "tooltip": f"Request this elevator stop at height {z}.",
+                }
+            )
+        label = "traveling to" if moving else "current stop"
+        return {
+            "title": f"Choose floor, {label} {name(reference)}, {reference}",
+            "options": options,
+            "autoOpen": len(self._floor_elevations(item)) > 2,
+        }
+
     async def select_floor(
         self, client: ClientConnection, item: WorldItem, destination_z: int
     ) -> None:

@@ -10,10 +10,14 @@ export function createItemActionRequests(deps: {
 }) {
   let sequence = 0;
   let actions: Actions = {};
+  let order: string[] = [];
+  let defaultUse: string | null = null;
   let pending: { id: string; context: string; apply: (actions: Actions) => void } | null = null;
   return {
     get: (itemId: string) => actions[itemId] ?? [],
-    reset() { pending = null; actions = {}; },
+    order: () => order,
+    defaultUse: () => defaultUse,
+    reset() { pending = null; actions = {}; order = []; defaultUse = null; },
     request(itemId: string | undefined, nearby: boolean, apply: (actions: Actions) => void) {
       const id = `item-actions-${++sequence}`;
       pending = { id, context: deps.context(), apply };
@@ -25,6 +29,8 @@ export function createItemActionRequests(deps: {
       pending = null;
       if (current.context !== deps.context()) return;
       actions = message.items;
+      order = message.itemOrder ?? Object.keys(message.items);
+      defaultUse = message.defaultUseItemId ?? null;
       current.apply(message.items);
     },
   };

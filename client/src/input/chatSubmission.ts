@@ -1,6 +1,3 @@
-export const PRIVATE_MESSAGE_MAX_LENGTH = 500;
-export const CHAT_COMPOSE_MAX_LENGTH = 600;
-
 type SubmitPacket = {
   type: 'chat_submit';
   requestId: string;

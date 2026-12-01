@@ -24,14 +24,6 @@ class ItemManagementActionDefinition(TypedDict):
     ownPermission: str
 
 
-class MainModeServerCommandDefinition(TypedDict):
-    """Server-authored metadata for one server-backed main-mode command."""
-
-    id: str
-    label: str
-    tooltip: str
-
-
 ADMIN_MENU_ACTION_DEFINITIONS: tuple[AdminMenuActionDefinition, ...] = (
     {
         "id": "list_users",
@@ -99,44 +91,5 @@ ITEM_MANAGEMENT_ACTION_DEFINITIONS: tuple[ItemManagementActionDefinition, ...] =
         "tooltip": "Delete this item from the world.",
         "anyPermission": "item.delete.any",
         "ownPermission": "item.delete.own",
-    },
-)
-
-MAIN_MODE_SERVER_COMMAND_DEFINITIONS: tuple[MainModeServerCommandDefinition, ...] = (
-    {
-        "id": "openWorldBuilder",
-        "label": "Open World Builder",
-        "tooltip": "Create and manage world structures when permitted.",
-    },
-    {"id": "addItem", "label": "Add item", "tooltip": "Open the add-item menu."},
-    {
-        "id": "useItem",
-        "label": "Use item",
-        "tooltip": "Use item.",
-    },
-    {
-        "id": "secondaryUseItem",
-        "label": "Secondary item action",
-        "tooltip": "Secondary item action.",
-    },
-    {
-        "id": "pickupDropItem",
-        "label": "Pick up or drop item",
-        "tooltip": "Pick up or drop item.",
-    },
-    {
-        "id": "openItemManagement",
-        "label": "Manage items",
-        "tooltip": "Manage items.",
-    },
-    {
-        "id": "editItem",
-        "label": "Edit item properties",
-        "tooltip": "Edit item properties.",
-    },
-    {
-        "id": "inspectItem",
-        "label": "Inspect item properties",
-        "tooltip": "Read all item properties.",
     },
 )

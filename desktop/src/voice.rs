@@ -4,7 +4,7 @@ mod playback;
 #[cfg(test)]
 mod tests;
 
-use chatgrid::world_audio::{AudioLayer, HEARING_RADIUS, SharedAudioScene};
+use chatgrid::world_audio::{AudioLayer, SharedAudioScene};
 use livekit::prelude::*;
 use microphone::Microphone;
 use rodio::mixer::Mixer;
@@ -207,10 +207,11 @@ fn refresh_subscriptions(
 ) {
     for peer in room.remote_participants().into_values() {
         let id = peer.identity().to_string();
-        let audible = scene
-            .read()
-            .ok()
-            .is_some_and(|s| s.mix_user(&id, HEARING_RADIUS, 1.0, AudioLayer::Voice).gain > 0.0);
+        let audible = scene.read().ok().is_some_and(|s| {
+            s.mix_user(&id, s.hearing_radius(), 1.0, AudioLayer::Voice)
+                .gain
+                > 0.0
+        });
         if audible {
             leaving.remove(&id);
         }

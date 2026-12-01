@@ -4,7 +4,7 @@ use crate::media::AssetCache;
 use crate::media::decoder::Decoder;
 use crate::session::SessionState;
 use crate::world_audio::{
-    AudioPosition, AudioScene, HEARING_RADIUS, WorldSoundCue, platform_distance,
+    AudioPosition, AudioScene, WorldSoundCue, grid_hearing_radius, platform_distance,
 };
 use rodio::{Source, buffer::SamplesBuffer};
 use std::{
@@ -224,7 +224,7 @@ impl Events {
         let mut distances = BTreeMap::<String, f64>::new();
         for platform in state.platforms.values() {
             let distance = platform_distance(platform, &position);
-            if distance <= HEARING_RADIUS + 1.0 {
+            if distance <= grid_hearing_radius(state) + 1.0 {
                 let id = platform["footstepSet"].as_str().unwrap_or("default");
                 distances
                     .entry(id.into())

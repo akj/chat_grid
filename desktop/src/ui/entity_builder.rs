@@ -87,7 +87,7 @@ fn descriptor(app: &App, kind: Kind, key: &str) -> Value {
         .cloned()
         .unwrap_or_default()
 }
-fn field(app: &App, key: &str) -> Value {
+pub(super) fn field(app: &App, key: &str) -> Value {
     app.entity_builder.projection["fields"]
         .as_array()
         .and_then(|rows| rows.iter().find(|row| row["id"] == key))
@@ -746,6 +746,10 @@ impl App {
                         self.open_screen_key(object_screen(target), "doors");
                     } else {
                         let placement = &packet["placement"];
+                        if placement["options"].as_array().is_none_or(Vec::is_empty) {
+                            self.say("No available edges on this wall.", true);
+                            return true;
+                        }
                         self.request_dialog(dialogs::Request::Text {
                             title: "Door position".into(),
                             label: browser::text(placement, "label").into(),

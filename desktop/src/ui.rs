@@ -21,8 +21,8 @@ mod mic_gain;
 mod navigation;
 mod piano;
 mod pin_entry;
+mod readouts;
 mod region_builder;
-mod structures;
 mod teleport;
 mod travelator_builder;
 
@@ -83,6 +83,9 @@ struct App {
     world_generation: u64,
     builder: builder::Builder,
     item_action_request: Option<item_actions::Request>,
+    grid_command_request: Option<commands::PendingMenu>,
+    grid_commands: Vec<Value>,
+    readout_request: Option<readouts::Pending>,
     entity_builder: entity_builder::Editor,
     region_builder: region_builder::RegionBuilder,
     travelator_builder: travelator_builder::TravelatorBuilder,
@@ -532,7 +535,6 @@ impl App {
                     {
                         cues.retain(|cue| cue.layer != AudioLayer::Feedback);
                     }
-                    let previous_items = browser::tile_indicators(&self.state);
                     let previous_facing = self.state.player.as_ref().map(|p| p.facing_deg);
 
                     if let Err(error) = self.state.apply(&packet) {
@@ -572,7 +574,8 @@ impl App {
                     if packet["type"] == "auth_permissions"
                         && could_send_voice != self.can_send_voice()
                     {
-                        // Publish permission belongs to the token. Rejoin with the server's current grants.
+                        // The server updates live media grants. Fresh credentials also
+                        // preserve the current grant if this device has to reconnect.
                         if let Some(voice) = self.voice.take() {
                             voice.mute();
                         }
@@ -602,7 +605,7 @@ impl App {
                     {
                         self.present(&packet);
                     }
-                    self.present_navigation(&packet, &previous_items);
+                    self.present_navigation(&packet);
                 }
             }
         }
@@ -690,20 +693,23 @@ impl App {
     }
 
     fn present(&mut self, packet: &Value) {
+        if packet["type"] == "command_menu_result" {
+            self.command_menu_result(packet);
+        }
         self.admin_packet(packet);
         if packet["type"] == "item_elevator_status"
             && packet["event"] == "entered"
             && let Some(id) = browser::occupied_elevator(&self.state)
             && packet["itemId"] == id
-            && self.state.items[id]["params"]["floorZs"]
-                .as_array()
-                .is_some_and(|stops| stops.len() > 2)
+            && self.state.items[id]["elevatorControls"]["autoOpen"] == true
         {
             self.choose_floor();
         }
         let kind = packet["type"].as_str().unwrap_or_default();
         match kind {
             "locate_result" => self.locate_result(packet),
+            "world_readout_result" => self.readout_result(packet),
+            "location_arrival" => self.arrival(packet),
             "item_clock_announce" => {
                 if let Some(sounds) = &self.sounds {
                     sounds.play_clock(packet);
@@ -750,6 +756,12 @@ impl App {
                 self.chat_line(packet["reason"].as_str().unwrap_or("Nickname unavailable."));
                 self.ui_cue(crate::sound::UiCue::Cancel);
             }
+            "nickname_result" => {
+                if let Some(name) = packet["effectiveNickname"].as_str() {
+                    self.say(name, true);
+                    self.ui_cue(crate::sound::UiCue::Confirm);
+                }
+            }
             "teleport_target_result" if packet["ok"] == false => {
                 if let Some(message) = packet["message"].as_str() {
                     self.status.set_label(message);
@@ -764,6 +776,10 @@ impl App {
                 ChatAcknowledgement::Confirmed => {
                     self.chat.change_value("");
                     self.chat_target = None;
+                    self.chat.set_max_length(chatgrid::chat::text_control_limit(
+                        &self.state,
+                        "composeMaxLength",
+                    ));
                     self.chat.set_name("Chat");
                     if self.chat.has_focus() {
                         self.grid.set_focus();
@@ -849,6 +865,10 @@ impl App {
                 }
             }
             "welcome" => {
+                self.chat.set_max_length(chatgrid::chat::text_control_limit(
+                    &self.state,
+                    "composeMaxLength",
+                ));
                 let resumed = self.reconnect.attempts > 0;
                 self.reconnect.joined();
                 self.send(json!({ "type": "welcome_ready" }));
@@ -972,13 +992,6 @@ impl App {
             self.say(&format!("Could not save audio settings. {error}"), true);
         }
         true
-    }
-
-    fn coordinates(&self) {
-        if let Some((description, near_structure)) = structures::coordinate_readout(&self.state) {
-            self.say(&description, true);
-            self.ui_cue(crate::sound::UiCue::Coordinates { near_structure });
-        }
     }
 
     fn grid_key(&mut self, event: &WindowEventData) {
@@ -1172,7 +1185,6 @@ pub fn run() {
             .with_style(TextCtrlStyle::ProcessEnter)
             .build();
         chat.set_name("Chat");
-        chat.set_max_length(1000);
         layout.add(&chat, 0, SizerFlag::Expand | SizerFlag::All, 8);
         panel.set_sizer(layout, true);
         let outer = BoxSizer::builder(Orientation::Vertical).build();
@@ -1215,6 +1227,9 @@ pub fn run() {
             world_generation: 0,
             builder: builder::Builder::default(),
             item_action_request: None,
+            grid_command_request: None,
+            grid_commands: Vec::new(),
+            readout_request: None,
             entity_builder: entity_builder::Editor::default(),
             region_builder: region_builder::RegionBuilder::default(),
             travelator_builder: travelator_builder::TravelatorBuilder::default(),
@@ -1387,8 +1402,12 @@ pub fn run() {
             if let Ok(app) = state.try_borrow()
                 && let Some(menu) = app.frame.get_menu_bar()
             {
-                menu.enable_item(BUILDER, app.command_context("hasWorldBuilder"));
-                menu.enable_item(ADMIN, app.command_context("hasAdminActions"));
+                menu.enable_item(BUILDER, !app.navigation_rows(&Screen::Builder).is_empty());
+                menu.enable_item(
+                    ADMIN,
+                    !app.navigation_rows(&Screen::Admin(admin::Page::Home))
+                        .is_empty(),
+                );
                 menu.enable_item(
                     CHOOSE_FLOOR,
                     browser::occupied_elevator(&app.state).is_some(),

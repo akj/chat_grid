@@ -13,7 +13,7 @@ use crate::audio_render::StandardSource;
 use crate::media::{AssetCache, decoder::Decoder};
 use crate::session::{HttpContext, SessionState};
 use crate::world_audio::{
-    AudioLayer, AudioScene, AudioSettings, HEARING_RADIUS, SharedAudioScene, WorldSoundCue,
+    AudioLayer, AudioScene, AudioSettings, DEFAULT_HEARING_RADIUS, SharedAudioScene, WorldSoundCue,
 };
 use rodio::Source;
 use rodio::buffer::SamplesBuffer;
@@ -155,7 +155,7 @@ impl SoundPlayer {
     }
 
     pub fn play_locate(&self, position: crate::world_audio::AudioPosition) {
-        use crate::world_audio::{AudioLayer, HEARING_RADIUS};
+        use crate::world_audio::AudioLayer;
         let wave = rodio::source::SineWave::new(880.0);
         let rate = wave.sample_rate();
         let count = rate.get() as usize / 5;
@@ -169,7 +169,10 @@ impl SoundPlayer {
             tone,
             self.scene(),
             Some(position),
-            HEARING_RADIUS,
+            self.scene()
+                .read()
+                .map(|scene| scene.hearing_radius())
+                .unwrap_or(DEFAULT_HEARING_RADIUS),
             0.5,
             AudioLayer::World,
         ));
@@ -194,7 +197,7 @@ impl SoundPlayer {
             decoder.repeat_infinite(),
             self.scene(),
             None,
-            HEARING_RADIUS,
+            DEFAULT_HEARING_RADIUS,
             gain,
             AudioLayer::Feedback,
         );

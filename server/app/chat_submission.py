@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 import re
 
+from .names import CHAT_MESSAGE_MAX_LENGTH, normalize_nickname
+
 
 @dataclass(frozen=True)
 class ChatSubmission:
@@ -45,8 +47,7 @@ def parse_chat_submission(
             "Use /msg name message. Put names with spaces in double quotes."
         )
     nickname = re.sub(r'\\(["\\])', r"\1", match[1]) if quoted else match[1]
-    if not 1 <= len(nickname) <= 128:
-        raise ValueError("Enter a nickname of up to 128 characters.")
+    nickname = normalize_nickname(nickname)
     _validate_body(match[2], private=True)
     return ChatSubmission(match[2], nickname=nickname)
 
@@ -54,9 +55,9 @@ def parse_chat_submission(
 def _validate_body(message: str, *, private: bool) -> None:
     if not message.strip():
         raise ValueError("Enter a private message." if private else "Enter a message.")
-    if len(message) > 500:
+    if len(message) > CHAT_MESSAGE_MAX_LENGTH:
         raise ValueError(
-            "Private messages can have up to 500 characters."
+            f"Private messages can have up to {CHAT_MESSAGE_MAX_LENGTH} characters."
             if private
-            else "Chat messages can have up to 500 characters."
+            else f"Chat messages can have up to {CHAT_MESSAGE_MAX_LENGTH} characters."
         )

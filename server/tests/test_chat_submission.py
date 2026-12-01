@@ -37,7 +37,7 @@ def test_quoted_names_and_literal_body():
 
 
 def test_body_limit_is_independent_of_command_and_quoted_nickname():
-    nickname = "A" * 128
+    nickname = "A" * 32
     body = "\U0001f600" * 500
     parsed = parse_chat_submission(f'/msg "{nickname}" {body}')
     assert parsed.nickname == nickname and parsed.message == body

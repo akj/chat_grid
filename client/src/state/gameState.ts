@@ -1,8 +1,16 @@
+import defaultHearingRadius from '../../../server/app/default_hearing_radius.json';
 import type { BuilderProjection } from './builderCatalog';
+import type { DoorActionTarget } from './doorActions';
 import { type Platform } from './platformGeometry';
 
 export const GRID_SIZE = 41;
-export const HEARING_RADIUS = 20;
+
+export let hearingRadius = defaultHearingRadius;
+
+/** Install the current grid's distance scale before presenting world audio. */
+export function setGridHearingRadius(value: number | undefined): void {
+  hearingRadius = value ?? defaultHearingRadius;
+}
 export const MOVE_COOLDOWN_MS = 200;
 
 export type ItemType = string;
@@ -30,6 +38,7 @@ export type WorldItem = {
   display?: Record<string, string>;
   elevatorAcousticPhase?: { id: number; state: 'opening' | 'arriving' | 'closing'; elapsedMs: number; durationMs: number };
   editorFields?: Array<{ id: string; value: string | number | boolean }> | null;
+  elevatorControls?: { title: string; autoOpen: boolean; options: Array<{ id: string; label: string; tooltip?: string }> } | null;
   occupiedOffsets: Array<{ x: number; y: number }>;
 };
 
@@ -168,7 +177,16 @@ export type PeerState = {
   ridingTravelatorId?: string | null;
 };
 
+export type TextPolicy = {
+  nicknameMaxLength: number;
+  nicknameInputMaxLength: number;
+  messageMaxLength: number;
+  composeMaxLength: number;
+  lengthUnit: 'unicodeCodePoints';
+};
+
 export type GameState = {
+  textPolicy?: TextPolicy;
   serverCapabilities: string[];
   builderCatalog: import('./builderCatalog').BuilderCatalog;
   running: boolean;
@@ -195,6 +213,7 @@ export type GameState = {
   peers: Map<string, PeerState>;
   items: Map<string, WorldItem>;
   structures: Map<string, WallStructure>;
+  doorActions: DoorActionTarget[];
   platforms: Map<string, Platform>;
   ambiances: Map<string, AmbianceRegion>;
   regions: Map<string, NamedRegion>;
@@ -237,6 +256,7 @@ export function createInitialState(): GameState {
     peers: new Map(),
     items: new Map(),
     structures: new Map(),
+    doorActions: [],
     builderCatalog: {},
     serverCapabilities: [],
     platforms: new Map(),

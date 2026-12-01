@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 #[derive(Default)]
 pub(super) struct State {
     item_id: String,
+    session_id: String,
     view: Value,
     pending: Option<String>,
     draft: Option<String>,
@@ -13,6 +14,13 @@ pub(super) struct State {
 }
 
 impl State {
+    fn accepts_close(&self, packet: &Value) -> bool {
+        !self.session_id.is_empty()
+            && packet["kind"] == "interaction"
+            && packet["itemId"] == self.item_id
+            && packet["sessionId"] == self.session_id
+    }
+
     fn accepts(&self, packet: &Value) -> bool {
         packet["requestId"].as_str().is_none_or(|request| {
             self.item_id == browser::text(packet, "itemId")
@@ -27,7 +35,7 @@ impl App {
             return;
         }
         let request_id = self.next_request_id("interaction");
-        let packet = json!({"type":"item_interaction","itemId":self.interaction.item_id,"requestId":request_id,"action":action,"value":value});
+        let packet = json!({"type":"item_interaction","itemId":self.interaction.item_id,"requestId":request_id,"action":action,"value":value,"sessionId":self.interaction.session_id});
         if self.send(packet) {
             self.interaction.pending = Some(request_id);
             if value.is_some() {
@@ -37,35 +45,67 @@ impl App {
     }
 
     pub(super) fn interaction_back(&mut self) {
+        if self.interaction.item_id.is_empty() {
+            return;
+        }
         let back = self.interaction.view["back"].clone();
         self.interaction.draft = None;
         if back.is_object() {
             self.send_interaction(back, None);
         } else {
-            self.interaction = State::default();
+            self.close_interaction(true);
+        }
+    }
+
+    pub(super) fn interaction_is_current(&self, session_id: &str) -> bool {
+        !self.interaction.item_id.is_empty() && self.interaction.session_id == session_id
+    }
+
+    fn close_interaction(&mut self, notify: bool) {
+        if notify && !self.interaction.session_id.is_empty() {
+            self.send(json!({"type":"item_session_exit","itemId":self.interaction.item_id,"sessionId":self.interaction.session_id}));
+        }
+        self.interaction = State::default();
+        if matches!(self.screen, Screen::Interaction { .. }) {
             self.close_screen();
         }
     }
 
     pub(super) fn present_interaction(&mut self, packet: &Value) {
+        if packet["type"] == "item_session_closed" {
+            if self.interaction.accepts_close(packet) {
+                self.close_interaction(false);
+                if let Some(reason) = packet["reason"]
+                    .as_str()
+                    .filter(|reason| !reason.is_empty())
+                {
+                    self.say(reason, true);
+                }
+            }
+            return;
+        }
         if !self.interaction.accepts(packet) {
             return;
         }
         self.interaction.pending = None;
         if packet["close"] == true {
-            self.interaction = State::default();
-            self.close_screen();
+            self.close_interaction(false);
             self.say(browser::text(packet, "message"), true);
             return;
         }
+        let may_present = self.interaction.item_id.is_empty()
+            || matches!(self.screen, Screen::Grid | Screen::Interaction { .. });
         if packet["ok"] != true {
             self.say(browser::text(packet, "message"), true);
             self.ui_cue(crate::sound::UiCue::Cancel);
             // Keep the original opaque submit context and draft on a conflict.
-            self.show_interaction();
+            if may_present {
+                self.show_interaction();
+            }
             return;
         }
         self.interaction.item_id = browser::text(packet, "itemId").into();
+        self.interaction.session_id = browser::text(packet, "sessionId").into();
         self.interaction.draft = None;
         self.interaction.version = self
             .state
@@ -81,7 +121,9 @@ impl App {
                     .insert(browser::text(view, "id").into(), selected);
             }
             self.interaction.view = packet["view"].clone();
-            self.show_interaction();
+            if may_present {
+                self.show_interaction();
+            }
         }
         let message = browser::text(packet, "message");
         if !message.is_empty() {
@@ -118,12 +160,14 @@ impl App {
                 controls: None,
                 action: dialogs::TextAction::Interaction {
                     action: view["submit"].clone(),
+                    session_id: self.interaction.session_id.clone(),
                 },
             }),
             "confirm" => self.request_dialog(dialogs::Request::InteractionConfirm {
                 title: browser::text(&view, "title").into(),
                 message: browser::text(&view, "message").into(),
                 action: view["submit"].clone(),
+                session_id: self.interaction.session_id.clone(),
             }),
             _ => {}
         }
@@ -133,20 +177,12 @@ impl App {
         if self.interaction.item_id.is_empty() {
             return;
         }
-        let available = self
-            .state
-            .items
-            .get(&self.interaction.item_id)
-            .is_some_and(|item| browser::available_here(&self.state, item));
-        if !available {
-            self.interaction = State::default();
-            if matches!(self.screen, Screen::Interaction { .. }) {
-                self.close_screen();
-            }
+        let Some(item) = self.state.items.get(&self.interaction.item_id) else {
             return;
-        }
-        let version = self.state.items[&self.interaction.item_id]["version"].as_u64();
-        if version != self.interaction.version
+        };
+        let version = item["version"].as_u64();
+        if matches!(self.screen, Screen::Interaction { .. })
+            && version != self.interaction.version
             && self.interaction.pending.is_none()
             && self.interaction.view["kind"] == "list"
             && self.interaction.view["refresh"].is_object()
@@ -160,6 +196,24 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_the_addressed_open_session_can_close() {
+        let state = State {
+            item_id: "board".into(),
+            session_id: "fresh".into(),
+            ..Default::default()
+        };
+        assert!(
+            state
+                .accepts_close(&json!({"kind":"interaction","itemId":"board","sessionId":"fresh"}))
+        );
+        assert!(
+            !state.accepts_close(&json!({"kind":"interaction","itemId":"board","sessionId":"old"}))
+        );
+        assert!(
+            !state.accepts_close(&json!({"kind":"piano","itemId":"board","sessionId":"fresh"}))
+        );
+    }
     #[test]
     fn correlates_opaque_actions_and_ignores_old_item_results() {
         let state = State {

@@ -7,6 +7,8 @@ import type { NearbyDoor } from '../state/structureGeometry';
 import { createDoorSettingsController } from './doorSettingsController';
 import type { GameMode } from '../state/gameState';
 import type { MobileTextEntry } from './mobileController';
+import { acceptsPinInput, type PinPolicy } from '../state/pinPolicy';
+import type { DoorActionTarget } from '../state/doorActions';
 
 type Result = Extract<IncomingMessage, { type: 'door_action_result' }>;
 type Deps = {
@@ -24,7 +26,6 @@ type Deps = {
   status: (text: string) => void;
   normal: () => void;
   focusGrid: () => void;
-  hasPlatform: (x: number, y: number, z: number) => boolean;
   cue: (success: boolean) => void;
   blip: () => void;
   keypadSound: (name: 'keypad' | 'keypad_good' | 'keypad_bad') => Promise<void>;
@@ -36,13 +37,14 @@ export function createDoorControls(deps: Deps) {
   let keypad: { structureId: string; doorId: string; keypadSessionId: string } | null = null;
   let pending: { structureId: string; doorId: string; requestId: string } | null = null;
   let requestSequence = 0;
+  let placementRequest: { id: string; mode: GameMode; wallId: string; back: () => void } | null = null;
 
   function sendInteraction(packet: Omit<DoorAction, 'type' | 'requestId'>) {
     const requestId = `door-${++requestSequence}`;
     deps.send({ type: 'door_action', ...packet, requestId });
     return requestId;
   }
-  let idleTimer: ReturnType<typeof setTimeout> | undefined;
+  let keypadPolicy: PinPolicy | null = null;
   let audioSession = 0;
   let digitSounds = Promise.resolve();
   let submitted = false;
@@ -50,12 +52,13 @@ export function createDoorControls(deps: Deps) {
   let keypadAction = 'unlock';
 
   function close(keepResultAudio = false) {
+    placementRequest = null;
     settings.close();
     if (!keepResultAudio) audioSession++;
     digitSounds = Promise.resolve();
     submitted = false;
     digits = '';
-    clearTimeout(idleTimer);
+    keypadPolicy = null;
     const hadKeypad = keypad !== null;
     keypad = null;
     pending = null;
@@ -74,16 +77,8 @@ export function createDoorControls(deps: Deps) {
     close();
   }
 
-  function resetIdle() {
-    clearTimeout(idleTimer);
-    idleTimer = setTimeout(() => {
-      cancelKeypad();
-      deps.status('Keypad timed out.');
-    }, 10_000);
-  }
-
   function setKeypadText(value: string) {
-    if (!keypad || submitted || !value.startsWith(digits) || !/^\d{0,4}$/.test(value)) return;
+    if (!keypad || !keypadPolicy || submitted || !value.startsWith(digits) || !acceptsPinInput(value, keypadPolicy)) return;
     const session = audioSession;
     for (const digit of value.slice(digits.length)) {
       digitSounds = digitSounds.then(async () => {
@@ -92,16 +87,60 @@ export function createDoorControls(deps: Deps) {
       sendInteraction({ action: 'keypad_digit', ...keypad, digit });
     }
     digits = value;
-    if (digits.length === 4) {
+    if (digits.length === keypadPolicy.length) {
       submitted = true;
       digitSounds = digitSounds.then(() => new Promise<void>((resolve) => setTimeout(resolve, 300)));
     }
-    resetIdle();
   }
 
   function handleKeypadInput(code: string, key: string) {
     if (code === 'Escape') cancelKeypad();
     else if (/^\d$/.test(key)) setKeypadText(digits + key);
+  }
+
+  function inspectPlacement(wallId: string, back: () => void) {
+    const id = `door-placement-${++requestSequence}`;
+    placementRequest = { id, wallId, mode: deps.getMode(), back };
+    deps.sendBuilder({ type: 'builder_authoring', requestId: id, kind: 'wall', targetId: wallId, action: 'inspect' });
+  }
+
+  function handleAuthoringResult(reply: Extract<IncomingMessage, { type: 'builder_authoring_result' }>): boolean {
+    const pending = placementRequest;
+    if (!pending || pending.id !== reply.requestId) return settings.handleAuthoringResult(reply);
+    placementRequest = null;
+    if (deps.getMode() !== pending.mode || !deps.getWall(pending.wallId)) return true;
+    if (!reply.ok) {
+      pending.back();
+      deps.status(reply.message);
+      deps.cue(false);
+      return true;
+    }
+    if (reply.action === 'create') {
+      pending.back();
+      deps.cue(true);
+      return true;
+    }
+    const options = reply.placement?.options ?? [];
+    if (!options.length || !reply.revision) {
+      pending.back();
+      deps.status('No available edges on this wall.');
+      return true;
+    }
+    deps.choose({
+      title: 'Add door', options,
+      propertyHelp: () => reply.placement?.tooltip ?? '',
+      onCancel: pending.back,
+      onSelect(position) {
+        pending.back();
+        const id = `door-placement-${++requestSequence}`;
+        placementRequest = { ...pending, id, mode: deps.getMode() };
+        deps.sendBuilder({
+          type: 'builder_authoring', requestId: id, kind: 'door', parentId: pending.wallId,
+          action: 'create', value: Number(position), expectedRevision: reply.revision ?? undefined,
+        });
+      },
+    });
+    return true;
   }
 
   function edit(wall: WallStructure, back: () => void) {
@@ -115,39 +154,7 @@ export function createDoorControls(deps: Deps) {
       onCancel: back,
       onSelect(id) {
         if (id === 'add') {
-          const horizontal = wall.orientation === 'horizontal';
-          const options = Array.from({ length: wall.length }, (_, i) => i)
-            .filter((i) => {
-              const x = wall.startX + (horizontal ? i : 0);
-              const y = wall.startY + (horizontal ? 0 : i);
-              return !doors.some((d) => d.offset === i) && deps.hasPlatform(x, y, wall.floorZ)
-                && deps.hasPlatform(x - (horizontal ? 0 : 1), y - (horizontal ? 1 : 0), wall.floorZ);
-            })
-            .map((i) => ({
-              id: String(i),
-              label:
-                'Edge ' +
-                (i + 1) +
-                ', ' +
-                (wall.startX + (horizontal ? i : 0)) +
-                ', ' +
-                (wall.startY + (horizontal ? 0 : i)),
-            }));
-          if (!options.length) {
-            back();
-            deps.status('No available edges on this wall.');
-            return;
-          }
-          deps.choose({
-            title: 'Add door',
-            options,
-            propertyHelp: () => 'Press Enter to place a door on the selected wall edge.',
-            onCancel: back,
-            onSelect(offset) {
-              back();
-              deps.send({ type: 'door_action', action: 'add', structureId: wall.id, offset: Number(offset) });
-            },
-          });
+          inspectPlacement(wall.id, back);
           return;
         }
         const door = doors.find((d) => d.id === id);
@@ -187,14 +194,15 @@ export function createDoorControls(deps: Deps) {
     });
   }
 
-  function use(target: NearbyDoor, manualLock: boolean) {
-    const { wall, door } = target;
+  function use(target: NearbyDoor | DoorActionTarget, manualLock: boolean) {
+    const structureId = 'structureId' in target ? target.structureId : target.wall.id;
+    const doorId = 'doorId' in target ? target.doorId : target.door.id;
+    const revision = 'revision' in target ? target.revision : target.door.revision;
     deps.normal();
     const requestId = sendInteraction({
-      action: 'interact', structureId: wall.id, doorId: door.id,
-      revision: door.revision, manualLock,
+      action: 'interact', structureId, doorId, revision, manualLock,
     });
-    pending = { structureId: wall.id, doorId: door.id, requestId };
+    pending = { structureId, doorId, requestId };
   }
 
   function result(reply: Result) {
@@ -224,7 +232,7 @@ export function createDoorControls(deps: Deps) {
       return;
     }
     if (reply.keypadActive) {
-      if (!pendingMatch || !reply.ok || !reply.keypadSessionId) return;
+      if (!pendingMatch || !reply.ok || !reply.keypadSessionId || !reply.keypadPolicy) return;
       if (deps.getMode() !== 'normal') {
         sendInteraction({ action: 'keypad_cancel', structureId: reply.structureId, doorId: reply.doorId ?? '', keypadSessionId: reply.keypadSessionId });
         close();
@@ -232,11 +240,11 @@ export function createDoorControls(deps: Deps) {
       }
       close();
       keypad = { structureId: reply.structureId, doorId: reply.doorId ?? '', keypadSessionId: reply.keypadSessionId };
+      keypadPolicy = reply.keypadPolicy;
       keypadAction = reply.keypadAction ?? 'unlock';
       deps.status(reply.message);
       deps.setMode('doorKeypad');
       deps.focusGrid();
-      resetIdle();
       return;
     }
     if (reply.requestId && !pendingMatch) return;
@@ -248,16 +256,16 @@ export function createDoorControls(deps: Deps) {
   }
   return {
     edit, use, result, close, handleKeypadInput, setKeypadText,
-    getKeypadTextEntry: (): MobileTextEntry | null => keypad ? {
-      label: 'Four-digit PIN to ' + keypadAction,
+    getKeypadTextEntry: (): MobileTextEntry | null => keypad && keypadPolicy ? {
+      label: keypadPolicy.label + ' to ' + keypadAction,
       value: digits,
-      maxLength: 4,
+      maxLength: keypadPolicy.length,
       inputMode: 'numeric',
       secret: true,
       submitLabel: 'Enter',
     } : null,
     handleSettingsInput: settings.handleInput,
-    handleAuthoringResult: settings.handleAuthoringResult,
+    handleAuthoringResult,
     reconcileWorld: settings.reconcileWorld,
     getSettingsTextEntry: settings.getTextEntry,
     setSettingsText: settings.setText,

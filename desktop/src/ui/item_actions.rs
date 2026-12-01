@@ -8,6 +8,7 @@ pub(super) enum Intent {
     Select(ItemPurpose),
     Perform(String, ItemPurpose),
     Activate(String, String),
+    RefreshEditor(String),
 }
 
 pub(super) struct Request {
@@ -75,13 +76,32 @@ impl App {
         let Some(items) = packet["items"].as_object() else {
             return;
         };
+        self.state.item_action_order = packet["itemOrder"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect();
         self.state.item_actions.clear();
+        self.state.item_default_use = packet["defaultUseItemId"].as_str().map(str::to_owned);
         for (id, actions) in items {
             if let Some(actions) = actions.as_array() {
                 self.state.item_actions.insert(id.clone(), actions.clone());
             }
         }
         match request.intent {
+            Intent::RefreshEditor(item_id) => {
+                if !self
+                    .state
+                    .items
+                    .get(&item_id)
+                    .is_some_and(|item| permits(&self.state, item, ItemPurpose::Edit))
+                {
+                    self.close_screen();
+                    self.say("Item editing is no longer available.", true);
+                }
+            }
             Intent::Menu(item_id) => {
                 self.open_screen_at(Screen::ItemActions { item_id }, Select::Start)
             }

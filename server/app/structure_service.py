@@ -461,27 +461,32 @@ class StructureService:
                 raise StructureError("A keypad door needs a PIN verifier.")
             if door.isLocked and (not door.hasPin or door.unlockMode != "keypad"):
                 raise StructureError("A door needs a keypad PIN before it can lock.")
-            line = wall.startY if wall.orientation == "horizontal" else wall.startX
-            if self.geometry is not None:
-                x = wall.startX + (
-                    door.offset if wall.orientation == "horizontal" else 0
-                )
-                y = wall.startY + (door.offset if wall.orientation == "vertical" else 0)
-                supported = self.geometry.contains(
-                    x, y, wall.floorZ
-                ) and self.geometry.contains(
-                    x - (wall.orientation == "vertical"),
-                    y - (wall.orientation == "horizontal"),
-                    wall.floorZ,
-                )
-            else:
-                supported = 0 < line < self.grid_size
-            if not supported:
+            if not self._door_supported(wall, door.offset):
                 raise StructureError("A door needs walkable tiles on both sides.")
         for edge in self.wall_edges(wall):
             existing = self._edges.get(edge)
             if existing is not None and existing != exclude_id:
                 raise StructureError("A wall already occupies part of that edge.")
+
+    def _door_supported(self, wall: WallStructure, offset: int) -> bool:
+        horizontal = wall.orientation == "horizontal"
+        if self.geometry is None:
+            return 0 < (wall.startY if horizontal else wall.startX) < self.grid_size
+        x = wall.startX + (offset if horizontal else 0)
+        y = wall.startY + (offset if not horizontal else 0)
+        return self.geometry.contains(x, y, wall.floorZ) and self.geometry.contains(
+            x - (not horizontal), y - horizontal, wall.floorZ
+        )
+
+    def door_positions(self, wall: WallStructure) -> list[int]:
+        """Return free absolute wall edges with support on both approach sides."""
+        occupied = {door.offset for door in wall.doors}
+        start = wall.startX if wall.orientation == "horizontal" else wall.startY
+        return [
+            start + offset
+            for offset in range(wall.length)
+            if offset not in occupied and self._door_supported(wall, offset)
+        ]
 
     def _insert(self, wall: WallStructure) -> None:
         """Insert a validated wall and all of its unit edges."""

@@ -1,7 +1,9 @@
 import { URL as NodeURL } from 'node:url';
 import { readFileSync } from 'node:fs';
 import { builderFieldSchema } from '../state/builderCatalog';
+const sharedPinPolicy = JSON.parse(readFileSync(new NodeURL('../../../server/app/door_policy.json', import.meta.url), 'utf8'));
 const sharedDoorFields = builderFieldSchema.array().parse(JSON.parse(readFileSync(new NodeURL('../../../server/app/builder_fields/door.json', import.meta.url), 'utf8')));
+sharedDoorFields.find(row => row.id === 'pin')!.pinPolicy = sharedPinPolicy;
 import { describe, expect, it, vi } from 'vitest';
 import { applyTextInput, mapTextInputKey } from './textInput';
 import { createDoorSettingsController } from './doorSettingsController';
@@ -179,6 +181,25 @@ describe('native door settings', () => {
     expect(test.send).toHaveBeenCalledTimes(1);
   });
 
+  it('uses the builder field policy for PIN length and private input hints', () => {
+    const fields = sharedDoorFields.map(field => field.id === 'pin'
+      ? { ...field, pinPolicy: { ...sharedPinPolicy, length: 6, setupPrompt: 'Enter the grid code.', invalidMessage: 'Six digits required.' } }
+      : field);
+    const test = setup(false, fields);
+    test.key('ArrowDown');
+    test.key('ArrowRight');
+    expect(test.controller.getTextEntry()).toMatchObject({ maxLength: 6, label: 'Enter the grid code.' });
+    test.controller.setText('1234', 4);
+    test.key('Enter');
+    expect(test.status).toHaveBeenLastCalledWith('Six digits required.');
+    expect(test.send).not.toHaveBeenCalled();
+    test.controller.setText('123456', 6);
+    test.key('Enter');
+    test.controller.setText('123456', 6);
+    test.key('Enter');
+    expect(test.send).toHaveBeenLastCalledWith(expect.objectContaining({ field: 'pin', pin: '123456' }));
+  });
+
   it('requires and confirms a private four-digit PIN before enabling keypad mode', async () => {
     const test = setup(false);
     test.key('ArrowDown');
@@ -194,7 +215,7 @@ describe('native door settings', () => {
       maxLength: 4,
     });
     test.key('Enter');
-    expect(test.controller.getTextEntry()).toMatchObject({ value: '', label: 'Confirm new PIN' });
+    expect(test.controller.getTextEntry()).toMatchObject({ value: '', label: sharedPinPolicy.confirmationPrompt });
     test.controller.setText('0042', 4);
     test.key('Enter');
     expect(test.send).toHaveBeenCalledTimes(1);
@@ -216,7 +237,7 @@ describe('native door settings', () => {
     test.key('Enter');
     test.controller.setText('1235', 4);
     test.key('Enter');
-    expect(test.controller.getTextEntry()).toMatchObject({ value: '', label: 'New four-digit PIN' });
+    expect(test.controller.getTextEntry()).toMatchObject({ value: '', label: sharedPinPolicy.setupPrompt });
     test.key('Escape');
     expect(test.controller.getTextEntry()).toBeNull();
     expect(test.send).not.toHaveBeenCalled();

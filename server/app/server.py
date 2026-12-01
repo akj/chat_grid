@@ -29,11 +29,19 @@ from websockets.http11 import Request as HttpRequest, Response as HttpResponse
 from websockets.typing import Origin
 from websockets.protocol import State
 
-from . import builder_authoring, rectangle_editor
+from . import builder_authoring, rectangle_editor, command_palette
 from .auth_service import AuthError, AuthService, AuthSession, VerifiedLogin
 from .chat_submission import parse_chat_submission
 from .teleport_targets import TeleportTargetRuntime, TeleportTargetCallbacks
-from .names import nickname_key, normalize_username
+from .media_authorization import MediaAuthorization, TOKEN_TTL_SECONDS
+from .names import (
+    NICKNAME_MAX_LENGTH,
+    TEXT_POLICY,
+    nickname_key,
+    normalize_nickname,
+    normalize_username,
+)
+from .world_readouts import entry as readout_entry, readout, project_arrival
 from .acoustic_zones import (
     client_acoustic_zone_id,
     client_position_packet,
@@ -59,6 +67,7 @@ from .elevator_geometry import validate_shaft_support
 from .items.types.teleporter.validator import parse_destination
 from .models import (
     PlatformAddPacket,
+    PlatformNewPacket,
     PlatformUpdatePacket,
     PlatformDeletePacket,
     PlatformUpsertPacket,
@@ -68,7 +77,12 @@ from .models import (
 from .ambiance_service import AmbianceError, AmbianceService
 from .builder_catalog import builder_catalog, builder_menu
 from .client import ClientConnection, RateLimitName
-from .config import RateLimitsConfigSection, load_config, resolve_storage_paths
+from .config import (
+    DEFAULT_HEARING_RADIUS,
+    RateLimitsConfigSection,
+    load_config,
+    resolve_storage_paths,
+)
 from .delivery import Delivery, Transport, WebsocketTransport
 from .item_catalog import (
     ITEM_TYPE_EDITABLE_PROPERTIES,
@@ -96,6 +110,7 @@ from .models import (
     AuthResultPacket,
     AuthResumePacket,
     AdminActionResultPacket,
+    RolePermissionValue,
     AdminRoleCreatePacket,
     AdminRoleDeletePacket,
     AdminRoleSummary,
@@ -130,6 +145,7 @@ from .models import (
     ChatMessagePacket,
     ChatSubmitPacket,
     ChatSubmitResultPacket,
+    CommandMenuRequestPacket,
     PrivateMessagePacket,
     PrivateRecipientLookupPacket,
     PrivateRecipientResultPacket,
@@ -148,6 +164,10 @@ from .models import (
     LiveKitTokenRequestPacket,
     NicknameResultPacket,
     LocatePacket,
+    BroadcastPositionPacket,
+    ItemUpsertPacket,
+    ItemRemovePacket,
+    WorldReadoutPacket,
     PingPacket,
     PongPacket,
     RemoteUser,
@@ -171,6 +191,7 @@ from .models import (
     WelcomeReadyPacket,
     WelcomePacket,
     WorldRestoredPacket,
+    TeleportTransitionPacket,
     WallStructure,
     WorldSoundPacket,
     WorldItem,
@@ -182,13 +203,15 @@ from .models import (
     BuilderAuthoringPacket,
     BuilderAuthoringResultPacket,
     DoorActionPacket,
+    DoorActionsPacket,
+    BroadcastTeleportCompletePacket,
+    ItemElevatorStatusPacket,
     DoorActionResultPacket,
     WallDoor,
 )
 from .ui_metadata import (
     ADMIN_MENU_ACTION_DEFINITIONS,
     ITEM_MANAGEMENT_ACTION_DEFINITIONS,
-    MAIN_MODE_SERVER_COMMAND_DEFINITIONS,
 )
 from .version import format_server_version
 
@@ -266,6 +289,7 @@ class SignalingServer:
         max_message_size: int = 2_000_000,
         state_file: Path | None = None,
         grid_size: int = 41,
+        hearing_radius: float = DEFAULT_HEARING_RADIUS,
         structure_presets: dict[str, dict[str, object]] | None = None,
         state_save_debounce_ms: int = 200,
         state_save_max_delay_ms: int = 1000,
@@ -315,6 +339,7 @@ class SignalingServer:
             username_max_length=username_max_length,
         )
         self.grid_size = max(1, grid_size)
+        self.hearing_radius = hearing_radius
         if max_carried_items <= 0:
             raise ValueError("max_carried_items must be greater than zero.")
         self.max_carried_items = max_carried_items
@@ -426,6 +451,12 @@ class SignalingServer:
         self.livekit_api_key = (livekit_api_key or "").strip()
         self.livekit_api_secret = (livekit_api_secret or "").strip()
         self.livekit_room_name = livekit_room_name.strip() or "chatgrid"
+        self.media_authorization = MediaAuthorization(
+            self.livekit_url,
+            self.livekit_api_key,
+            self.livekit_api_secret,
+            self.livekit_room_name,
+        )
         livekit_values = (
             self.livekit_url,
             self.livekit_api_key,
@@ -466,6 +497,61 @@ class SignalingServer:
             notify=self.delivery.send,
             sound=self._play_door_sound,
         )
+        self._door_action_snapshots: dict[str, list[dict]] = {}
+        self.delivery.register_projection(
+            (
+                BroadcastPositionPacket,
+                BroadcastTeleportCompletePacket,
+                ItemElevatorStatusPacket,
+                StructureUpsertPacket,
+                StructureRemovePacket,
+                PlatformUpsertPacket,
+                PlatformRemovePacket,
+                WorldRestoredPacket,
+            ),
+            self._project_door_actions,
+        )
+        self.delivery.register_projection(
+            (
+                BroadcastPositionPacket,
+                WelcomePacket,
+                WorldRestoredPacket,
+                ItemUpsertPacket,
+                ItemRemovePacket,
+            ),
+            lambda actor, event: project_arrival(self, actor, event),
+        )
+        self.delivery.register_projection(
+            (
+                BroadcastPositionPacket,
+                ItemUpsertPacket,
+                ItemRemovePacket,
+                TeleportTransitionPacket,
+                AuthPermissionsPacket,
+                WorldRestoredPacket,
+                SessionReplacedPacket,
+            ),
+            self.item_runtime.item_sessions.project,
+        )
+
+    def _project_door_actions(
+        self, client: ClientConnection, event: object
+    ) -> DoorActionsPacket | None:
+        """Push nearby choices after their canonical position or authored event changes."""
+        if not client.authenticated:
+            return None
+        if (
+            isinstance(
+                event, (BroadcastPositionPacket, BroadcastTeleportCompletePacket)
+            )
+            and event.id != client.id
+        ):
+            return None
+        targets = self.door_runtime.available_actions(client)
+        if self._door_action_snapshots.get(client.id, []) == targets:
+            return None
+        self._door_action_snapshots[client.id] = targets
+        return DoorActionsPacket(targets=targets)
 
     async def _publish_door_wall(self, wall: WallStructure) -> None:
         """Save and broadcast one authoritative wall after a door transition."""
@@ -510,7 +596,7 @@ class SignalingServer:
 
         return (
             api.AccessToken(self.livekit_api_key, self.livekit_api_secret)
-            .with_ttl(timedelta(minutes=15))
+            .with_ttl(timedelta(seconds=TOKEN_TTL_SECONDS))
             .with_identity(client.id)
             .with_name(client.nickname)
             .with_grants(
@@ -519,6 +605,7 @@ class SignalingServer:
                     room=self.livekit_room_name,
                     can_publish=self._client_has_permission(client, "voice.send"),
                     can_subscribe=True,
+                    can_publish_data=False,
                 )
             )
             .to_jwt()
@@ -837,6 +924,7 @@ class SignalingServer:
         """Push one authenticated client's current role + permission set."""
 
         permissions = self._refresh_client_permissions(client)
+        self._sync_media_permission(client)
         await self.delivery.send(
             client,
             AuthPermissionsPacket(
@@ -847,6 +935,20 @@ class SignalingServer:
                 adminMenuActions=self._build_admin_menu_actions_for_client(client),
             ),
         )
+        await self.item_runtime.piano.refresh_controls(client)
+
+    def _sync_media_permission(self, client: ClientConnection) -> None:
+        """Track media grants separately from signaling permission cache refreshes."""
+        allowed = self._client_has_permission(client, "voice.send")
+        if (
+            client.media_publish_allowed is not None
+            and client.media_publish_allowed != allowed
+        ):
+            self.media_authorization.change(
+                client.id, allowed, client.media_token_expires_at
+            )
+        if client.media_token_expires_at:
+            client.media_publish_allowed = allowed
 
     def _connections_for_user(self, user_id: str) -> list[ClientConnection]:
         """Return every authenticated connection for one user, joined or not."""
@@ -873,6 +975,9 @@ class SignalingServer:
         connections = self._connections_for_user(user_id)
         for connection in connections:
             connection.revoked = True
+            self.media_authorization.change(
+                connection.id, None, connection.media_token_expires_at
+            )
         results = await asyncio.gather(
             *(
                 self._close_with_auth_failure(connection, message)
@@ -928,10 +1033,12 @@ class SignalingServer:
     def _is_nickname_taken(
         self, nickname: str, exclude_client_id: str | None = None
     ) -> bool:
-        """Check whether nickname is already used by another active client."""
+        """Check active and authenticated reservations using the canonical lookup key."""
 
         wanted = nickname_key(nickname)
-        for other in self.clients.values():
+        for other in {**self.clients, **self.authenticated_clients}.values():
+            if other.revoked:
+                continue
             if exclude_client_id is not None and other.id == exclude_client_id:
                 continue
             if nickname_key(other.nickname) == wanted:
@@ -1144,6 +1251,19 @@ class SignalingServer:
         client.rate_limit_windows[name] = (window_index, used + 1)
         return True
 
+    def _new_walk_contact(
+        self, client: ClientConnection, contact: tuple[str, int, int]
+    ) -> bool:
+        """Play contact once while a direction is held, or again after a pause."""
+        now = self.item_service.now_ms()
+        changed = (
+            client.blocked_walk_contact != contact
+            or now - client.blocked_walk_at_ms > self.movement_tick_ms * 2
+        )
+        client.blocked_walk_contact = contact
+        client.blocked_walk_at_ms = now
+        return changed
+
     async def _apply_position(
         self,
         client: ClientConnection,
@@ -1183,6 +1303,19 @@ class SignalingServer:
                         )
                     )
                 return
+            if audible_to_actor and self._new_walk_contact(
+                client, ("platform-edge", packet.x - client.x, packet.y - client.y)
+            ):
+                await self.delivery.broadcast(
+                    WorldSoundPacket(
+                        type="world_sound",
+                        sound="/sounds/wall.ogg",
+                        x=client.x,
+                        y=client.y,
+                        z=client.z,
+                        acousticZoneId=client_acoustic_zone_id(client),
+                    )
+                )
             PACKET_LOGGER.warning(
                 "out-of-bounds position ignored id=%s x=%d y=%d grid_size=%d",
                 client.id,
@@ -1240,16 +1373,19 @@ class SignalingServer:
             if travelator_step and client.blocked_travelator_contact == contact:
                 return
             client.blocked_travelator_contact = contact if travelator_step else None
-            await self._broadcast_wall_sound(
-                blocking_wall,
-                x=client.x,
-                y=client.y,
-                z=client.z,
-                exclude=None if audible_to_actor else client,
-            )
+            if not audible_to_actor or self._new_walk_contact(client, contact):
+                await self._broadcast_wall_sound(
+                    blocking_wall,
+                    x=client.x,
+                    y=client.y,
+                    z=client.z,
+                    exclude=None if audible_to_actor else client,
+                )
             await self.delivery.send(client, client_position_packet(client))
             return
         client.blocked_travelator_contact = None
+        client.blocked_walk_contact = None
+        moved = (client.x, client.y) != (packet.x, packet.y)
         client.x = packet.x
         client.y = packet.y
         client.last_position_update_ms = now_ms
@@ -1257,6 +1393,8 @@ class SignalingServer:
         self.travelator_runtime.observe(client, now_ms)
         position_packet = client_position_packet(client)
         position_packet.travelatorId = packet.travelatorId
+        if moved:
+            position_packet.movement = "travelator" if travelator_step else "walk"
         await self.delivery.send(
             client,
             position_packet,
@@ -1318,6 +1456,7 @@ class SignalingServer:
         self.item_runtime.start()
         self.door_runtime.start()
         self.travelator_runtime.start()
+        self.media_authorization.start()
         try:
             async with serve(
                 self._handle_client,
@@ -1330,6 +1469,7 @@ class SignalingServer:
             ):
                 await asyncio.Future()
         finally:
+            await self.media_authorization.stop()
             for retirement in list(self._session_retirement_tasks):
                 retirement.cancel()
             await asyncio.gather(
@@ -1393,6 +1533,8 @@ class SignalingServer:
     async def _disconnect_client(self, client: ClientConnection) -> None:
         """Retire presence/runtime state exactly once while holding the world gate."""
 
+        self.media_authorization.change(client.id, None, client.media_token_expires_at)
+        self._door_action_snapshots.pop(client.id, None)
         if self.authenticated_clients.get(client.websocket) is client:
             self.authenticated_clients.pop(client.websocket, None)
         websocket = client.websocket
@@ -1469,8 +1611,11 @@ class SignalingServer:
             for ws, other in self.clients.items()
             if ws is not client.websocket
         ]
+        door_actions = self.door_runtime.available_actions(client)
+        self._door_action_snapshots[client.id] = door_actions
         packet = WelcomePacket(
             type="welcome",
+            doorActions=door_actions,
             id=client.id,
             player=RemoteUser(
                 id=client.id,
@@ -1487,7 +1632,9 @@ class SignalingServer:
             **public_world(self),
             worldConfig={
                 "gridSize": self.grid_size,
+                "textPolicy": TEXT_POLICY,
                 "movementTickMs": self.movement_tick_ms,
+                "hearingRadius": self.hearing_radius,
                 "movementMaxStepsPerTick": self.movement_max_steps_per_tick,
                 "floors": [
                     platform.model_dump(include={"id", "name", "z"})
@@ -1504,6 +1651,7 @@ class SignalingServer:
                 "instanceId": self.instance_id,
                 "capabilities": [
                     "chat_submit",
+                    "command_menu",
                     "move",
                     "teleport_to",
                     "travelator_motion",
@@ -1535,19 +1683,39 @@ class SignalingServer:
     async def _send_livekit_token(self, client: ClientConnection) -> None:
         """Send fresh voice credentials only to this authenticated browser."""
 
-        if self.livekit_enabled:
+        if self.livekit_enabled and client.authenticated and not client.revoked:
+            token = self._generate_livekit_token(client)
+            client.media_token_expires_at = time.monotonic() + TOKEN_TTL_SECONDS
+            self._sync_media_permission(client)
             await self.delivery.send(
                 client,
                 LiveKitTokenPacket(
                     type="livekit_token",
-                    token=self._generate_livekit_token(client),
+                    token=token,
                     url=self.livekit_url,
                 ),
             )
 
+    def _prepare_client_nickname(self, client: ClientConnection) -> None:
+        """Reserve and persist canonical spelling before any identity packet is sent."""
+        try:
+            nickname = normalize_nickname(client.nickname)
+        except ValueError:
+            nickname = normalize_nickname(client.username or "User")
+        base = nickname
+        suffix = 1
+        while self._is_nickname_taken(nickname, exclude_client_id=client.id):
+            suffix += 1
+            ending = f" ({suffix})"
+            nickname = base[: NICKNAME_MAX_LENGTH - len(ending)] + ending
+        if nickname != client.nickname and client.user_id:
+            self.auth_service.set_last_nickname(client.user_id, nickname)
+        client.nickname = nickname
+
     async def _send_authenticated_welcome(self, client: ClientConnection) -> None:
         """Prepare authenticated client state and send welcome before world activation."""
 
+        self._prepare_client_nickname(client)
         saved_x = getattr(client, "saved_x", None)
         saved_y = getattr(client, "saved_y", None)
         saved_z = getattr(client, "saved_z", None)
@@ -1731,6 +1899,7 @@ class SignalingServer:
             client.permissions = set(session.user.permissions)
             client.session_token = session.token
             client.nickname = session.user.last_nickname or client.nickname
+            self._prepare_client_nickname(client)
             client.saved_x = session.user.last_x
             client.saved_y = session.user.last_y
             client.saved_z = session.user.last_z
@@ -1799,6 +1968,9 @@ class SignalingServer:
             elif isinstance(packet, AuthResumePacket):
                 resume_token = packet.sessionToken
             elif isinstance(packet, AuthLogoutPacket):
+                self.media_authorization.change(
+                    client.id, None, client.media_token_expires_at
+                )
                 if client.session_token:
                     self.auth_service.revoke(client.session_token)
                     client.session_token = None
@@ -1955,9 +2127,7 @@ class SignalingServer:
             },
             "itemTypeOrder": list(ITEM_TYPE_SEQUENCE),
             "itemTypes": item_types,
-            "commandMetadata": {
-                "mainModeActions": list(MAIN_MODE_SERVER_COMMAND_DEFINITIONS)
-            },
+            "commandMetadata": {"mainModeActions": command_palette.COMMANDS},
             "itemManagement": {"actions": list(ITEM_MANAGEMENT_ACTION_DEFINITIONS)},
             "adminMenu": {"actions": self._build_admin_menu_actions_for_client(client)},
         }
@@ -1969,13 +2139,18 @@ class SignalingServer:
         ok: bool,
         action: AdminActionName,
         message: str,
+        permission_value: RolePermissionValue | None = None,
     ) -> None:
         """Send one structured admin action result packet to caller."""
 
         await self.delivery.send(
             client,
             AdminActionResultPacket(
-                type="admin_action_result", ok=ok, action=action, message=message
+                type="admin_action_result",
+                ok=ok,
+                action=action,
+                message=message,
+                permissionValue=permission_value,
             ),
         )
 
@@ -2334,7 +2509,13 @@ class SignalingServer:
     ) -> bool:
         """Apply permission-gated geometry changes after complete support validation."""
         if not isinstance(
-            packet, (PlatformAddPacket, PlatformUpdatePacket, PlatformDeletePacket)
+            packet,
+            (
+                PlatformNewPacket,
+                PlatformAddPacket,
+                PlatformUpdatePacket,
+                PlatformDeletePacket,
+            ),
         ):
             return False
         if not self._client_has_permission(client, "world.platform.edit"):
@@ -2345,6 +2526,22 @@ class SignalingServer:
                     requestId=packet.requestId,
                     ok=False,
                     message="Not authorized to edit platforms.",
+                ),
+            )
+            return True
+        if isinstance(packet, PlatformNewPacket):
+            draft, fields = rectangle_editor.new_platform_draft(
+                self, client.x, client.y, client.z
+            )
+            await self.delivery.send(
+                client,
+                PlatformActionResultPacket(
+                    type="platform_action_result",
+                    requestId=packet.requestId,
+                    ok=True,
+                    message="",
+                    draft=draft,
+                    fields=fields,
                 ),
             )
             return True
@@ -3052,6 +3249,28 @@ class SignalingServer:
                 client, ok=False, action=action, message=message
             )
 
+        role_choices: dict[str, AdminRoleSummary] = {}
+        if isinstance(
+            packet,
+            (
+                AdminRolesListPacket,
+                AdminRoleUpdatePermissionsPacket,
+                AdminRoleDeletePacket,
+                AdminUserSetRolePacket,
+                AdminRoleCreatePacket,
+            ),
+        ) or (isinstance(packet, AdminUsersListPacket) and packet.action == "set_role"):
+            # Another administrator may have changed the actor's role while a
+            # menu was open. Read committed grants before offering or applying a choice.
+            self._refresh_client_permissions(client)
+            for record in self.auth_service.list_roles_with_counts():
+                summary = AdminRoleSummary.model_validate(record)
+                if client.role == "admin" or (
+                    summary.name != "admin"
+                    and set(summary.permissions).issubset(client.permissions or set())
+                ):
+                    role_choices[summary.name] = summary
+
         if isinstance(packet, AdminRolesListPacket):
             if not (
                 self._client_has_permission(client, "role.manage")
@@ -3059,16 +3278,14 @@ class SignalingServer:
             ):
                 await deny("role_update_permissions", "Not authorized.")
                 return True
-            roles = [
-                AdminRoleSummary.model_validate(role)
-                for role in self.auth_service.list_roles_with_counts()
-            ]
             await self.delivery.send(
                 client,
                 AdminRolesListResultPacket(
                     type="admin_roles_list",
-                    roles=roles,
-                    permissionKeys=self.auth_service.list_all_permissions(),
+                    roles=list(role_choices.values()),
+                    permissionKeys=self._sorted_permissions(
+                        client.permissions or set()
+                    ),
                     permissionTooltips=self.auth_service.list_all_permission_descriptions(),
                 ),
             )
@@ -3102,6 +3319,8 @@ class SignalingServer:
                 users = [
                     entry for entry in users if str(entry.get("status")) == "disabled"
                 ]
+            elif packet.action == "set_role":
+                users = [entry for entry in users if entry.get("role") in role_choices]
             user_summaries = [AdminUserSummary.model_validate(entry) for entry in users]
             await self.delivery.send(
                 client,
@@ -3135,21 +3354,31 @@ class SignalingServer:
             if not self._client_has_permission(client, "role.manage"):
                 await deny("role_update_permissions", "Not authorized.")
                 return True
+            if (
+                packet.role.strip().lower() not in role_choices
+                or not self._client_has_permission(client, packet.permission)
+            ):
+                await deny(
+                    "role_update_permissions",
+                    "That permission or role is outside your grants.",
+                )
+                return True
             affected_user_ids = self.auth_service.list_connected_user_ids_for_role(
                 packet.role
             )
             try:
-                assigned = self.auth_service.update_role_permissions(
-                    packet.role, packet.permissions
+                self.auth_service.set_role_permission(
+                    packet.role, packet.permission, packet.enabled
                 )
             except AuthError as exc:
                 await deny("role_update_permissions", str(exc))
                 return True
             LOGGER.info(
-                "role permissions updated actor=%s role=%s permission_count=%d",
+                "role permission updated actor=%s role=%s permission=%s enabled=%s",
                 client.user_id,
                 packet.role,
-                len(assigned),
+                packet.permission,
+                packet.enabled,
             )
             await self._sync_permissions_for_user_ids(affected_user_ids)
             await self._send_admin_action_result(
@@ -3157,12 +3386,25 @@ class SignalingServer:
                 ok=True,
                 action="role_update_permissions",
                 message=f"Updated permissions for {packet.role}.",
+                permission_value=RolePermissionValue(
+                    role=packet.role,
+                    permission=packet.permission,
+                    enabled=packet.enabled,
+                ),
             )
             return True
 
         if isinstance(packet, AdminRoleDeletePacket):
             if not self._client_has_permission(client, "role.manage"):
                 await deny("role_delete", "Not authorized.")
+                return True
+            if any(
+                name.strip().lower() not in role_choices
+                for name in (packet.role, packet.replacementRole)
+            ):
+                await deny(
+                    "role_delete", "That role or replacement is outside your grants."
+                )
                 return True
             try:
                 affected_usernames, replacement = self.auth_service.delete_role(
@@ -3198,6 +3440,14 @@ class SignalingServer:
                 await deny("user_set_role", "Not authorized.")
                 return True
             target_id = self.auth_service.get_user_id_by_username(packet.username)
+            target = self.auth_service.get_user_by_id(target_id) if target_id else None
+            if packet.role.strip().lower() not in role_choices or (
+                target and target.role not in role_choices
+            ):
+                await deny(
+                    "user_set_role", "That role assignment is outside your grants."
+                )
+                return True
             try:
                 username = self.auth_service.set_user_role(
                     packet.username, packet.role, actor_user_id=client.user_id
@@ -3511,10 +3761,19 @@ class SignalingServer:
             )
             return
 
+        if isinstance(packet, WorldReadoutPacket):
+            await self.delivery.send(client, readout(self, client, packet))
+            return
+
         if isinstance(packet, LocatePacket):
             result = locate(
                 client, packet.kind, self.clients.values(), self.items.values()
             )
+            if result.target is not None:
+                target = result.target
+                target.description = readout_entry(
+                    self, client, packet.kind, target.id, target.x, target.y, target.z
+                ).description
             await self.delivery.send(client, result)
             return
 
@@ -3570,6 +3829,12 @@ class SignalingServer:
         """Serialize gameplay mutations with checkpoint publication and restore."""
 
         if client.revoked:
+            return
+
+        if isinstance(packet, CommandMenuRequestPacket):
+            await self.delivery.send(
+                client, command_palette.project(self, client, packet)
+            )
             return
 
         if isinstance(packet, CheckpointActionPacket):
@@ -3683,8 +3948,9 @@ class SignalingServer:
                     ),
                 )
                 return
-            requested_nickname = packet.nickname.strip()
-            if not requested_nickname:
+            try:
+                requested_nickname = normalize_nickname(packet.nickname)
+            except ValueError as exc:
                 await self.delivery.send(
                     client,
                     NicknameResultPacket(
@@ -3692,7 +3958,7 @@ class SignalingServer:
                         accepted=False,
                         requestedNickname=packet.nickname,
                         effectiveNickname=client.nickname,
-                        reason="Nickname is required.",
+                        reason=str(exc),
                     ),
                 )
                 return
@@ -3937,7 +4203,10 @@ class SignalingServer:
         self, client: ClientConnection, nickname: str
     ) -> tuple[ClientConnection | None, str | None]:
         """Match one full current nickname using the shared canonical name rules."""
-        wanted = nickname_key(nickname)
+        try:
+            wanted = nickname_key(normalize_nickname(nickname))
+        except ValueError as exc:
+            return None, str(exc)
         matches = [
             peer
             for peer in self.clients.values()
@@ -4165,6 +4434,7 @@ def run() -> None:
         max_message_size=config.network.max_message_bytes,
         state_file=state_file,
         grid_size=config.world.grid_size,
+        hearing_radius=config.world.hearing_radius,
         structure_presets={
             preset_id: {
                 "title": preset.title,

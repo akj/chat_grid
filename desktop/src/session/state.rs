@@ -46,6 +46,9 @@ pub struct AuthPolicy {
 
 #[derive(Default, Debug)]
 pub struct SessionState {
+    pub readouts: BTreeMap<String, Vec<Value>>,
+    pub item_action_order: Vec<String>,
+    pub item_default_use: Option<String>,
     pub item_actions: BTreeMap<String, Vec<Value>>,
     pub auth_policy: Option<AuthPolicy>,
     pub player: Option<Player>,
@@ -53,6 +56,7 @@ pub struct SessionState {
     pub items: BTreeMap<String, Value>,
     pub platforms: BTreeMap<String, Value>,
     pub structures: BTreeMap<String, Value>,
+    pub door_actions: Vec<Value>,
     pub ambiances: BTreeMap<String, Value>,
     pub regions: BTreeMap<String, Value>,
     pub travelators: BTreeMap<String, Value>,
@@ -74,6 +78,9 @@ impl SessionState {
             .ok_or("Server message has no type.")?
         {
             "welcome" | "world_restored" => {
+                self.readouts.clear();
+                self.item_action_order.clear();
+                self.item_default_use = None;
                 let welcome = packet["type"] == "welcome";
                 if welcome {
                     let player: Player = serde_json::from_value(packet["player"].clone())
@@ -100,6 +107,10 @@ impl SessionState {
                     }
                 }
                 if welcome {
+                    self.door_actions = packet["doorActions"]
+                        .as_array()
+                        .cloned()
+                        .unwrap_or_default();
                     self.authenticated = packet["auth"]["authenticated"].as_bool().unwrap_or(true);
                     self.permissions = permissions(&packet["auth"]);
                     self.welcome = Some(packet.clone());
@@ -120,6 +131,9 @@ impl SessionState {
                 } else {
                     Vec::new()
                 };
+            }
+            "door_actions" => {
+                self.door_actions = packet["targets"].as_array().cloned().unwrap_or_default();
             }
             "auth_permissions" => {
                 if packet["builderMenu"].is_array()

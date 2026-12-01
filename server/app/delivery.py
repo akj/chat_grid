@@ -5,7 +5,9 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from typing import Protocol, TypeVar
+import inspect
+from collections.abc import Awaitable
+from typing import Callable, Protocol, TypeVar
 
 from websockets.asyncio.server import ServerConnection
 
@@ -123,6 +125,25 @@ class Delivery:
 
         self.transport = transport
         self.roster = roster
+        self._projections: dict[
+            type,
+            list[
+                Callable[
+                    [ClientConnection, object], object | Awaitable[object | None] | None
+                ]
+            ],
+        ] = {}
+
+    def register_projection(
+        self,
+        packet_types: tuple[type, ...],
+        projector: Callable[
+            [ClientConnection, object], object | Awaitable[object | None] | None
+        ],
+    ) -> None:
+        """Attach recipient-specific follow-up state to explicitly selected events."""
+        for packet_type in packet_types:
+            self._projections.setdefault(packet_type, []).append(projector)
 
     async def send(self, client: ClientConnection, packet: object) -> None:
         """Deliver one packet, including to clients outside the roster."""
@@ -134,7 +155,15 @@ class Delivery:
 
         if client.session_replaced and not isinstance(packet, SessionReplacedPacket):
             return False
-        return await self.transport.deliver(client, packet)
+        delivered = await self.transport.deliver(client, packet)
+        if delivered:
+            for projector in tuple(self._projections.get(type(packet), ())):
+                projected = projector(client, packet)
+                if inspect.isawaitable(projected):
+                    projected = await projected
+                if projected is not None and not client.session_replaced:
+                    await self.transport.deliver(client, projected)
+        return delivered
 
     async def broadcast(
         self, packet: object, exclude: ClientConnection | None = None

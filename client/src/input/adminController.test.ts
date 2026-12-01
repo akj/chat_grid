@@ -78,20 +78,25 @@ describe('admin controller role mutations', () => {
     expect(deps.sfxUiBlip).toHaveBeenCalledOnce();
     expect(deps.signalingSend).not.toHaveBeenCalled();
     controller.handleAdminRolePermissionListModeInput('Enter', 'Enter');
-    expect(deps.updateStatus).toHaveBeenLastCalledWith('off');
     expect(deps.signalingSend).toHaveBeenLastCalledWith({
-      type: 'admin_role_update_permissions', role: 'builder', permissions: [],
+      type: 'admin_role_update_permissions', role: 'builder', permission: 'build', enabled: false,
     });
+    expect(deps.updateStatus).not.toHaveBeenLastCalledWith('off');
+    const result = { type: 'admin_action_result', action: 'role_update_permissions' } as const;
+    controller.handleAdminActionResult({ ...result, ok: true, message: '', permissionValue: {
+      role: 'builder', permission: 'build', enabled: false,
+    } });
+    expect(deps.updateStatus).toHaveBeenLastCalledWith('off');
     controller.handleAdminRolePermissionListModeInput('ArrowDown', 'ArrowDown');
     expect(deps.updateStatus).toHaveBeenLastCalledWith('chat: off');
     controller.handleAdminRolePermissionListModeInput('Enter', 'Enter');
-    expect(deps.updateStatus).toHaveBeenLastCalledWith('on');
     expect(deps.signalingSend).toHaveBeenLastCalledWith({
-      type: 'admin_role_update_permissions', role: 'builder', permissions: ['chat'],
+      type: 'admin_role_update_permissions', role: 'builder', permission: 'chat', enabled: true,
     });
     deps.updateStatus.mockClear();
-    const result = { type: 'admin_action_result', action: 'role_update_permissions' } as const;
-    controller.handleAdminActionResult({ ...result, ok: true, message: 'Updated permissions for builder.' });
+    controller.handleAdminActionResult({ ...result, ok: true, message: '', permissionValue: {
+      role: 'builder', permission: 'build', enabled: false,
+    } });
     expect(deps.updateStatus).not.toHaveBeenCalled();
     controller.handleAdminActionResult({ ...result, ok: false, message: 'Not authorized.' });
     expect(deps.updateStatus).toHaveBeenCalledWith('Not authorized.');

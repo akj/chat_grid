@@ -1,4 +1,5 @@
 import { incomingMessageSchema } from './protocol';
+import readouts from '../state/fixtures/worldReadouts.json';
 import { describe, expect, it, vi } from 'vitest';
 import { createInitialState, type WallStructure, type WorldItem } from '../state/gameState';
 import { createOnMessageHandler } from './messageHandlers';
@@ -25,16 +26,19 @@ function setupRemoteMovement() {
   const audioUiConfirm = vi.fn();
   const audioUiCancel = vi.fn();
   const handleLocalPosition = vi.fn();
-  const handleTravelatorLanding = vi.fn();
+  const handleMovementLanding = vi.fn();
+  const handleLocationArrival = vi.fn();
   const shouldAnnounceItemPropertyEcho = vi.fn(() => true);
   const peerManager = {
     ensurePeer: vi.fn(),
     setPeerPosition: vi.fn(),
     setListenerPosition: vi.fn(),
+    setPeerNickname: vi.fn(),
   };
   const provided = {
     handleLocalPosition,
-    handleTravelatorLanding,
+    handleMovementLanding,
+    handleLocationArrival,
     state,
     peerManager,
     refreshAcousticModel: vi.fn(),
@@ -57,7 +61,8 @@ function setupRemoteMovement() {
 
   return {
     handleLocalPosition,
-    handleTravelatorLanding,
+    handleMovementLanding,
+    handleLocationArrival,
     deps,
     handler: createOnMessageHandler(deps),
     playWorldSound,
@@ -71,6 +76,17 @@ function setupRemoteMovement() {
     peerManager,
   };
 }
+
+it('updates pushed door choices quietly before any menu is opened', async () => {
+  const test = setupRemoteMovement();
+  const target = { structureId: 'wall', doorId: 'door', revision: 2, direction: 'north',
+    label: 'Studio, north', discoveryLabel: 'Door north (Studio)', secondaryLabel: 'Unlock Studio, north' };
+  await test.handler({ type: 'door_actions', targets: [target] });
+  expect(test.state.doorActions).toEqual([target]);
+  await test.handler({ type: 'door_actions', targets: [] });
+  expect(test.state.doorActions).toEqual([]);
+  expect(test.updateStatus).not.toHaveBeenCalled();
+});
 
 it('dispatches a replaced session without treating it as ordinary chat or a reconnect status', async () => {
   const handleSessionReplaced = vi.fn();
@@ -94,20 +110,58 @@ describe('other elevator passengers', () => {
 });
 
 describe('travelator position audio', () => {
+  it('presents a confirmed walking landing once and ignores unmarked corrections', async () => {
+    const { handler, handleMovementLanding, state } = setupRemoteMovement();
+    const previous = { x: state.player.x, y: state.player.y, z: state.player.z };
+    const packet = { type: 'update_position', id: 'self', x: previous.x + 1,
+      y: previous.y, z: previous.z, facingDeg: 0, acousticZoneId: 'floor:0' };
+    await handler(incomingMessageSchema.parse(packet));
+    expect(handleMovementLanding).not.toHaveBeenCalled();
+    const accepted = { ...packet, x: previous.x + 2, movement: 'walk' };
+    await handler(incomingMessageSchema.parse(accepted));
+    await handler(incomingMessageSchema.parse(accepted));
+    expect(handleMovementLanding).toHaveBeenCalledExactlyOnceWith('walk');
+  });
+
   it('presents an automatic local landing only after canonical state changes', async () => {
-    const { handler, handleTravelatorLanding, state } = setupRemoteMovement();
+    const { handler, handleMovementLanding, state } = setupRemoteMovement();
     state.player.x = 3;
     state.player.y = 4;
     state.player.acousticZoneId = 'floor:0';
     const packet = incomingMessageSchema.parse({ type: 'update_position', id: 'self', x: 4, y: 4, z: 0,
-      facingDeg: 0, acousticZoneId: 'floor:0', travelatorId: 'belt', ridingTravelatorId: 'belt' });
-    handleTravelatorLanding.mockImplementation(() => {
+      facingDeg: 0, acousticZoneId: 'floor:0', travelatorId: 'belt', ridingTravelatorId: 'belt', movement: 'travelator' });
+    handleMovementLanding.mockImplementation(() => {
       expect(state.player.x).toBe(4);
       expect(state.player.ridingTravelatorId).toBe('belt');
     });
     await handler(packet);
     await handler(packet);
-    expect(handleTravelatorLanding).toHaveBeenCalledExactlyOnceWith({ x: 3, y: 4, z: 0 });
+    expect(handleMovementLanding).toHaveBeenCalledExactlyOnceWith('travelator');
+  });
+
+  it('renders a step and both discovery cues from their respective grid events', async () => {
+    const { handler, handleMovementLanding, handleLocationArrival, state } = setupRemoteMovement();
+    state.player.x = 0;
+    const position = { type: 'update_position', id: 'self', x: 1, y: 1, z: 0, facingDeg: 0, acousticZoneId: 'floor:0' };
+    await handler(incomingMessageSchema.parse({ ...position, movement: 'walk' }));
+    expect(handleLocationArrival).not.toHaveBeenCalled();
+    await handler(incomingMessageSchema.parse(readouts.arrival));
+    await handler(incomingMessageSchema.parse(position));
+    expect(handleMovementLanding).toHaveBeenCalledExactlyOnceWith('walk');
+    expect(handleLocationArrival).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ hasItem: true, hasDoor: true }));
+  });
+
+  it('presents the canonical arrival only at its matching position and cabin', async () => {
+    const { handler, handleLocationArrival, state } = setupRemoteMovement();
+    await handler(incomingMessageSchema.parse(readouts.arrival));
+    expect(handleLocationArrival).not.toHaveBeenCalled();
+    state.player.x = 1; state.player.y = 1; state.player.z = 0;
+    state.player.acousticZoneId = 'floor:0';
+    await handler(incomingMessageSchema.parse(readouts.arrival));
+    expect(handleLocationArrival).toHaveBeenCalledExactlyOnceWith(readouts.arrival);
+    state.player.acousticZoneId = 'elevator:car';
+    await handler(incomingMessageSchema.parse(readouts.arrival));
+    expect(handleLocationArrival).toHaveBeenCalledOnce();
   });
 
   it('retains canonical peer boarding changes even without movement', async () => {
@@ -126,7 +180,7 @@ describe('travelator position audio', () => {
     const position = { type: 'update_position', id: 'peer-1', y: 4, z: 0, facingDeg: 0, acousticZoneId: 'floor:0' };
     await handler(incomingMessageSchema.parse({ ...position, x: 5, travelatorId: 'belt' }));
     await handler(incomingMessageSchema.parse({ ...position, x: 6, travelatorId: 'belt' }));
-    await handler(incomingMessageSchema.parse({ ...position, x: 5 }));
+    await handler(incomingMessageSchema.parse({ ...position, x: 5, movement: 'walk' }));
     await handler(incomingMessageSchema.parse({ ...position, x: 6, travelatorId: 'belt' }));
     expect(playWorldSound).toHaveBeenCalledTimes(1);
     expect(playWorldSound).toHaveBeenCalledWith('/sounds/steps/bridge/plank.ogg', expect.objectContaining({ x: 5, y: 4 }));
@@ -161,20 +215,20 @@ describe('elevator landing doors', () => {
     return test;
   }
 
-  it('combines nearby doors with the normal exit result exactly once', async () => {
+  it('leaves discovery to the server while reading normal exit results', async () => {
     const { handler, updateStatus, pushChatMessage } = setup();
     await handler({ type: 'item_elevator_status', itemId: 'car', event: 'exited', z: 0 });
     expect(updateStatus).not.toHaveBeenCalled();
     await handler({ type: 'item_action_result', itemId: 'car', action: 'use', ok: true, message: 'You exit Elevator on Ground.' });
-    expect(pushChatMessage).toHaveBeenLastCalledWith('You exit Elevator on Ground. Door north');
+    expect(pushChatMessage).toHaveBeenLastCalledWith('You exit Elevator on Ground.');
     await handler({ type: 'item_action_result', itemId: 'car', action: 'use', ok: true, message: 'The elevator door is opening.' });
     expect(pushChatMessage).toHaveBeenLastCalledWith('The elevator door is opening.');
   });
 
-  it('includes nearby doors in an unexpected exit announcement', async () => {
+  it('keeps the canonical unexpected-exit message intact', async () => {
     const { handler, updateStatus, pushChatMessage } = setup();
     await handler({ type: 'item_elevator_status', itemId: 'car', event: 'exited', z: 0, message: 'Elevator stopped unexpectedly.' });
-    expect(updateStatus).toHaveBeenLastCalledWith('Elevator stopped unexpectedly. Door north');
+    expect(updateStatus).toHaveBeenLastCalledWith('Elevator stopped unexpectedly.');
     expect(pushChatMessage).not.toHaveBeenCalled();
   });
 
@@ -391,6 +445,7 @@ describe('local facing announcements', () => {
       z: 0,
       facingDeg: 90,
       acousticZoneId: 'floor:0',
+      movement: 'walk',
     });
 
     expect(updateStatus).not.toHaveBeenCalled();
@@ -398,6 +453,16 @@ describe('local facing announcements', () => {
 });
 
 describe('remote movement audio', () => {
+  it('displays the exact canonical nickname supplied by the grid', async () => {
+    const { handler, state, updateStatus, audioUiConfirm } = setupRemoteMovement();
+    await handler({ type: 'update_nickname', id: 'peer-1', nickname: '<É> 👩‍💻' });
+    expect(state.peers.get('peer-1')?.nickname).toBe('<É> 👩‍💻');
+    await handler({ type: 'nickname_result', accepted: true, requestedNickname: ' <É> ', effectiveNickname: '<É>' });
+    expect(state.player.nickname).toBe('<É>');
+    expect(updateStatus).toHaveBeenCalledExactlyOnceWith('<É>');
+    expect(audioUiConfirm).toHaveBeenCalledOnce();
+  });
+
   it('routes footsteps with the authoritative peer acoustic zone', async () => {
     const { handler, playWorldSound, state } = setupRemoteMovement();
 
@@ -409,6 +474,7 @@ describe('remote movement audio', () => {
       z: 0,
       facingDeg: 90,
       acousticZoneId: 'floor:0',
+      movement: 'walk',
     });
 
     expect(playWorldSound).toHaveBeenCalledWith('/sounds/steps/bridge/plank.ogg', {

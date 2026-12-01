@@ -1,4 +1,4 @@
-import { HEARING_RADIUS } from '../state/gameState';
+import { hearingRadius } from '../state/gameState';
 import {
   EFFECT_SEQUENCE,
   clampEffectLevel,
@@ -421,7 +421,7 @@ export class AudioEngine {
         dx: peer.x - playerPosition.x,
         dy: peer.y - playerPosition.y,
         dz: peer.z - playerPosition.z,
-        range: HEARING_RADIUS,
+        range: hearingRadius,
         nearFieldDistance: 1.5,
         nearFieldGain: 1,
       }) : null;
@@ -484,7 +484,7 @@ export class AudioEngine {
     sourcePosition: SpatialSamplePosition,
     playerPosition: SpatialAudioPosition,
     gain = 1,
-    range = HEARING_RADIUS,
+    range = hearingRadius,
   ): Promise<void> {
     await this.startSpatialSample(url, sourcePosition, playerPosition, gain, range, false);
   }
@@ -495,7 +495,7 @@ export class AudioEngine {
     sourcePosition: SpatialSamplePosition,
     playerPosition: SpatialAudioPosition,
     gain = 1,
-    range = HEARING_RADIUS,
+    range = hearingRadius,
   ): Promise<SpatialSampleLoop | null> {
     return this.startSpatialSample(url, sourcePosition, playerPosition, gain, range, true);
   }
@@ -578,7 +578,7 @@ export class AudioEngine {
     sourcePosition: SpatialAudioPosition,
     playerPosition: SpatialAudioPosition,
     gain = 1,
-    range = HEARING_RADIUS,
+    range = hearingRadius,
   ): Promise<void> {
     await this.ensureContext();
     const { audioCtx, sfxGainNode } = this;
@@ -753,7 +753,7 @@ export class AudioEngine {
       ? resolveSpatialMix({
           dx: spec.sourcePosition.x,
           dy: spec.sourcePosition.y,
-          range: HEARING_RADIUS,
+          range: hearingRadius,
           baseGain,
         })
       : { gain: baseGain, distance: 0, pan: 0, dx: 0, dy: 0, dz: 0 };

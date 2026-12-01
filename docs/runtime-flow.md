@@ -1,10 +1,25 @@
 # Runtime Flow
 
+## Where shared behavior lives
+
+The server decides what occupies a square, which actions a user can take, and what changes when
+an intent succeeds. It supplies editable properties, choices, bounds, help text, and the result
+of each world edit. Use the same server operation for a keyboard shortcut, menu, or touch action.
+Recheck permission and world state when applying the operation because either can change while a
+menu is open.
+
+| Client responsibility | Reason it belongs on the device |
+| --- | --- |
+| Physical keys, touch, focus, and screen-reader output | Browser events and Windows accessibility events use different APIs. Both dispatch the selected action and present its result. |
+| Draft text, selection, and error focus | A user can keep typing while a request is in flight and can correct an entry after a rejection. A draft becomes world state only when the server accepts it. |
+| Audio devices, HRTF, panning, fades, and piano synthesis | Playback uses the device clock, listener preferences, and audio buffers. The grid supplies sources, geometry, hearing range, and instrument state. |
+| Saved server addresses and connection recovery | The client must be able to choose a grid before connecting and recover when it cannot reach the server. |
+
 ## Walkable platforms
 
 Platforms are flat rectangles in shared world coordinates. Both corners are inclusive. A new default world starts with two 41-by-41 platforms at elevations 0 and 40. The configured grid size sets the dimensions used when seeding an older world. Builders can add connected rooms, narrow bridges, or detached islands at signed coordinates. Rectangles at one elevation may share an edge, and rectangles at different elevations may cover the same horizontal space.
 
-Movement prediction and server validation check the destination cell. A diagonal step also requires both neighboring orthogonal cells. Wall and door checks apply across a platform seam. A platform introduces no acoustic boundary on its own. List travel sends a user/item target intent. The server chooses its landing and timing. The client animates the trip without publishing intermediate standing positions, including across gaps. Teleporters can connect different elevations. Elevators can connect configured stop elevations and open-air stops.
+The server checks the destination cell for each walking intent. A diagonal step also requires both neighboring orthogonal cells. Wall and door checks apply across a platform seam. A platform introduces no acoustic boundary on its own. Both lists send the selected user or item ID even when cached positions coincide. The server chooses its landing and timing. The client animates the trip without publishing intermediate standing positions, including across gaps. Teleporters can connect different elevations. Elevators can connect configured stop elevations and open-air stops.
 
 Location announcements use the name of the platform under the reported position. The canvas follows the local player on larger maps. A platform checkpoint restores its geometry together with the objects that depend on it.
 
@@ -42,7 +57,7 @@ Each travelator sets its own time per square, from 0.05 to 1.00 seconds in incre
    - applies `welcome.worldConfig.floors` for floor names and elevations
    - applies `welcome.worldConfig.movementTickMs` as movement pacing guidance
    - applies `welcome.worldConfig.movementMaxStepsPerTick` for movement-rate parity
-   - applies `welcome.worldConfig.structurePresets` and the canonical wall snapshot for World Builder, rendering, and collision prediction
+   - applies `welcome.worldConfig.structurePresets` and the canonical wall snapshot for World Builder and rendering
    - uses `welcome.player` as authoritative starting position and `facingDeg` (restored from account state on reconnect; new accounts start facing north)
    - records `welcome.serverInfo` (`instanceId`, `releaseVersion`, `serverVersion`, `expectedClientRevision`, `gridName`, `welcomeMessage`) for restart detection and client branding
    - if `welcome.serverInfo.expectedClientRevision` differs from the running client revision, auto-reloads the page
@@ -65,7 +80,7 @@ Each travelator sets its own time per square, from 0.05 to 1.00 seconds in incre
 Each frame:
 
 - Handle local movement input.
-- Predict bounds and wall collisions, then send movement intents; server remains authoritative on accepted movement updates.
+- Send relative walking intents. Update position and play step or collision cues when the server responds.
 - While connected to the grid, the client's 10-second heartbeat refreshes its
   server-owned last-seen timestamp. Database writes are debounced to 30 seconds,
   with immediate updates on grid activation and disconnect.
@@ -116,7 +131,7 @@ Core incoming message effects:
 - `item_piano_note`: start/stop synthesized piano notes from remote users (item layer gated).
 - `item_piano_status`: structured piano mode/record/playback transitions (client runtime state).
 - `item_elevator_status`: track local elevator entry, travel, arrival, and exit state.
-- `structure_upsert` / `structure_remove`: apply live wall-run changes used by rendering and collision prediction.
+- `structure_upsert` / `structure_remove`: apply live wall-run changes used by World Builder and audio rendering.
 - `structure_action_result`: announce World Builder mutation success/failure.
 - `world_sound`: route a server-validated positional structure contact sound for another user's blocked impact or successful crossing.
 - `pong`:
@@ -158,7 +173,9 @@ Core incoming message effects:
 
 - Server enforces item/chat/nickname/voice/admin/World Builder permissions for each packet.
 - Role and permission changes apply live to connected users without reconnect.
-- `voice.send` revocation is pushed immediately via `auth_permissions`; client mutes outbound voice track. Current permissions and the user’s mute setting are reapplied after microphone setup or replacement.
+- `voice.send` changes queue a LiveKit participant grant update and are pushed through `auth_permissions`. Both clients mute locally on revocation and request fresh credentials when grants change. Current permissions and the user’s mute setting are reapplied after microphone setup or replacement.
+- The server retires a connection's LiveKit identity on logout, ban, account deletion, password-login takeover and signaling disconnect. A resumed signaling connection receives its own media identity. Media administration runs outside the world gate, with eight operations per batch, a three-second request timeout and bounded retry backoff. Failures and recovery are logged without credentials.
+- Self-hosted LiveKit can accept an earlier JWT until its 15-minute expiry. Changed restrictive grants and retired identities are therefore reconciled every 30 seconds through that expiry, including after an initial participant-not-found result. A stale-token reconnect may pass media before the next reconciliation. Administration outages extend that interval. The retry queue is in memory, so a signaling restart clears the queue and previously issued credentials remain bounded by their expiry. Healthy authorized participants require no periodic administration calls.
 - Successful role creation/deletion triggers a fresh `admin_roles_list` request so menus reflect the server’s current roles.
 
 ## Floors And Elevators
@@ -276,8 +293,58 @@ path. Read-only navigation does not consume the edit budget. Message conflict
 context stays unchanged while a text or confirmation view is open. The shared
 `client/src/items/fixtures/ordinary-interaction.json` and a test-only review-note plugin
 exercise a second interaction without another production client mode.
+Opened ordinary views and piano mode have one server-issued session ID per
+connection. Typed deliveries for that actor's confirmed position, the active
+item's upsert/removal, or changed permissions recheck canonical availability.
+Walking between squares of the same widget keeps its view; leaving its footprint,
+entering an incompatible cabin, moving/removing the item, or losing item-use
+permission closes it. A server-only `requiresProximity` view policy can opt an
+ordinary interaction into remote use. Property editors are separate remote
+sessions and keep their unsaved drafts.
+
+Closures and explicit exits carry the exact session ID, so old messages and late
+native dialog responses cannot close or submit against a reopened view. Close,
+reset, replacement and disconnect clear identity before piano note/recording
+cleanup awaits. Cleanup releases accepted notes even after permission revocation,
+without recursively closing the session when finalizing a recording updates its
+item. Clients render the targeted closure rather than infer its validity from
+local coordinates; no polling or per-frame requests are required. Local command
+palette and help return paths also discard only a matching ended session, so
+Escape cannot reenter its old mode.
+
 Platform and region public snapshots attach transient server editor projections.
 Existing editor writes carry the displayed entity revision and a semantic scalar
 field. The server checks that revision before applying canonical geometry and
 returns fresh controls on rejection. Typed edits and confirmations retain their
 original revision while incoming world packets continue to be processed.
+
+Browser walking follows the same intent path as Windows. Held arrows and WASD
+encode compass input plus the local facing-relative preference. The server uses
+its current player position and heading after earlier turns and belt pushes,
+validates the step, and tags accepted position packets with the movement cause.
+Only changed, confirmed walking/belt positions produce local arrival feedback.
+This keeps rate-limit corrections and repeated packets from replaying footsteps
+or item/door discovery. Native footsteps also require the canonical walking tag.
+Nickname editing submits the draft to the server for canonicalization. The
+server validates and reserves stored display names before welcome, using the
+same Unicode lookup key for duplicate checks and private-message addressing.
+Clients use welcome text-policy limits and display canonical nickname packets
+without local character removal or truncation.
+Door choices are projected from the four neighboring canonical wall edges.
+Delivery has narrowly registered event projections for position and authored
+world changes. After a selected event reaches a client, its changed door choices
+are delivered directly to that client. Follow-up packets do not trigger another
+projection. Unrelated traffic and other players' walking do not refresh the
+listener's door choices.
+C, connected-user and item lists, held-item announcements and nearest-target
+readouts request a canonical opening-time snapshot from the grid. Navigation
+stays local after the response. A late response from a previous screen or world
+is discarded. Selecting a target still resolves its current position and grants
+on the server. This avoids regenerating all users' item and location lists for
+every movement packet.
+
+Arrival discovery is projected only for the player whose canonical placement
+changed, after the position packet. Its server-maintained feature IDs prevent
+repeated item announcements while crossing a multisquare widget and permit a
+fresh announcement after leaving and returning. Item and door flags can both
+be true, preserving their combined audio cues.

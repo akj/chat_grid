@@ -548,7 +548,13 @@ async def test_keypad_expiry_identifies_the_private_session(door_world):
         world, owner, wall_id, "interact", doorId=door_id, requestId="begin"
     )
     session = world.server.door_runtime.sessions[door_id]
-    session.last_input_ms -= 10000
+    assert begun.keypadPolicy is not None
+    assert begun.keypadPolicy["length"] == 4
+    assert (
+        begun.keypadDeadlineMs
+        == session.last_input_ms + begun.keypadPolicy["idleTimeoutMs"]
+    )
+    session.last_input_ms -= begun.keypadPolicy["idleTimeoutMs"]
     await world.server.door_runtime.expire()
     expired = world.transport.last_packet_of_type(owner, DoorActionResultPacket)
     assert (
@@ -556,3 +562,4 @@ async def test_keypad_expiry_identifies_the_private_session(door_world):
         and expired.keypadSessionId == begun.keypadSessionId
     )
     assert not expired.keypadActive
+    assert expired.message == "Keypad timed out."

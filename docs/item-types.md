@@ -229,6 +229,8 @@ Ogg files work in both sound fields. Put server-hosted files under `client/publi
 
 ## `piano`
 
+The server supplies each player's available piano actions and settings shortcuts. The command list refreshes on entry and uses current recording ownership, saved recording and edit permissions. A player can always leave piano mode or open help.
+
 ### Defaults
 - Title: `piano`
 - Params:
@@ -265,6 +267,8 @@ Ogg files work in both sound fields. Put server-hosted files under `client/publi
 - Instrument changes reset `voiceMode`/`octave`/`attack`/`decay`/`release`/`brightness` to instrument defaults.
 
 ## `elevator`
+
+The server projects the destination selector from the current car state. Both clients use its stop ordering, labels, direction descriptions and automatic opening decision, then submit the selected height for validation.
 
 ### Defaults
 

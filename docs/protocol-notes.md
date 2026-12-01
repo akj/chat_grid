@@ -1,5 +1,12 @@
 # Protocol Notes
 
+Clients check incoming world data for a usable shape. The server validates builder policy, including
+name length, fade distance, lock timeout, and travelator interval increments. Grids can adjust those
+limits while existing clients continue to read their snapshots.
+The `command_menu` request contains `requestId`, `supportedIds` and `localFacts`. The server returns ordered `command_menu_result.actions` with IDs, labels, shortcuts, tooltips and sections. It accepts only local help/history facts, computes permissions and world availability from canonical item, door, builder and presence rules, and filters to the supplied supported semantic IDs. A client supports new server presentation independently of its local keyboard dispatch. An explicitly empty action list stays empty. Both clients correlate the result with the open menu and discard stale replies. Normal command metadata in welcome remains under `uiDefinitions.commandMetadata.mainModeActions`.
+
+Shortcut labels describe the existing client bindings. Changing a physical shortcut requires the corresponding client update alongside the server's displayed label. Supported semantic IDs let a server omit actions that an installed client cannot execute.
+
 ## Item action availability
 
 `item_actions` accepts a correlated `requestId`, an optional `itemId`, and `nearby` to select held items and items on the caller's square. The grid replies with `item_actions_result`, containing an `items` map from item ID to ordered action rows with stable `id`, `label` and `tooltip` values. A missing item produces an empty map. A present item with no applicable actions has an empty list.
@@ -41,14 +48,15 @@ This is a behavior guide for packet semantics beyond raw schemas.
 - `livekit_token_request`: request fresh voice credentials with `{ "type": "livekit_token_request" }`. Requires an authenticated, world-ready client and enabled LiveKit configuration. The server replies only to the requester with `livekit_token`; unauthenticated requests receive the normal authentication error, and pre-ready or disabled-LiveKit requests are ignored.
 - `admin_roles_list`: request server role list (with user counts + permission sets).
 - `admin_role_create`: create role.
-- `admin_role_update_permissions`: replace one role permission set.
+- `admin_role_update_permissions`: set one named permission on or off for a role. The result identifies the accepted role, permission and value. Edits to other permissions are preserved.
+- The role list, assignment targets and deletion replacements respect the acting user's current grants. Only administrators may assign the admin role. Delegated managers can manage roles within their own permissions, and the grid rechecks those limits when applying a change.
 - `admin_role_delete`: delete role with replacement role reassignment.
 - `admin_users_list`: request the read-only registered-user list with no `action` (`user.list` permission), or request targets for an administration action (`action`: `set_role | ban | unban | delete_account`, gated by that action's permission).
 - `admin_user_set_role`: set target user role.
 - `admin_user_ban` / `admin_user_unban`: disable/enable user account. A ban closes every authenticated connection for that user.
 - Disabling or deleting an account also discards its world actions still waiting for the world mutation gate.
 - `admin_user_delete`: permanently delete target account and close every authenticated connection for that user.
-- `update_position`: client movement intent with `x`, `y`, and `z`; server enforces bounds, wall crossings, rate policy, and an unchanged floor. Movement does not change the server-owned facing.
+- `update_position`: retained absolute-position input with `x`, `y`, and `z`; server enforces bounds, wall crossings, rate policy, and an unchanged floor. Web and Windows walking send `move` intents from held keys.
 - `turn`: request a validated 45-degree relative turn in either audio mode with `{ "type": "turn", "direction": "left" | "right" }`; the server persists the resulting facing and republishes the canonical position.
 - `update_facing`: retained absolute-facing packet for one of the eight headings with `facingDeg` in 45-degree steps. The server validates the heading and republishes the canonical position.
 - `locate` takes `kind` of `user` or `item`. The server replies only to the requester with `locate_result`, the same `kind`, and a `target` containing `id`, `x`, `y`, and `z`, or null when none is on this level. Items use the nearest occupied square, including configured elevator stops. Carried items and the requesting player are excluded.
@@ -63,6 +71,8 @@ This is a behavior guide for packet semantics beyond raw schemas.
 - `ping`: latency measurement.
 - `item_add`, `item_pickup`, `item_drop`, `item_delete`, `item_use`, `item_update`: item actions.
 - `item_interaction` includes `itemId`, a correlated `requestId`, an opaque server-authored `action: {id, data}`, and an optional text `value`. Plugins return `item_interaction_result` with `ok`, feedback, and a `view` of kind `list`, `text`, or `confirm`. List rows have stable IDs, labels, Space help and opaque actions; commands can advertise shortcuts. Text views supply label, initial value, character limit and submit/back actions. Confirmations default to No. Clients echo actions without interpreting their data. The server checks item-use permission, current proximity/carrier and teleport state on every request; mutations also consume the item edit budget and use normal validation, item upserts, persistence and optional use sound. `close` ends unavailable interactions. Read-only views do not spend the edit budget.
+- Open `item_interaction_result` views and `item_piano_status` events with `use_mode_entered` carry a server-issued `sessionId`. Subsequent ordinary actions echo that identity. `item_session_exit` includes `itemId` and `sessionId`; it closes only that exact current session. `item_session_closed` targets one connection with `itemId`, `sessionId`, `kind` (`interaction` or `piano`) and optional explanatory `reason`. Clients ignore closures for older sessions and preserve unrelated property drafts. The server rechecks only the active item after relevant authoritative events, releases piano runtime once, and clears sessions on reset/disconnect. `requiresProximity` is a server-only plugin view policy, never a client-granted capability.
+
 - Whiteboard is the first managed interaction: use returns its message list, secondary use returns the writer, and server views provide Add/Replace/Erase. The plugin retains stable entry IDs and expected-text conflict checks in opaque action data. Live read lists refresh after item changes; open text/confirmation views keep their original conflict context. Rejected text submissions retain their draft. No whiteboard-specific wire packet or client mode is required.
 - `item_transfer_targets`: request active ownership-transfer accounts, including offline accounts and excluding the current owner. The item must be on the ground or held by the sender, who needs transfer permission for it.
 - `item_transfer`: transfer item ownership to another account (`targetUserId` required), without moving it or changing its carrier. The server rechecks the source and transfer permission before changing ownership.
@@ -93,6 +103,7 @@ This is a behavior guide for packet semantics beyond raw schemas.
 - `welcome`: initial snapshot with users/items plus server UI/world metadata.
   - Server delays roster activation until `welcome_ready`, then publishes the new user's position and nickname before the login announcement.
 - `livekit_token`: short-lived authenticated LiveKit room token and public WebSocket URL.
+  - Voice publish grants follow the current `voice.send` permission. The server also updates an existing LiveKit participant when that permission changes and removes retired connection identities. Tokens keep the existing 15-minute lifetime. On an `auth_permissions` voice-grant change, both clients request fresh credentials for reconnection. Local mute preferences continue to apply.
   - Contains `type: "livekit_token"`, `token`, and `url`. Issued after authenticated `welcome` or in response to `livekit_token_request` when complete LiveKit configuration is enabled. Each issuance generates a token with a fresh 15-minute lifetime for the current connection identity and permissions.
   - The API secret is never sent to the browser.
 - `update_position`, `update_nickname`, `user_left`: presence updates. `welcome.player`, `welcome.users[]`, and `update_position` carry the server-owned `acousticZoneId` (`floor:<z>` or `elevator:<itemId>`), and player/presence records carry canonical `facingDeg`. Activation publishes position followed by nickname so existing clients can hydrate a complete peer entry immediately.
@@ -169,7 +180,7 @@ This is a behavior guide for packet semantics beyond raw schemas.
 - `welcome.platforms` and `world_restored.platforms` carry the complete set of walkable rectangles. Records have a stable `id`, `name`, signed inclusive `startX`, `startY`, `endX`, `endY`, and one elevation `z`. The server sends `platform_upsert` and `platform_remove` for live changes.
 - `welcome.travelators` and `world_restored.travelators` contain each belt's `id`, `name`, ordered inclusive `startX/Y` and `endX/Y`, and `floorZ`. Builders send `travelator_add`, `travelator_update`, or `travelator_delete` and receive a correlated `travelator_action_result`. The server broadcasts `travelator_upsert` and `travelator_remove`.
 - `move` requests one walking step with signed `dx` and `dy` in -1..1. With `relativeToFacing: true`, the server rotates that input by the current canonical heading. Otherwise input is compass-aligned. Each packet starts from the current server position and retains its elevation. The existing platform, wall, elevator, teleport, and walking-budget checks apply. The caller receives `update_position` for both accepted steps and corrections; accepted steps are also broadcast to peers. Zero input is a no-op. Wall impact and crossing sounds also reach the mover for this intent path, since the client can rely on canonical collision results. Legacy absolute-position clients retain local wall cues.
-- Web keyboard prediction continues sending absolute `update_position` through those same checks. Travelator-driven movement retains its independent cadence and packet format.
+- Both clients send relative `move` intents for walking. The server advances travelators on their own cadence.
 - A belt-driven `update_position` includes `travelatorId`. The server checks the belt beneath the rider, the one-square move towards the exit, the belt cadence and ordinary passage rules. Walking uses its own movement budget.
 - A travelator's `secondsPerSquare` field sets its movement interval. Add and update requests accept 0.05 through 1.00 in 0.01-second steps. Old records and add requests without a speed use 0.10. An update that omits speed retains the current setting.
 - Platforms include `footstepSet`, defaulting to `default` for existing worlds and checkpoints. `welcome.worldConfig.footstepSets` publishes installed set IDs, titles and sample URLs discovered from `client/public/sounds/steps/<set>/`. Platform add/update accepts an installed ID. An unavailable saved choice remains editable and uses the browser's default footsteps until its assets are installed again.
@@ -407,6 +418,84 @@ also carry the revision they displayed.
 Clients discard rejected queued adjustments and evaluate subsequent arrow/Page
 adjustments from accepted server values. Typed values become canonical only
 after the server accepts them.
-Platform creation uses the shared catalog and validates its complete draft on
-the server. Region creation keeps the existing one-square placement behavior.
+Platform creation begins with a correlated `platform_new` request. Its
+`platform_action_result` supplies the server-positioned `draft` and ordered
+`fields`. The clients edit that draft through the shared controls and submit
+`platform_add` for complete server validation. Region creation keeps the
+existing one-square placement behavior.
 Public item snapshots carry ordered `editorFields` with field IDs and raw current values. The welcome catalog supplies their control metadata. To edit, send `item_update.fieldEdit` with a field and operation. Absolute `set` requests include the observed item version and a value. Relative `next`, `previous`, `pageUp`, and `pageDown` operations adjust the current authoritative value. The server checks edit permission, field visibility and validation again when applying the change.
+
+Both clients send walking as `move` intents without predicting coordinates or
+rotating against a locally cached heading. Accepted presence updates include
+`movement: "walk" | "travelator"` only when the server actually changes placement
+through its walking/belt path. Rejections, unchanged placement, elevator travel,
+and other corrections omit this tag. Clients announce landing discovery and play
+walking samples from confirmed movement once. A manual step while riding a belt
+is tagged `walk`; a belt push is tagged `travelator` and suppresses ordinary
+footsteps. Travelator entrance and boarding sounds keep their existing shared
+presentation. Wall and platform-edge contact sounds come from the server. Held
+contact repeats are suppressed until the contact changes, movement succeeds, or
+input pauses for more than two walking ticks.
+Wall inspection supplies available absolute door positions in `placement.options`.
+Both clients submit door creation through `builder_authoring` with the inspected
+parent wall revision. The server checks current wall and platform support again.
+An unsupported optional builder control is skipped before its value is decoded.
+Supported controls and required world state retain their ordinary validation.
+The welcome `worldConfig.textPolicy` supplies nickname, message-body and raw
+compose limits to both clients. Lengths count Unicode code points. Browser typing,
+paste and mobile input preserve supplementary characters at these limits; native
+UTF-16 controls reserve twice the limit so every valid code point can be entered.
+The server checks submitted content and reports rejections through the existing
+nickname/chat result packets. Public and private bodies remain limited to 500
+code points independently of command prefixes or quoted recipients.
+
+The server trims display nicknames and applies Unicode NFC normalization. It
+rejects C0/C1 control characters and unpaired surrogates, and preserves printable
+spelling including punctuation, combining scripts and emoji joiners. Nickname
+collision detection and private-message addressing use the same NFC/casefold
+key. Clients display the returned canonical spelling. Before welcome, stored
+names are validated and reserved against authenticated connections. Invalid
+stored values fall back to the account name, and colliding names receive a
+bounded numeric suffix. The resulting canonical nickname is persisted.
+The nickname draft has a separate `nicknameInputMaxLength` raw-input budget.
+Final nickname length applies after server NFC normalization, so a decomposed
+accented draft can normalize to a valid name even when its raw length is larger.
+Clients send these drafts unchanged for canonical validation.
+Elevator snapshots include `elevatorControls` with a selector title, ordered destination `options` and `autoOpen` on entry. These rows use the actual current or target landing, platform names and configured stops. Clients render the projection and submit the selected elevation through `elevator_select_floor`; the server rechecks cabin occupancy and the destination.
+
+`item_piano_status.controls` supplies per-client piano action rows with labels, shortcuts and help. Recording actions carry `recordingActions`; setting actions carry a `field` and either a relative `operation` or a `value`. `item_piano_recording` accepts `action: "controls"` to request a fresh projection, returned with status event `controls`. Permission changes and other nearby recording transitions refresh the projection. Clients keep held keys, note releases, key repeat and local synthesis. Existing server recording and item-field validation apply when commands execute.
+Door keypad sessions publish `keypadPolicy` and `keypadDeadlineMs` in active
+`door_action_result` packets. The canonical policy in `server/app/door_policy.json`
+supplies PIN length and prompts for both operation and confirmed builder entry.
+The builder PIN field carries the same policy. The server expires inactivity and
+notifies the matching private session through `keypad_cancel`; clients close
+entry when that notification arrives.
+
+Welcome includes `doorActions`. Later `door_actions` packets replace the receiving
+player's nearby choices after canonical position, elevator, structure, platform
+or restore events change them. Each target includes its door revision, compass
+direction, discovery label and an optional `secondaryLabel` for an available
+lock/unlock action. Clients use those choices for their action menus and command
+availability. Actual door operations still recheck adjacency, state and revision.
+Read-only world descriptions are requested when their UI opens using
+`world_readout` with a correlated request ID and kind `location`, `users`, `items`,
+`people` or `held`. Results contain canonical text or ordered identity/position
+entries with location, relative direction and carrying descriptions. Region
+names are ordered by area, then case-folded name and stable ID, before the
+platform name. `locate_result.target.description` uses the same formatter.
+Clients retain local voice gain/mute indicators and locator audio rendering.
+
+Nearby `item_actions_result` replies include explicit `itemOrder` and an optional
+`defaultUseItemId`. Held items precede placed targets. Cabin interactions expose
+the current elevator plus the actor's held items, keeping floor targets outside
+the cabin out of keyboard selection. The default preserves Enter using the
+current car directly. Eligibility is rechecked when the selected action runs.
+
+A successful delivery of the actor's own canonical position can produce one
+private `location_arrival` follow-up with feature labels and item/door/user cue
+flags. Unchanged positions and repeated squares inside the same item footprint
+retain feature identities. Other recipients' movement does not recompute this
+actor's discovery. Welcome and world restore seed fresh baselines silently.
+Arrival people are filtered by acoustic zone so a cabin and landing remain
+separate. Clients play the existing indicator tones and render these labels,
+without inferring a second discovery from their local geometry.
