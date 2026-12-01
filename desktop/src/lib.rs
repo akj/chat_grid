@@ -1,5 +1,6 @@
 //! Shared native client protocol and retained state, independent of the GUI.
 
+mod builder_fields;
 pub mod chat;
 pub mod session;
 

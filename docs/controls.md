@@ -312,3 +312,10 @@ refreshes its controls. Review the refreshed value before trying again.
 
 In platform and region property lists, Enter opens a typed coordinate using the
 row's server-provided numeric bounds. Escape returns to the selected row.
+
+Add platform requests its initial position, defaults and property rows from the
+grid. Enter on a boolean toggles its value. Enter on a choice opens the shared
+option list, and text and numeric fields use their declared entry controls.
+Arrow and Page adjustments announce the value once.
+Add door uses the available positions published by the grid. Creation checks
+the wall revision shown when placement began.

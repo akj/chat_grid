@@ -275,11 +275,12 @@ fn run(
         }
         match socket.read() {
             Ok(Message::Text(text)) => {
-                let packet: Value = serde_json::from_str(text.as_str())
+                let mut packet: Value = serde_json::from_str(text.as_str())
                     .map_err(|_| "Server sent an invalid message.".to_owned())?;
                 if !packet.is_object() || packet.get("type").and_then(Value::as_str).is_none() {
                     return Err("Server sent an invalid message.".into());
                 }
+                crate::builder_fields::filter_packet(&mut packet);
                 let replaced = packet["type"] == "session_replaced";
                 http_context.capture(&packet);
                 match packet["type"].as_str() {

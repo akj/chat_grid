@@ -31,10 +31,38 @@ function setup() {
     blip: vi.fn(), confirm: vi.fn(), cancel, applyTextInputEdit: vi.fn(),
     setReplaceTextOnNextType: vi.fn(), openOptionSelector, openConfirmation,
   }, back);
-  return { controller, state, send, updateStatus, back, openConfirmation, openOptionSelector, cancel };
+  function replyDraft() {
+    expect(send.mock.lastCall![0].type).toBe('platform_new');
+    const draft = { name: 'Platform', startX: 0, startY: 0, endX: 0, endY: 0, z: 0, footstepSet: 'default', teleportable: true };
+    const fields = state.builderCatalog.platform.filter(row => row.context !== 'list' && row.context !== 'existing');
+    controller.handleActionResult({ ok: true, requestId: send.mock.lastCall![0].requestId, message: '', draft, fields });
+    send.mockClear();
+  }
+  return { controller, state, send, updateStatus, back, openConfirmation, openOptionSelector, cancel, replyDraft };
 }
 
 describe('platform coordinate editing', () => {
+  it('edits newly projected booleans and text by metadata rather than field names', () => {
+    const test = setup();
+    test.controller.openList();
+    test.controller.handleList('ArrowDown', 'ArrowDown');
+    test.controller.handleList('Enter', 'Enter');
+    const platform = test.state.platforms.get('ground')!;
+    platform.editor!.fields.unshift(
+      { id: 'futureToggle', label: 'Future toggle', tooltip: '', valueType: 'boolean', value: true },
+      { id: 'caption', label: 'Caption', tooltip: '', valueType: 'text', maxLength: 50, value: 'Old caption' },
+    );
+    test.controller.handleActions('Enter', 'Enter');
+    expect(test.send.mock.lastCall![0]).toMatchObject({ field: 'futureToggle', value: false });
+    test.controller.handleActionResult({ ok: true, requestId: test.send.mock.lastCall![0].requestId, message: '', platformId: 'ground' });
+    test.controller.handleActions('ArrowDown', 'ArrowDown');
+    test.controller.handleActions('Enter', 'Enter');
+    expect(test.state.nicknameInput).toBe('Old caption');
+    test.state.nicknameInput = 'A bridge caption';
+    test.controller.handleEdit('Enter', 'Enter');
+    expect(test.send.mock.lastCall![0]).toMatchObject({ field: 'caption', value: 'A bridge caption' });
+  });
+
   it('uses shared footstep choices and announces only the accepted sound set', () => {
     const { controller, state, send, updateStatus, openOptionSelector } = setup();
     controller.openList();
@@ -61,9 +89,10 @@ describe('platform coordinate editing', () => {
   });
 
   it('keeps a new island in a draft until explicitly created and accepts signed coordinates', () => {
-    const { controller, state, send, updateStatus } = setup();
+    const { controller, state, send, updateStatus, replyDraft } = setup();
     controller.openList();
     controller.handleList('Enter', 'Enter');
+    replyDraft();
     controller.handleActions('ArrowDown', 'ArrowDown');
     controller.handleActions('Enter', 'Enter');
     expect(controller.getTextEntry()).toMatchObject({ label: 'Start X', inputMode: 'text', maxLength: 8 });
@@ -116,9 +145,10 @@ describe('platform coordinate editing', () => {
   });
 
   it('defaults new drafts to teleportable and persists an explicit false choice', () => {
-    const { controller, send } = setup();
+    const { controller, send, replyDraft } = setup();
     controller.openList();
     controller.handleList('Enter', 'Enter');
+    replyDraft();
     for (let i = 0; i < 7; i++) controller.handleActions('ArrowDown', 'ArrowDown');
     controller.handleActions('ArrowLeft', 'ArrowLeft');
     controller.handleActions('ArrowDown', 'ArrowDown');
@@ -129,9 +159,10 @@ describe('platform coordinate editing', () => {
   it('rejects incomplete, fractional and excessive coordinates before sending', () => {
     for (const value of ['', '-', '1.5', '1000001', '1e3']) expect(parseCoordinate('Start X', value).ok).toBe(false);
     expect(parseCoordinate('Start X', '-1000000')).toEqual({ ok: true, value: -1000000 });
-    const { controller, state, send } = setup();
+    const { controller, state, send, replyDraft } = setup();
     controller.openList();
     controller.handleList('Enter', 'Enter');
+    replyDraft();
     controller.handleActions('ArrowDown', 'ArrowDown');
     controller.handleActions('Enter', 'Enter');
     state.nicknameInput = '';
@@ -220,7 +251,7 @@ describe('platform coordinate editing', () => {
   });
 
   it('reconciles a selected platform removed by another builder', () => {
-    const { controller, state, updateStatus } = setup();
+    const { controller, state, updateStatus, replyDraft } = setup();
     controller.openList();
     controller.handleList('ArrowDown', 'ArrowDown');
     controller.handleList('Enter', 'Enter');
@@ -230,6 +261,7 @@ describe('platform coordinate editing', () => {
     expect(state.mode).toBe('worldBuilderPlatformList');
     expect(updateStatus).toHaveBeenLastCalledWith('Platform no longer exists.');
     controller.handleList('Enter', 'Enter');
+    replyDraft();
     expect(state.mode).toBe('worldBuilderPlatformActions');
   });
 

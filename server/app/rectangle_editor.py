@@ -13,6 +13,25 @@ if TYPE_CHECKING:
     from .server import SignalingServer
 
 
+def new_platform_draft(
+    server: "SignalingServer", x: int, y: int, z: int
+) -> tuple[dict, list[dict]]:
+    """Choose the initial platform placement and defaults for every client."""
+    fields = [
+        row
+        for row in deepcopy(
+            builder_catalog(server.platform_service.footstep_sets)["platform"]
+        )
+        if row.get("context") not in {"list", "existing"}
+    ]
+    values = {row["id"]: row["default"] for row in fields if "default" in row}
+    values.update(startX=x, endX=x, startY=y, endY=y, z=z)
+    for row in fields:
+        if row["id"] in values:
+            row["value"] = values[row["id"]]
+    return values, fields
+
+
 def project(
     server: "SignalingServer", entity: Platform | NamedRegion
 ) -> BuilderProjection:

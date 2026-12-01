@@ -53,6 +53,34 @@ afterEach(() => {
 });
 
 describe('door controls', () => {
+  it('uses grid placement choices and binds creation to the inspected wall revision', () => {
+    const choose = vi.fn<(request: OptionSelectorRequest) => void>();
+    const sendBuilder = vi.fn();
+    const controls = createDoorControls({
+      sendBuilder, getFields: () => sharedDoorFields, send: vi.fn(), blip: vi.fn(),
+      textState: { nicknameInput: '', cursorPos: 0 }, applyTextInputEdit: vi.fn(),
+      setReplaceTextOnNextType: vi.fn(), setMode: vi.fn(), getMode: () => 'normal',
+      getWall: () => wall, choose, confirm: vi.fn(), status: vi.fn(), normal: vi.fn(),
+      focusGrid: vi.fn(), cue: vi.fn(), keypadSound: vi.fn().mockResolvedValue(undefined),
+    });
+    controls.edit(wall, vi.fn());
+    choose.mock.lastCall![0].onSelect('add');
+    expect(sendBuilder.mock.lastCall![0]).toMatchObject({ kind: 'wall', action: 'inspect', targetId: wall.id });
+    controls.handleAuthoringResult({
+      type: 'builder_authoring_result', requestId: sendBuilder.mock.lastCall![0].requestId,
+      kind: 'wall', action: 'inspect', ok: true, message: '', revision: 'wall-v7',
+      placement: { id: 'position', label: 'Position', tooltip: 'Grid placement help',
+        value: 21, displayValue: '21, 2, 0', options: [{ id: '21', label: 'Grid selected edge' }] },
+    });
+    const placement = choose.mock.lastCall![0];
+    expect(placement.options).toEqual([{ id: '21', label: 'Grid selected edge' }]);
+    expect(placement.propertyHelp!()).toBe('Grid placement help');
+    placement.onSelect('21');
+    expect(sendBuilder.mock.lastCall![0]).toMatchObject({
+      kind: 'door', action: 'create', parentId: wall.id, value: 21, expectedRevision: 'wall-v7',
+    });
+  });
+
   it('suppresses unsolicited saved announcements while preserving errors', () => {
     const status = vi.fn();
     const choose = vi.fn<(request: OptionSelectorRequest) => void>();
@@ -61,7 +89,7 @@ describe('door controls', () => {
       send: vi.fn(), blip: vi.fn(), textState: { nicknameInput: '', cursorPos: 0 },
       applyTextInputEdit: vi.fn(), setReplaceTextOnNextType: vi.fn(), setMode: vi.fn(),
       getMode: () => 'normal', getWall: () => edited, choose, confirm: vi.fn(), status, normal: vi.fn(),
-      focusGrid: vi.fn(), hasPlatform: (x, y) => x >= 0 && y >= 0 && x < 41 && y < 41, cue: vi.fn(),
+      focusGrid: vi.fn(),  cue: vi.fn(),
       keypadSound: vi.fn().mockResolvedValue(undefined),
     });
     const reply = {
@@ -121,7 +149,7 @@ describe('door controls', () => {
       status,
       normal: vi.fn(),
       focusGrid: vi.fn(),
-      hasPlatform: (x, y) => x >= 0 && y >= 0 && x < 41 && y < 41,
+
       cue: vi.fn(),
       keypadSound,
     });
@@ -172,7 +200,7 @@ function interactionSetup() {
     blip: vi.fn(), textState: { nicknameInput: '', cursorPos: 0 },
     applyTextInputEdit: vi.fn(), setReplaceTextOnNextType: vi.fn(),
     getWall: () => wall, choose: vi.fn(), confirm: vi.fn(), normal: () => { mode = 'normal'; },
-    focusGrid: vi.fn(), hasPlatform: () => true, cue: vi.fn(), keypadSound: vi.fn().mockResolvedValue(undefined),
+    focusGrid: vi.fn(),  cue: vi.fn(), keypadSound: vi.fn().mockResolvedValue(undefined),
   });
   const [target] = adjacentDoors([wall], 1, 1, 0);
   const begin = (requestId: string, keypadSessionId: string) => controls.result({

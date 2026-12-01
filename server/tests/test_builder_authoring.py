@@ -56,6 +56,36 @@ async def edit(world, actor, prior, key, value=None, **values):
     )
 
 
+async def test_door_choices_and_creation_share_support_and_parent_revision(authoring):
+    world, actor, wall_id, _ = authoring
+    inspected = await request(world, actor, kind="wall", targetId=wall_id)
+    choices = inspected.placement["options"]
+    assert choices
+    coordinate = int(choices[0]["id"])
+    created = await request(
+        world,
+        actor,
+        kind="door",
+        action="create",
+        parentId=wall_id,
+        expectedRevision=inspected.revision,
+        value=coordinate,
+    )
+    assert created.ok
+    latest = await request(world, actor, kind="wall", targetId=wall_id)
+    assert choices[0]["id"] not in {row["id"] for row in latest.placement["options"]}
+    stale = await request(
+        world,
+        actor,
+        kind="door",
+        action="create",
+        parentId=wall_id,
+        expectedRevision=inspected.revision,
+        value=coordinate,
+    )
+    assert not stale.ok and "changed" in stale.message
+
+
 async def test_absolute_wall_edges_keep_embedded_door_position_and_dynamic_side_labels(
     authoring,
 ):

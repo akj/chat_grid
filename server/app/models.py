@@ -651,6 +651,13 @@ class TravelatorDeletePacket(BasePacket):
     travelatorId: str
 
 
+class PlatformNewPacket(BasePacket):
+    """Request a server-positioned draft and its editable field definitions."""
+
+    type: Literal["platform_new"]
+    requestId: str = Field(min_length=1, max_length=128)
+
+
 class PlatformAddPacket(BasePacket):
     """Create a flat platform from validated inclusive corners."""
 
@@ -816,6 +823,7 @@ ClientPacket = (
     | TravelatorUpdatePacket
     | TravelatorDeletePacket
     | CheckpointActionPacket
+    | PlatformNewPacket
     | PlatformAddPacket
     | PlatformUpdatePacket
     | PlatformDeletePacket
@@ -1142,6 +1150,8 @@ class PlatformActionResultPacket(BasePacket):
     ok: bool
     message: str
     platformId: str | None = None
+    draft: dict | None = None
+    fields: list[dict] | None = None
 
 
 class WallStructure(BaseModel):
