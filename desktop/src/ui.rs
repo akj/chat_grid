@@ -750,6 +750,12 @@ impl App {
                 self.chat_line(packet["reason"].as_str().unwrap_or("Nickname unavailable."));
                 self.ui_cue(crate::sound::UiCue::Cancel);
             }
+            "nickname_result" => {
+                if let Some(name) = packet["effectiveNickname"].as_str() {
+                    self.say(name, true);
+                    self.ui_cue(crate::sound::UiCue::Confirm);
+                }
+            }
             "teleport_target_result" if packet["ok"] == false => {
                 if let Some(message) = packet["message"].as_str() {
                     self.status.set_label(message);
@@ -764,6 +770,10 @@ impl App {
                 ChatAcknowledgement::Confirmed => {
                     self.chat.change_value("");
                     self.chat_target = None;
+                    self.chat.set_max_length(chatgrid::chat::text_control_limit(
+                        &self.state,
+                        "composeMaxLength",
+                    ));
                     self.chat.set_name("Chat");
                     if self.chat.has_focus() {
                         self.grid.set_focus();
@@ -849,6 +859,10 @@ impl App {
                 }
             }
             "welcome" => {
+                self.chat.set_max_length(chatgrid::chat::text_control_limit(
+                    &self.state,
+                    "composeMaxLength",
+                ));
                 let resumed = self.reconnect.attempts > 0;
                 self.reconnect.joined();
                 self.send(json!({ "type": "welcome_ready" }));
@@ -1172,7 +1186,6 @@ pub fn run() {
             .with_style(TextCtrlStyle::ProcessEnter)
             .build();
         chat.set_name("Chat");
-        chat.set_max_length(1000);
         layout.add(&chat, 0, SizerFlag::Expand | SizerFlag::All, 8);
         panel.set_sizer(layout, true);
         let outer = BoxSizer::builder(Orientation::Vertical).build();

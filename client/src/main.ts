@@ -107,7 +107,7 @@ import { VoiceMutePreferences } from './settings/voiceMutePreferences';
 import { getItemActions } from './input/itemActions';
 import { createItemActionRequests } from './items/itemActionRequests';
 import { getUserActions } from './input/userActions';
-import { CHAT_COMPOSE_MAX_LENGTH, PRIVATE_MESSAGE_MAX_LENGTH, ChatSubmissionController } from './input/chatSubmission';
+import { ChatSubmissionController } from './input/chatSubmission';
 import { createAuthController } from './session/authController';
 import { runConnectFlow, runDisconnectFlow, type ConnectFlowDeps } from './session/connectionFlow';
 import { RECONNECT_MAX_ATTEMPTS, runReconnectAttempts } from './session/reconnect';
@@ -117,7 +117,6 @@ import { setupUiHandlers as setupDomUiHandlers } from './ui/domBindings';
 import { formatLastSeen } from './ui/lastSeen';
 import { PeerManager } from './webrtc/peerManager';
 
-const NICKNAME_MAX_LENGTH = 32;
 const MIC_CALIBRATION_DURATION_MS = 5000;
 const MIC_CALIBRATION_SAMPLE_INTERVAL_MS = 50;
 const MIC_CALIBRATION_MIN_GAIN = 0.5;
@@ -938,11 +937,6 @@ function setConnectionStatus(message: string): void {
   dom.connectionStatus.textContent = String(message).trim();
 }
 
-/** Sanitizes user nicknames to printable/safe characters and enforces max length. */
-function sanitizeName(value: string): string {
-  return value.replace(/[\u0000-\u001F\u007F<>]/g, '').trim().slice(0, NICKNAME_MAX_LENGTH);
-}
-
 /** Enables/disables the connect button based on state and nickname validity. */
 function updateConnectAvailability(): void {
   authController.updateConnectAvailability();
@@ -1326,8 +1320,8 @@ function textInputMaxLengthForMode(mode: typeof state.mode): number | null {
   const itemTextEntry = itemBehaviorRegistry.getTextEntry();
   if (itemTextEntry && mode === state.mode) return itemTextEntry.maxLength;
   if (mode === 'doorSettingsEdit' && !doorControls.isSecretSettingsEdit()) return doorControls.getSettingsTextEntry()?.maxLength ?? null;
-  if (mode === 'nickname') return NICKNAME_MAX_LENGTH;
-  if (mode === 'chat') return privateChatTarget ? PRIVATE_MESSAGE_MAX_LENGTH : CHAT_COMPOSE_MAX_LENGTH;
+  if (mode === 'nickname') return state.textPolicy?.nicknameInputMaxLength ?? 0;
+  if (mode === 'chat') return (privateChatTarget ? state.textPolicy?.messageMaxLength : state.textPolicy?.composeMaxLength) ?? 0;
   if (mode === 'itemPropertyEdit') {
     const item = state.selectedItemId ? state.items.get(state.selectedItemId) : undefined;
     const key = state.editingPropertyKey;
@@ -1749,7 +1743,7 @@ function handleAuthRequired(message: Extract<IncomingMessage, { type: 'auth_requ
 /** Applies auth result state and terminates failed auth attempts quickly. */
 async function handleAuthResult(message: Extract<IncomingMessage, { type: 'auth_result' }>): Promise<void> {
   if (message.nickname) {
-    const resolved = sanitizeName(message.nickname);
+    const resolved = message.nickname;
     if (resolved) {
       state.player.nickname = resolved;
     }
@@ -1798,7 +1792,6 @@ function getConnectionFlowDeps(explicitCredentials = false): ConnectFlowDeps {
   return {
     state,
     dom,
-    sanitizeName,
     updateStatus: (message) => {
       if (!state.running) {
         setConnectionStatus(message);
@@ -1964,7 +1957,6 @@ const onAppMessage = createOnMessageHandler({
   },
   applyAudioLayerState,
   gameLoop,
-  sanitizeName,
   randomFootstepUrl,
   playWorldSound: (url, source) => worldAudio.playSample(url, source),
   playWorldSoundSequence: (urls, source) => {
@@ -3116,11 +3108,10 @@ const itemPropertyEditor = createItemPropertyEditor({
 function handleNicknameModeInput(code: string, key: string, ctrlKey: boolean): void {
   const editAction = getEditSessionAction(code);
   if (editAction === 'submit') {
-    const clean = sanitizeName(state.nicknameInput);
+    const clean = state.nicknameInput;
     if (clean) {
       const payload: OutgoingMessage = { type: 'update_nickname', nickname: clean };
       signaling.send(payload);
-      audio.sfxUiConfirm();
     } else {
       updateStatus('Cancelled.');
       audio.sfxUiCancel();
@@ -3138,7 +3129,7 @@ function handleNicknameModeInput(code: string, key: string, ctrlKey: boolean): v
     return;
   }
 
-  applyTextInputEdit(code, key, NICKNAME_MAX_LENGTH, ctrlKey, true);
+  applyTextInputEdit(code, key, state.textPolicy?.nicknameInputMaxLength ?? 0, ctrlKey, true);
 }
 
 function handleModeInput(input: ModeInput): void {

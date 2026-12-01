@@ -168,7 +168,16 @@ export type PeerState = {
   ridingTravelatorId?: string | null;
 };
 
+export type TextPolicy = {
+  nicknameMaxLength: number;
+  nicknameInputMaxLength: number;
+  messageMaxLength: number;
+  composeMaxLength: number;
+  lengthUnit: 'unicodeCodePoints';
+};
+
 export type GameState = {
+  textPolicy?: TextPolicy;
   serverCapabilities: string[];
   builderCatalog: import('./builderCatalog').BuilderCatalog;
   running: boolean;

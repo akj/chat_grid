@@ -163,7 +163,10 @@ impl App {
                         title: "Nickname".into(),
                         label: "Nickname".into(),
                         initial: player.nickname.clone(),
-                        maximum: 32,
+                        maximum: chatgrid::chat::text_control_limit(
+                            &self.state,
+                            "nicknameInputMaxLength",
+                        ),
                         controls: None,
                         action: dialogs::TextAction::Nickname,
                     });
@@ -183,6 +186,10 @@ impl App {
             "openChat" | "openPrivateChat" => {
                 self.chat_composer.reset();
                 self.chat_target = None;
+                self.chat.set_max_length(chatgrid::chat::text_control_limit(
+                    &self.state,
+                    "composeMaxLength",
+                ));
                 self.chat.set_name("Chat");
                 self.chat.change_value(if command == "openPrivateChat" {
                     "/msg "

@@ -5,6 +5,17 @@ use std::time::{Duration, Instant};
 
 const ACKNOWLEDGEMENT_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// Give UTF-16 controls room for every server-accepted Unicode code point.
+pub fn text_control_limit(state: &crate::session::SessionState, field: &str) -> usize {
+    state
+        .welcome
+        .as_ref()
+        .and_then(|welcome| welcome["worldConfig"]["textPolicy"][field].as_u64())
+        .and_then(|limit| usize::try_from(limit).ok())
+        .unwrap_or(0)
+        .saturating_mul(2)
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum ChatAcknowledgement {
     Ignored,
@@ -91,6 +102,19 @@ impl ChatComposer {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn server_limits_leave_room_for_supplementary_characters_in_native_controls() {
+        let mut state = crate::session::SessionState::default();
+        state.welcome = Some(json!({"worldConfig":{"textPolicy":{
+            "nicknameMaxLength":32,"nicknameInputMaxLength":4096,
+            "messageMaxLength":500,"composeMaxLength":4096
+        }}}));
+        assert_eq!(text_control_limit(&state, "nicknameMaxLength"), 64);
+        assert_eq!(text_control_limit(&state, "nicknameInputMaxLength"), 8192);
+        assert_eq!(text_control_limit(&state, "messageMaxLength"), 1000);
+        assert_eq!(text_control_limit(&state, "composeMaxLength"), 8192);
+    }
 
     #[test]
     fn confirms_only_matching_current_draft_once() {

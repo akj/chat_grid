@@ -410,3 +410,24 @@ after the server accepts them.
 Platform creation uses the shared catalog and validates its complete draft on
 the server. Region creation keeps the existing one-square placement behavior.
 Public item snapshots carry ordered `editorFields` with field IDs and raw current values. The welcome catalog supplies their control metadata. To edit, send `item_update.fieldEdit` with a field and operation. Absolute `set` requests include the observed item version and a value. Relative `next`, `previous`, `pageUp`, and `pageDown` operations adjust the current authoritative value. The server checks edit permission, field visibility and validation again when applying the change.
+
+The welcome `worldConfig.textPolicy` supplies nickname, message-body and raw
+compose limits to both clients. Lengths count Unicode code points. Browser typing,
+paste and mobile input preserve supplementary characters at these limits; native
+UTF-16 controls reserve twice the limit so every valid code point can be entered.
+The server checks submitted content and reports rejections through the existing
+nickname/chat result packets. Public and private bodies remain limited to 500
+code points independently of command prefixes or quoted recipients.
+
+The server trims display nicknames and applies Unicode NFC normalization. It
+rejects C0/C1 control characters and unpaired surrogates, and preserves printable
+spelling including punctuation, combining scripts and emoji joiners. Nickname
+collision detection and private-message addressing use the same NFC/casefold
+key. Clients display the returned canonical spelling. Before welcome, stored
+names are validated and reserved against authenticated connections. Invalid
+stored values fall back to the account name, and colliding names receive a
+bounded numeric suffix. The resulting canonical nickname is persisted.
+The nickname draft has a separate `nicknameInputMaxLength` raw-input budget.
+Final nickname length applies after server NFC normalization, so a decomposed
+accented draft can normalize to a valid name even when its raw length is larger.
+Clients send these drafts unchanged for canonical validation.

@@ -654,6 +654,10 @@ impl App {
                         let name = browser::text(user, "nickname").to_owned();
                         self.chat_composer.reset();
                         self.chat_target = Some(user_id.clone());
+                        self.chat.set_max_length(chatgrid::chat::text_control_limit(
+                            &self.state,
+                            "messageMaxLength",
+                        ));
                         self.chat.set_name(&format!("Private message to {name}"));
                         self.chat.change_value("");
                         self.close_screen();

@@ -14,7 +14,6 @@ type DomRefs = {
 export type ConnectFlowDeps = {
   state: GameState;
   dom: DomRefs;
-  sanitizeName: (value: string) => string;
   updateStatus: (message: string) => void;
   updateConnectAvailability: () => void;
   mediaIsConnecting: () => boolean;
@@ -37,8 +36,6 @@ export async function runConnectFlow(deps: ConnectFlowDeps, signal: AbortSignal)
   if (signal.aborted || deps.mediaIsConnecting() || deps.state.running) {
     return false;
   }
-  const nickname = deps.sanitizeName(deps.state.player.nickname);
-  deps.state.player.nickname = nickname || deps.state.player.nickname;
   deps.mediaSetConnecting(true);
   deps.updateConnectAvailability();
 

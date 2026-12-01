@@ -32,6 +32,7 @@ type MessageHandlerDeps = {
   state: {
     builderCatalog: BuilderCatalog;
     serverCapabilities?: string[];
+    textPolicy?: import('../state/gameState').TextPolicy;
     addItemTypeIndex: number;
     player: { id: string | null; nickname: string; x: number; y: number; z: number; facingDeg: number; acousticZoneId: string; ridingTravelatorId?: string | null };
     running: boolean;
@@ -67,7 +68,6 @@ type MessageHandlerDeps = {
   cleanupItemAudio: (itemId: string) => void;
   applyAudioLayerState: () => Promise<void>;
   gameLoop: () => void;
-  sanitizeName: (value: string) => string;
   randomFootstepUrl: (x: number, y: number, z: number) => string;
   playWorldSound: (url: string, source: WorldSoundSource) => void;
   playWorldSoundSequence: (urls: string[], source: WorldSoundSource) => void;
@@ -247,6 +247,7 @@ export function createOnMessageHandler(deps: MessageHandlerDeps): (message: Inco
         break;
 
       case 'welcome':
+        deps.state.textPolicy = message.worldConfig?.textPolicy;
         elevatorLanding = null;
         if (message.worldConfig?.gridSize && Number.isInteger(message.worldConfig.gridSize) && message.worldConfig.gridSize > 0) {
           deps.setWorldGridSize(message.worldConfig.gridSize);
@@ -416,9 +417,9 @@ export function createOnMessageHandler(deps: MessageHandlerDeps): (message: Inco
       case 'update_nickname': {
         const peer = deps.state.peers.get(message.id);
         if (peer) {
-          peer.nickname = deps.sanitizeName(message.nickname) || 'user...';
+          peer.nickname = message.nickname || 'user...';
         }
-        deps.peerManager.setPeerNickname(message.id, deps.sanitizeName(message.nickname) || 'user...');
+        deps.peerManager.setPeerNickname(message.id, message.nickname || 'user...');
         break;
       }
 
@@ -482,10 +483,13 @@ export function createOnMessageHandler(deps: MessageHandlerDeps): (message: Inco
       }
 
       case 'nickname_result': {
-        deps.state.player.nickname = deps.sanitizeName(message.effectiveNickname) || 'user...';
+        deps.state.player.nickname = message.effectiveNickname || 'user...';
         if (!message.accepted) {
           deps.pushChatMessage(message.reason || 'Nickname unavailable.');
           deps.audioUiCancel();
+        } else {
+          deps.updateStatus(message.effectiveNickname);
+          deps.audioUiConfirm();
         }
         break;
       }

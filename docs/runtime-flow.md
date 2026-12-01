@@ -281,3 +281,9 @@ Existing editor writes carry the displayed entity revision and a semantic scalar
 field. The server checks that revision before applying canonical geometry and
 returns fresh controls on rejection. Typed edits and confirmations retain their
 original revision while incoming world packets continue to be processed.
+
+Nickname editing submits the draft to the server for canonicalization. The
+server validates and reserves stored display names before welcome, using the
+same Unicode lookup key for duplicate checks and private-message addressing.
+Clients use welcome text-policy limits and display canonical nickname packets
+without local character removal or truncation.
