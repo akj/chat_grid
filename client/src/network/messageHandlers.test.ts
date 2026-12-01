@@ -25,7 +25,7 @@ function setupRemoteMovement() {
   const audioUiConfirm = vi.fn();
   const audioUiCancel = vi.fn();
   const handleLocalPosition = vi.fn();
-  const handleTravelatorLanding = vi.fn();
+  const handleMovementLanding = vi.fn();
   const shouldAnnounceItemPropertyEcho = vi.fn(() => true);
   const peerManager = {
     ensurePeer: vi.fn(),
@@ -34,7 +34,7 @@ function setupRemoteMovement() {
   };
   const provided = {
     handleLocalPosition,
-    handleTravelatorLanding,
+    handleMovementLanding,
     state,
     peerManager,
     refreshAcousticModel: vi.fn(),
@@ -57,7 +57,7 @@ function setupRemoteMovement() {
 
   return {
     handleLocalPosition,
-    handleTravelatorLanding,
+    handleMovementLanding,
     deps,
     handler: createOnMessageHandler(deps),
     playWorldSound,
@@ -94,20 +94,35 @@ describe('other elevator passengers', () => {
 });
 
 describe('travelator position audio', () => {
+  it('presents a confirmed walking landing once and ignores unmarked corrections', async () => {
+    const { handler, handleMovementLanding, state } = setupRemoteMovement();
+    const previous = { x: state.player.x, y: state.player.y, z: state.player.z };
+    const packet = { type: 'update_position', id: 'self', x: previous.x + 1,
+      y: previous.y, z: previous.z, facingDeg: 0, acousticZoneId: 'floor:0' };
+    await handler(incomingMessageSchema.parse(packet));
+    expect(handleMovementLanding).not.toHaveBeenCalled();
+    const accepted = { ...packet, x: previous.x + 2, movement: 'walk' };
+    await handler(incomingMessageSchema.parse(accepted));
+    await handler(incomingMessageSchema.parse(accepted));
+    expect(handleMovementLanding).toHaveBeenCalledExactlyOnceWith(
+      { ...previous, x: previous.x + 1 }, 'walk',
+    );
+  });
+
   it('presents an automatic local landing only after canonical state changes', async () => {
-    const { handler, handleTravelatorLanding, state } = setupRemoteMovement();
+    const { handler, handleMovementLanding, state } = setupRemoteMovement();
     state.player.x = 3;
     state.player.y = 4;
     state.player.acousticZoneId = 'floor:0';
     const packet = incomingMessageSchema.parse({ type: 'update_position', id: 'self', x: 4, y: 4, z: 0,
-      facingDeg: 0, acousticZoneId: 'floor:0', travelatorId: 'belt', ridingTravelatorId: 'belt' });
-    handleTravelatorLanding.mockImplementation(() => {
+      facingDeg: 0, acousticZoneId: 'floor:0', travelatorId: 'belt', ridingTravelatorId: 'belt', movement: 'travelator' });
+    handleMovementLanding.mockImplementation(() => {
       expect(state.player.x).toBe(4);
       expect(state.player.ridingTravelatorId).toBe('belt');
     });
     await handler(packet);
     await handler(packet);
-    expect(handleTravelatorLanding).toHaveBeenCalledExactlyOnceWith({ x: 3, y: 4, z: 0 });
+    expect(handleMovementLanding).toHaveBeenCalledExactlyOnceWith({ x: 3, y: 4, z: 0 }, 'travelator');
   });
 
   it('retains canonical peer boarding changes even without movement', async () => {
@@ -126,7 +141,7 @@ describe('travelator position audio', () => {
     const position = { type: 'update_position', id: 'peer-1', y: 4, z: 0, facingDeg: 0, acousticZoneId: 'floor:0' };
     await handler(incomingMessageSchema.parse({ ...position, x: 5, travelatorId: 'belt' }));
     await handler(incomingMessageSchema.parse({ ...position, x: 6, travelatorId: 'belt' }));
-    await handler(incomingMessageSchema.parse({ ...position, x: 5 }));
+    await handler(incomingMessageSchema.parse({ ...position, x: 5, movement: 'walk' }));
     await handler(incomingMessageSchema.parse({ ...position, x: 6, travelatorId: 'belt' }));
     expect(playWorldSound).toHaveBeenCalledTimes(1);
     expect(playWorldSound).toHaveBeenCalledWith('/sounds/steps/bridge/plank.ogg', expect.objectContaining({ x: 5, y: 4 }));
@@ -391,6 +406,7 @@ describe('local facing announcements', () => {
       z: 0,
       facingDeg: 90,
       acousticZoneId: 'floor:0',
+      movement: 'walk',
     });
 
     expect(updateStatus).not.toHaveBeenCalled();
@@ -409,6 +425,7 @@ describe('remote movement audio', () => {
       z: 0,
       facingDeg: 90,
       acousticZoneId: 'floor:0',
+      movement: 'walk',
     });
 
     expect(playWorldSound).toHaveBeenCalledWith('/sounds/steps/bridge/plank.ogg', {

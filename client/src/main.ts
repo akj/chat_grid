@@ -1,6 +1,6 @@
 import { formatLandingAnnouncement, formatLocationReadout } from './state/locationReadout';
 import './styles.css';
-import { MOVEMENT_KEYS, resolveArrowMovement, WALKING_LETTERS } from './input/movement';
+import { MOVEMENT_KEYS, resolveMovementIntent, WALKING_LETTERS } from './input/movement';
 import { TravelatorPresentation, isTravelatorEntrance, travelatorAt } from './input/travelatorMovement';
 import { PeerTravelatorAudio } from './audio/peerTravelatorAudio';
 import { AudioEngine, type SpatialAudioPosition } from './audio/audioEngine';
@@ -61,7 +61,7 @@ import { createOnMessageHandler } from './network/messageHandlers';
 import { SignalingClient } from './network/signalingClient';
 import { nextHeartbeatState } from './network/reconnectPolicy';
 import { CanvasRenderer } from './render/canvasRenderer';
-import { canWalkTo, platformAt } from './state/platformGeometry';
+import { platformAt } from './state/platformGeometry';
 import type { FootstepSet } from './state/platformGeometry';
 import { footstepSample } from './audio/footsteps';
 import {
@@ -80,9 +80,7 @@ import {
 } from './state/gameState';
 import {
   adjacentWallDescriptions,
-  blockingWallForMove,
   buildWallEdgeIndex,
-  wallsCrossedForMove,
   wallAcousticMixBetween,
 } from './state/structureGeometry';
 import {
@@ -337,7 +335,6 @@ let footstepSets: FootstepSet[] = [];
 const TELEPORT_START_SOUND_URL = withBase('sounds/teleport_start.ogg');
 const TELEPORT_START_GAIN = 0.1;
 const TELEPORT_SOUND_URL = withBase('sounds/teleport.ogg');
-const WALL_SOUND_URL = withBase('sounds/wall.ogg');
 
 const state = createInitialState();
 const renderer = new CanvasRenderer(dom.canvas);
@@ -347,7 +344,6 @@ const voiceMutes = new VoiceMutePreferences(settings);
 let worldGridSize = GRID_SIZE;
 let movementTickMs = MOVE_COOLDOWN_MS;
 let wallEdgeIndex = buildWallEdgeIndex(state.structures.values());
-let lastWallCollisionDirection: string | null = null;
 let statusTimeout: number | null = null;
 let lastFocusedElement: Element | null = null;
 let lastAnnouncementText = '';
@@ -534,7 +530,6 @@ const teleportTransition = new TeleportTransitionController({
     stopTeleportLoopAudio();
     const token = ++activeTeleportLoopToken;
     for (const key of MOVEMENT_KEYS) state.keysPressed[key] = false;
-    lastWallCollisionDirection = null;
     void audio.startLoopingSample(TELEPORT_START_SOUND_URL, TELEPORT_START_GAIN).then((stop) => {
       if (teleportTransition.isActive() && token === activeTeleportLoopToken) activeTeleportLoopStop = stop;
       else stop?.();
@@ -1505,98 +1500,15 @@ function gameLoop(): void {
   requestAnimationFrame(gameLoop);
 }
 
-/** Applies held-arrow movement with bounds checks, tile cues, and server position sync. */
+/** Send held keys as walking intents; the grid resolves heading and placement. */
 function handleMovement(): void {
-  if (state.mode !== 'normal') return;
-  if (activeTeleport || teleportTransition.isActive()) return;
-  if (state.elevatorItemId) return;
+  if (state.mode !== 'normal' || activeTeleport || teleportTransition.isActive() || state.elevatorItemId) return;
   const now = Date.now();
   if (now - state.player.lastMoveTime < movementTickMs) return;
-
-  const { dx, dy } = resolveArrowMovement(
-    state.keysPressed,
-    state.player.facingDeg,
-    audio.getSpatialMode() === 'hrtf',
-  );
-
-  if (dx === 0 && dy === 0) {
-    if (!travelatorPresentation.riding) lastWallCollisionDirection = null;
-    return;
-  }
-  attemptMovement(dx, dy, now);
-}
-
-/** Predict manual walking with server correction, collision sounds and tile cues. */
-function attemptMovement(dx: number, dy: number, now: number): void {
-  const nextX = state.player.x + dx;
-  const nextY = state.player.y + dy;
-  const attemptedDirection = `${dx},${dy}`;
-  if (!canWalkTo(state.platforms, state.player.x, state.player.y, state.player.z, nextX, nextY)) {
-    state.player.lastMoveTime = now;
-    if (lastWallCollisionDirection !== attemptedDirection) {
-      void audio.playSample(WALL_SOUND_URL, 1);
-      lastWallCollisionDirection = attemptedDirection;
-    }
-    return;
-  }
-  const blockingWall = blockingWallForMove(
-    state.structures.values(),
-    state.player.x,
-    state.player.y,
-    state.player.z,
-    nextX,
-    nextY,
-    wallEdgeIndex,
-  );
-  if (blockingWall) {
-    state.player.lastMoveTime = now;
-    if (lastWallCollisionDirection !== attemptedDirection) {
-      const contactSound = blockingWall.contactSound.trim();
-      if (contactSound) {
-        void audio.playSample(resolveIncomingSoundUrl(contactSound), 1);
-      }
-      signaling.send({ type: 'update_position', x: nextX, y: nextY, z: state.player.z });
-      lastWallCollisionDirection = attemptedDirection;
-    }
-    return;
-  }
-
-  const crossedWalls = wallsCrossedForMove(
-    state.structures.values(),
-    state.player.x,
-    state.player.y,
-    state.player.z,
-    nextX,
-    nextY,
-    wallEdgeIndex,
-  );
-  for (const crossedWall of crossedWalls) {
-    const contactSound = crossedWall.contactSound.trim();
-    if (contactSound) {
-      void audio.playSample(resolveIncomingSoundUrl(contactSound), 1);
-    }
-  }
-
-  const itemsToAnnounce = getItemsAtPosition(nextX, nextY).filter(
-    (item) => item.type !== 'widget' || !itemOccupiesPosition(item, state.player.x, state.player.y, state.player.z),
-  );
-  state.player.x = nextX;
-  state.player.y = nextY;
-  lastWallCollisionDirection = null;
+  const intent = resolveMovementIntent(state.keysPressed, audio.getSpatialMode() === 'hrtf');
+  if (intent.dx === 0 && intent.dy === 0) return;
   state.player.lastMoveTime = now;
-  void refreshAudioSubscriptions(true);
-  const nextTravelator = travelatorAt(state.travelators.values(), state.player);
-  if (!(nextTravelator && isTravelatorEntrance(nextTravelator, state.player))) {
-    void audio.playSample(randomFootstepUrl(nextX, nextY, state.player.z), WORLD_FOOTSTEP_GAIN, movementTickMs);
-  }
-  signaling.send({ type: 'update_position', x: nextX, y: nextY, z: state.player.z });
-  travelatorPresentation.observe(audioLayers.world);
-
-  const namesOnTile = getPeerNamesAtPosition(nextX, nextY);
-  if (namesOnTile.length > 0) {
-    audio.sfxTileUserPing();
-  }
-  announceLanding(namesOnTile.join(', '), itemsToAnnounce.map(itemLabel));
+  signaling.send(intent);
 }
 
 /** Speak one arrival message and play the discovery tones for its items and doors. */
@@ -1911,8 +1823,12 @@ async function connectLiveKit(url: string, token: string): Promise<void> {
 
 const onAppMessage = createOnMessageHandler({
   handleLocate,
-  handleTravelatorLanding: (previous) => {
-    const { x, y } = state.player;
+  handleMovementLanding: (previous, movement) => {
+    const { x, y, z } = state.player;
+    const belt = travelatorAt(state.travelators.values(), state.player);
+    if (movement === 'walk' && !(belt && isTravelatorEntrance(belt, state.player))) {
+      void audio.playSample(randomFootstepUrl(x, y, z), WORLD_FOOTSTEP_GAIN, movementTickMs);
+    }
     const items = getItemsAtPosition(x, y).filter((item) => item.type !== 'widget'
       || !itemOccupiesPosition(item, previous.x, previous.y, previous.z));
     const names = getPeerNamesAtPosition(x, y);

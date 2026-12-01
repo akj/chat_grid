@@ -45,6 +45,8 @@ class ClientConnection:
     riding_travelator_id: str | None = None
     motion_generation: int = 0
     blocked_travelator_contact: tuple[str, int, int] | None = None
+    blocked_walk_contact: tuple[str, int, int] | None = None
+    blocked_walk_at_ms: int = 0
     # Fixed-window state per limit: (window index, actions used in that window).
     rate_limit_windows: dict[RateLimitName, tuple[int, int]] = field(
         default_factory=dict

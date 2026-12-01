@@ -622,6 +622,7 @@ impl WorldAudioRuntime {
             && (distance == 0.0
                 || distance > 1.5
                 || position.z != previous.z
+                || packet["movement"] != "walk"
                 || packet["travelatorId"].is_string())
         {
             return None;

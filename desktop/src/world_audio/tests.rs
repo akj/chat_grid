@@ -166,7 +166,7 @@ fn layers_master_and_disconnect_apply_to_every_mix() {
 fn only_real_confirmed_steps_play_and_platform_selects_the_recording() {
     let mut runtime = WorldAudioRuntime::default();
     let mut state = world();
-    let packet = json!({"type":"update_position","id":"self","x":1,"y":0,"z":0,"facingDeg":0,"acousticZoneId":"floor:0"});
+    let packet = json!({"type":"update_position","id":"self","x":1,"y":0,"z":0,"facingDeg":0,"acousticZoneId":"floor:0","movement":"walk"});
     let cues = runtime.handle_packet(&state, &packet);
     assert_eq!(cues.len(), 1);
     assert_eq!(cues[0].sound, "/sounds/steps/bridge/step-1.ogg");
@@ -179,6 +179,7 @@ fn only_real_confirmed_steps_play_and_platform_selects_the_recording() {
         json!({"x":7}),
         json!({"x":2,"z":40}),
         json!({"x":2,"travelatorId":"belt"}),
+        json!({"x":2,"movement":null}),
     ] {
         let mut next = packet.clone();
         for (key, value) in changed.as_object().unwrap() {
@@ -192,7 +193,7 @@ fn only_real_confirmed_steps_play_and_platform_selects_the_recording() {
 fn known_remote_steps_are_positional_and_unknown_users_do_not_spawn_steps() {
     let mut runtime = WorldAudioRuntime::default();
     let state = world();
-    let mut packet = json!({"type":"update_position","id":"peer","x":3,"y":0,"z":0,"facingDeg":0,"acousticZoneId":"floor:0"});
+    let mut packet = json!({"type":"update_position","id":"peer","x":3,"y":0,"z":0,"facingDeg":0,"acousticZoneId":"floor:0","movement":"walk"});
     let cues = runtime.handle_packet(&state, &packet);
     assert_eq!(cues.len(), 1);
     assert_eq!(cues[0].source.as_ref().unwrap().x, 3.0);
@@ -207,8 +208,7 @@ fn travelator_entry_replaces_a_step_and_unavailable_surface_falls_back() {
     state
         .travelators
         .insert("belt".into(), json!({"startX":1,"startY":0,"floorZ":0}));
-    let packet =
-        json!({"type":"update_position","id":"self","x":1,"y":0,"z":0,"acousticZoneId":"floor:0"});
+    let packet = json!({"type":"update_position","id":"self","x":1,"y":0,"z":0,"acousticZoneId":"floor:0","movement":"walk"});
     assert_eq!(
         runtime.handle_packet(&state, &packet)[0].sound,
         "/sounds/travelator_entrance.ogg"
@@ -394,6 +394,7 @@ fn boarding_starts_once_forced_steps_are_silent_and_manual_steps_remain() {
     state.apply(&packet).unwrap();
     packet["x"] = json!(2);
     packet["travelatorId"] = Value::Null;
+    packet["movement"] = json!("walk");
     let cues = runtime.handle_packet(&state, &packet);
     assert_eq!(cues.len(), 1);
     assert!(cues[0].sound.contains("steps/bridge/"));

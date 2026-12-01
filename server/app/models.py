@@ -909,6 +909,7 @@ class BroadcastPositionPacket(BasePacket):
     acousticZoneId: str
     ridingTravelatorId: str | None = None
     travelatorId: str | None = None
+    movement: Literal["walk", "travelator"] | None = None
 
 
 class TeleportTransitionPacket(BasePacket):
