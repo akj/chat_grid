@@ -127,13 +127,19 @@ async def test_permission_refresh_and_token_issuance_share_current_grants(
     server = world.server
     server.media_authorization = control
     client = world.join(
-        "owner", permissions={"voice.send"}, media_token_expires_at=1000
+        "owner",
+        permissions={"voice.send"},
+        media_token_expires_at=1000,
+        media_publish_allowed=True,
     )
     monkeypatch.setattr(
         server.auth_service,
         "get_user_by_id",
         lambda _: SimpleNamespace(role="user", permissions=()),
     )
+    # A different request can refresh the signaling cache before notification.
+    # The last media grant still needs to be revoked independently.
+    server._refresh_client_permissions(client)
     await server._send_auth_permissions(client)
     await control.reconcile()
     assert not room.update_participant.call_args.args[0].permission.can_publish
@@ -144,6 +150,10 @@ async def test_permission_refresh_and_token_issuance_share_current_grants(
     )
     monkeypatch.setattr(server, "_generate_livekit_token", lambda _: "fresh")
     await server._send_livekit_token(client)
+    client.permissions = {"voice.send"}
+    await server._send_livekit_token(client)
+    await control.reconcile()
+    assert room.update_participant.call_args.args[0].permission.can_publish
     assert (
         client.media_token_expires_at > time.monotonic() + media.TOKEN_TTL_SECONDS - 1
     )

@@ -29,6 +29,7 @@ class ClientConnection:
     permissions: set[str] | None = None
     session_token: str | None = None
     media_token_expires_at: float = 0
+    media_publish_allowed: bool | None = None
     nickname: str = "user..."
     saved_x: int | None = None
     saved_y: int | None = None
