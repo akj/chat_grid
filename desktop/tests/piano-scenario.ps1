@@ -66,6 +66,9 @@ Send-ItemKey $gridHandle 67
 Wait-ItemHistory '2, 0, 40'
 [void][ChatGridTestDesktop]::PostMessage($gridHandle, 0x007B, $gridHandle, [IntPtr](-1))
 $actions = Find-NamedElement $window 'Menu' -ControlType ([Windows.Automation.ControlType]::List)
+# The pending list exists before its authoritative rows arrive. Wait for a real
+# rendered choice before sending typeahead, which an empty QuietList discards.
+Find-NamedElement $actions 'Edit nickname: N' | Out-Null
 # The global palette is virtualized; find the command through its normal type-to-find control.
 foreach ($character in 'Manage items'.ToCharArray()) {
     [void][ChatGridTestDesktop]::PostMessage([IntPtr]$actions.Current.NativeWindowHandle,0x0102,[IntPtr][int]$character,[IntPtr]::Zero)
