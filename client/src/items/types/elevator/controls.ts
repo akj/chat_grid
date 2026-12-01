@@ -1,4 +1,3 @@
-import type { CommandDescriptor } from '../../../input/commandTypes';
 import type { OptionSelectorRequest } from '../../../input/optionSelector';
 import type { IncomingMessage, OutgoingMessage } from '../../../network/protocol';
 import type { GameState } from '../../../state/gameState';
@@ -105,13 +104,5 @@ export function createElevatorControls(deps: ElevatorControlsDeps) {
     if (message.event === 'entered' && Array.isArray(item?.params.floorZs) && item.params.floorZs.length > 2) open();
   }
 
-  function commands(): Array<CommandDescriptor & { run: () => void }> {
-    if (!deps.state.elevatorItemId) return [];
-    return [{
-      id: 'chooseElevatorFloor', label: 'Choose floor', shortcut: '', section: 'Elevator',
-      tooltip: 'Choose a destination for the elevator you are riding.', run: open,
-    }];
-  }
-
-  return { open, handleStatus, reconcile, reset, commands };
+  return { open, handleStatus, reconcile, reset };
 }

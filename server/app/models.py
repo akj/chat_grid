@@ -748,8 +748,28 @@ class BuilderAuthoringResultPacket(BasePacket):
     placement: dict | None = None
 
 
+class CommandMenuRequestPacket(BasePacket):
+    """Request current command rows for this client's supported semantic actions."""
+
+    type: Literal["command_menu"]
+    requestId: str = Field(min_length=1, max_length=128)
+    supportedIds: list[Annotated[str, Field(min_length=1, max_length=80)]] = Field(
+        max_length=100
+    )
+    localFacts: dict[str, bool] = Field(default_factory=dict, max_length=8)
+
+
+class CommandMenuResultPacket(BasePacket):
+    """Ordered current command descriptions projected by the grid."""
+
+    type: Literal["command_menu_result"] = "command_menu_result"
+    requestId: str
+    actions: list[dict]
+
+
 ClientPacket = (
-    BuilderAuthoringPacket
+    CommandMenuRequestPacket
+    | BuilderAuthoringPacket
     | UpdatePositionPacket
     | MovePacket
     | UpdateFacingPacket

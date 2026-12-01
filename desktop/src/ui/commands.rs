@@ -1,5 +1,5 @@
 //! Shared grid command metadata and one native semantic action dispatcher.
-use super::{App, ItemPurpose, Screen, admin, browser, dialogs, epoch_millis};
+use super::{App, ItemPurpose, Screen, browser, dialogs, epoch_millis};
 use chatgrid::session::SessionState;
 use serde_json::json;
 use wxdragon::WxWidget;
@@ -45,7 +45,17 @@ pub(super) fn resolve(code: i32, letter: char, shift: bool) -> Option<&'static s
 impl App {
     pub(super) fn open_grid_commands(&mut self) {
         self.disconnect_armed = false;
+        self.grid_commands.clear();
+        let request_id = self.next_request_id("command-menu");
+        self.grid_command_request = Some(PendingMenu {
+            id: request_id.clone(),
+            generation: self.world_generation,
+        });
         self.open_screen(Screen::GridCommands);
+        if !self.send(json!({"type":"command_menu","requestId":request_id,"supportedIds":catalog(),"localFacts":{"mainHelpAvailable":true,"chatMessageCount":!self.messages.is_empty()}})) {
+            self.grid_command_request = None;
+            self.close_screen();
+        }
     }
 
     pub(super) fn execute_grid_command(&mut self, command: &str) {
@@ -53,6 +63,7 @@ impl App {
             self.disconnect_armed = false;
         }
         match command {
+            "chooseElevatorFloor" => self.choose_floor(),
             "openEffectSelect" => self.open_screen(Screen::VoiceEffects),
             "effectValueUp" | "effectValueDown" => {
                 let mut effect = self.input.effect();
@@ -267,64 +278,45 @@ impl App {
     }
 }
 
-#[derive(serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Command {
-    id: String,
-    label: String,
-    shortcut: String,
-    tooltip: String,
-    when_any: Vec<String>,
-}
-
-fn catalog() -> &'static [Command] {
-    static CATALOG: std::sync::OnceLock<Vec<Command>> = std::sync::OnceLock::new();
+fn catalog() -> &'static [String] {
+    static CATALOG: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
     CATALOG.get_or_init(|| {
         serde_json::from_str(include_str!("../../../client/src/input/mainCommands.json"))
-            .expect("checked-in command catalog")
+            .expect("checked-in supported command IDs")
     })
+}
+
+pub(super) struct PendingMenu {
+    id: String,
+    generation: u64,
 }
 
 impl App {
     pub(super) fn grid_command_rows(&self) -> Vec<browser::Row> {
-        palette_rows(&self.state, |key| self.command_context(key))
+        palette_rows(&self.grid_commands)
     }
 
-    pub(super) fn command_context(&self, key: &str) -> bool {
-        let has = |screen| !self.navigation_rows(&screen).is_empty();
-        match key {
-            "voiceSendAllowed" => self.can_send_voice(),
-            "mainHelpAvailable" => true,
-            "hasAdminActions" => !admin::Page::Home.rows(&self.state).is_empty(),
-            "hasWorldBuilder" => has(Screen::Builder),
-            "itemTypeCount" => has(Screen::AddItems),
-            "visibleItemCount" => has(Screen::Items),
-            "userCount" => !self.state.users.is_empty(),
-            "chatMessageCount" => !self.messages.is_empty(),
-            "hasCarriedItem" => self
-                .state
-                .items
-                .values()
-                .any(|item| browser::held(&self.state, item)),
-            "squareItemCount" => has(Screen::SelectItem {
-                purpose: ItemPurpose::Pickup,
-            }),
-            "usableItemCount" => {
-                has(Screen::SelectItem {
-                    purpose: ItemPurpose::Use,
-                }) || browser::occupied_elevator(&self.state).is_some()
-            }
-            "nearbyDoorCount" | "nearbyKeypad" => !browser::adjacent_doors(&self.state).is_empty(),
-            "manageableItemCount" => has(Screen::SelectItem {
-                purpose: ItemPurpose::Manage,
-            }),
-            "hasEditableItemTarget" => has(Screen::SelectItem {
-                purpose: ItemPurpose::Edit,
-            }),
-            "hasInspectableItemTarget" => has(Screen::SelectItem {
-                purpose: ItemPurpose::Inspect,
-            }),
-            _ => false,
+    pub(super) fn command_menu_result(&mut self, packet: &serde_json::Value) {
+        if !self
+            .grid_command_request
+            .as_ref()
+            .is_some_and(|request| packet["requestId"] == request.id)
+        {
+            return;
+        }
+        let request = self
+            .grid_command_request
+            .take()
+            .expect("Matching command request");
+        if self.screen != Screen::GridCommands || request.generation != self.world_generation {
+            return;
+        }
+        self.grid_commands = packet["actions"].as_array().cloned().unwrap_or_default();
+        if self.grid_command_rows().is_empty() {
+            self.close_screen();
+            self.say("No commands available.", true);
+        } else {
+            self.open_screen(Screen::GridCommands);
         }
     }
 }
@@ -379,31 +371,23 @@ fn connected_users(state: &SessionState) -> String {
     )
 }
 
-fn palette_rows(state: &SessionState, available: impl Fn(&str) -> bool) -> Vec<browser::Row> {
-    catalog()
+fn palette_rows(commands: &[serde_json::Value]) -> Vec<browser::Row> {
+    commands
         .iter()
-        .filter(|command| {
-            command.when_any.is_empty() || command.when_any.iter().any(|key| available(key))
+        .filter(|row| {
+            row["id"]
+                .as_str()
+                .is_some_and(|id| catalog().iter().any(|supported| supported == id))
         })
-        .map(|command| {
-            let metadata = state
-                .welcome
-                .as_ref()
-                .and_then(|welcome| welcome["uiDefinitions"]["mainModeActions"].as_array())
-                .and_then(|entries| entries.iter().find(|entry| entry["id"] == command.id));
-            let label = metadata
-                .and_then(|entry| entry["label"].as_str())
-                .unwrap_or(&command.label);
-            let tooltip = metadata
-                .and_then(|entry| entry["tooltip"].as_str())
-                .unwrap_or(&command.tooltip);
+        .map(|entry| {
             browser::row(
-                &command.id,
+                browser::text(entry, "id"),
                 format!(
-                    "{label}: {}",
-                    chatgrid::shortcut::format_shortcut(&command.shortcut)
+                    "{}: {}",
+                    browser::text(entry, "label"),
+                    chatgrid::shortcut::format_shortcut(browser::text(entry, "shortcut"))
                 ),
-                tooltip,
+                browser::text(entry, "tooltip"),
             )
         })
         .collect()
@@ -415,34 +399,33 @@ mod tests {
     use std::collections::BTreeSet;
 
     #[test]
-    fn shared_catalog_is_complete_unique_and_permissions_hide_unavailable_actions() {
-        let rows = palette_rows(&SessionState::default(), |_| false);
-        let ids: BTreeSet<_> = rows.iter().map(|row| row.id.as_str()).collect();
-        assert_eq!(ids.len(), rows.len());
-        assert!(ids.contains("speakCoordinates"));
-        for hidden in [
-            "addItem",
-            "openWorldBuilder",
-            "openAdminMenu",
-            "useItem",
-            "editItem",
-            "chatPrev",
-        ] {
-            assert!(!ids.contains(hidden), "{hidden}");
-        }
+    fn server_projection_owns_the_rows_and_an_empty_list_stays_empty() {
+        let commands = vec![
+            json!({"id":"addItem","label":"Create object","shortcut":"Shift+A","tooltip":"Grid creation help."}),
+            json!({"id":"future","label":"Future"}),
+        ];
+        let rows = palette_rows(&commands);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].label, "Create object: Shift+A");
+        assert_eq!(rows[0].tooltip, "Grid creation help.");
+        assert!(palette_rows(&[]).is_empty());
         assert_eq!(
-            catalog()
-                .iter()
-                .map(|entry| entry.id.as_str())
-                .collect::<BTreeSet<_>>()
-                .len(),
+            catalog().iter().collect::<BTreeSet<_>>().len(),
             catalog().len()
         );
-        assert!(
-            catalog()
-                .iter()
-                .all(|entry| !entry.label.is_empty() && !entry.tooltip.is_empty())
-        );
+    }
+
+    #[test]
+    fn shared_server_rows_supply_shortcut_labels_in_their_original_order() {
+        let projection: Vec<serde_json::Value> = serde_json::from_str(include_str!(
+            "../../../client/src/input/commandMenu.fixture.json"
+        ))
+        .unwrap();
+        let rows = palette_rows(&projection);
+        assert_eq!(rows[0].id, "openEffectSelect");
+        assert_eq!(rows[0].label, "Open effect select: Shift+E");
+        assert_eq!(rows[1].label, "Turn left 45 degrees: Q");
+        assert_eq!(rows[2].tooltip, "Turn right 45 degrees.");
     }
 
     #[test]
@@ -510,25 +493,6 @@ mod tests {
         assert_eq!(connected_users(&state), "2 users: Native, Scout");
         assert_eq!(resolve(WXK_ESCAPE, '\0', true), None);
         assert_eq!(resolve(WXK_ESCAPE, '\0', false), Some("escape"));
-    }
-
-    #[test]
-    fn server_overrides_keep_the_shared_shortcut_and_menu_order() {
-        let state = SessionState {
-            welcome: Some(
-                json!({"uiDefinitions":{"mainModeActions":[{"id":"addItem","label":"Create object","tooltip":"Grid-specific creation help."}]}}),
-            ),
-            ..SessionState::default()
-        };
-        let rows = palette_rows(&state, |_| true);
-        let add = rows.iter().find(|row| row.id == "addItem").unwrap();
-        assert_eq!(add.label, "Create object: Shift+A");
-        assert_eq!(add.tooltip, "Grid-specific creation help.");
-        assert_eq!(rows.first().unwrap().id, "editNickname");
-        assert_eq!(rows.last().unwrap().id, "escape");
-        assert_eq!(resolve(0, 'a', false), None);
-        assert_eq!(resolve(0, 'a', true), Some("addItem"));
-        assert_eq!(resolve(WXK_RETURN, '\0', true), Some("secondaryUseItem"));
     }
 }
 

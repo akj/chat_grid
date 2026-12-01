@@ -21,6 +21,11 @@ const actionMetadataSchema = z.object({
   tooltip: z.string().optional(),
 });
 
+export const commandMenuResultSchema = z.object({
+  type: z.literal('command_menu_result'), requestId: z.string(),
+  actions: z.array(actionMetadataSchema.extend({ shortcut: z.string(), section: z.string() })),
+});
+
 export const itemSchema = z.object({
   id: z.string(),
   type: z.string().min(1),
@@ -753,6 +758,7 @@ export type BuilderAuthoring = {
 };
 
 export const incomingMessageSchema = z.discriminatedUnion('type', [
+  commandMenuResultSchema,
   builderAuthoringResultSchema,
   itemInteractionResultSchema,
   authRequiredSchema,
@@ -821,6 +827,7 @@ export type DoorAction = {
   pinRequiredFor?: 'lock' | 'unlock' | 'both'; unlockTimeoutSeconds?: number;
 };
 export type OutgoingMessage =
+  | { type: 'command_menu'; requestId: string; supportedIds: string[]; localFacts: Record<string, boolean> }
   | BuilderAuthoring
   | { type: 'item_interaction'; itemId: string; requestId: string; action: ItemInteractionAction; value?: string }
   | { type: 'elevator_select_floor'; itemId: string; z: number }

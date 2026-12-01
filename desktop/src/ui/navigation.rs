@@ -165,7 +165,7 @@ impl App {
         self.cancel_builder_pin();
         self.cancel_door_context();
         let rows = self.rows_for(&screen);
-        if rows.is_empty() && !matches!(screen, Screen::Interaction { .. }) {
+        if rows.is_empty() && !matches!(screen, Screen::Interaction { .. } | Screen::GridCommands) {
             self.close_screen();
             self.say(
                 match screen {

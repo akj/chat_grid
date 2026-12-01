@@ -1,49 +1,50 @@
-import { describe, expect, it } from 'vitest';
-import catalog from './mainCommands.json';
+import { describe, expect, it, vi } from 'vitest';
+import { createMainCommandMenu, projectMainModeCommands, SUPPORTED_MAIN_COMMANDS } from './mainModeCommands';
 import { resolveMainModeCommand } from './mainCommandRouter';
-import { getAvailableMainModeCommands, type MainModeCommandAvailabilityContext } from './mainModeCommands';
+import commands from './commandMenu.fixture.json';
+import type { OutgoingMessage } from '../network/protocol';
 
-const empty: MainModeCommandAvailabilityContext = {
-  voiceSendAllowed: false, mainHelpAvailable: false, hasAdminActions: false,
-  hasWorldBuilder: false, itemTypeCount: 0, visibleItemCount: 0, userCount: 0,
-  chatMessageCount: 0, hasCarriedItem: false, squareItemCount: 0,
-  usableItemCount: 0, nearbyDoorCount: 0, nearbyKeypad: false,
-  manageableItemCount: 0, hasEditableItemTarget: false, hasInspectableItemTarget: false,
-};
-const ids = (context: MainModeCommandAvailabilityContext) => getAvailableMainModeCommands(context).map((entry) => entry.id);
-
-describe('shared main command catalog', () => {
-  it('keeps permission-dependent actions hidden without targets or grants', () => {
-    expect(ids(empty)).not.toContain('addItem');
-    expect(ids(empty)).not.toContain('editItem');
-    expect(ids(empty)).not.toContain('openWorldBuilder');
-    expect(ids(empty)).toContain('speakCoordinates');
-    expect(ids({ ...empty, itemTypeCount: 1 })).toContain('addItem');
+describe('server normal command projection', () => {
+  it('keeps server order, labels and help and skips unsupported future actions', () => {
+    const rows = [{...commands[2],label:'Grid turn',tooltip:'Grid help'},commands[0],{...commands[1],id:'future'}];
+    expect(projectMainModeCommands(rows)).toEqual(rows.slice(0,2));
+    expect(projectMainModeCommands([])).toEqual([]);
   });
 
-  it('preserves alternative door, keypad and held-item availability', () => {
-    expect(ids({ ...empty, nearbyDoorCount: 1 })).toContain('useItem');
-    expect(ids({ ...empty, nearbyKeypad: true })).toContain('secondaryUseItem');
-    expect(ids({ ...empty, hasCarriedItem: true })).toContain('pickupDropItem');
-    expect(ids({ ...empty, squareItemCount: 1 })).toContain('pickupDropItem');
+  it('matches replies to the current menu and honors an explicitly empty result', () => {
+    const send = vi.fn((_packet: Extract<OutgoingMessage, { type: 'command_menu' }>) => true);
+    const accept = vi.fn();
+    let current = true;
+    const menu = createMainCommandMenu({send,accept,isCurrent:()=>current});
+    menu.open({mainHelpAvailable:true,chatMessageCount:false});
+    const first = send.mock.calls[0][0];
+    expect(first).toMatchObject({supportedIds:SUPPORTED_MAIN_COMMANDS,localFacts:{mainHelpAvailable:true,chatMessageCount:false}});
+    menu.open({mainHelpAvailable:true,chatMessageCount:true});
+    const second = send.mock.calls[1][0];
+    menu.result({type:'command_menu_result',requestId:first.requestId,actions:commands});
+    expect(menu.pending).toBe(true);
+    expect(accept).not.toHaveBeenCalled();
+    menu.result({type:'command_menu_result',requestId:second.requestId,actions:[]});
+    expect(accept).toHaveBeenCalledExactlyOnceWith([]);
+    menu.open({mainHelpAvailable:true,chatMessageCount:true});
+    current = false;
+    menu.result({type:'command_menu_result',requestId:send.mock.lastCall![0].requestId,actions:commands});
+    expect(accept).toHaveBeenCalledTimes(1);
+    menu.open({mainHelpAvailable:true,chatMessageCount:true});
+    menu.cancel();
+    current = true;
+    menu.result({type:'command_menu_result',requestId:send.mock.lastCall![0].requestId,actions:commands});
+    expect(accept).toHaveBeenCalledTimes(1);
   });
 
-  it('describes exactly the commands reachable through the existing keyboard router', () => {
+  it('keeps support IDs aligned with keyboard dispatch and the cabin menu action', () => {
     const codes = [
-      ...Array.from({ length: 26 }, (_, index) => `Key${String.fromCharCode(65 + index)}`),
-      ...Array.from({ length: 10 }, (_, index) => `Digit${index}`),
-      'Enter', 'Escape', 'Slash', 'Quote', 'Comma', 'Period', 'Equal', 'Minus',
-      'NumpadAdd', 'NumpadSubtract',
+      ...Array.from({length:26},(_,i)=>`Key${String.fromCharCode(65+i)}`),
+      ...Array.from({length:10},(_,i)=>`Digit${i}`),
+      'Enter','Escape','Slash','Quote','Comma','Period','Equal','Minus','NumpadAdd','NumpadSubtract',
     ];
-    const routed = new Set(codes.flatMap((code) => [false, true]
-      .map((shift) => resolveMainModeCommand(code, shift)).filter((command) => command !== null)));
-    expect(new Set(catalog.map((entry) => entry.id))).toEqual(routed);
-  });
-
-  it('has unique IDs and only existing context flags', () => {
-    expect(new Set(catalog.map((entry) => entry.id)).size).toBe(catalog.length);
-    for (const entry of catalog) {
-      for (const flag of entry.whenAny) expect(empty).toHaveProperty(flag);
-    }
+    const routed = new Set(codes.flatMap(code=>[false,true].map(shift=>resolveMainModeCommand(code,shift)).filter(command=>command!==null)));
+    expect(new Set(SUPPORTED_MAIN_COMMANDS)).toEqual(new Set([...routed,'chooseElevatorFloor']));
+    expect(new Set(SUPPORTED_MAIN_COMMANDS).size).toBe(SUPPORTED_MAIN_COMMANDS.length);
   });
 });

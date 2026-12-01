@@ -83,6 +83,8 @@ struct App {
     world_generation: u64,
     builder: builder::Builder,
     item_action_request: Option<item_actions::Request>,
+    grid_command_request: Option<commands::PendingMenu>,
+    grid_commands: Vec<Value>,
     entity_builder: entity_builder::Editor,
     region_builder: region_builder::RegionBuilder,
     travelator_builder: travelator_builder::TravelatorBuilder,
@@ -690,6 +692,9 @@ impl App {
     }
 
     fn present(&mut self, packet: &Value) {
+        if packet["type"] == "command_menu_result" {
+            self.command_menu_result(packet);
+        }
         self.admin_packet(packet);
         if packet["type"] == "item_elevator_status"
             && packet["event"] == "entered"
@@ -1215,6 +1220,8 @@ pub fn run() {
             world_generation: 0,
             builder: builder::Builder::default(),
             item_action_request: None,
+            grid_command_request: None,
+            grid_commands: Vec::new(),
             entity_builder: entity_builder::Editor::default(),
             region_builder: region_builder::RegionBuilder::default(),
             travelator_builder: travelator_builder::TravelatorBuilder::default(),
