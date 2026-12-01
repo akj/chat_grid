@@ -281,3 +281,10 @@ Existing editor writes carry the displayed entity revision and a semantic scalar
 field. The server checks that revision before applying canonical geometry and
 returns fresh controls on rejection. Typed edits and confirmations retain their
 original revision while incoming world packets continue to be processed.
+
+Door choices are projected from the four neighboring canonical wall edges.
+Delivery has narrowly registered event projections for position and authored
+world changes. After a selected event reaches a client, its changed door choices
+are delivered directly to that client. Follow-up packets do not trigger another
+projection. Unrelated traffic and other players' walking do not refresh the
+listener's door choices.

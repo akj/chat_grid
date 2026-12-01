@@ -1,0 +1,10 @@
+{
+  "length": 4,
+  "label": "Four-digit PIN",
+  "entryPrompt": "Enter four-digit PIN.",
+  "setupPrompt": "Enter a new four-digit PIN.",
+  "confirmationPrompt": "Confirm the new four-digit PIN.",
+  "mismatchMessage": "PINs did not match. Enter a new four-digit PIN.",
+  "invalidMessage": "Enter exactly four digits.",
+  "idleTimeoutMs": 10000
+}

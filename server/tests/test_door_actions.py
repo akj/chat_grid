@@ -2,6 +2,8 @@
 
 from app.door_actions import available_actions
 from app.models import WallDoor
+from app.models import DoorActionResultPacket, DoorActionsPacket
+import json
 
 
 def test_door_targets_use_canonical_edges_and_current_lock_state(make_world):
@@ -41,3 +43,48 @@ def test_door_targets_use_canonical_edges_and_current_lock_state(make_world):
     owner.x -= 1
     owner.elevator_id = "car"
     assert available_actions(structures, owner) == []
+
+
+async def test_stationary_and_moved_listeners_get_updated_door_choices(make_world):
+    world = make_world(structure_presets={"brick": {"title": "Wall"}})
+    builder = world.join("Builder", x=4, y=4)
+    listener = world.join("Listener", x=4, y=4)
+    wall = world.server.structure_service.add_wall(
+        builder, preset_id="brick", direction="north"
+    )
+    await world.server._handle_message(
+        builder,
+        json.dumps(
+            {
+                "type": "door_action",
+                "action": "add",
+                "structureId": wall.id,
+                "offset": 0,
+            }
+        ),
+    )
+    created = world.transport.last_packet_of_type(builder, DoorActionResultPacket)
+    assert created.ok
+    targets = world.transport.last_packet_of_type(listener, DoorActionsPacket).targets
+    assert targets[0]["doorId"] == created.doorId and "secondaryLabel" not in targets[0]
+    await world.server._handle_message(
+        builder,
+        json.dumps(
+            {
+                "type": "door_action",
+                "action": "update",
+                "structureId": wall.id,
+                "doorId": created.doorId,
+                "pin": "0042",
+            }
+        ),
+    )
+    changed = world.transport.last_packet_of_type(listener, DoorActionsPacket).targets
+    assert changed[0]["secondaryLabel"] == "Unlock Door, north"
+    await world.server._handle_message(
+        listener, json.dumps({"type": "move", "dx": 1, "dy": 0})
+    )
+    assert (listener.x, listener.y) == (5, 4)
+    assert (
+        world.transport.last_packet_of_type(listener, DoorActionsPacket).targets == []
+    )

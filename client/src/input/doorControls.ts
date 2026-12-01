@@ -7,6 +7,8 @@ import type { NearbyDoor } from '../state/structureGeometry';
 import { createDoorSettingsController } from './doorSettingsController';
 import type { GameMode } from '../state/gameState';
 import type { MobileTextEntry } from './mobileController';
+import { acceptsPinInput, type PinPolicy } from '../state/pinPolicy';
+import type { DoorActionTarget } from '../state/doorActions';
 
 type Result = Extract<IncomingMessage, { type: 'door_action_result' }>;
 type Deps = {
@@ -42,7 +44,7 @@ export function createDoorControls(deps: Deps) {
     deps.send({ type: 'door_action', ...packet, requestId });
     return requestId;
   }
-  let idleTimer: ReturnType<typeof setTimeout> | undefined;
+  let keypadPolicy: PinPolicy | null = null;
   let audioSession = 0;
   let digitSounds = Promise.resolve();
   let submitted = false;
@@ -55,7 +57,7 @@ export function createDoorControls(deps: Deps) {
     digitSounds = Promise.resolve();
     submitted = false;
     digits = '';
-    clearTimeout(idleTimer);
+    keypadPolicy = null;
     const hadKeypad = keypad !== null;
     keypad = null;
     pending = null;
@@ -74,16 +76,8 @@ export function createDoorControls(deps: Deps) {
     close();
   }
 
-  function resetIdle() {
-    clearTimeout(idleTimer);
-    idleTimer = setTimeout(() => {
-      cancelKeypad();
-      deps.status('Keypad timed out.');
-    }, 10_000);
-  }
-
   function setKeypadText(value: string) {
-    if (!keypad || submitted || !value.startsWith(digits) || !/^\d{0,4}$/.test(value)) return;
+    if (!keypad || !keypadPolicy || submitted || !value.startsWith(digits) || !acceptsPinInput(value, keypadPolicy)) return;
     const session = audioSession;
     for (const digit of value.slice(digits.length)) {
       digitSounds = digitSounds.then(async () => {
@@ -92,11 +86,10 @@ export function createDoorControls(deps: Deps) {
       sendInteraction({ action: 'keypad_digit', ...keypad, digit });
     }
     digits = value;
-    if (digits.length === 4) {
+    if (digits.length === keypadPolicy.length) {
       submitted = true;
       digitSounds = digitSounds.then(() => new Promise<void>((resolve) => setTimeout(resolve, 300)));
     }
-    resetIdle();
   }
 
   function handleKeypadInput(code: string, key: string) {
@@ -187,14 +180,15 @@ export function createDoorControls(deps: Deps) {
     });
   }
 
-  function use(target: NearbyDoor, manualLock: boolean) {
-    const { wall, door } = target;
+  function use(target: NearbyDoor | DoorActionTarget, manualLock: boolean) {
+    const structureId = 'structureId' in target ? target.structureId : target.wall.id;
+    const doorId = 'doorId' in target ? target.doorId : target.door.id;
+    const revision = 'revision' in target ? target.revision : target.door.revision;
     deps.normal();
     const requestId = sendInteraction({
-      action: 'interact', structureId: wall.id, doorId: door.id,
-      revision: door.revision, manualLock,
+      action: 'interact', structureId, doorId, revision, manualLock,
     });
-    pending = { structureId: wall.id, doorId: door.id, requestId };
+    pending = { structureId, doorId, requestId };
   }
 
   function result(reply: Result) {
@@ -224,7 +218,7 @@ export function createDoorControls(deps: Deps) {
       return;
     }
     if (reply.keypadActive) {
-      if (!pendingMatch || !reply.ok || !reply.keypadSessionId) return;
+      if (!pendingMatch || !reply.ok || !reply.keypadSessionId || !reply.keypadPolicy) return;
       if (deps.getMode() !== 'normal') {
         sendInteraction({ action: 'keypad_cancel', structureId: reply.structureId, doorId: reply.doorId ?? '', keypadSessionId: reply.keypadSessionId });
         close();
@@ -232,11 +226,11 @@ export function createDoorControls(deps: Deps) {
       }
       close();
       keypad = { structureId: reply.structureId, doorId: reply.doorId ?? '', keypadSessionId: reply.keypadSessionId };
+      keypadPolicy = reply.keypadPolicy;
       keypadAction = reply.keypadAction ?? 'unlock';
       deps.status(reply.message);
       deps.setMode('doorKeypad');
       deps.focusGrid();
-      resetIdle();
       return;
     }
     if (reply.requestId && !pendingMatch) return;
@@ -248,10 +242,10 @@ export function createDoorControls(deps: Deps) {
   }
   return {
     edit, use, result, close, handleKeypadInput, setKeypadText,
-    getKeypadTextEntry: (): MobileTextEntry | null => keypad ? {
-      label: 'Four-digit PIN to ' + keypadAction,
+    getKeypadTextEntry: (): MobileTextEntry | null => keypad && keypadPolicy ? {
+      label: keypadPolicy.label + ' to ' + keypadAction,
       value: digits,
-      maxLength: 4,
+      maxLength: keypadPolicy.length,
       inputMode: 'numeric',
       secret: true,
       submitLabel: 'Enter',

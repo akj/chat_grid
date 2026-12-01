@@ -8,6 +8,7 @@ import { createBuilderFieldSession, type ProjectedBuilderField } from './builder
 import { handleMenuRowKey } from './listController';
 import { applyTextInput, mapTextInputKey } from './textInput';
 import { adjustPropertyValue, applyNumericPropertyKey, formatPropertyRow, describePropertyHelp } from './propertyControls';
+import { acceptsPinInput } from '../state/pinPolicy';
 
 type Property = 'title' | 'unlockMode' | 'clearPin' | 'pin' | 'keypadSides' | 'pinRequiredFor' | 'unlockTimeoutSeconds';
 type Deps = {
@@ -114,6 +115,11 @@ export function createDoorSettingsController(deps: Deps) {
   }
 
   function beginEdit(property: Property | 'confirmPin', value = '') {
+    const policy = propertyMetadata('pin').pinPolicy;
+    if ((property === 'pin' || property === 'confirmPin') && !policy) {
+      deps.status('This grid did not provide PIN controls.');
+      return;
+    }
     editing = property;
     text = value;
     cursor = text.length;
@@ -126,9 +132,9 @@ export function createDoorSettingsController(deps: Deps) {
     deps.setMode('doorSettingsEdit');
     deps.status(
       property === 'pin'
-        ? 'Enter a new four-digit PIN.'
+        ? policy!.setupPrompt
         : property === 'confirmPin'
-          ? 'Confirm the new four-digit PIN.'
+          ? policy!.confirmationPrompt
           : `Edit ${property === 'title' ? 'name' : 'unlock timeout in seconds, 0 stays unlocked'}: ${text}`,
     );
   }
@@ -202,8 +208,10 @@ export function createDoorSettingsController(deps: Deps) {
     }
     if (code === 'Enter') {
       if (editing === 'pin' || editing === 'confirmPin') {
-        if (!/^\d{4}$/.test(text)) {
-          deps.status('Enter exactly four digits.');
+        const policy = propertyMetadata('pin').pinPolicy;
+        if (!policy) return;
+        if (!acceptsPinInput(text, policy) || text.length !== policy.length) {
+          deps.status(policy.invalidMessage);
           return;
         }
         if (editing === 'pin') {
@@ -214,7 +222,7 @@ export function createDoorSettingsController(deps: Deps) {
         if (newPin !== text) {
           newPin = '';
           beginEdit('pin');
-          deps.status('PINs did not match. Enter a new four-digit PIN.');
+          deps.status(policy.mismatchMessage);
           return;
         }
         send({ pin: text, ...(enableKeypad ? { unlockMode: 'keypad' } : {}) });
@@ -258,7 +266,7 @@ export function createDoorSettingsController(deps: Deps) {
         cursor = 0;
       }
       replace = false;
-      const result = applyTextInput(mapTextInputKey(code, key), text, cursor, 4);
+      const result = applyTextInput(mapTextInputKey(code, key), text, cursor, propertyMetadata('pin').pinPolicy?.length ?? 0);
       if (/^\d$/.test(key) && result.newString.length > text.length)
         beep();
       text = result.newString;
@@ -292,13 +300,13 @@ export function createDoorSettingsController(deps: Deps) {
       return {
         label: secret
           ? editing === 'pin'
-            ? 'New four-digit PIN'
-            : 'Confirm new PIN'
+            ? propertyMetadata('pin').pinPolicy?.setupPrompt ?? ''
+            : propertyMetadata('pin').pinPolicy?.confirmationPrompt ?? ''
           : editing === 'title'
             ? 'Door name'
             : 'Unlock timeout in seconds (0 stays unlocked)',
         value,
-        maxLength: secret ? 4 : textLength(editing === 'title' ? 'title' : 'unlockTimeoutSeconds'),
+        maxLength: secret ? propertyMetadata('pin').pinPolicy?.length ?? 0 : textLength(editing === 'title' ? 'title' : 'unlockTimeoutSeconds'),
         inputMode: secret ? 'numeric' : editing === 'title' ? 'text' : 'decimal',
         secret,
         submitLabel: 'Save',
@@ -306,7 +314,8 @@ export function createDoorSettingsController(deps: Deps) {
     },
     setText(value: string, position: number) {
       if (editing === 'pin' || editing === 'confirmPin') {
-        if (!/^\d{0,4}$/.test(value)) return;
+        const policy = propertyMetadata('pin').pinPolicy;
+        if (!policy || !acceptsPinInput(value, policy)) return;
         const added = Math.max(0, value.length - text.length);
         beep(added);
       }

@@ -72,6 +72,17 @@ function setupRemoteMovement() {
   };
 }
 
+it('updates pushed door choices quietly before any menu is opened', async () => {
+  const test = setupRemoteMovement();
+  const target = { structureId: 'wall', doorId: 'door', revision: 2, direction: 'north',
+    label: 'Studio, north', discoveryLabel: 'Door north (Studio)', secondaryLabel: 'Unlock Studio, north' };
+  await test.handler({ type: 'door_actions', targets: [target] });
+  expect(test.state.doorActions).toEqual([target]);
+  await test.handler({ type: 'door_actions', targets: [] });
+  expect(test.state.doorActions).toEqual([]);
+  expect(test.updateStatus).not.toHaveBeenCalled();
+});
+
 it('dispatches a replaced session without treating it as ordinary chat or a reconnect status', async () => {
   const handleSessionReplaced = vi.fn();
   const handler = createOnMessageHandler({ handleSessionReplaced } as unknown as Parameters<typeof createOnMessageHandler>[0]);

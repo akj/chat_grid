@@ -1,5 +1,6 @@
 import { type IncomingMessage } from './protocol';
 import type { BuilderCatalog } from '../state/builderCatalog';
+import type { DoorActionTarget } from '../state/doorActions';
 import { legacyPlatforms, type FootstepSet, type Platform } from '../state/platformGeometry';
 import { getFacingDirection, type NamedRegion, type Travelator, type AmbianceRegion, type AmbianceType, type StructurePreset, type WallStructure, type WorldItem } from '../state/gameState';
 import { WORLD_FOOTSTEP_GAIN, type WorldSoundSource } from '../audio/worldAudio';
@@ -38,6 +39,7 @@ type MessageHandlerDeps = {
     peers: Map<string, { id: string; userId?: string | null; nickname: string; x: number; y: number; z: number; facingDeg: number; acousticZoneId: string; ridingTravelatorId?: string | null }>;
     items: Map<string, WorldItem>;
     structures: Map<string, WallStructure>;
+    doorActions: DoorActionTarget[];
     platforms: Map<string, Platform>;
     ambiances: Map<string, AmbianceRegion>;
     regions: Map<string, NamedRegion>;
@@ -128,6 +130,9 @@ export function createOnMessageHandler(deps: MessageHandlerDeps): (message: Inco
 
   return async function onMessage(message: IncomingMessage): Promise<void> {
     switch (message.type) {
+      case 'door_actions':
+        deps.state.doorActions = message.targets;
+        break;
       case 'item_actions_result':
         deps.handleItemActions?.(message);
         break;
@@ -247,6 +252,7 @@ export function createOnMessageHandler(deps: MessageHandlerDeps): (message: Inco
         break;
 
       case 'welcome':
+        deps.state.doorActions = message.doorActions ?? [];
         elevatorLanding = null;
         if (message.worldConfig?.gridSize && Number.isInteger(message.worldConfig.gridSize) && message.worldConfig.gridSize > 0) {
           deps.setWorldGridSize(message.worldConfig.gridSize);

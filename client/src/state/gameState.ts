@@ -1,4 +1,5 @@
 import type { BuilderProjection } from './builderCatalog';
+import type { DoorActionTarget } from './doorActions';
 import { type Platform } from './platformGeometry';
 
 export const GRID_SIZE = 41;
@@ -195,6 +196,7 @@ export type GameState = {
   peers: Map<string, PeerState>;
   items: Map<string, WorldItem>;
   structures: Map<string, WallStructure>;
+  doorActions: DoorActionTarget[];
   platforms: Map<string, Platform>;
   ambiances: Map<string, AmbianceRegion>;
   regions: Map<string, NamedRegion>;
@@ -237,6 +239,7 @@ export function createInitialState(): GameState {
     peers: new Map(),
     items: new Map(),
     structures: new Map(),
+    doorActions: [],
     builderCatalog: {},
     serverCapabilities: [],
     platforms: new Map(),

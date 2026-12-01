@@ -410,3 +410,17 @@ after the server accepts them.
 Platform creation uses the shared catalog and validates its complete draft on
 the server. Region creation keeps the existing one-square placement behavior.
 Public item snapshots carry ordered `editorFields` with field IDs and raw current values. The welcome catalog supplies their control metadata. To edit, send `item_update.fieldEdit` with a field and operation. Absolute `set` requests include the observed item version and a value. Relative `next`, `previous`, `pageUp`, and `pageDown` operations adjust the current authoritative value. The server checks edit permission, field visibility and validation again when applying the change.
+
+Door keypad sessions publish `keypadPolicy` and `keypadDeadlineMs` in active
+`door_action_result` packets. The canonical policy in `server/app/door_policy.json`
+supplies PIN length and prompts for both operation and confirmed builder entry.
+The builder PIN field carries the same policy. The server expires inactivity and
+notifies the matching private session through `keypad_cancel`; clients close
+entry when that notification arrives.
+
+Welcome includes `doorActions`. Later `door_actions` packets replace the receiving
+player's nearby choices after canonical position, elevator, structure, platform
+or restore events change them. Each target includes its door revision, compass
+direction, discovery label and an optional `secondaryLabel` for an available
+lock/unlock action. Clients use those choices for their action menus and command
+availability. Actual door operations still recheck adjacency, state and revision.

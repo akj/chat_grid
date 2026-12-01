@@ -312,3 +312,9 @@ refreshes its controls. Review the refreshed value before trying again.
 
 In platform and region property lists, Enter opens a typed coordinate using the
 row's server-provided numeric bounds. Escape returns to the selected row.
+
+Door keypad entry uses the grid's PIN length and prompts, with one beep per
+digit and the existing pause before the result sound. Inactivity ends when the
+grid reports that the private entry session expired. Builder PIN entry uses the
+same policy and asks for confirmation. Shift+Enter offers lock or unlock only
+for nearby doors where the grid currently makes that action available.

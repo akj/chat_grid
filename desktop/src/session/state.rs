@@ -53,6 +53,7 @@ pub struct SessionState {
     pub items: BTreeMap<String, Value>,
     pub platforms: BTreeMap<String, Value>,
     pub structures: BTreeMap<String, Value>,
+    pub door_actions: Vec<Value>,
     pub ambiances: BTreeMap<String, Value>,
     pub regions: BTreeMap<String, Value>,
     pub travelators: BTreeMap<String, Value>,
@@ -100,6 +101,10 @@ impl SessionState {
                     }
                 }
                 if welcome {
+                    self.door_actions = packet["doorActions"]
+                        .as_array()
+                        .cloned()
+                        .unwrap_or_default();
                     self.authenticated = packet["auth"]["authenticated"].as_bool().unwrap_or(true);
                     self.permissions = permissions(&packet["auth"]);
                     self.welcome = Some(packet.clone());
@@ -120,6 +125,9 @@ impl SessionState {
                 } else {
                     Vec::new()
                 };
+            }
+            "door_actions" => {
+                self.door_actions = packet["targets"].as_array().cloned().unwrap_or_default();
             }
             "auth_permissions" => {
                 if packet["builderMenu"].is_array()

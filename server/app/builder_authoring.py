@@ -12,6 +12,7 @@ from pydantic import BaseModel, ValidationError
 
 from .builder_catalog import builder_catalog
 from .client import ClientConnection
+from .door_policy import valid_pin, PIN_POLICY
 from .models import (
     AmbianceRegion,
     AmbianceUpsertPacket,
@@ -374,14 +375,9 @@ async def handle(
                     if packet.field in {"pin", "clearPin"}:
                         values = {"pin": packet.pin if packet.field == "pin" else ""}
                         if packet.field == "pin" and (
-                            packet.pin is None
-                            or len(packet.pin) != 4
-                            or not packet.pin.isascii()
-                            or not packet.pin.isdecimal()
+                            packet.pin is None or not valid_pin(packet.pin)
                         ):
-                            raise StructureError(
-                                "A PIN must contain exactly four digits."
-                            )
+                            raise StructureError(PIN_POLICY["invalidMessage"])
                     await server.door_runtime.handle(
                         client,
                         DoorActionPacket.model_validate(

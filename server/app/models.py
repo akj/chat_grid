@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Annotated, Literal, TypeAlias
 
 from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, StrictInt
+from .door_policy import PIN_LENGTH
 
 COORDINATE_LIMIT = 1_000_000
 WorldCoordinate: TypeAlias = Annotated[
@@ -500,7 +501,7 @@ class DoorActionPacket(BasePacket):
     keypadSides: Literal["both", "negative", "positive"] | None = None
     pinRequiredFor: Literal["unlock", "lock", "both"] | None = None
     unlockTimeoutSeconds: StrictInt | None = Field(default=None, ge=0, le=300)
-    pin: str | None = Field(default=None, max_length=4, repr=False)
+    pin: str | None = Field(default=None, max_length=PIN_LENGTH, repr=False)
     digit: str | None = Field(default=None, max_length=1, repr=False)
     keypadAction: Literal["lock", "unlock"] | None = None
     revision: StrictInt | None = Field(default=None, ge=0)
@@ -728,7 +729,7 @@ class BuilderAuthoringPacket(BasePacket):
     expectedRevision: str | None = Field(default=None, min_length=1, max_length=128)
     field: str | None = Field(default=None, min_length=1, max_length=80)
     value: str | int | float | bool | None = None
-    pin: str | None = Field(default=None, max_length=4, repr=False)
+    pin: str | None = Field(default=None, max_length=PIN_LENGTH, repr=False)
 
 
 class BuilderAuthoringResultPacket(BasePacket):
@@ -836,6 +837,7 @@ class RemoteUser(BaseModel):
 
 class WelcomePacket(BasePacket):
     type: Literal["welcome"]
+    doorActions: list[dict] | None = None
     id: str
     player: RemoteUser
     users: list[RemoteUser]
@@ -1242,6 +1244,13 @@ class StructureRemovePacket(BasePacket):
     structureId: str
 
 
+class DoorActionsPacket(BasePacket):
+    """Publish immediately applicable door choices for the receiving listener."""
+
+    type: Literal["door_actions"] = "door_actions"
+    targets: list[dict]
+
+
 class DoorActionResultPacket(BasePacket):
     """Report an operation or an exclusive, transient keypad session."""
 
@@ -1255,6 +1264,8 @@ class DoorActionResultPacket(BasePacket):
     keypadSessionId: str | None = None
     keypadActive: bool = False
     keypadAction: Literal["lock", "unlock"] | None = None
+    keypadPolicy: dict | None = None
+    keypadDeadlineMs: int | None = None
 
 
 class StructureActionResultPacket(BasePacket):
