@@ -34,6 +34,7 @@ from .auth_service import AuthError, AuthService, AuthSession, VerifiedLogin
 from .chat_submission import parse_chat_submission
 from .teleport_targets import TeleportTargetRuntime, TeleportTargetCallbacks
 from .names import nickname_key, normalize_username
+from .media_authorization import MediaAuthorization, TOKEN_TTL_SECONDS
 from .acoustic_zones import (
     client_acoustic_zone_id,
     client_position_packet,
@@ -426,6 +427,12 @@ class SignalingServer:
         self.livekit_api_key = (livekit_api_key or "").strip()
         self.livekit_api_secret = (livekit_api_secret or "").strip()
         self.livekit_room_name = livekit_room_name.strip() or "chatgrid"
+        self.media_authorization = MediaAuthorization(
+            self.livekit_url,
+            self.livekit_api_key,
+            self.livekit_api_secret,
+            self.livekit_room_name,
+        )
         livekit_values = (
             self.livekit_url,
             self.livekit_api_key,
@@ -510,7 +517,7 @@ class SignalingServer:
 
         return (
             api.AccessToken(self.livekit_api_key, self.livekit_api_secret)
-            .with_ttl(timedelta(minutes=15))
+            .with_ttl(timedelta(seconds=TOKEN_TTL_SECONDS))
             .with_identity(client.id)
             .with_name(client.nickname)
             .with_grants(
@@ -519,6 +526,7 @@ class SignalingServer:
                     room=self.livekit_room_name,
                     can_publish=self._client_has_permission(client, "voice.send"),
                     can_subscribe=True,
+                    can_publish_data=False,
                 )
             )
             .to_jwt()
@@ -836,7 +844,12 @@ class SignalingServer:
     async def _send_auth_permissions(self, client: ClientConnection) -> None:
         """Push one authenticated client's current role + permission set."""
 
+        could_publish = self._client_has_permission(client, "voice.send")
         permissions = self._refresh_client_permissions(client)
+        if could_publish != ("voice.send" in permissions):
+            self.media_authorization.change(
+                client.id, "voice.send" in permissions, client.media_token_expires_at
+            )
         await self.delivery.send(
             client,
             AuthPermissionsPacket(
@@ -873,6 +886,9 @@ class SignalingServer:
         connections = self._connections_for_user(user_id)
         for connection in connections:
             connection.revoked = True
+            self.media_authorization.change(
+                connection.id, None, connection.media_token_expires_at
+            )
         results = await asyncio.gather(
             *(
                 self._close_with_auth_failure(connection, message)
@@ -1318,6 +1334,7 @@ class SignalingServer:
         self.item_runtime.start()
         self.door_runtime.start()
         self.travelator_runtime.start()
+        self.media_authorization.start()
         try:
             async with serve(
                 self._handle_client,
@@ -1330,6 +1347,7 @@ class SignalingServer:
             ):
                 await asyncio.Future()
         finally:
+            await self.media_authorization.stop()
             for retirement in list(self._session_retirement_tasks):
                 retirement.cancel()
             await asyncio.gather(
@@ -1393,6 +1411,7 @@ class SignalingServer:
     async def _disconnect_client(self, client: ClientConnection) -> None:
         """Retire presence/runtime state exactly once while holding the world gate."""
 
+        self.media_authorization.change(client.id, None, client.media_token_expires_at)
         if self.authenticated_clients.get(client.websocket) is client:
             self.authenticated_clients.pop(client.websocket, None)
         websocket = client.websocket
@@ -1535,12 +1554,14 @@ class SignalingServer:
     async def _send_livekit_token(self, client: ClientConnection) -> None:
         """Send fresh voice credentials only to this authenticated browser."""
 
-        if self.livekit_enabled:
+        if self.livekit_enabled and client.authenticated and not client.revoked:
+            token = self._generate_livekit_token(client)
+            client.media_token_expires_at = time.monotonic() + TOKEN_TTL_SECONDS
             await self.delivery.send(
                 client,
                 LiveKitTokenPacket(
                     type="livekit_token",
-                    token=self._generate_livekit_token(client),
+                    token=token,
                     url=self.livekit_url,
                 ),
             )
@@ -1799,6 +1820,9 @@ class SignalingServer:
             elif isinstance(packet, AuthResumePacket):
                 resume_token = packet.sessionToken
             elif isinstance(packet, AuthLogoutPacket):
+                self.media_authorization.change(
+                    client.id, None, client.media_token_expires_at
+                )
                 if client.session_token:
                     self.auth_service.revoke(client.session_token)
                     client.session_token = None

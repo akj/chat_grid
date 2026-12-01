@@ -158,7 +158,9 @@ Core incoming message effects:
 
 - Server enforces item/chat/nickname/voice/admin/World Builder permissions for each packet.
 - Role and permission changes apply live to connected users without reconnect.
-- `voice.send` revocation is pushed immediately via `auth_permissions`; client mutes outbound voice track. Current permissions and the user’s mute setting are reapplied after microphone setup or replacement.
+- `voice.send` changes queue a LiveKit participant grant update and are pushed through `auth_permissions`. Both clients mute locally on revocation and request fresh credentials when grants change. Current permissions and the user’s mute setting are reapplied after microphone setup or replacement.
+- The server retires a connection's LiveKit identity on logout, ban, account deletion, password-login takeover and signaling disconnect. A resumed signaling connection receives its own media identity. Media administration runs outside the world gate, with eight operations per batch, a three-second request timeout and bounded retry backoff. Failures and recovery are logged without credentials.
+- Self-hosted LiveKit can accept an earlier JWT until its 15-minute expiry. Changed restrictive grants and retired identities are therefore reconciled every 30 seconds through that expiry, including after an initial participant-not-found result. A stale-token reconnect may pass media before the next reconciliation. Administration outages extend that interval. The retry queue is in memory, so a signaling restart clears the queue and previously issued credentials remain bounded by their expiry. Healthy authorized participants require no periodic administration calls.
 - Successful role creation/deletion triggers a fresh `admin_roles_list` request so menus reflect the server’s current roles.
 
 ## Floors And Elevators

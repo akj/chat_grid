@@ -364,6 +364,9 @@ export function createAuthController(deps: AuthControllerDeps): {
     const hadVoiceSend = voiceSendAllowed;
     applyAuthPermissions(message.role, message.permissions);
     deps.onServerAdminMenuActions(message.adminMenuActions);
+    if (hadVoiceSend !== voiceSendAllowed && deps.isRunning()) {
+      deps.signalingSend({ type: 'livekit_token_request' });
+    }
     if (hadVoiceSend && !voiceSendAllowed) {
       deps.updateStatus('Voice send permission revoked.');
     }

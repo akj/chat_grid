@@ -93,6 +93,7 @@ This is a behavior guide for packet semantics beyond raw schemas.
 - `welcome`: initial snapshot with users/items plus server UI/world metadata.
   - Server delays roster activation until `welcome_ready`, then publishes the new user's position and nickname before the login announcement.
 - `livekit_token`: short-lived authenticated LiveKit room token and public WebSocket URL.
+  - Voice publish grants follow the current `voice.send` permission. The server also updates an existing LiveKit participant when that permission changes and removes retired connection identities. Tokens keep the existing 15-minute lifetime. On an `auth_permissions` voice-grant change, both clients request fresh credentials for reconnection. Local mute preferences continue to apply.
   - Contains `type: "livekit_token"`, `token`, and `url`. Issued after authenticated `welcome` or in response to `livekit_token_request` when complete LiveKit configuration is enabled. Each issuance generates a token with a fresh 15-minute lifetime for the current connection identity and permissions.
   - The API secret is never sent to the browser.
 - `update_position`, `update_nickname`, `user_left`: presence updates. `welcome.player`, `welcome.users[]`, and `update_position` carry the server-owned `acousticZoneId` (`floor:<z>` or `elevator:<itemId>`), and player/presence records carry canonical `facingDeg`. Activation publishes position followed by nickname so existing clients can hydrate a complete peer entry immediately.

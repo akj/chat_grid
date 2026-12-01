@@ -572,7 +572,8 @@ impl App {
                     if packet["type"] == "auth_permissions"
                         && could_send_voice != self.can_send_voice()
                     {
-                        // Publish permission belongs to the token. Rejoin with the server's current grants.
+                        // The server updates live media grants. Fresh credentials also
+                        // preserve the current grant if this device has to reconnect.
                         if let Some(voice) = self.voice.take() {
                             voice.mute();
                         }
