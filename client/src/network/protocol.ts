@@ -614,6 +614,7 @@ export const adminActionResultSchema = z.object({
     'user_delete',
   ]),
   message: z.string(),
+  permissionValue: z.object({ role: z.string(), permission: z.string(), enabled: z.boolean() }).nullish(),
 });
 
 export const structureUpsertSchema = z.object({
@@ -834,7 +835,7 @@ export type OutgoingMessage =
   | { type: 'livekit_token_request' }
   | { type: 'admin_roles_list' }
   | { type: 'admin_role_create'; name: string }
-  | { type: 'admin_role_update_permissions'; role: string; permissions: string[] }
+  | { type: 'admin_role_update_permissions'; role: string; permission: string; enabled: boolean }
   | { type: 'admin_role_delete'; role: string; replacementRole: string }
   | { type: 'admin_users_list'; action?: 'set_role' | 'ban' | 'unban' | 'delete_account' }
   | { type: 'admin_user_set_role'; username: string; role: string }

@@ -357,16 +357,9 @@ impl App {
                 let Some(record) = records(&catalog["roles"]).find(|r| r["name"] == role) else {
                     return;
                 };
-                let mut permissions: Vec<_> = records(&record["permissions"])
-                    .filter_map(Value::as_str)
-                    .collect();
-                if permissions.contains(&id) {
-                    permissions.retain(|p| *p != id);
-                } else {
-                    permissions.push(id);
-                }
+                let enabled = !records(&record["permissions"]).any(|permission| permission == id);
                 self.admin_mutate(
-                    json!({"type": "admin_role_update_permissions", "role": role, "permissions": permissions}),
+                    json!({"type": "admin_role_update_permissions", "role": role, "permission": id, "enabled": enabled}),
                     "role_update_permissions",
                     Some(Operation::Roles { username: None, edit: Some((role, id.to_owned())) }),
                 );

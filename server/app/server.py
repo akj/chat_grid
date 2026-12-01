@@ -96,6 +96,7 @@ from .models import (
     AuthResultPacket,
     AuthResumePacket,
     AdminActionResultPacket,
+    RolePermissionValue,
     AdminRoleCreatePacket,
     AdminRoleDeletePacket,
     AdminRoleSummary,
@@ -1969,13 +1970,18 @@ class SignalingServer:
         ok: bool,
         action: AdminActionName,
         message: str,
+        permission_value: RolePermissionValue | None = None,
     ) -> None:
         """Send one structured admin action result packet to caller."""
 
         await self.delivery.send(
             client,
             AdminActionResultPacket(
-                type="admin_action_result", ok=ok, action=action, message=message
+                type="admin_action_result",
+                ok=ok,
+                action=action,
+                message=message,
+                permissionValue=permission_value,
             ),
         )
 
@@ -3139,17 +3145,18 @@ class SignalingServer:
                 packet.role
             )
             try:
-                assigned = self.auth_service.update_role_permissions(
-                    packet.role, packet.permissions
+                self.auth_service.set_role_permission(
+                    packet.role, packet.permission, packet.enabled
                 )
             except AuthError as exc:
                 await deny("role_update_permissions", str(exc))
                 return True
             LOGGER.info(
-                "role permissions updated actor=%s role=%s permission_count=%d",
+                "role permission updated actor=%s role=%s permission=%s enabled=%s",
                 client.user_id,
                 packet.role,
-                len(assigned),
+                packet.permission,
+                packet.enabled,
             )
             await self._sync_permissions_for_user_ids(affected_user_ids)
             await self._send_admin_action_result(
@@ -3157,6 +3164,11 @@ class SignalingServer:
                 ok=True,
                 action="role_update_permissions",
                 message=f"Updated permissions for {packet.role}.",
+                permission_value=RolePermissionValue(
+                    role=packet.role,
+                    permission=packet.permission,
+                    enabled=packet.enabled,
+                ),
             )
             return True
 

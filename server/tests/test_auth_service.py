@@ -168,11 +168,23 @@ def test_delete_role_rejects_admin_and_user(tmp_path: Path) -> None:
         service.close()
 
 
-def test_update_role_permissions_rejects_admin(tmp_path: Path) -> None:
+def test_set_role_permission_preserves_unrelated_permissions_and_locks_admin(
+    tmp_path: Path,
+) -> None:
     service = make_auth_service(tmp_path)
     try:
         with pytest.raises(AuthError):
-            service.update_role_permissions("admin", ["chat.send"])
+            service.set_role_permission("admin", "chat.send", False)
+        service.create_role("tester")
+        service.set_role_permission("tester", "voice.send", True)
+        service.set_role_permission("tester", "chat.send", True)
+        service.set_role_permission("tester", "chat.send", True)
+        service.set_role_permission("tester", "chat.send", False)
+        role = service.get_role_by_name("tester")
+        assert role is not None
+        assert isinstance(role["permissions"], list)
+        assert "voice.send" in role["permissions"]
+        assert "chat.send" not in role["permissions"]
     finally:
         service.close()
 
