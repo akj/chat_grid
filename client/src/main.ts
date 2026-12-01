@@ -1971,7 +1971,18 @@ const onAppMessage = createOnMessageHandler({
     void worldAudio.playSequence(urls, source);
   },
   handleItemActionResultStatus: (message) => itemPropertyEditor.handleActionResult(message) || itemBehaviorRegistry.onActionResultStatus(message),
-  handleItemBehaviorIncomingMessage: (message) => itemBehaviorRegistry.onIncomingMessage(message),
+  handleItemBehaviorIncomingMessage: (message) => {
+    const handled = itemBehaviorRegistry.onIncomingMessage(message);
+    if (handled && state.mode === 'commandPalette' && itemBehaviorRegistry.canOpenModeCommandPalette(commandPaletteReturnMode)) {
+      const selected = commandPaletteCommands[commandPaletteIndex]?.id;
+      const next = getAvailableCommandPaletteEntriesForMode(commandPaletteReturnMode);
+      commandPaletteCommands.splice(0, commandPaletteCommands.length, ...next);
+      const selectedIndex = next.findIndex(row => row.id === selected);
+      commandPaletteIndex = selectedIndex >= 0 ? selectedIndex : Math.min(commandPaletteIndex, Math.max(0, next.length - 1));
+      if (selectedIndex < 0 && next.length) updateStatus(formatCommandMenuLabel(next[commandPaletteIndex]));
+    }
+    return handled;
+  },
   handleItemBehaviorPeerLeft: (senderId) => itemBehaviorRegistry.onPeerLeft(senderId),
   TELEPORT_SOUND_URL,
   getAudioLayers: () => audioLayers,
@@ -2690,6 +2701,7 @@ function openCommandPalette(): void {
   if (sourceMode === 'commandPalette') {
     return;
   }
+  itemBehaviorRegistry.onModeCommandsOpen(sourceMode);
   const commands = getAvailableCommandPaletteEntriesForMode(sourceMode);
   if (commands.length === 0) {
     updateStatus('No commands available in this mode.');

@@ -224,6 +224,7 @@ Applies to effect select, user/item list modes, item selection, item property li
 
 Piano keyboard and command bindings are shared by browser and Windows clients.
 Shift+K, Applications, Shift+F10 or right-click opens the piano command list.
+The grid supplies the available actions, their labels and help. Opening the list refreshes recording ownership, saved recording and edit permissions. Keyboard shortcuts use the same accepted actions. Live note presses and releases remain responsive while the grid processes commands.
 Enter requests the server's demo; X requests the saved recording. Neither starts
 while recording or paused. Z starts, pauses or resumes recording; C stops playback
 and recording. Session commands act once per held key, while Minus and Equals can

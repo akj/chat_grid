@@ -393,7 +393,13 @@ class ItemPianoRecordingPacket(BasePacket):
     type: Literal["item_piano_recording"]
     itemId: str
     action: Literal[
-        "toggle_record", "playback", "stop_playback", "stop_record", "demo", "stop_demo"
+        "toggle_record",
+        "playback",
+        "stop_playback",
+        "stop_record",
+        "demo",
+        "stop_demo",
+        "controls",
     ]
 
 
@@ -1023,6 +1029,7 @@ class WorldItem(BaseModel):
     display: dict[str, str] | None = None
     elevatorAcousticPhase: ElevatorAcousticPhase | None = None
     editorFields: list[dict] | None = None
+    elevatorControls: dict | None = None
     occupiedOffsets: list[dict[str, int]] = Field(
         default_factory=lambda: [{"x": 0, "y": 0}]
     )
@@ -1393,6 +1400,7 @@ class ItemPianoStatusPacket(BasePacket):
     type: Literal["item_piano_status"]
     itemId: str
     event: Literal[
+        "controls",
         "use_mode_entered",
         "record_started",
         "record_paused",
@@ -1402,6 +1410,7 @@ class ItemPianoStatusPacket(BasePacket):
         "playback_stopped",
     ]
     recordingState: Literal["idle", "recording", "paused", "playback"] | None = None
+    controls: list[dict] = Field(default_factory=list)
 
 
 class ElevatorPassengerPacket(BasePacket):

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable
+from collections.abc import Iterable
 import time
 import uuid
 from typing import Literal, Protocol, TypedDict
@@ -18,6 +19,7 @@ from ....models import (
     ItemPianoNotePacket,
     ItemPianoRecordingPacket,
     ItemPianoStatusPacket,
+    ItemActionDescriptor,
     WorldItem,
 )
 
@@ -66,6 +68,8 @@ class PianoRuntimeHost(Protocol):
 
     def get_client_by_id(self, client_id: str) -> ClientConnection | None: ...
 
+    def iter_clients(self) -> Iterable[ClientConnection]: ...
+
     def client_has_permission(self, client: ClientConnection, key: str) -> bool: ...
 
     def consume_rate_limit(
@@ -75,6 +79,10 @@ class PianoRuntimeHost(Protocol):
     def item_is_on_client_square(
         self, item: WorldItem, client: ClientConnection
     ) -> bool: ...
+
+    def available_actions(
+        self, client: ClientConnection, item: WorldItem
+    ) -> list[ItemActionDescriptor]: ...
 
     def request_state_save(self) -> None: ...
 
@@ -102,6 +110,125 @@ class PianoRuntime:
         self.recording_state_by_item: dict[str, PianoRecordingSession] = {}
         self.playback_tasks_by_item: dict[str, asyncio.Task[None]] = {}
         self.demo_owner_by_item: dict[str, str] = {}
+
+    def controls(self, client: ClientConnection, item: WorldItem) -> list[dict]:
+        """Project current recording ownership, saved-song availability and editable actions."""
+        actions: list[dict] = [
+            {
+                "id": "openHelp",
+                "label": "Open piano help",
+                "shortcut": "?",
+                "tooltip": "Open piano help.",
+            },
+            {
+                "id": "stopUseMode",
+                "label": "Exit piano mode",
+                "shortcut": "Escape",
+                "tooltip": "Stop using the current piano.",
+            },
+        ]
+        usable = (
+            self.host.client_has_permission(client, "item.use")
+            and item.carrierId in (None, client.id)
+            and (
+                item.carrierId == client.id
+                or self.host.item_is_on_client_square(item, client)
+            )
+        )
+        session = self.recording_state_by_item.get(item.id)
+        own_recording = (
+            session is not None and session.get("ownerClientId") == client.id
+        )
+        if usable:
+            if session is None:
+                actions.append(
+                    {
+                        "id": "playDemo",
+                        "label": "Play demo",
+                        "shortcut": "Enter",
+                        "tooltip": "Play the piano demo melody.",
+                        "recordingActions": ["demo"],
+                    }
+                )
+                if isinstance(
+                    self.item_service.piano_songs.get(
+                        str(item.params.get("songId", ""))
+                    ),
+                    dict,
+                ):
+                    actions.append(
+                        {
+                            "id": "playbackRecording",
+                            "label": "Play recording",
+                            "shortcut": "X",
+                            "tooltip": "Play the saved piano recording.",
+                            "recordingActions": ["playback"],
+                        }
+                    )
+            if session is None or own_recording:
+                label = (
+                    "Start recording"
+                    if session is None
+                    else "Resume recording"
+                    if session.get("paused")
+                    else "Pause recording"
+                )
+                actions.append(
+                    {
+                        "id": "toggleRecord",
+                        "label": label,
+                        "shortcut": "Z",
+                        "tooltip": "Start, pause, or resume piano recording.",
+                        "recordingActions": ["toggle_record"],
+                    }
+                )
+                actions.append(
+                    {
+                        "id": "stopPlaybackAndRecording",
+                        "label": "Stop playback or recording",
+                        "shortcut": "C",
+                        "tooltip": "Stop demo playback, recording playback, and active recording.",
+                        "recordingActions": ["stop_playback", "stop_record"],
+                    }
+                )
+        if any(
+            action.id == "edit" for action in self.host.available_actions(client, item)
+        ):
+            actions.extend(
+                [
+                    {
+                        "id": "octaveDown",
+                        "label": "Lower octave",
+                        "shortcut": "-",
+                        "tooltip": "Shift the piano octave down.",
+                        "field": "octave",
+                        "operation": "previous",
+                    },
+                    {
+                        "id": "octaveUp",
+                        "label": "Raise octave",
+                        "shortcut": "=",
+                        "tooltip": "Shift the piano octave up.",
+                        "field": "octave",
+                        "operation": "next",
+                    },
+                ]
+            )
+            from .definition import INSTRUMENT_OPTIONS
+
+            for slot, instrument in enumerate(INSTRUMENT_OPTIONS[:10], start=1):
+                label = instrument.replace("_", " ")
+                actions.append(
+                    {
+                        "id": f"instrumentPreset{slot}",
+                        "label": f"Switch to {label} preset",
+                        "shortcut": str(slot % 10),
+                        "tooltip": f"Switch to instrument preset {slot}: {label}.",
+                        "field": "instrument",
+                        "value": instrument,
+                    }
+                )
+        return actions
 
     @property
     def items(self) -> dict[str, WorldItem]:
@@ -229,6 +356,10 @@ class PianoRuntime:
         self, client: ClientConnection, packet: ItemPianoRecordingPacket
     ) -> None:
         """Apply one recording or playback control action."""
+        if packet.action == "controls":
+            if self.host.consume_rate_limit(client, "piano"):
+                await self.send_status(client, item_id=packet.itemId, event="controls")
+            return
         if packet.action == "stop_demo":
             if self.demo_owner_by_item.get(packet.itemId) == client.id:
                 self._cancel_piano_playback(packet.itemId)
@@ -1001,6 +1132,7 @@ class PianoRuntime:
         *,
         item_id: str,
         event: Literal[
+            "controls",
             "use_mode_entered",
             "record_started",
             "record_paused",
@@ -1020,9 +1152,36 @@ class PianoRuntime:
                 type="item_piano_status",
                 itemId=item_id,
                 event=event,
-                recordingState=recording_state,
+                recordingState=recording_state or self.recording_state_for(item_id),
+                controls=self.controls(client, self.items[item_id])
+                if item_id in self.items and self.items[item_id].type == "piano"
+                else [],
             ),
         )
+        if event != "controls" and item_id in self.items:
+            for viewer in self.host.iter_clients():
+                if viewer is not client:
+                    await self.refresh_controls(viewer, item_id)
+
+    async def refresh_controls(
+        self, client: ClientConnection, item_id: str | None = None
+    ) -> None:
+        """Refresh nearby piano controls after another player or permissions changes."""
+        if not client.world_ready:
+            return
+        for item in tuple(self.items.values()):
+            if (
+                item.type == "piano"
+                and (item_id is None or item.id == item_id)
+                and (
+                    item.carrierId == client.id
+                    or (
+                        item.carrierId is None
+                        and self.host.item_is_on_client_square(item, client)
+                    )
+                )
+            ):
+                await self.send_status(client, item_id=item.id, event="controls")
 
     def remove_item(self, item: WorldItem) -> None:
         """Clear runtime and persisted recording state for a deleted piano."""

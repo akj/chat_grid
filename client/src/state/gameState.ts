@@ -30,6 +30,7 @@ export type WorldItem = {
   display?: Record<string, string>;
   elevatorAcousticPhase?: { id: number; state: 'opening' | 'arriving' | 'closing'; elapsedMs: number; durationMs: number };
   editorFields?: Array<{ id: string; value: string | number | boolean }> | null;
+  elevatorControls?: { title: string; autoOpen: boolean; options: Array<{ id: string; label: string; tooltip?: string }> } | null;
   occupiedOffsets: Array<{ x: number; y: number }>;
 };
 

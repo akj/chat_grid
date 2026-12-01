@@ -52,6 +52,7 @@ export function createPianoBehavior(deps: ItemBehaviorDeps): ItemBehavior {
       controller.releaseHeldNotes();
     },
     canOpenModeCommandPalette: (mode) => mode === 'pianoUse',
+    onModeCommandsOpen: (mode) => { if (mode === 'pianoUse') controller.refreshControls(); },
     getModeKeyUpTarget: (activeMode, returnMode) => {
       if (activeMode === 'pianoUse') return 'pianoUse';
       if (activeMode === 'commandPalette' && returnMode === 'pianoUse') return 'pianoUse';

@@ -321,6 +321,10 @@ class ItemRuntime:
                 return client
         return None
 
+    def iter_clients(self) -> tuple[ClientConnection, ...]:
+        """Iterate currently joined clients for nearby instrument control refreshes."""
+        return tuple(self.clients.values())
+
     async def handle_packet(
         self, client: ClientConnection, packet: ClientPacket
     ) -> bool:
@@ -1875,6 +1879,9 @@ class ItemRuntime:
                 if item.type == "elevator"
                 else None,
                 "editorFields": editor_fields(item),
+                "elevatorControls": self.elevator.destination_controls(item)
+                if item.type == "elevator"
+                else None,
             }
         )
 

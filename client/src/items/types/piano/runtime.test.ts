@@ -5,6 +5,8 @@ import type { PianoSpatialSource } from '../../../audio/pianoSynth';
 import type { SpatialAudioPosition } from '../../../audio/audioEngine';
 import type { WorldItem } from '../../../state/gameState';
 import { PianoController } from './runtime';
+import controls from './controls.fixture.json';
+import { itemPianoStatusSchema } from '../../../network/protocol';
 
 const piano = vi.hoisted(() => {
   class MockPianoSynth {
@@ -80,6 +82,10 @@ function setup() {
     getWallAcousticMix: vi.fn(() => ({ gain: 1, lowpassHz: 20_000 })),
   });
   return { audio, controller, item, items, listener, signalingSend, requestPropertyChange, transmission, updateSpatialAudio };
+}
+
+function project(controller: PianoController, item: WorldItem, ids = controls.map(row => row.id)) {
+  controller.onPianoStatus(itemPianoStatusSchema.parse({type:'item_piano_status',itemId:item.id,event:'controls',controls:[...controls.filter(row => ids.includes(row.id)), {id:'future',label:'Future',shortcut:'',tooltip:'',field:'instrument',operation:'future'}]}));
 }
 
 beforeEach(() => {
@@ -211,6 +217,7 @@ describe('shared piano controls and authoritative demo', () => {
   it('requests demo playback from the server and stops only its own demo on exit', async () => {
     const { controller, item, signalingSend } = setup();
     await controller.startUseMode(item.id);
+    project(controller, item);
     controller.handleModeInput({ code: 'Enter', key: 'Enter', shiftKey: false, ctrlKey: false });
     expect(signalingSend).toHaveBeenLastCalledWith({ type: 'item_piano_recording', itemId: item.id, action: 'demo' });
     expect(piano.MockPianoSynth.instances[0].noteOn).not.toHaveBeenCalled();
@@ -218,10 +225,23 @@ describe('shared piano controls and authoritative demo', () => {
     expect(signalingSend).toHaveBeenLastCalledWith({ type: 'item_piano_recording', itemId: item.id, action: 'stop_demo' });
   });
 
+  it('refreshes current controls on menu entry and uses the server choice value', async () => {
+    const { controller, item, signalingSend, requestPropertyChange } = setup();
+    await controller.startUseMode(item.id);
+    controller.refreshControls();
+    expect(signalingSend).toHaveBeenLastCalledWith({type:'item_piano_recording',itemId:item.id,action:'controls'});
+    controller.onPianoStatus({itemId:item.id,event:'controls',controls:[{id:'serverPreset',label:'Grid preset',shortcut:'',tooltip:'Grid help',field:'instrument',value:'organ'}]});
+    expect(controller.getModeCommands()).toContainEqual(expect.objectContaining({id:'serverPreset',label:'Grid preset',tooltip:'Grid help'}));
+    controller.runModeCommand('serverPreset');
+    expect(requestPropertyChange).toHaveBeenCalledWith(expect.objectContaining({key:'instrument',value:'organ'}));
+    controller.onPianoStatus({itemId:item.id,event:'controls',controls:[]});
+    expect(controller.runModeCommand('serverPreset')).toBe(false);
+  });
+
   it.each(['recording', 'paused'] as const)('blocks keyboard demo and playback in %s state just like the palette', async (recordingState) => {
     const { controller, item, signalingSend, audio } = setup();
     await controller.startUseMode(item.id);
-    controller.onPianoStatus({ itemId: item.id, event: 'record_started', recordingState });
+    controller.onPianoStatus({ itemId: item.id, event: 'record_started', recordingState, controls: [] });
     controller.handleModeInput({ code: 'Enter', key: 'Enter', shiftKey: false, ctrlKey: false });
     controller.handleModeInput({ code: 'KeyX', key: 'x', shiftKey: false, ctrlKey: false });
     expect(signalingSend).not.toHaveBeenCalled();
@@ -258,6 +278,7 @@ it('routes presets and octave shortcuts through the shared accepted-property que
   applyServerItemUiDefinitions({ itemTypes: [{ type: 'piano', editableProperties: ['instrument', 'octave'], propertyMetadata: { instrument: { options: ['piano', 'electric_piano'] } } }] });
   const { controller, item, requestPropertyChange, signalingSend } = setup();
   await controller.startUseMode(item.id);
+  project(controller, item);
   const initial = { ...item.params };
   controller.runModeCommand('instrumentPreset2');
   controller.runModeCommand('octaveUp');

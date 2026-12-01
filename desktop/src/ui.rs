@@ -695,9 +695,7 @@ impl App {
             && packet["event"] == "entered"
             && let Some(id) = browser::occupied_elevator(&self.state)
             && packet["itemId"] == id
-            && self.state.items[id]["params"]["floorZs"]
-                .as_array()
-                .is_some_and(|stops| stops.len() > 2)
+            && self.state.items[id]["elevatorControls"]["autoOpen"] == true
         {
             self.choose_floor();
         }

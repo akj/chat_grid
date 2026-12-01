@@ -847,6 +847,7 @@ class SignalingServer:
                 adminMenuActions=self._build_admin_menu_actions_for_client(client),
             ),
         )
+        await self.item_runtime.piano.refresh_controls(client)
 
     def _connections_for_user(self, user_id: str) -> list[ClientConnection]:
         """Return every authenticated connection for one user, joined or not."""

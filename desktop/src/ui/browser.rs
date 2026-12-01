@@ -17,7 +17,7 @@ pub(super) enum Screen {
     VoiceEffects,
     PianoCommands {
         item_id: String,
-        recording_state: String,
+        controls: Vec<Value>,
     },
     ElevatorFloors {
         item_id: String,
@@ -433,44 +433,20 @@ pub(super) fn rows(screen: &Screen, state: &SessionState) -> Vec<Row> {
                 )
             })
             .collect(),
-        Screen::PianoCommands {
-            item_id,
-            recording_state,
-        } => {
-            let Some(item) = state.items.get(item_id) else {
+        Screen::PianoCommands { item_id, controls } => {
+            if !state.items.contains_key(item_id) {
                 return vec![];
-            };
-            let instruments: Vec<String> = item_type(state, item)
-                .and_then(|definition| {
-                    definition["propertyMetadata"]["instrument"]["options"].as_array()
+            }
+            controls
+                .iter()
+                .map(|command| {
+                    row(
+                        text(command, "id"),
+                        format!("{}: {}", text(command, "label"), text(command, "shortcut")),
+                        text(command, "tooltip"),
+                    )
                 })
-                .map(|options| {
-                    options
-                        .iter()
-                        .filter_map(|option| option.as_str().map(str::to_owned))
-                        .collect()
-                })
-                .unwrap_or_default();
-            let demo = state
-                .welcome
-                .as_ref()
-                .and_then(|welcome| welcome["serverInfo"]["capabilities"].as_array())
-                .is_some_and(|capabilities| capabilities.iter().any(|value| value == "piano_demo"));
-            chatgrid::piano::command_descriptors(
-                recording_state,
-                &instruments,
-                can_edit_item(state, item),
-            )
-            .into_iter()
-            .filter(|command| command.id != "playDemo" || demo)
-            .map(|command| {
-                row(
-                    &command.id,
-                    format!("{}: {}", command.label, command.shortcut),
-                    &command.tooltip,
-                )
-            })
-            .collect()
+                .collect()
         }
         Screen::GridCommands
         | Screen::Grid
@@ -866,48 +842,16 @@ pub(super) fn elevator_floors(state: &SessionState, id: &str) -> Option<(String,
         return None;
     }
     let car = state.items.get(id)?;
-    let params = &car["params"];
-    let x = car["x"].as_i64()?;
-    let y = car["y"].as_i64()?;
-    let moving = params["state"] == "moving";
-    let reference = if moving {
-        params["targetZ"].as_i64()?
-    } else {
-        params["currentZ"].as_i64().or(car["z"].as_i64())?
-    };
-    let name = |z| {
-        state
-            .platforms
-            .values()
-            .find(|p| contains_position(p, x, y, z))
-            .and_then(|p| p["name"].as_str())
-            .unwrap_or("open air")
-    };
-    let label = if moving {
-        "traveling to"
-    } else {
-        "current stop"
-    };
-    let title = format!("Choose floor, {label} {}, {reference}", name(reference));
-    let stops: std::collections::BTreeSet<_> = params["floorZs"]
+    let controls = &car["elevatorControls"];
+    let title = controls["title"].as_str()?.to_owned();
+    let rows = controls["options"]
         .as_array()?
         .iter()
-        .filter_map(Value::as_i64)
-        .collect();
-    let rows = stops
-        .into_iter()
-        .filter(|z| *z != reference)
-        .map(|z| {
-            let direction = match (moving, z > reference) {
-                (true, true) => "above destination",
-                (true, false) => "below destination",
-                (false, true) => "up",
-                (false, false) => "down",
-            };
+        .map(|option| {
             row(
-                &z.to_string(),
-                format!("{}, {z}, {direction}", name(z)),
-                &format!("Request this elevator stop at height {z}."),
+                text(option, "id"),
+                text(option, "label"),
+                text(option, "tooltip"),
             )
         })
         .collect();
@@ -1025,24 +969,55 @@ mod tests {
         assert!(!item_at(&lift, 5, 6, 40));
     }
     #[test]
-    fn rider_floor_choices_follow_the_car_and_distinguish_open_air() {
+    fn rider_floor_choices_render_the_server_projection() {
         use serde_json::json;
         let mut state = super::SessionState::default();
         state.apply(&json!({"type":"welcome","player":{"id":"self","x":3,"y":4,"z":0,"facingDeg":0,"acousticZoneId":"elevator:c"},"items":[{"id":"c","type":"elevator","x":3,"y":4,"z":0,"params":{"floorZs":[40,0,20],"currentZ":0,"state":"door_open"}}],"platforms":[{"id":"lower","name":"Lobby","startX":2,"endX":5,"startY":4,"endY":4,"z":0},{"id":"upper","name":"Studio","startX":3,"endX":3,"startY":3,"endY":5,"z":40}]})).unwrap();
+        let fixtures: Value = serde_json::from_str(include_str!(
+            "../../../client/src/items/types/elevator/destinations.fixture.json"
+        ))
+        .unwrap();
+        state.items.get_mut("c").unwrap()["elevatorControls"] = fixtures["parked"].clone();
         let (title, rows) = super::elevator_floors(&state, "c").unwrap();
-        assert_eq!(title, "Choose floor, current stop Lobby, 0");
+        assert_eq!(title, "Choose floor, current stop Studio, 20");
         assert_eq!(
             rows.iter().map(|r| r.label.as_str()).collect::<Vec<_>>(),
-            ["open air, 20, up", "Studio, 40, up"]
+            ["Ground, 0, down", "open air, 40, up", "open air, 60, up"]
         );
         state.items.get_mut("c").unwrap()["params"]["state"] = json!("moving");
         state.items.get_mut("c").unwrap()["params"]["targetZ"] = json!(20);
+        state.items.get_mut("c").unwrap()["elevatorControls"] = fixtures["moving"].clone();
         let (title, rows) = super::elevator_floors(&state, "c").unwrap();
-        assert_eq!(title, "Choose floor, traveling to open air, 20");
-        assert_eq!(rows[0].label, "Lobby, 0, below destination");
-        assert_eq!(rows[1].label, "Studio, 40, above destination");
+        assert_eq!(title, "Choose floor, traveling to open air, 40");
+        assert_eq!(rows[0].label, "Ground, 0, below destination");
+        assert_eq!(rows[2].label, "open air, 60, above destination");
         state.player.as_mut().unwrap().acoustic_zone_id = "floor:0".into();
         assert!(super::elevator_floors(&state, "c").is_none());
+    }
+
+    #[test]
+    fn piano_command_rows_use_canonical_server_labels_and_help() {
+        let mut state = state();
+        state
+            .items
+            .insert("piano".into(), json!({"id":"piano","type":"piano"}));
+        let controls: Vec<Value> = serde_json::from_str(include_str!(
+            "../../../client/src/items/types/piano/controls.fixture.json"
+        ))
+        .unwrap();
+        let rows = rows(
+            &Screen::PianoCommands {
+                item_id: "piano".into(),
+                controls,
+            },
+            &state,
+        );
+        assert_eq!(rows[0].label, "Play demo: Enter");
+        assert_eq!(rows[3].label, "Switch to electric piano preset: 2");
+        assert_eq!(
+            rows[3].tooltip,
+            "Switch to instrument preset 2: electric piano."
+        );
     }
     use super::*;
     fn state() -> SessionState {

@@ -1,0 +1,6 @@
+[
+  {"id":"playDemo","label":"Play demo","shortcut":"Enter","tooltip":"Play the piano demo melody.","recordingActions":["demo"]},
+  {"id":"toggleRecord","label":"Start recording","shortcut":"Z","tooltip":"Start, pause, or resume piano recording.","recordingActions":["toggle_record"]},
+  {"id":"octaveUp","label":"Raise octave","shortcut":"=","tooltip":"Shift the piano octave up.","field":"octave","operation":"next"},
+  {"id":"instrumentPreset2","label":"Switch to electric piano preset","shortcut":"2","tooltip":"Switch to instrument preset 2: electric piano.","field":"instrument","value":"electric_piano"}
+]
