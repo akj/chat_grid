@@ -37,23 +37,6 @@ fn supported_control(row: &Value) -> bool {
     known_operation && known_actions && known_value
 }
 
-#[cfg(test)]
-mod control_tests {
-    use super::*;
-
-    #[test]
-    fn future_controls_cannot_submit_an_unrecognized_edit() {
-        let controls: Vec<Value> = serde_json::from_str(include_str!(
-            "../../../client/src/items/types/piano/controls.fixture.json"
-        ))
-        .unwrap();
-        assert!(controls.iter().all(supported_control));
-        assert!(!supported_control(&json!({"operation":"future"})));
-        assert!(!supported_control(&json!({"recordingActions":["future"]})));
-        assert!(!supported_control(&json!({"value":{"future":true}})));
-    }
-}
-
 impl App {
     pub(super) fn release_piano_keys(&mut self) {
         let Some(piano) = self.piano.as_mut() else {
@@ -429,5 +412,22 @@ impl App {
         }) {
             self.stop_piano(true, false);
         }
+    }
+}
+
+#[cfg(test)]
+mod control_tests {
+    use super::*;
+
+    #[test]
+    fn future_controls_cannot_submit_an_unrecognized_edit() {
+        let controls: Vec<Value> = serde_json::from_str(include_str!(
+            "../../../client/src/items/types/piano/controls.fixture.json"
+        ))
+        .unwrap();
+        assert!(controls.iter().all(supported_control));
+        assert!(!supported_control(&json!({"operation":"future"})));
+        assert!(!supported_control(&json!({"recordingActions":["future"]})));
+        assert!(!supported_control(&json!({"value":{"future":true}})));
     }
 }
