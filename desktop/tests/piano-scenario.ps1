@@ -57,7 +57,7 @@ foreach ($character in 'Manage items'.ToCharArray()) {
 }
 Invoke-Element (Find-NamedElement $actions 'Manage items: Z')
 $actions = Find-NamedElement $window 'Menu' -ControlType ([Windows.Automation.ControlType]::List)
-Find-NamedElement $actions 'Edit' | Out-Null
-Find-NamedElement $actions 'Pick up' | Out-Null
+Find-NamedElement $actions 'Edit item' | Out-Null
+Find-NamedElement $actions 'Pick up item' | Out-Null
 
 Write-Output 'PASS: native piano entry, preset routing, live keys, repeat-safe recording/pause/resume, recording policy, playback, demo and exit.'
