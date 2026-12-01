@@ -105,11 +105,13 @@ mod tests {
 
     #[test]
     fn server_limits_leave_room_for_supplementary_characters_in_native_controls() {
-        let mut state = crate::session::SessionState::default();
-        state.welcome = Some(json!({"worldConfig":{"textPolicy":{
-            "nicknameMaxLength":32,"nicknameInputMaxLength":4096,
-            "messageMaxLength":500,"composeMaxLength":4096
-        }}}));
+        let state = crate::session::SessionState {
+            welcome: Some(json!({"worldConfig":{"textPolicy":{
+                "nicknameMaxLength":32,"nicknameInputMaxLength":4096,
+                "messageMaxLength":500,"composeMaxLength":4096
+            }}})),
+            ..Default::default()
+        };
         assert_eq!(text_control_limit(&state, "nicknameMaxLength"), 64);
         assert_eq!(text_control_limit(&state, "nicknameInputMaxLength"), 8192);
         assert_eq!(text_control_limit(&state, "messageMaxLength"), 1000);
