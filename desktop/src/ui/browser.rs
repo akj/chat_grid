@@ -48,8 +48,8 @@ pub(super) enum Screen {
         action: String,
         users: Vec<Value>,
     },
-    Whiteboard {
-        item_id: String,
+    Interaction {
+        view: Value,
     },
     WorldObjects {
         kind: Kind,
@@ -87,10 +87,6 @@ pub(super) enum Screen {
     BuilderOptions {
         key: String,
         options: Vec<Value>,
-    },
-    WhiteboardEntry {
-        item_id: String,
-        entry_id: String,
     },
 }
 
@@ -652,38 +648,18 @@ pub(super) fn rows(screen: &Screen, state: &SessionState) -> Vec<Row> {
                 )
             })
             .collect(),
-        Screen::Whiteboard { item_id } => {
-            let Some(item) = state.items.get(item_id) else {
-                return vec![];
-            };
-            let mut rows: Vec<Row> = item["params"]["entries"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .map(|entry| {
-                    row(
-                        text(entry, "id"),
-                        text(entry, "text"),
-                        "Enter offers Replace message or Erase message.",
-                    )
-                })
-                .collect();
-            let maximum = item_type(state, item)
-                .and_then(|definition| definition["interactionMetadata"]["maxEntries"].as_u64())
-                .unwrap_or(0) as usize;
-            if rows.len() < maximum {
-                rows.push(row(
-                    "add",
-                    "Add message",
-                    "Write a message on the whiteboard.",
-                ));
-            }
-            rows
-        }
-        Screen::WhiteboardEntry { .. } => vec![
-            row("replace", "Replace message", "Replace this message."),
-            row("remove", "Erase message", "Erase this message."),
-        ],
+        Screen::Interaction { view, .. } => view["rows"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|entry| {
+                row(
+                    text(entry, "id"),
+                    text(entry, "label"),
+                    text(entry, "tooltip"),
+                )
+            })
+            .collect(),
     }
 }
 
@@ -1256,35 +1232,16 @@ mod tests {
     }
 
     #[test]
-    fn whiteboard_add_row_uses_the_server_limit() {
-        let mut state = state();
-        state.items.insert("board".into(),json!({"id":"board","type":"whiteboard","params":{"entries":[{"id":"a","text":"A"},{"id":"b","text":"B"}]}}));
-        assert_eq!(
-            rows(
-                &Screen::Whiteboard {
-                    item_id: "board".into()
-                },
-                &state
-            )
-            .len(),
-            2
-        );
-        state.items.get_mut("board").unwrap()["params"]["entries"]
-            .as_array_mut()
-            .unwrap()
-            .pop();
-        assert_eq!(
-            rows(
-                &Screen::Whiteboard {
-                    item_id: "board".into()
-                },
-                &state
-            )
-            .last()
-            .unwrap()
-            .id,
-            "add"
-        );
+    fn ordinary_interactions_render_server_rows_without_item_rules() {
+        let state = state();
+        let view: Value = serde_json::from_str(include_str!(
+            "../../../client/src/items/fixtures/ordinary-interaction.json"
+        ))
+        .unwrap();
+        let rows = rows(&Screen::Interaction { view }, &state);
+        assert_eq!(rows[0].id, "write");
+        assert_eq!(rows[0].label, "Write a note");
+        assert_eq!(rows[0].tooltip, "Enter writes a short note.");
     }
     #[test]
     fn user_list_readout_keeps_volume_direction_places_and_carried_items() {

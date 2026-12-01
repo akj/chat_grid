@@ -714,8 +714,19 @@ const worldRestoredSchema = z.object({
 export type CheckpointSummary = z.infer<typeof checkpointSummarySchema>;
 export type CheckpointPreview = z.infer<typeof checkpointPreviewSchema>;
 
-export const whiteboardResultSchema = z.object({
-  type: z.literal('whiteboard_result'), itemId: z.string(), requestId: z.string(), ok: z.boolean(), message: z.string(),
+const itemInteractionActionSchema = z.object({id:z.string(),data:z.record(z.string(),z.string()).default({})});
+const itemInteractionRowSchema = z.object({id:z.string(),label:z.string(),tooltip:z.string(),action:itemInteractionActionSchema,shortcut:z.string().default('')});
+export const itemInteractionViewSchema = z.object({
+  id:z.string(),kind:z.enum(['list','text','confirm']),title:z.string(),message:z.string().default(''),
+  rows:z.array(itemInteractionRowSchema).default([]),commands:z.array(itemInteractionRowSchema).default([]),
+  back:itemInteractionActionSchema.nullish(),refresh:itemInteractionActionSchema.nullish(),submit:itemInteractionActionSchema.nullish(),
+  label:z.string().default('Text'),value:z.string().default(''),maxLength:z.number().int().min(1).max(10000).default(1000),submitLabel:z.string().default('Save'),
+});
+export type ItemInteractionView = z.infer<typeof itemInteractionViewSchema>;
+export type ItemInteractionAction = z.infer<typeof itemInteractionActionSchema>;
+export const itemInteractionResultSchema = z.object({
+  type:z.literal('item_interaction_result'),itemId:z.string(),requestId:z.string().nullish(),ok:z.boolean(),message:z.string().default(''),
+  view:itemInteractionViewSchema.nullish(),close:z.boolean().default(false),
 });
 
 export const builderAuthoringResultSchema = z.object({
@@ -734,7 +745,7 @@ export type BuilderAuthoring = {
 
 export const incomingMessageSchema = z.discriminatedUnion('type', [
   builderAuthoringResultSchema,
-  whiteboardResultSchema,
+  itemInteractionResultSchema,
   authRequiredSchema,
   authResultSchema,
   sessionReplacedSchema,
@@ -802,7 +813,7 @@ export type DoorAction = {
 };
 export type OutgoingMessage =
   | BuilderAuthoring
-  | { type: 'whiteboard_action'; itemId: string; requestId: string; action: 'add' | 'replace' | 'remove'; text?: string; entryId?: string; expectedText?: string }
+  | { type: 'item_interaction'; itemId: string; requestId: string; action: ItemInteractionAction; value?: string }
   | { type: 'elevator_select_floor'; itemId: string; z: number }
   | DoorAction
   | { type: 'checkpoint_action'; action: 'capture' | 'list' | 'preview' | 'restore'; requestId?: string; label?: string; checkpointId?: string; page?: number; worldRevision?: string }

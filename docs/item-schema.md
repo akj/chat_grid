@@ -392,3 +392,7 @@ phase `id`, `state`, sampled `elapsedMs` and total `durationMs`. This transient
 presentation data is excluded from persisted items and checkpoint data. The
 server refreshes it for full world snapshots and item upserts. Clients use it to
 continue cabin transmission fades across late joins and reconnects.
+Ordinary item interaction views are runtime presentation, not persisted item
+properties. Plugins author list/text/confirm views and opaque actions; whiteboard
+entries remain `{id, text}` records in `params.entries` with stable IDs. Authoring
+limits and conflict checks remain server-owned even when a client bypasses UI.

@@ -39,10 +39,8 @@ pub(super) enum TextAction {
         key: String,
         numeric: bool,
     },
-    Whiteboard {
-        item_id: String,
-        entry_id: Option<String>,
-        expected: String,
+    Interaction {
+        action: Value,
     },
 }
 
@@ -52,6 +50,11 @@ pub(super) enum Request {
         message: String,
         packet: Value,
         operation: super::entity_builder::Confirmation,
+    },
+    InteractionConfirm {
+        title: String,
+        message: String,
+        action: Value,
     },
     MicrophoneGain,
     Server,
@@ -143,6 +146,22 @@ fn dispatch(state: &Rc<RefCell<App>>) {
                 app.entity_confirmation(packet, operation);
             }
         }
+        Request::InteractionConfirm {
+            title,
+            message,
+            action,
+        } => {
+            let accepted = forms::confirm(&frame, &title, &message);
+            let mut app = state.borrow_mut();
+            app.dialog_active = false;
+            if valid(&app, pending.generation) {
+                if accepted {
+                    app.send_interaction(action, None);
+                } else {
+                    app.interaction_back();
+                }
+            }
+        }
         Request::ConfirmTravelatorDelete => {
             let accepted = forms::confirm(&frame, "Delete travelator?", "Delete this travelator?");
             let mut app = state.borrow_mut();
@@ -232,10 +251,12 @@ fn dispatch(state: &Rc<RefCell<App>>) {
             );
             let mut app = state.borrow_mut();
             app.dialog_active = false;
-            if let Some(value) = value
-                && valid(&app, pending.generation)
-            {
-                apply_text(&mut app, action, value);
+            if valid(&app, pending.generation) {
+                if let Some(value) = value {
+                    apply_text(&mut app, action, value);
+                } else if matches!(action, TextAction::Interaction { .. }) {
+                    app.interaction_back();
+                }
             }
         }
         Request::Confirm {
@@ -331,26 +352,7 @@ fn apply_text(app: &mut App, action: TextAction, value: String) {
             };
             app.queue_property(&item_id, &key, value);
         }
-        TextAction::Whiteboard {
-            item_id,
-            entry_id,
-            expected,
-        } => {
-            let key = (item_id.clone(), entry_id.clone().unwrap_or_default());
-            app.board_drafts.insert(key.clone(), value.clone());
-            let request_id = app.next_request_id("board");
-            let mut packet = json!({"type":"whiteboard_action","itemId":item_id,"requestId":request_id,"action":if entry_id.is_some(){"replace"}else{"add"},"text":value});
-            if let Some(entry_id) = entry_id {
-                packet["entryId"] = json!(entry_id);
-                packet["expectedText"] = json!(expected);
-            }
-            if app.send(packet) {
-                app.board_requests.insert(
-                    request_id,
-                    super::navigation::BoardRequest { key, text: value },
-                );
-            }
-        }
+        TextAction::Interaction { action } => app.send_interaction(action, Some(value)),
     }
 }
 

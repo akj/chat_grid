@@ -155,6 +155,7 @@ def build_item_module(
     validate_update: Any,
     use_item: Any,
     secondary_use_item: Any = None,
+    interact: Any = None,
     include_emit_controls: bool = True,
     validate_shared_emit: bool = True,
     always_visible_emit_keys: tuple[str, ...] = (),
@@ -166,6 +167,8 @@ def build_item_module(
     }
     exports["validate_update"] = validate_update
     exports["use_item"] = use_item
+    if interact is not None:
+        exports["interact"] = interact
     if secondary_use_item is not None:
         exports["secondary_use_item"] = secondary_use_item
 

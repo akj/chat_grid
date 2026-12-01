@@ -14,11 +14,6 @@ pub(super) struct PropertyRequest {
     pub feedback: crate::sound::UiCue,
 }
 
-pub(super) struct BoardRequest {
-    pub key: (String, String),
-    pub text: String,
-}
-
 impl App {
     pub(super) fn listen_scope(&self) -> (&str, &str) {
         let grid = self
@@ -170,7 +165,7 @@ impl App {
         self.cancel_builder_pin();
         self.cancel_door_context();
         let rows = self.rows_for(&screen);
-        if rows.is_empty() {
+        if rows.is_empty() && !matches!(screen, Screen::Interaction { .. }) {
             self.close_screen();
             self.say(
                 match screen {
@@ -220,8 +215,7 @@ impl App {
             Screen::ItemActions { .. } => "Item actions",
             Screen::UserActions { .. } => "User actions",
             Screen::Targets { .. } => "Choose user",
-            Screen::Whiteboard { .. } => "Whiteboard",
-            Screen::WhiteboardEntry { .. } => "Message actions",
+            Screen::Interaction { ref view, .. } => browser::text(view, "title"),
             _ => "Choose item",
         });
         self.menu.update_labelled(
@@ -304,6 +298,20 @@ impl App {
         if key.control_down() || key.alt_down() || key.meta_down() {
             return false;
         }
+        if key.get_key_code() == Some(WXK_RETURN)
+            && key.shift_down()
+            && let Screen::Interaction { view, .. } = &self.screen
+        {
+            if let Some(command) = view["commands"]
+                .as_array()
+                .and_then(|rows| rows.iter().find(|row| row["shortcut"] == "Shift+Enter"))
+            {
+                self.send_interaction(command["action"].clone(), None);
+            } else {
+                self.ui_cue(crate::sound::UiCue::Cancel);
+            }
+            return true;
+        }
         match key.get_key_code().unwrap_or_default() {
             WXK_RETURN => {
                 self.activate_menu();
@@ -380,9 +388,7 @@ impl App {
                     Screen::Properties { item_id, .. } => {
                         self.open_screen(Screen::ItemActions { item_id })
                     }
-                    Screen::WhiteboardEntry { item_id, .. } => {
-                        self.open_screen(Screen::Whiteboard { item_id })
-                    }
+                    Screen::Interaction { .. } => self.interaction_back(),
                     _ => self.close_screen(),
                 };
                 self.ui_cue(crate::sound::UiCue::Cancel);
@@ -657,38 +663,12 @@ impl App {
                 }
                 _ => {}
             },
-            Screen::Whiteboard { item_id } => {
-                if id == "add" {
-                    self.write_whiteboard(&item_id, None);
-                } else {
-                    if let Some(entry) = self.board_entry(&item_id, &id) {
-                        self.board_expected.insert(
-                            (item_id.clone(), id.clone()),
-                            browser::text(entry, "text").into(),
-                        );
-                    }
-                    self.open_screen(Screen::WhiteboardEntry {
-                        item_id,
-                        entry_id: id,
-                    });
-                }
-            }
-            Screen::WhiteboardEntry { item_id, entry_id } => {
-                if id == "replace" {
-                    self.write_whiteboard(&item_id, Some(&entry_id));
-                } else if id == "remove"
-                    && let Some(entry) = self.board_entry(&item_id, &entry_id)
+            Screen::Interaction { view, .. } => {
+                if let Some(row) = view["rows"]
+                    .as_array()
+                    .and_then(|rows| rows.iter().find(|row| row["id"] == id))
                 {
-                    let expected = self
-                        .board_expected
-                        .get(&(item_id.clone(), entry_id.clone()))
-                        .cloned()
-                        .unwrap_or_else(|| browser::text(entry, "text").into());
-                    let request_id = self.next_request_id("board");
-                    self.request_dialog(dialogs::Request::Confirm {
-                        title:"Erase message?".into(), message:"Erase the selected message?".into(),
-                        packet:json!({"type":"whiteboard_action","itemId":item_id,"requestId":request_id,"action":"remove","entryId":entry_id,"expectedText":expected}), close:false,
-                    });
+                    self.send_interaction(row["action"].clone(), None);
                 }
             }
             Screen::Grid
@@ -920,57 +900,6 @@ impl App {
         });
     }
 
-    fn board_entry(&self, item_id: &str, entry_id: &str) -> Option<&Value> {
-        self.state.items.get(item_id)?["params"]["entries"]
-            .as_array()?
-            .iter()
-            .find(|entry| entry["id"] == entry_id)
-    }
-
-    fn write_whiteboard(&mut self, item_id: &str, entry_id: Option<&str>) {
-        let expected = entry_id
-            .and_then(|id| self.board_entry(item_id, id))
-            .map(|entry| browser::text(entry, "text").to_owned())
-            .unwrap_or_default();
-        let key = (item_id.to_owned(), entry_id.unwrap_or_default().to_owned());
-        let expected = self
-            .board_expected
-            .entry(key.clone())
-            .or_insert(expected)
-            .clone();
-        let initial = self
-            .board_drafts
-            .get(&key)
-            .cloned()
-            .unwrap_or_else(|| expected.clone());
-        let maximum = self
-            .state
-            .items
-            .get(item_id)
-            .and_then(|item| browser::item_type(&self.state, item))
-            .and_then(|definition| definition["interactionMetadata"]["maxMessageLength"].as_u64())
-            .unwrap_or(0) as usize;
-        if maximum == 0 {
-            self.say(
-                "The server did not provide whiteboard writing limits.",
-                true,
-            );
-            return;
-        }
-        self.request_dialog(dialogs::Request::Text {
-            title: "Whiteboard message".into(),
-            label: "Message".into(),
-            initial,
-            maximum,
-            controls: None,
-            action: dialogs::TextAction::Whiteboard {
-                item_id: item_id.into(),
-                entry_id: entry_id.map(str::to_owned),
-                expected,
-            },
-        });
-    }
-
     pub(super) fn present_navigation(
         &mut self,
         packet: &Value,
@@ -1005,24 +934,6 @@ impl App {
                     self.say(message, true);
                     self.ui_cue(crate::sound::UiCue::Cancel);
                 }
-            } else if packet["ok"] == true
-                && matches!(browser::text(packet, "action"), "use" | "secondary_use")
-            {
-                let item_id = browser::text(packet, "itemId");
-                if self
-                    .state
-                    .items
-                    .get(item_id)
-                    .is_some_and(|item| item["type"] == "whiteboard")
-                {
-                    if packet["action"] == "secondary_use" {
-                        self.write_whiteboard(item_id, None);
-                    } else {
-                        self.open_screen(Screen::Whiteboard {
-                            item_id: item_id.into(),
-                        });
-                    }
-                }
             }
         }
         if matches!(kind, "item_transfer_targets" | "item_hand_targets") {
@@ -1040,27 +951,10 @@ impl App {
                 });
             }
         }
-        if kind == "whiteboard_result"
-            && let Some(request) = self
-                .board_requests
-                .remove(browser::text(packet, "requestId"))
-        {
-            if packet["ok"] == true && self.board_drafts.get(&request.key) == Some(&request.text) {
-                self.board_drafts.remove(&request.key);
-                self.board_expected.remove(&request.key);
-            } else if packet["ok"] != true {
-                self.say("Your draft was kept.", false);
-            }
+        if kind == "item_interaction_result" {
+            self.present_interaction(packet);
         }
-        if kind == "whiteboard_result" && packet["ok"] == true {
-            let item_id = browser::text(packet, "itemId");
-            if matches!(&self.screen,Screen::Whiteboard{item_id:selected}|Screen::WhiteboardEntry{item_id:selected,..} if selected==item_id)
-            {
-                self.open_screen(Screen::Whiteboard {
-                    item_id: item_id.into(),
-                });
-            }
-        }
+        self.reconcile_interaction();
         if matches!(kind, "update_position" | "teleport_complete")
             && self
                 .state

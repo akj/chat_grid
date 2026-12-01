@@ -265,3 +265,14 @@ Both clients interpolate locally for continuous playback. Cabin and landing
 passenger notices are targeted by the server when boarding or leaving succeeds,
 including an exit that falls to a lower platform. Chimes and door recordings
 continue to use the existing server sound packets and direction selection.
+### Ordinary item interactions
+
+An item plugin can return an interaction view from use/secondary use and expose
+an `interact(item, action, value)` callback via `build_item_module`. Views use
+shared list/text/confirm descriptions; clients only present them and return
+opaque actions. `ItemRuntime` rechecks permission and current item access for
+every request and persists validated plugin mutations through the normal item
+path. Read-only navigation does not consume the edit budget. Message conflict
+context stays unchanged while a text or confirmation view is open. The shared
+`client/src/items/fixtures/ordinary-interaction.json` and a test-only review-note plugin
+exercise a second interaction without another production client mode.
