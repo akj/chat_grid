@@ -5,6 +5,11 @@
 `item_actions` accepts a correlated `requestId`, an optional `itemId`, and `nearby` to select held items and items on the caller's square. The grid replies with `item_actions_result`, containing an `items` map from item ID to ordered action rows with stable `id`, `label` and `tooltip` values. A missing item produces an empty map. A present item with no applicable actions has an empty list.
 
 The web and Windows clients request this projection for item menus and keyboard selection, then refresh the selected item's eligibility when an action is activated. Remote edit, duplication and transfer follow the current grants. Pickup requires proximity. Delete is omitted for a moving elevator or one occupied by any player. Inspection remains available locally. Existing mutation packets validate the live state again when executed, including after a confirmation or target-selection screen.
+## Browser World Builder field sessions
+
+The browser uses `builder_authoring` inspections and revision-bound `set` requests for wall, door and ambiance properties. It presents the returned fields, current values, display values, limits, choices and help through the existing global controls. Repeated arrow and Page keys queue behind the previous reply and adjust the latest accepted value. Rejected changes preserve canonical world state and refresh the available fields.
+
+Wall and ambiance creation/deletion retain their existing packets. Door placement and deletion retain the existing door menu. PIN entry stays private, confirms the new PIN, and plays digit beeps. The confirmed PIN is sent through the authoring request's `pin` field and is excluded from public field values.
 
 ## Replaced login sessions
 

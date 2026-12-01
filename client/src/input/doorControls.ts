@@ -1,5 +1,5 @@
 import type { BuilderField } from '../state/builderCatalog';
-import type { DoorAction, IncomingMessage } from '../network/protocol';
+import type { BuilderAuthoring, DoorAction, IncomingMessage } from '../network/protocol';
 import type { WallStructure } from '../state/gameState';
 import type { OptionSelectorRequest } from './optionSelector';
 import type { ConfirmationRequest } from './confirmationController';
@@ -12,6 +12,7 @@ type Result = Extract<IncomingMessage, { type: 'door_action_result' }>;
 type Deps = {
   getFields: () => BuilderField[];
   send: (packet: DoorAction) => void;
+  sendBuilder: (packet: BuilderAuthoring) => void;
   setMode: (mode: GameMode) => void;
   getMode: () => GameMode;
   getWall: (id: string) => WallStructure | undefined;
@@ -256,6 +257,8 @@ export function createDoorControls(deps: Deps) {
       submitLabel: 'Enter',
     } : null,
     handleSettingsInput: settings.handleInput,
+    handleAuthoringResult: settings.handleAuthoringResult,
+    reconcileWorld: settings.reconcileWorld,
     getSettingsTextEntry: settings.getTextEntry,
     setSettingsText: settings.setText,
     isSecretSettingsEdit: settings.isSecretEdit,

@@ -5,6 +5,8 @@ const sharedDoorFields = builderFieldSchema.array().parse(JSON.parse(readFileSyn
 import { describe, expect, it, vi } from 'vitest';
 import { applyTextInput, mapTextInputKey } from './textInput';
 import { createDoorSettingsController } from './doorSettingsController';
+import type { BuilderAuthoring, IncomingMessage } from '../network/protocol';
+import type { ProjectedBuilderField } from './builderFieldSession';
 import type { GameMode, WallDoor, WallStructure } from '../state/gameState';
 
 function setup(keypad = true, fields = sharedDoorFields) {
@@ -23,7 +25,7 @@ function setup(keypad = true, fields = sharedDoorFields) {
   };
   const wall = { id: 'w', orientation: 'horizontal', doors: [door] } as WallStructure;
   let mode: GameMode = 'normal';
-  const send = vi.fn();
+  const send = vi.fn<(packet: BuilderAuthoring) => void>();
   const choose = vi.fn();
   const status = vi.fn();
   const keypadSound = vi.fn().mockResolvedValue(undefined);
@@ -39,12 +41,16 @@ function setup(keypad = true, fields = sharedDoorFields) {
     textState.nicknameInput = result.newString;
     textState.cursorPos = result.newCursorPos;
   });
-  const controller = createDoorSettingsController({ getFields: () => fields,
+  const controller = createDoorSettingsController({ sendBuilder: (packet) => {
+    if (packet.action === 'inspect') respond(packet);
+    else send(packet);
+  }, getFields: () => fields,
     textState,
     setReplaceTextOnNextType: vi.fn(),
     applyTextInputEdit: edit,
-    send,
+    send: vi.fn(),
     choose,
+    confirm: vi.fn(),
     status,
     cue: vi.fn(),
     blip: vi.fn(),
@@ -54,18 +60,24 @@ function setup(keypad = true, fields = sharedDoorFields) {
       mode = next;
     },
   });
+  let revision = 0;
+  function respond(packet: BuilderAuthoring, ok = true) {
+    const projected: ProjectedBuilderField[] = fields.filter((field) => field.context !== 'list' && field.context !== 'draft' && field.id !== 'delete'
+      && (door.hasPin || field.id !== 'clearPin')
+      && (door.unlockMode === 'keypad' || !['keypadSides', 'pinRequiredFor', 'unlockTimeoutSeconds'].includes(field.id)))
+      .map((field) => ({ ...field, value: (door as unknown as Record<string, string | number | boolean>)[field.id],
+        ...(field.id === 'pin' ? { value: undefined, displayValue: door.hasPin ? 'Set' : 'Unset' } : {}),
+        ...(field.id === 'keypadSides' ? { options: [{ id: 'both', label: 'Both' }, { id: 'negative', label: 'South' }, { id: 'positive', label: 'North' }] } : {}) }));
+    const reply: Extract<IncomingMessage, { type: 'builder_authoring_result' }> = {
+      type: 'builder_authoring_result', requestId: packet.requestId, action: packet.action, kind: 'door',
+      ok, message: ok ? '' : 'The door changed. Try again.', targetId: 'd', parentId: 'w',
+      entity: { ...door }, fields: projected, revision: String(++revision),
+    };
+    controller.handleAuthoringResult(reply);
+  }
   controller.open(wall, door, back);
   const key = (code: string, value = code) => controller.handleInput(mode, code, value);
-  const reply = (ok = true) =>
-    controller.result({
-      type: 'door_action_result',
-      action: 'update',
-      ok,
-      structureId: 'w',
-      doorId: 'd',
-      message: ok ? 'Updated.' : 'The door changed. Try again.',
-      keypadActive: false,
-    });
+  const reply = (ok = true) => respond(send.mock.lastCall![0], ok);
   return { door, wall, edit, controller, send, choose, status, keypadSound, back, key, reply, mode: () => mode };
 }
 
@@ -76,14 +88,14 @@ describe('native door settings', () => {
     fields.find((field) => field.id === 'unlockTimeoutSeconds')!.range = { min: 0, max: 20, step: 2 };
     const test = setup(true, fields);
     expect(test.status).toHaveBeenLastCalledWith('Door settings. Door label, Studio');
-    for (let i = 0; i < 5; i++) test.key('ArrowDown');
+    for (let i = 0; i < 6; i++) test.key('ArrowDown');
     test.key('ArrowRight');
-    expect(test.send).toHaveBeenLastCalledWith(expect.objectContaining({ unlockTimeoutSeconds: 2 }));
+    expect(test.send).toHaveBeenLastCalledWith(expect.objectContaining({ field: 'unlockTimeoutSeconds', value: 2 }));
   });
 
   it('reads help for the selected keypad property without editing it', () => {
     const test = setup();
-    for (let i = 0; i < 3; i++) test.key('ArrowDown');
+    for (let i = 0; i < 4; i++) test.key('ArrowDown');
     test.key('Space', ' ');
     expect(test.status).toHaveBeenLastCalledWith(expect.stringContaining('Options: Both, South, North.'));
     test.key('ArrowDown');
@@ -99,7 +111,7 @@ describe('native door settings', () => {
     test.key('Enter');
     test.controller.setText('Music room', 10);
     test.key('Enter');
-    expect(test.send).toHaveBeenLastCalledWith(expect.objectContaining({ title: 'Music room', revision: 4 }));
+    expect(test.send).toHaveBeenLastCalledWith(expect.objectContaining({ field: 'title', value: 'Music room', expectedRevision: '1' }));
     test.key('ArrowDown');
     test.key('ArrowRight');
     expect(test.send).toHaveBeenCalledTimes(1);
@@ -107,11 +119,12 @@ describe('native door settings', () => {
     test.reply();
     test.key('ArrowDown');
     test.key('ArrowRight');
-    expect(test.send).toHaveBeenLastCalledWith(expect.objectContaining({ unlockMode: 'none', revision: 5 }));
+    expect(test.send).toHaveBeenLastCalledWith(expect.objectContaining({ field: 'unlockMode', value: 'none', expectedRevision: '2' }));
   });
 
   it('opens shared selectors and names keypad sides for the wall orientation', () => {
     const test = setup();
+    test.key('ArrowDown');
     test.key('ArrowDown');
     test.key('ArrowDown');
     test.key('ArrowDown');
@@ -123,7 +136,7 @@ describe('native door settings', () => {
       { id: 'positive', label: 'North' },
     ]);
     request.onSelect('positive');
-    expect(test.send).toHaveBeenLastCalledWith(expect.objectContaining({ keypadSides: 'positive' }));
+    expect(test.send).toHaveBeenLastCalledWith(expect.objectContaining({ field: 'keypadSides', value: 'positive' }));
     test.door.keypadSides = 'positive';
     test.status.mockClear();
     test.reply();
@@ -132,14 +145,14 @@ describe('native door settings', () => {
 
   it('announces just the confirmed property value when adjusting with arrows', () => {
     const test = setup();
-    for (let i = 0; i < 5; i++) test.key('ArrowDown');
+    for (let i = 0; i < 6; i++) test.key('ArrowDown');
     test.status.mockClear();
     test.key('ArrowRight');
     test.key('ArrowRight');
     expect(test.status).not.toHaveBeenCalled();
     test.door.unlockTimeoutSeconds = 1;
     test.reply();
-    expect(test.status.mock.calls).toEqual([['1 second']]);
+    expect(test.status.mock.calls).toEqual([['1']]);
     test.key('ArrowRight');
     test.reply(false);
     expect(test.status).toHaveBeenLastCalledWith('The door changed. Try again.');
@@ -155,9 +168,10 @@ describe('native door settings', () => {
   it('applies the clamped timeout value once and stops at its boundary', () => {
     const test = setup();
     test.door.unlockTimeoutSeconds = 295;
-    for (let i = 0; i < 5; i++) test.key('ArrowDown');
+    test.controller.reconcileWorld();
+    for (let i = 0; i < 6; i++) test.key('ArrowDown');
     test.key('PageUp');
-    expect(test.send).toHaveBeenLastCalledWith(expect.objectContaining({ unlockTimeoutSeconds: 300 }));
+    expect(test.send).toHaveBeenLastCalledWith(expect.objectContaining({ field: 'unlockTimeoutSeconds', value: 300 }));
     test.door.unlockTimeoutSeconds = 300;
     test.door.revision++;
     test.reply();
@@ -185,9 +199,12 @@ describe('native door settings', () => {
     test.key('Enter');
     expect(test.send).toHaveBeenCalledTimes(1);
     expect(test.send).toHaveBeenLastCalledWith(
-      expect.objectContaining({ unlockMode: 'keypad', pin: '0042' }),
+      expect.objectContaining({ field: 'pin', pin: '0042' }),
     );
     expect(test.controller.getTextEntry()).toBeNull();
+    test.door.hasPin = true;
+    test.reply();
+    expect(test.send).toHaveBeenLastCalledWith(expect.objectContaining({ field: 'unlockMode', value: 'keypad' }));
     await vi.waitFor(() => expect(test.keypadSound.mock.calls.flat()).toEqual(Array(8).fill('keypad')));
   });
 
@@ -209,9 +226,9 @@ describe('native door settings', () => {
 
   it('uses stepped timeout adjustment and validates numeric text without altering the door locally', () => {
     const test = setup();
-    for (let i = 0; i < 5; i++) test.key('ArrowDown');
+    for (let i = 0; i < 6; i++) test.key('ArrowDown');
     test.key('PageUp');
-    expect(test.send).toHaveBeenLastCalledWith(expect.objectContaining({ unlockTimeoutSeconds: 10 }));
+    expect(test.send).toHaveBeenLastCalledWith(expect.objectContaining({ field: 'unlockTimeoutSeconds', value: 10 }));
     expect(test.door.unlockTimeoutSeconds).toBe(0);
     test.reply(false);
     test.key('Enter');
@@ -221,6 +238,6 @@ describe('native door settings', () => {
     test.key('ArrowDown');
     expect(test.controller.getTextEntry()?.value).toBe('300');
     test.key('Enter');
-    expect(test.send).toHaveBeenLastCalledWith(expect.objectContaining({ unlockTimeoutSeconds: 300 }));
+    expect(test.send).toHaveBeenLastCalledWith(expect.objectContaining({ field: 'unlockTimeoutSeconds', value: 300 }));
   });
 });

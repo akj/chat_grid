@@ -106,6 +106,7 @@ type MessageHandlerDeps = {
   handleCheckpointResult?: (message: Extract<IncomingMessage, { type: 'checkpoint_result' }>) => void;
   handleWorldRestored?: () => void;
   handleDoorResult?: (message: Extract<IncomingMessage, {type: 'door_action_result'}>) => void;
+  handleBuilderAuthoringResult?: (message: Extract<IncomingMessage, {type: 'builder_authoring_result'}>) => void;
   handleStructureActionResult: (message: Extract<IncomingMessage, { type: 'structure_action_result' }>) => void;
   handleTravelatorAuthoringResult?: (message: Extract<IncomingMessage, { type: 'travelator_authoring_result' }>) => void;
   handleTravelatorActionResult?: (message: Extract<IncomingMessage, { type: 'travelator_action_result' }>) => void;
@@ -129,6 +130,9 @@ export function createOnMessageHandler(deps: MessageHandlerDeps): (message: Inco
     switch (message.type) {
       case 'item_actions_result':
         deps.handleItemActions?.(message);
+        break;
+      case 'builder_authoring_result':
+        deps.handleBuilderAuthoringResult?.(message);
         break;
       case 'session_replaced':
         deps.handleSessionReplaced(message);
