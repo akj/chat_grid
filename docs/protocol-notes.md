@@ -423,10 +423,13 @@ returns the current public snapshot before its correlated failure result so the
 editor can refresh without applying a local prediction. Delete confirmations
 also carry the revision they displayed.
 
-Clients discard queued adjustments after a rejection. After success, the next
-adjustment uses the accepted revision. A platform adjustment announces the
-accepted field value. If moving a corner swaps the endpoints of that axis, the
-server supplies the resulting range for the announcement.
+After a platform field rejection, clients discard queued steps for that field
+and keep relative steps queued for other fields. Queued absolute typed values
+are discarded because they were entered against the rejected editor state.
+Queued work is sent only while the same platform editor remains open. After
+success, the next adjustment uses the accepted revision. A platform adjustment
+announces the accepted field value. If moving a corner swaps the endpoints of
+that axis, the server supplies the resulting range for the announcement.
 
 Public platform, region, wall, ambiance and travelator records include a
 server-generated `sortKey`. Both clients use it for builder lists, including live

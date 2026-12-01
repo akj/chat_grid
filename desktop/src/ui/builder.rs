@@ -25,7 +25,12 @@ struct Pending {
     request_id: String,
     operation: String,
     key: Option<String>,
+    platform_id: Option<String>,
     draft_text: Option<String>,
+}
+
+fn retain_steps_for_other_fields(edits: &mut VecDeque<Edit>, rejected_key: &str) {
+    edits.retain(|edit| matches!(edit, Edit::Step(key, _) if key != rejected_key));
 }
 
 pub(super) fn catalog_for<'a>(app: &'a App, kind: &str) -> &'a [Value] {
@@ -346,11 +351,13 @@ impl App {
     fn send_builder(&mut self, mut packet: Value, operation: &str, key: Option<String>) {
         let request_id = self.next_request_id("builder");
         packet["requestId"] = json!(request_id);
+        let platform_id = packet["platformId"].as_str().map(str::to_owned);
         if self.send(packet) {
             self.builder.pending = Some(Pending {
                 request_id,
                 operation: operation.into(),
                 key: key.clone(),
+                platform_id,
                 draft_text: key
                     .as_ref()
                     .and_then(|key| self.builder.drafts.get(key))
@@ -506,13 +513,28 @@ impl App {
                 }
             }
         } else {
-            self.builder.edits.clear();
-            if pending.operation == "update" && pending.key.is_some() {
+            if let Some(key) = pending
+                .key
+                .as_deref()
+                .filter(|_| pending.operation == "update")
+            {
+                retain_steps_for_other_fields(&mut self.builder.edits, key);
                 self.ui_cue(crate::sound::UiCue::Cancel);
+            } else {
+                self.builder.edits.clear();
             }
             if let Some(message) = packet["message"].as_str() {
                 self.say(message, true);
             }
+        }
+        let target_is_current = pending.operation == "update"
+            && matches!(
+                &self.screen,
+                Screen::BuilderPlatform { id: Some(id) }
+                    if Some(id.as_str()) == pending.platform_id.as_deref()
+            );
+        if !target_is_current {
+            self.builder.edits.clear();
         }
         while self.builder.pending.is_none() {
             let Some(edit) = self.builder.edits.pop_front() else {
@@ -525,5 +547,32 @@ impl App {
         }
         self.refresh_screen();
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::browser::PropertyKey;
+    use super::{Edit, retain_steps_for_other_fields};
+    use serde_json::json;
+    use std::collections::VecDeque;
+
+    #[test]
+    fn rejected_platform_field_keeps_only_relative_steps_for_other_fields() {
+        let mut edits = VecDeque::from([
+            Edit::Step("startX".into(), PropertyKey::Right),
+            Edit::Step("startY".into(), PropertyKey::Left),
+            Edit::Value("name".into(), json!("stale typed name")),
+            Edit::Step("startX".into(), PropertyKey::PageUp),
+            Edit::Step("endY".into(), PropertyKey::Right),
+        ]);
+
+        retain_steps_for_other_fields(&mut edits, "startX");
+
+        assert!(
+            matches!(edits.front(), Some(Edit::Step(key, PropertyKey::Left)) if key == "startY")
+        );
+        assert!(matches!(edits.back(), Some(Edit::Step(key, PropertyKey::Right)) if key == "endY"));
+        assert_eq!(edits.len(), 2);
     }
 }
