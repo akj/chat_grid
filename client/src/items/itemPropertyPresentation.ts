@@ -34,7 +34,7 @@ export function createItemPropertyPresentation(): {
     if (item.display && typeof item.display[key] === 'string') return item.display[key];
     const metadata = getItemPropertyMetadata(item.type, key);
     const globalValue = getItemTypeGlobalProperties(item.type)?.[key];
-    const paramValue = item.params[key];
+    const paramValue = item.editorFields?.find(row => row.id === key)?.value ?? item.params[key];
     const rawValue = paramValue !== undefined ? paramValue : globalValue;
     if (metadata?.valueType === 'boolean') {
       if (rawValue === undefined && key === 'enabled') return 'on';

@@ -404,3 +404,4 @@ adjustments from accepted server values. Typed values become canonical only
 after the server accepts them.
 Platform creation uses the shared catalog and validates its complete draft on
 the server. Region creation keeps the existing one-square placement behavior.
+Public item snapshots carry ordered `editorFields` with field IDs and raw current values. The welcome catalog supplies their control metadata. To edit, send `item_update.fieldEdit` with a field and operation. Absolute `set` requests include the observed item version and a value. Relative `next`, `previous`, `pageUp`, and `pageDown` operations adjust the current authoritative value. The server checks edit permission, field visibility and validation again when applying the change.

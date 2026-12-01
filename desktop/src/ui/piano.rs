@@ -222,31 +222,16 @@ impl App {
                     self.say("Item editing permission required.", true);
                     return;
                 }
-                let Some(definition) = browser::item_type(&self.state, item) else {
-                    return;
-                };
-                let current = self
-                    .property_requests
-                    .values()
-                    .rev()
-                    .find(|request| request.item_id == item_id && request.key == "octave")
-                    .map(|request| request.value.clone())
-                    .unwrap_or_else(|| item["params"]["octave"].clone());
-                if let Some(value) = browser::adjust(
-                    &current,
-                    &definition["propertyMetadata"]["octave"],
+                self.step_item_field(
+                    &item_id,
+                    "octave",
                     if command == "octaveUp" {
                         browser::PropertyKey::Right
                     } else {
                         browser::PropertyKey::Left
                     },
-                ) {
-                    if value.hit_boundary {
-                        self.ui_cue(crate::sound::UiCue::Cancel);
-                    } else {
-                        self.queue_property(&item_id, "octave", value.value);
-                    }
-                }
+                    crate::sound::UiCue::Confirm,
+                );
             }
             _ if command.starts_with("instrumentPreset") => {
                 let Some(item) = self.state.items.get(&item_id) else {
@@ -288,7 +273,11 @@ impl App {
         else {
             return;
         };
-        self.preview_piano_setting(&request.item_id, &request.key, None);
+        self.preview_piano_setting(
+            &request.item_id,
+            &request.key,
+            packet["acceptedField"].get("value"),
+        );
     }
 
     pub(super) fn preview_piano_numeric(&self, item_id: &str, key: &str, value: &Value) {

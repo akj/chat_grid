@@ -46,6 +46,12 @@ export const itemSchema = z.object({
     id: z.number().int(), state: z.enum(['opening', 'arriving', 'closing']),
     elapsedMs: z.number().int().nonnegative(), durationMs: z.number().positive(),
   }).optional(),
+  editorFields: z.array(z.object({ id: z.string(), value: z.unknown() })).transform(rows =>
+    rows.flatMap(({ id, value }) => (
+      typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean'
+        ? [{ id, value }] : []
+    )),
+  ).nullish(),
   occupiedOffsets: z.array(
     z.object({ x: z.number().int(), y: z.number().int() }),
   ),
@@ -461,6 +467,7 @@ export const itemActionsResultSchema = z.object({
 
 export const itemActionResultSchema = z.object({
   type: z.literal('item_action_result'),
+  acceptedField: z.object({ id: z.string(), value: z.union([z.string(), z.number(), z.boolean()]), displayValue: z.string().optional() }).nullish(),
   ok: z.boolean(),
   action: z.enum(['add', 'duplicate', 'pickup', 'drop', 'delete', 'transfer', 'hand', 'use', 'secondary_use', 'update']),
   message: z.string(),
@@ -895,6 +902,7 @@ export type OutgoingMessage =
       type: 'item_update';
       itemId: string;
       requestId?: string;
+      fieldEdit?: {field: string; operation: 'set' | 'previous' | 'next' | 'pageUp' | 'pageDown'; value?: string | number | boolean; expectedVersion?: number};
       title?: string;
       params?: Record<string, unknown>;
     };

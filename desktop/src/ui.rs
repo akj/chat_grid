@@ -14,6 +14,7 @@ mod grid_map;
 mod history;
 mod interactions;
 mod item_actions;
+mod item_fields;
 mod listen;
 mod locate;
 mod mic_gain;
@@ -67,7 +68,7 @@ struct App {
     admin_request: Option<admin::Pending>,
     menu_rows: Vec<browser::Row>,
     property_requests: BTreeMap<u64, navigation::PropertyRequest>,
-    property_drafts: BTreeMap<(String, String), String>,
+    property_drafts: BTreeMap<(String, String), item_fields::Draft>,
     interaction: interactions::State,
     request_sequence: u64,
     walking_keys: BTreeSet<i32>,

@@ -32,6 +32,7 @@ pub(super) enum Screen {
     },
     AddItems,
     PropertyOptions {
+        expected_version: Option<u64>,
         item_id: String,
         key: String,
         options: Vec<Value>,
@@ -243,20 +244,28 @@ pub(super) fn properties(state: &SessionState, item: &Value, inspect: bool) -> V
     let Some(definition) = item_type(state, item) else {
         return vec![];
     };
-    let mut keys: Vec<String> = definition["editableProperties"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .map(str::to_owned)
-        .filter(|key| {
-            matches!(
-                definition["propertyMetadata"][key]["valueType"].as_str(),
-                None | Some("boolean" | "text" | "number" | "list" | "sound")
-            )
-        })
-        .filter(|key| property_visible(item, &definition["propertyMetadata"][key]))
-        .collect();
+    let mut keys: Vec<String> = if let Some(fields) = item["editorFields"].as_array() {
+        fields
+            .iter()
+            .filter_map(|field| field["id"].as_str())
+            .map(str::to_owned)
+            .collect()
+    } else {
+        definition["editableProperties"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .filter(|key| property_visible(item, &definition["propertyMetadata"][key]))
+            .collect()
+    };
+    keys.retain(|key| {
+        matches!(
+            definition["propertyMetadata"][key]["valueType"].as_str(),
+            None | Some("boolean" | "text" | "number" | "list" | "sound")
+        )
+    });
     if inspect && let Some(display) = item["display"].as_object() {
         keys.extend(
             display
@@ -288,6 +297,9 @@ fn property_visible(item: &Value, metadata: &Value) -> bool {
 }
 
 pub(super) fn property_value(item: &Value, key: &str) -> Value {
+    if let Some(value) = super::item_fields::value(item, key) {
+        return value;
+    }
     if key == "title" {
         return item["title"].clone();
     }
@@ -1200,6 +1212,24 @@ mod tests {
         player.z = -5;
         player.x = 1;
         assert!(!on_item(player, &item));
+    }
+
+    #[test]
+    fn canonical_editor_projection_owns_field_order_visibility_and_raw_values() {
+        let mut state = state();
+        let definition = &mut state.welcome.as_mut().unwrap()["uiDefinitions"]["itemTypes"][0];
+        definition["propertyMetadata"]["future"] = json!({"valueType":"gradient"});
+        let item = json!({"type":"widget","title":"old","params":{"emitSound":"","width":99},"editorFields":[{"id":"width","value":3},{"id":"future","value":0},{"id":"emitRange","value":42},{"id":"title","value":"Canonical"}]});
+        assert_eq!(
+            properties(&state, &item, false),
+            vec!["width", "emitRange", "title"]
+        );
+        assert_eq!(property_value(&item, "width"), 3);
+        assert_eq!(property_value(&item, "title"), "Canonical");
+        assert_eq!(
+            properties(&state, &json!({"type":"widget","editorFields":[]}), false),
+            Vec::<String>::new()
+        );
     }
 
     #[test]
