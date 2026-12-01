@@ -163,7 +163,8 @@ class AdminRoleCreatePacket(BasePacket):
 class AdminRoleUpdatePermissionsPacket(BasePacket):
     type: Literal["admin_role_update_permissions"]
     role: str = Field(min_length=1, max_length=32)
-    permissions: list[str]
+    permission: str = Field(min_length=1)
+    enabled: bool
 
 
 class AdminRoleDeletePacket(BasePacket):
@@ -1453,6 +1454,14 @@ class AdminUsersListResultPacket(BasePacket):
     users: list[AdminUserSummary]
 
 
+class RolePermissionValue(BaseModel):
+    """One canonical role permission acknowledged to its editor."""
+
+    role: str
+    permission: str
+    enabled: bool
+
+
 class AdminActionResultPacket(BasePacket):
     type: Literal["admin_action_result"]
     ok: bool
@@ -1467,6 +1476,7 @@ class AdminActionResultPacket(BasePacket):
         "user_delete",
     ]
     message: str
+    permissionValue: RolePermissionValue | None = None
 
 
 class RegionUpsertPacket(BasePacket):

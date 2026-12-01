@@ -41,7 +41,8 @@ This is a behavior guide for packet semantics beyond raw schemas.
 - `livekit_token_request`: request fresh voice credentials with `{ "type": "livekit_token_request" }`. Requires an authenticated, world-ready client and enabled LiveKit configuration. The server replies only to the requester with `livekit_token`; unauthenticated requests receive the normal authentication error, and pre-ready or disabled-LiveKit requests are ignored.
 - `admin_roles_list`: request server role list (with user counts + permission sets).
 - `admin_role_create`: create role.
-- `admin_role_update_permissions`: replace one role permission set.
+- `admin_role_update_permissions`: set one named permission on or off for a role. The result identifies the accepted role, permission and value. Edits to other permissions are preserved.
+- The role list, assignment targets and deletion replacements respect the acting user's current grants. Only administrators may assign the admin role. Delegated managers can manage roles within their own permissions, and the grid rechecks those limits when applying a change.
 - `admin_role_delete`: delete role with replacement role reassignment.
 - `admin_users_list`: request the read-only registered-user list with no `action` (`user.list` permission), or request targets for an administration action (`action`: `set_role | ban | unban | delete_account`, gated by that action's permission).
 - `admin_user_set_role`: set target user role.

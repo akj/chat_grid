@@ -169,6 +169,17 @@ export function createAdminController(deps: AdminControllerDeps): {
 
   function handleAdminActionResult(message: Extract<IncomingMessage, { type: 'admin_action_result' }>): void {
     if (message.ok && message.action === 'role_update_permissions') {
+      const accepted = message.permissionValue;
+      const role = adminRoles.find(entry => entry.name === accepted?.role);
+      if (role && accepted) {
+        role.permissions = role.permissions.filter(key => key !== accepted.permission);
+        if (accepted.enabled) role.permissions.push(accepted.permission);
+        if (deps.state.mode === 'adminRolePermissionList' && role.name === adminSelectedRoleName
+          && adminPermissionKeys[adminRolePermissionIndex] === accepted.permission) {
+          announcePropertyValue(deps.updateStatus, accepted.enabled);
+          deps.sfxUiBlip();
+        }
+      }
       return;
     }
     const suppressStatusMessage =
@@ -382,16 +393,10 @@ export function createAdminController(deps: AdminControllerDeps): {
         deps.sfxUiBlip();
         return;
       }
-      const nextPermissions = new Set(role.permissions);
-      if (nextPermissions.has(value)) {
-        nextPermissions.delete(value);
-      } else {
-        nextPermissions.add(value);
-      }
-      role.permissions = [...nextPermissions].sort((a, b) => a.localeCompare(b));
-      deps.signalingSend({ type: 'admin_role_update_permissions', role: role.name, permissions: role.permissions });
-      announcePropertyValue(deps.updateStatus, role.permissions.includes(value));
-      deps.sfxUiBlip();
+      deps.signalingSend({
+        type: 'admin_role_update_permissions', role: role.name,
+        permission: value, enabled: !role.permissions.includes(value),
+      });
       return;
     }
     if (control.type === 'cancel') {

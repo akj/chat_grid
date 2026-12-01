@@ -97,6 +97,7 @@ from .models import (
     AuthResultPacket,
     AuthResumePacket,
     AdminActionResultPacket,
+    RolePermissionValue,
     AdminRoleCreatePacket,
     AdminRoleDeletePacket,
     AdminRoleSummary,
@@ -1993,13 +1994,18 @@ class SignalingServer:
         ok: bool,
         action: AdminActionName,
         message: str,
+        permission_value: RolePermissionValue | None = None,
     ) -> None:
         """Send one structured admin action result packet to caller."""
 
         await self.delivery.send(
             client,
             AdminActionResultPacket(
-                type="admin_action_result", ok=ok, action=action, message=message
+                type="admin_action_result",
+                ok=ok,
+                action=action,
+                message=message,
+                permissionValue=permission_value,
             ),
         )
 
@@ -3076,6 +3082,28 @@ class SignalingServer:
                 client, ok=False, action=action, message=message
             )
 
+        role_choices: dict[str, AdminRoleSummary] = {}
+        if isinstance(
+            packet,
+            (
+                AdminRolesListPacket,
+                AdminRoleUpdatePermissionsPacket,
+                AdminRoleDeletePacket,
+                AdminUserSetRolePacket,
+                AdminRoleCreatePacket,
+            ),
+        ) or (isinstance(packet, AdminUsersListPacket) and packet.action == "set_role"):
+            # Another administrator may have changed the actor's role while a
+            # menu was open. Read committed grants before offering or applying a choice.
+            self._refresh_client_permissions(client)
+            for record in self.auth_service.list_roles_with_counts():
+                summary = AdminRoleSummary.model_validate(record)
+                if client.role == "admin" or (
+                    summary.name != "admin"
+                    and set(summary.permissions).issubset(client.permissions or set())
+                ):
+                    role_choices[summary.name] = summary
+
         if isinstance(packet, AdminRolesListPacket):
             if not (
                 self._client_has_permission(client, "role.manage")
@@ -3083,16 +3111,14 @@ class SignalingServer:
             ):
                 await deny("role_update_permissions", "Not authorized.")
                 return True
-            roles = [
-                AdminRoleSummary.model_validate(role)
-                for role in self.auth_service.list_roles_with_counts()
-            ]
             await self.delivery.send(
                 client,
                 AdminRolesListResultPacket(
                     type="admin_roles_list",
-                    roles=roles,
-                    permissionKeys=self.auth_service.list_all_permissions(),
+                    roles=list(role_choices.values()),
+                    permissionKeys=self._sorted_permissions(
+                        client.permissions or set()
+                    ),
                     permissionTooltips=self.auth_service.list_all_permission_descriptions(),
                 ),
             )
@@ -3126,6 +3152,8 @@ class SignalingServer:
                 users = [
                     entry for entry in users if str(entry.get("status")) == "disabled"
                 ]
+            elif packet.action == "set_role":
+                users = [entry for entry in users if entry.get("role") in role_choices]
             user_summaries = [AdminUserSummary.model_validate(entry) for entry in users]
             await self.delivery.send(
                 client,
@@ -3159,21 +3187,31 @@ class SignalingServer:
             if not self._client_has_permission(client, "role.manage"):
                 await deny("role_update_permissions", "Not authorized.")
                 return True
+            if (
+                packet.role.strip().lower() not in role_choices
+                or not self._client_has_permission(client, packet.permission)
+            ):
+                await deny(
+                    "role_update_permissions",
+                    "That permission or role is outside your grants.",
+                )
+                return True
             affected_user_ids = self.auth_service.list_connected_user_ids_for_role(
                 packet.role
             )
             try:
-                assigned = self.auth_service.update_role_permissions(
-                    packet.role, packet.permissions
+                self.auth_service.set_role_permission(
+                    packet.role, packet.permission, packet.enabled
                 )
             except AuthError as exc:
                 await deny("role_update_permissions", str(exc))
                 return True
             LOGGER.info(
-                "role permissions updated actor=%s role=%s permission_count=%d",
+                "role permission updated actor=%s role=%s permission=%s enabled=%s",
                 client.user_id,
                 packet.role,
-                len(assigned),
+                packet.permission,
+                packet.enabled,
             )
             await self._sync_permissions_for_user_ids(affected_user_ids)
             await self._send_admin_action_result(
@@ -3181,12 +3219,25 @@ class SignalingServer:
                 ok=True,
                 action="role_update_permissions",
                 message=f"Updated permissions for {packet.role}.",
+                permission_value=RolePermissionValue(
+                    role=packet.role,
+                    permission=packet.permission,
+                    enabled=packet.enabled,
+                ),
             )
             return True
 
         if isinstance(packet, AdminRoleDeletePacket):
             if not self._client_has_permission(client, "role.manage"):
                 await deny("role_delete", "Not authorized.")
+                return True
+            if any(
+                name.strip().lower() not in role_choices
+                for name in (packet.role, packet.replacementRole)
+            ):
+                await deny(
+                    "role_delete", "That role or replacement is outside your grants."
+                )
                 return True
             try:
                 affected_usernames, replacement = self.auth_service.delete_role(
@@ -3222,6 +3273,14 @@ class SignalingServer:
                 await deny("user_set_role", "Not authorized.")
                 return True
             target_id = self.auth_service.get_user_id_by_username(packet.username)
+            target = self.auth_service.get_user_by_id(target_id) if target_id else None
+            if packet.role.strip().lower() not in role_choices or (
+                target and target.role not in role_choices
+            ):
+                await deny(
+                    "user_set_role", "That role assignment is outside your grants."
+                )
+                return True
             try:
                 username = self.auth_service.set_user_role(
                     packet.username, packet.role, actor_user_id=client.user_id

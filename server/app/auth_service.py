@@ -357,10 +357,10 @@ class AuthService:
             "permissions": sorted(list(permissions)),
         }
 
-    def update_role_permissions(
-        self, role_name: str, permission_keys: list[str]
-    ) -> set[str]:
-        """Replace one role's permission assignment with validated keys."""
+    def set_role_permission(
+        self, role_name: str, permission: str, enabled: bool
+    ) -> None:
+        """Set one assignment idempotently without replacing concurrent edits."""
 
         normalized_role = self._normalize_role_name(role_name)
         if normalized_role == "admin":
@@ -371,21 +371,24 @@ class AuthService:
         if role_row is None:
             raise AuthError("Role not found.")
 
-        validated = self._validate_permission_keys(permission_keys)
+        if permission not in PERMISSIONS:
+            raise AuthError(f"Unknown permission: {permission}")
         role_id = int(role_row["id"])
-        now_ms = self.now_ms()
-
-        self._db_execute("DELETE FROM role_permissions WHERE role_id = ?", (role_id,))
-        for key in sorted(validated):
+        with self._conn_lock, self._conn:
+            if enabled:
+                self._db_execute(
+                    "INSERT OR IGNORE INTO role_permissions (role_id, permission_key) VALUES (?, ?)",
+                    (role_id, permission),
+                )
+            else:
+                self._db_execute(
+                    "DELETE FROM role_permissions WHERE role_id = ? AND permission_key = ?",
+                    (role_id, permission),
+                )
             self._db_execute(
-                "INSERT INTO role_permissions (role_id, permission_key) VALUES (?, ?)",
-                (role_id, key),
+                "UPDATE roles SET updated_at_ms = ? WHERE id = ?",
+                (self.now_ms(), role_id),
             )
-        self._db_execute(
-            "UPDATE roles SET updated_at_ms = ? WHERE id = ?", (now_ms, role_id)
-        )
-        self._db_commit()
-        return validated
 
     def delete_role(
         self, role_name: str, replacement_role_name: str
@@ -1400,20 +1403,6 @@ class AuthService:
             raise AuthError(
                 "Role name may include lowercase letters, numbers, underscores, and dashes only."
             )
-
-    @staticmethod
-    def _validate_permission_keys(permission_keys: list[str]) -> set[str]:
-        """Validate and normalize permission key sets for role updates."""
-
-        validated: set[str] = set()
-        for raw in permission_keys:
-            key = str(raw).strip()
-            if not key:
-                continue
-            if key not in PERMISSIONS:
-                raise AuthError(f"Unknown permission: {key}")
-            validated.add(key)
-        return validated
 
     def _validate_password(self, password: str) -> None:
         """Validate password length policy."""
