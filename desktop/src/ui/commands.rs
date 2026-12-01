@@ -192,10 +192,7 @@ impl App {
                 self.chat.set_focus();
                 self.chat.set_insertion_point_end();
             }
-            "openHelp" => self.request_dialog(dialogs::Request::Document {
-                title: "Commands".into(),
-                body: crate::resources::commands(),
-            }),
+            "openHelp" => self.show_help(crate::resources::HelpDocument::Commands),
             "escape" => {
                 if self.disconnect_armed {
                     self.disconnect();

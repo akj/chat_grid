@@ -108,6 +108,7 @@ struct App {
     servers_path: PathBuf,
     preferences: Preferences,
     update_check: Option<crate::updates::UpdateCheck>,
+    help_request: Option<crate::resources::HelpRequest>,
     update_install: Option<mpsc::Receiver<Result<(), String>>>,
 }
 
@@ -248,6 +249,7 @@ impl App {
     fn connect_to_mode(&mut self, url: &str, login_required: bool) {
         match Session::connect(url) {
             Ok(session) => {
+                self.help_request = None;
                 self.frame.set_title("ChatGrid");
                 self.reconnect = Default::default();
                 if login_required {
@@ -336,6 +338,7 @@ impl App {
     }
 
     fn clear_connection(&mut self) {
+        self.help_request = None;
         self.frame.set_title("ChatGrid");
         self.stop_piano(true, false);
         self.monitor = None;
@@ -403,6 +406,26 @@ impl App {
             .filter(|message| !message.is_empty())
             .unwrap_or("You were signed out because this account logged in elsewhere.");
         self.say(reason, true);
+    }
+
+    fn show_help(&mut self, kind: crate::resources::HelpDocument) {
+        if let Some(session) = &self.session {
+            if self
+                .help_request
+                .as_ref()
+                .is_none_or(|request| request.kind != kind)
+            {
+                self.help_request = Some(crate::resources::HelpRequest::start(
+                    &session.server_url,
+                    kind,
+                ));
+            }
+        } else {
+            self.request_dialog(dialogs::Request::Document {
+                title: kind.title().into(),
+                body: kind.bundled(),
+            });
+        }
     }
 
     fn poll(&mut self) {
@@ -622,6 +645,21 @@ impl App {
             }
         }
         self.advance_movement();
+        if let Some(request) = &self.help_request {
+            if !request.belongs_to(
+                self.session
+                    .as_ref()
+                    .map(|session| session.server_url.as_str()),
+            ) {
+                self.help_request = None;
+            } else if !self.dialog_active
+                && let Some(body) = request.poll()
+            {
+                let title = request.kind.title().into();
+                self.help_request = None;
+                self.request_dialog(dialogs::Request::Document { title, body });
+            }
+        }
         if !self.dialog_active
             && let Some(check) = &self.update_check
             && let Some(result) = check.poll(self.session.is_none())
@@ -1207,6 +1245,7 @@ pub fn run() {
             servers_path,
             preferences,
             update_check: Some(crate::updates::UpdateCheck::start(false)),
+            help_request: None,
             update_install: None,
         }));
         let state = app.clone();
@@ -1365,8 +1404,8 @@ pub fn run() {
                 ABOUT => {
                     state.borrow_mut().request_dialog(dialogs::Request::Document { title:"About ChatGrid".into(), body:format!("ChatGrid\nAn Audio-first, Multiplayer Interactive Playground\nWindows version {}\nBy jage9\nBridge footsteps by Zapsplat (www.zapsplat.com). See Third-party notices.txt in the installation folder for credits.", env!("CARGO_PKG_VERSION")) });
                 }
-                COMMANDS => { let mut app = state.borrow_mut(); let body = if app.piano.is_some() { crate::resources::piano_commands() } else { crate::resources::commands() }; app.request_dialog(dialogs::Request::Document {title:"Commands".into(), body}); },
-                CHANGELOG => state.borrow_mut().request_dialog(dialogs::Request::Document {title:"Changelog".into(), body:crate::resources::changelog()}),
+                COMMANDS => { let mut app = state.borrow_mut(); let kind = if app.piano.is_some() { crate::resources::HelpDocument::Piano } else { crate::resources::HelpDocument::Commands }; app.show_help(kind); },
+                CHANGELOG => state.borrow_mut().show_help(crate::resources::HelpDocument::Changelog),
                 QUIT => { frame.close(false); }
                 command => {
                     let mut app = state.borrow_mut();
