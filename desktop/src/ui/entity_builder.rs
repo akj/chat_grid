@@ -627,7 +627,7 @@ impl App {
         if self.entity_builder.pending.is_some() {
             return;
         }
-        while let Some(edit) = self.entity_builder.edits.pop_front() {
+        if let Some(edit) = self.entity_builder.edits.pop_front() {
             let (target, key, value, operation, feedback) = match edit {
                 Edit::Value(target, key, value, feedback) => (target, key, value, None, feedback),
                 Edit::Step(target, key, delta) => (
@@ -654,7 +654,6 @@ impl App {
                 .get(&(target.clone(), key.clone()))
                 .cloned();
             self.send_entity(packet, Operation::Field(target, key), raw, feedback);
-            return;
         }
     }
     pub(super) fn send_entity_pin(&mut self, target: Target, pin: String) {
