@@ -699,31 +699,6 @@ pub(super) fn elevator_floors(state: &SessionState, id: &str) -> Option<(String,
     Some((title, rows))
 }
 
-pub(super) fn adjacent_doors(state: &SessionState) -> Vec<NearbyDoor> {
-    super::structures::adjacent(state)
-        .into_iter()
-        .filter_map(|edge| {
-            let door = edge.door?;
-            let title = door["title"]
-                .as_str()
-                .filter(|title| !title.is_empty())
-                .unwrap_or("Door");
-            Some(NearbyDoor {
-                target: chatgrid::door_input::DoorTarget {
-                    structure_id: text(edge.wall, "id").into(),
-                    door_id: text(door, "id").into(),
-                    revision: door["revision"].as_u64().unwrap_or_default(),
-                },
-                label: if title.eq_ignore_ascii_case("door") {
-                    format!("Door {}", edge.direction)
-                } else {
-                    format!("Door {} ({title})", edge.direction)
-                },
-            })
-        })
-        .collect()
-}
-
 pub(super) fn projected_doors(state: &SessionState, secondary: bool) -> Vec<NearbyDoor> {
     state
         .door_actions

@@ -23,7 +23,6 @@ mod piano;
 mod pin_entry;
 mod readouts;
 mod region_builder;
-mod structures;
 mod teleport;
 mod travelator_builder;
 
