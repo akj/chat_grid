@@ -116,6 +116,14 @@ fn real_server_registration_login_movement_and_chat() {
     let token = result["sessionToken"].as_str().unwrap();
     {
         let (observer, mut presence) = register(&url, "reconnect_observer");
+        // The observer's ready packet must be processed before it can witness departure.
+        observer
+            .send(json!({"type":"ping","clientSentAt":98765}))
+            .unwrap();
+        assert_eq!(
+            wait_for(&observer, &mut presence, "pong")["clientSentAt"],
+            98765
+        );
         session.disconnect();
         drop(session);
         // Closing the local socket can precede the server retiring its presence.
