@@ -301,3 +301,13 @@ to the server-provided parent or the grid. The server supplies shortcut commands
 text labels and character limits. On a whiteboard, Enter lists messages,
 Shift+Enter writes when there is room, and selecting a message offers Replace
 message and Erase message. Rejected edits keep their typed text.
+
+Platform and named-region property rows use the grid's current editor projection
+for row order, labels, help, values, choices and numeric limits. Arrow and Page
+adjustments read the accepted server value once. Region Page adjustments submit
+one canonical field change. If another builder changes the object while a text
+edit or delete confirmation is open, the server rejects the stale operation and
+refreshes its controls. Review the refreshed value before trying again.
+
+In platform and region property lists, Enter opens a typed coordinate using the
+row's server-provided numeric bounds. Escape returns to the selected row.

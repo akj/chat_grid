@@ -1,3 +1,5 @@
+import type { BuilderProjection } from './builderCatalog';
+
 export type Platform = {
   id: string;
   name: string;
@@ -8,6 +10,7 @@ export type Platform = {
   endY: number;
   footstepSet?: string;
   teleportable?: boolean;
+  editor?: BuilderProjection;
 };
 
 export type FootstepSet = { id: string; title: string; urls: string[] };

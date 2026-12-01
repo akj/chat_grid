@@ -1,3 +1,4 @@
+import type { BuilderProjection } from './builderCatalog';
 import { type Platform } from './platformGeometry';
 
 export const GRID_SIZE = 41;
@@ -53,6 +54,7 @@ export type NamedRegion = {
   startY: number;
   endX: number;
   endY: number;
+  editor?: BuilderProjection;
 };
 
 /** Ordered endpoints of a one-square-wide moving sidewalk. */

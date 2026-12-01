@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { builderFieldSchema } from '../state/builderCatalog';
+import { builderFieldSchema, builderProjectionSchema } from '../state/builderCatalog';
 import { TRAVELATOR_SPEED } from '../state/travelators';
 
 export const facingDegSchema = z.union([
@@ -72,6 +72,7 @@ export const namedRegionSchema = z.object({
   startY: z.number().int(),
   endX: z.number().int(),
   endY: z.number().int(),
+  editor: builderProjectionSchema.optional(),
 });
 
 export const travelatorSchema = namedRegionSchema.extend({
@@ -86,6 +87,7 @@ export const platformSchema = z.object({
   startX: z.number().int(), startY: z.number().int(), endX: z.number().int(), endY: z.number().int(), z: z.number().int(),
   footstepSet: z.string().min(1).optional(),
   teleportable: z.boolean().default(true),
+  editor: builderProjectionSchema.optional(),
 });
 
 const doorOperation = z.enum(['add','update','remove','interact','open','close','lock','unlock','keypad_begin','keypad_digit','keypad_cancel']);
@@ -862,12 +864,12 @@ export type OutgoingMessage =
   | { type: 'travelator_delete'; travelatorId: string; requestId?: string }
   | { type: 'region_add'; requestId?: string }
   | { type: 'platform_add'; requestId?: string; name: string; startX: number; startY: number; endX: number; endY: number; z: number; footstepSet?: string; teleportable?: boolean }
-  | { type: 'platform_update'; platformId: string; requestId?: string; name?: string; startX?: number; startY?: number; endX?: number; endY?: number; z?: number; footstepSet?: string; teleportable?: boolean }
-  | { type: 'platform_delete'; platformId: string; requestId?: string }
-  | { type: 'region_update'; regionId: string; name?: string; requestId?: string }
+  | { type: 'platform_update'; platformId: string; field?: string; value?: string | number | boolean; expectedRevision?: string; requestId?: string; name?: string; startX?: number; startY?: number; endX?: number; endY?: number; z?: number; footstepSet?: string; teleportable?: boolean }
+  | { type: 'platform_delete'; platformId: string; expectedRevision?: string; requestId?: string }
+  | { type: 'region_update'; regionId: string; field?: string; value?: string | number | boolean; expectedRevision?: string; name?: string; requestId?: string }
   | { type: 'region_resize'; regionId: string; edge: 'west' | 'east' | 'south' | 'north'; delta: -1 | 1; requestId?: string }
   | { type: 'region_slide'; regionId: string; axis: 'x' | 'y'; delta: -1 | 1; requestId?: string }
-  | { type: 'region_delete'; regionId: string; requestId?: string }
+  | { type: 'region_delete'; regionId: string; expectedRevision?: string; requestId?: string }
   | { type: 'ambiance_add'; requestId?: string }
   | { type: 'ambiance_update'; ambianceId: string; name?: string; soundId?: string; volume?: number; fadeDistance?: number; requestId?: string }
   | { type: 'ambiance_resize'; ambianceId: string; edge: 'west' | 'east' | 'south' | 'north'; delta: -1 | 1; requestId?: string }

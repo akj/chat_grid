@@ -11,8 +11,9 @@ use wxdragon::WxWidget;
 #[derive(Default)]
 pub(super) struct RegionBuilder {
     pending: Option<Pending>,
-    steps: VecDeque<(String, String, i32)>,
-    drafts: BTreeMap<String, String>,
+    steps: VecDeque<(String, String, browser::PropertyKey)>,
+    drafts: BTreeMap<(String, String), String>,
+    entry_revision: Option<Value>,
 }
 
 struct Pending {
@@ -24,19 +25,32 @@ struct Pending {
 }
 
 fn descriptor(app: &App, key: &str) -> Value {
-    builder::catalog_for(app, "region")
+    let projected = match &app.screen {
+        Screen::BuilderRegion { id } => app
+            .state
+            .regions
+            .get(id)
+            .and_then(|region| region["editor"]["fields"].as_array()),
+        _ => None,
+    };
+    projected
+        .map(Vec::as_slice)
+        .unwrap_or_else(|| builder::catalog_for(app, "region"))
         .iter()
-        .find(|entry| entry["id"] == key)
+        .find(|row| row["id"] == key)
         .cloned()
         .unwrap_or(Value::Null)
 }
 
 fn value(region: &Value, key: &str) -> String {
-    match key {
-        "slideX" => format!("{} to {}", region["startX"], region["endX"]),
-        "slideY" => format!("{} to {}", region["startY"], region["endY"]),
-        _ => browser::value_label(&region[key]),
-    }
+    let row = region["editor"]["fields"]
+        .as_array()
+        .and_then(|rows| rows.iter().find(|row| row["id"] == key));
+    row.and_then(|row| row["displayValue"].as_str())
+        .map(str::to_owned)
+        .unwrap_or_else(|| {
+            browser::value_label(row.and_then(|row| row.get("value")).unwrap_or(&region[key]))
+        })
 }
 
 pub(super) fn rows(app: &App, screen: &Screen) -> Option<Vec<Row>> {
@@ -92,18 +106,16 @@ pub(super) fn rows(app: &App, screen: &Screen) -> Option<Vec<Row>> {
         }
         Screen::BuilderRegion { id } => {
             Some(app.state.regions.get(id).map_or_else(Vec::new, |region| {
-                builder::catalog_for(app, "region")
+                region["editor"]["fields"]
+                    .as_array()
+                    .map_or(&[][..], Vec::as_slice)
                     .iter()
                     .filter(|entry| entry["context"] != "list")
                     .map(|entry| {
                         let key = browser::text(entry, "id");
                         let label = browser::text(entry, "label");
                         if entry["valueType"].is_string() && entry["valueType"] != "action" {
-                            let help = if key == "name" {
-                                browser::property_help(entry, true)
-                            } else {
-                                browser::property_help_for(entry, true, false)
-                            };
+                            let help = browser::property_help(entry, true);
                             browser::row(key, format!("{label}: {}", value(region, key)), &help)
                         } else {
                             browser::row(key, label, browser::text(entry, "tooltip"))
@@ -133,28 +145,43 @@ impl App {
                 if self.region_builder.pending.is_some() {
                     return true;
                 }
-                if selected == "name" {
+                if selected == "delete" {
+                    self.region_builder.entry_revision = self
+                        .state
+                        .regions
+                        .get(&id)
+                        .and_then(|value| value["editor"].get("revision"))
+                        .cloned();
+                    self.request_dialog(dialogs::Request::ConfirmRegionDelete { id });
+                } else {
+                    let entry = descriptor(self, selected);
                     let Some(region) = self.state.regions.get(&id) else {
                         return true;
                     };
-                    let entry = descriptor(self, "name");
-                    self.request_dialog(dialogs::Request::Text {
-                        title: browser::text(&entry, "label").into(),
-                        label: browser::text(&entry, "label").into(),
-                        initial: self
-                            .region_builder
-                            .drafts
-                            .get(&id)
-                            .cloned()
-                            .unwrap_or_else(|| browser::text(region, "name").into()),
-                        maximum: entry["maxLength"].as_u64().unwrap_or_default() as usize,
-                        controls: None,
-                        action: dialogs::TextAction::RegionName { id },
-                    });
-                } else if selected == "delete" {
-                    self.request_dialog(dialogs::Request::ConfirmRegionDelete { id });
-                } else if let Some(region) = self.state.regions.get(&id) {
-                    self.say(&value(region, selected), true);
+                    if entry["valueType"] == "text" || entry["valueType"] == "number" {
+                        self.region_builder.entry_revision =
+                            region["editor"].get("revision").cloned();
+                        self.request_dialog(dialogs::Request::Text {
+                            title: browser::text(&entry, "label").into(),
+                            label: browser::text(&entry, "label").into(),
+                            initial: self
+                                .region_builder
+                                .drafts
+                                .get(&(id.clone(), selected.into()))
+                                .cloned()
+                                .unwrap_or_else(|| browser::value_label(&entry["value"])),
+                            maximum: entry["maxLength"].as_u64().unwrap_or_default() as usize,
+                            controls: chatgrid::property_controls::NumericEntry::from_field(
+                                &entry,
+                                entry["value"].clone(),
+                            ),
+                            action: dialogs::TextAction::RegionProperty {
+                                id,
+                                key: selected.into(),
+                                numeric: entry["valueType"] == "number",
+                            },
+                        });
+                    }
                 }
             }
             _ => return false,
@@ -190,27 +217,41 @@ impl App {
         }
     }
 
-    pub(super) fn rename_region(&mut self, id: &str, name: String) {
-        self.region_builder.drafts.insert(id.into(), name.clone());
+    pub(super) fn set_region_property(&mut self, id: &str, key: &str, value: Value, raw: String) {
+        self.region_builder
+            .drafts
+            .insert((id.into(), key.into()), raw.clone());
         if !browser::permitted(&self.state, "world.structure.edit") {
             self.say("World Builder permission required.", true);
             return;
         }
         if self.region_builder.pending.is_none() {
+            let revision = self
+                .region_builder
+                .entry_revision
+                .take()
+                .unwrap_or_else(|| {
+                    self.state
+                        .regions
+                        .get(id)
+                        .map(|v| v["editor"]["revision"].clone())
+                        .unwrap_or_default()
+                });
             self.send_region(
-                json!({"type":"region_update","regionId":id,"name":name}),
+                json!({"type":"region_update","regionId":id,"field":key,"value":value,"expectedRevision":revision}),
                 "update",
                 Some(id.into()),
-                Some("name".into()),
-                Some(name),
+                Some(key.into()),
+                Some(raw),
             );
         }
     }
 
     pub(super) fn delete_region(&mut self, id: &str) {
         if self.region_builder.pending.is_none() {
+            let revision = self.region_builder.entry_revision.take();
             self.send_region(
-                json!({"type":"region_delete","regionId":id}),
+                json!({"type":"region_delete","regionId":id,"expectedRevision":revision}),
                 "delete",
                 Some(id.into()),
                 None,
@@ -220,73 +261,46 @@ impl App {
     }
 
     pub(super) fn adjust_region(&mut self, adjustment: browser::PropertyKey) {
+        self.region_builder.entry_revision = None;
         let Screen::BuilderRegion { id } = &self.screen else {
             return;
         };
         let Some(key) = self.menu.selected() else {
             return;
         };
-        if !matches!(
-            key.as_str(),
-            "startX" | "startY" | "endX" | "endY" | "slideX" | "slideY"
-        ) {
+        if descriptor(self, &key)["valueType"] != "number" {
             return;
         }
-        let Some(region) = self.state.regions.get(id) else {
-            return;
-        };
-        let source = match key.as_str() {
-            "slideX" => "startX",
-            "slideY" => "startY",
-            _ => &key,
-        };
-        let current = &region[source];
-        let Some(change) = browser::adjust(current, &descriptor(self, &key), adjustment) else {
-            return;
-        };
-        if change.hit_boundary {
-            self.ui_cue(crate::sound::UiCue::Cancel);
-            return;
-        }
-        let delta =
-            change.value.as_i64().unwrap_or_default() - current.as_i64().unwrap_or_default();
-        for _ in 0..delta.unsigned_abs() {
-            self.region_builder
-                .steps
-                .push_back((id.clone(), key.clone(), delta.signum() as i32));
-        }
+        self.region_builder
+            .steps
+            .push_back((id.clone(), key, adjustment));
         self.next_region_step();
     }
 
     fn next_region_step(&mut self) {
-        if self.region_builder.pending.is_some() {
-            return;
-        }
-        let Some((id, key, delta)) = self.region_builder.steps.pop_front() else {
-            return;
-        };
-        if self.screen != (Screen::BuilderRegion { id: id.clone() }) {
-            self.region_builder.steps.clear();
-            return;
-        }
-        let packet = if let Some(axis) = key.strip_prefix("slide") {
-            json!({"type":"region_slide","regionId":id,"axis":axis.to_ascii_lowercase(),"delta":delta})
-        } else {
-            let edge = match key.as_str() {
-                "startX" => "west",
-                "endX" => "east",
-                "startY" => "south",
-                "endY" => "north",
-                _ => return,
+        while self.region_builder.pending.is_none() {
+            let Some((id, key, adjustment)) = self.region_builder.steps.pop_front() else {
+                return;
             };
-            json!({"type":"region_resize","regionId":id,"edge":edge,"delta":delta})
-        };
-        let operation = if key.starts_with("slide") {
-            "slide"
-        } else {
-            "resize"
-        };
-        self.send_region(packet, operation, Some(id), Some(key), None);
+            if self.screen != (Screen::BuilderRegion { id: id.clone() }) {
+                self.region_builder.steps.clear();
+                return;
+            }
+            let entry = descriptor(self, &key);
+            let Some(change) = browser::adjust(&entry["value"], &entry, adjustment) else {
+                continue;
+            };
+            if change.hit_boundary {
+                self.ui_cue(crate::sound::UiCue::Cancel);
+                continue;
+            }
+            let revision = self
+                .state
+                .regions
+                .get(&id)
+                .map(|region| region["editor"]["revision"].clone());
+            self.send_region(json!({"type":"region_update","regionId":id,"field":key,"value":change.value,"expectedRevision":revision}), "update", Some(id), Some(key), None);
+        }
     }
 
     pub(super) fn region_result(&mut self, packet: &Value) -> bool {
@@ -316,12 +330,12 @@ impl App {
                 }
                 self.say("Region deleted.", true);
             } else if let (Some(id), Some(key)) = (pending.region_id, pending.property) {
-                if pending
-                    .draft
-                    .as_ref()
-                    .is_some_and(|draft| self.region_builder.drafts.get(&id) == Some(draft))
-                {
-                    self.region_builder.drafts.remove(&id);
+                if pending.draft.as_ref().is_some_and(|draft| {
+                    self.region_builder.drafts.get(&(id.clone(), key.clone())) == Some(draft)
+                }) {
+                    self.region_builder
+                        .drafts
+                        .remove(&(id.clone(), key.clone()));
                 }
                 if let Some(region) = self.state.regions.get(&id) {
                     self.say(&value(region, &key), true);

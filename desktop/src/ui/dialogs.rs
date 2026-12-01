@@ -27,8 +27,10 @@ pub(super) enum TextAction {
         key: String,
         numeric: bool,
     },
-    RegionName {
+    RegionProperty {
         id: String,
+        key: String,
+        numeric: bool,
     },
     BuilderProperty {
         key: String,
@@ -331,7 +333,16 @@ fn apply_text(app: &mut App, action: TextAction, value: String) {
         TextAction::TravelatorProperty { key, numeric } => {
             app.travelator_text(&key, value, numeric);
         }
-        TextAction::RegionName { id } => app.rename_region(&id, value),
+        TextAction::RegionProperty { id, key, numeric } => {
+            let parsed = match parse_property_text(&value, numeric) {
+                Ok(value) => value,
+                Err(error) => {
+                    app.say(error, true);
+                    return;
+                }
+            };
+            app.set_region_property(&id, &key, parsed, value);
+        }
         TextAction::NewAdminRole => app.create_admin_role(value),
         TextAction::Nickname => {
             app.send(json!({"type":"update_nickname", "nickname":value}));

@@ -276,3 +276,8 @@ path. Read-only navigation does not consume the edit budget. Message conflict
 context stays unchanged while a text or confirmation view is open. The shared
 `client/src/items/fixtures/ordinary-interaction.json` and a test-only review-note plugin
 exercise a second interaction without another production client mode.
+Platform and region public snapshots attach transient server editor projections.
+Existing editor writes carry the displayed entity revision and a semantic scalar
+field. The server checks that revision before applying canonical geometry and
+returns fresh controls on rejection. Typed edits and confirmations retain their
+original revision while incoming world packets continue to be processed.

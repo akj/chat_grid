@@ -1,0 +1,110 @@
+"""Public builder projections and revision-bound semantic rectangle edits."""
+
+import json
+
+import pytest
+
+from app.models import (
+    PlatformActionResultPacket,
+    PlatformUpsertPacket,
+    RegionActionResultPacket,
+)
+from app.rectangle_editor import public_entity
+from app.world_restore import public_world
+
+
+@pytest.mark.asyncio
+async def test_platform_field_rejects_stale_revision_and_returns_current_controls(
+    world,
+):
+    actor = world.join("Builder")
+    platform = next(iter(world.server.platform_service.platforms.values()))
+    before = public_entity(world.server, platform).editor
+    assert before is not None
+    await world.server._handle_message(
+        actor,
+        json.dumps(
+            dict(
+                type="platform_update",
+                platformId=platform.id,
+                field="name",
+                value="Renamed",
+                expectedRevision=before.revision,
+            )
+        ),
+    )
+    assert world.transport.last_packet_of_type(actor, PlatformActionResultPacket).ok
+    await world.server._handle_message(
+        actor,
+        json.dumps(
+            dict(
+                type="platform_update",
+                platformId=platform.id,
+                field="endX",
+                value=45,
+                expectedRevision=before.revision,
+            )
+        ),
+    )
+    assert not world.transport.last_packet_of_type(actor, PlatformActionResultPacket).ok
+    latest = world.transport.last_packet_of_type(actor, PlatformUpsertPacket).platform
+    assert latest.name == "Renamed" and latest.endX == platform.endX
+    assert latest.editor is not None and latest.editor.revision != before.revision
+
+
+@pytest.mark.asyncio
+async def test_region_absolute_geometry_and_slide_use_the_projected_limits(world):
+    actor = world.join("Builder", x=2, y=2)
+    region = world.server.region_service.add_region(actor)
+    for field, value in [("endX", 5), ("slideX", 4)]:
+        current = world.server.region_service.regions[region.id]
+        editor = public_entity(world.server, current).editor
+        assert editor is not None
+        await world.server._handle_message(
+            actor,
+            json.dumps(
+                dict(
+                    type="region_update",
+                    regionId=region.id,
+                    field=field,
+                    value=value,
+                    expectedRevision=editor.revision,
+                )
+            ),
+        )
+        assert world.transport.last_packet_of_type(actor, RegionActionResultPacket).ok
+    current = world.server.region_service.regions[region.id]
+    assert (current.startX, current.endX) == (4, 7)
+    editor = public_entity(world.server, current).editor
+    assert editor is not None
+    await world.server._handle_message(
+        actor,
+        json.dumps(
+            dict(
+                type="region_update",
+                regionId=region.id,
+                field="startX",
+                value=8,
+                expectedRevision=editor.revision,
+            )
+        ),
+    )
+    assert not world.transport.last_packet_of_type(actor, RegionActionResultPacket).ok
+    assert world.server.region_service.regions[region.id] == current
+
+
+def test_public_controls_are_transient_and_shared_with_full_world_snapshots(world):
+    actor = world.join("Builder")
+    world.server.region_service.add_region(actor)
+    snapshot = public_world(world.server)
+    assert (
+        snapshot["platforms"][0]["editor"]["fields"][0]["value"]
+        == snapshot["platforms"][0]["name"]
+    )
+    assert snapshot["regions"][0]["editor"]["fields"][0]["value"] == "Region"
+    assert all(
+        "editor" not in value for value in world.server.platform_service.dump_state()
+    )
+    assert all(
+        "editor" not in value for value in world.server.region_service.dump_state()
+    )

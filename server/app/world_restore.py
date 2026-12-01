@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, TypedDict
 
 from .acoustic_zones import client_position_packet
 from .models import WorldRestoredPacket
+from .rectangle_editor import public_entity
 
 if TYPE_CHECKING:
     from .server import SignalingServer
@@ -25,7 +26,10 @@ class PublicWorld(TypedDict):
 def public_world(server: SignalingServer) -> PublicWorld:
     """Use the welcome packet's public representation for every full refresh."""
     return PublicWorld(
-        platforms=server.platform_service.dump_state(),
+        platforms=[
+            public_entity(server, value).model_dump(exclude_none=True)
+            for value in server.platform_service.platforms.values()
+        ],
         travelators=server.travelator_service.dump_state(),
         items=[
             server.item_runtime.outbound_item(item).model_dump(exclude_none=True)
@@ -35,7 +39,8 @@ def public_world(server: SignalingServer) -> PublicWorld:
             wall.model_dump() for wall in server.structure_service.structures.values()
         ],
         regions=[
-            region.model_dump() for region in server.region_service.regions.values()
+            public_entity(server, region).model_dump(exclude_none=True)
+            for region in server.region_service.regions.values()
         ],
         ambiances=[
             entry.model_dump() for entry in server.ambiance_service.ambiances.values()
