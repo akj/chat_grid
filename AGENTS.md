@@ -25,8 +25,8 @@
 ## Coding Style & Naming Conventions
 - TypeScript: strict typing, `camelCase`, small focused modules.
 - Python: PEP 8, 4 spaces, `snake_case`, typed Pydantic models.
-- Architecture: server-first by default. Keep grid/world rules, authoritative validation, and canonical definitions on server whenever practical.
-- Client scope: UI/UX, rendering, input, and audio presentation. Avoid client-owned gameplay/business rules when server can own them.
+- The grid owns the world. It resolves player intents against current state and supplies available actions, fields, constraints, permissions and outcomes to both clients. Recheck eligibility when applying an intent, including when an editor or menu was opened against older state.
+- Web and Windows render those results through their global controls. Keep physical input, focus, unsaved text, device preferences, decoding and time-sensitive audio interpolation on the device. For a rule used by both clients, use a server projection or shared presentation definition. Document a concrete latency, device, accessibility or offline requirement when independent client implementations are necessary.
 - Backward compatibility: not required during current development phase; prefer simpler clean-cut changes over compatibility shims/migrations unless the user asks otherwise.
 - Python docstrings: for `server/app` changes, include module docstring, class docstring, and docstrings for public functions/methods where behavior/contracts matter.
 - Shared logic first: when behavior is reused across modes/features, implement it in shared helpers/modules rather than duplicating branch-specific logic.
