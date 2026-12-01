@@ -137,6 +137,7 @@ export function createOnMessageHandler(deps: MessageHandlerDeps): (message: Inco
         await deps.handleAuthResult(message);
         break;
       case 'auth_permissions':
+        if (message.builderMenu) deps.state.builderCatalog.root = message.builderMenu;
         deps.handleAuthPermissions(message);
         break;
       case 'admin_roles_list':

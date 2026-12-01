@@ -66,7 +66,7 @@ from .models import (
     PlatformActionResultPacket,
 )
 from .ambiance_service import AmbianceError, AmbianceService
-from .builder_catalog import builder_catalog
+from .builder_catalog import builder_catalog, builder_menu
 from .client import ClientConnection, RateLimitName
 from .config import RateLimitsConfigSection, load_config, resolve_storage_paths
 from .delivery import Delivery, Transport, WebsocketTransport
@@ -843,6 +843,7 @@ class SignalingServer:
                 type="auth_permissions",
                 role=client.role,
                 permissions=permissions,
+                builderMenu=builder_menu(set(permissions)),
                 adminMenuActions=self._build_admin_menu_actions_for_client(client),
             ),
         )
@@ -1941,11 +1942,16 @@ class SignalingServer:
                 }
             )
         return {
-            "builderCatalog": builder_catalog(
-                self.platform_service.footstep_sets,
-                wall_presets=self.structure_service.preset_snapshot(),
-                ambiance_types=self.ambiance_service.ambiance_type_snapshot(),
-            ),
+            "builderCatalog": {
+                **builder_catalog(
+                    self.platform_service.footstep_sets,
+                    wall_presets=self.structure_service.preset_snapshot(),
+                    ambiance_types=self.ambiance_service.ambiance_type_snapshot(),
+                ),
+                "root": builder_menu(
+                    (client.permissions or set()) if client else set()
+                ),
+            },
             "itemTypeOrder": list(ITEM_TYPE_SEQUENCE),
             "itemTypes": item_types,
             "commandMetadata": {

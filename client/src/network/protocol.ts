@@ -543,6 +543,7 @@ export const authPermissionsSchema = z.object({
   type: z.literal('auth_permissions'),
   role: z.string(),
   permissions: z.array(z.string()),
+  builderMenu: z.array(builderFieldSchema).nullish(),
   adminMenuActions: z.array(actionMetadataSchema).optional(),
 });
 

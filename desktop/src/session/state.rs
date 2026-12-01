@@ -121,6 +121,12 @@ impl SessionState {
                 };
             }
             "auth_permissions" => {
+                if packet["builderMenu"].is_array()
+                    && let Some(welcome) = self.welcome.as_mut()
+                {
+                    welcome["uiDefinitions"]["builderCatalog"]["root"] =
+                        packet["builderMenu"].clone();
+                }
                 self.permissions = permissions(packet);
                 self.admin_actions = if self.authenticated {
                     packet["adminMenuActions"]

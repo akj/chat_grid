@@ -2650,7 +2650,7 @@ function getAvailableCommandPaletteEntriesForMode(mode: GameMode): Array<Command
       voiceSendAllowed: authController.getVoiceSendAllowed(),
       mainHelpAvailable: mainHelpViewerLines.length > 0,
       hasAdminActions: getAvailableAdminActions().length > 0,
-      hasWorldBuilder: ['world.structure.edit', 'world.platform.edit', 'world.checkpoint.capture', 'world.checkpoint.view'].some((permission) => authController.hasPermission(permission)),
+      hasWorldBuilder: worldBuilderController.hasActions(),
       itemTypeCount: getItemTypeSequence().length,
       visibleItemCount: Array.from(state.items.values()).filter((item) => !item.carrierId).length,
       userCount: state.peers.size,
