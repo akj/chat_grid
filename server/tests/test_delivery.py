@@ -48,6 +48,51 @@ def test_broadcast_with_empty_roster() -> None:
     assert transport.all_deliveries() == []
 
 
+def test_typed_projections_compose_without_recursion_or_unrelated_callbacks() -> None:
+    client = _client("builder")
+    transport = RecordingTransport()
+    delivery = Delivery(transport, {})
+    calls = []
+    event = PongPacket(type="pong", clientSentAt=1)
+    follow_up = PongPacket(type="pong", clientSentAt=2)
+
+    def project(recipient: ClientConnection, packet: object) -> object:
+        calls.append((recipient.id, packet))
+        return follow_up
+
+    delivery.register_projection((PongPacket,), project)
+    delivery.register_projection(
+        (PongPacket,), lambda client, packet: {"type": "context", "id": client.id}
+    )
+    unrelated = BroadcastChatMessagePacket(type="chat_message", message="hello")
+    asyncio.run(delivery.send(client, unrelated))
+    assert calls == []
+    asyncio.run(delivery.send(client, event))
+    assert calls == [("builder", event)]
+    assert transport.packets_to(client) == [
+        unrelated,
+        event,
+        follow_up,
+        {"type": "context", "id": "builder"},
+    ]
+
+
+def test_failed_deliveries_never_invoke_their_state_projection() -> None:
+    class FailingTransport:
+        async def deliver(self, client: ClientConnection, packet: object) -> bool:
+            return False
+
+    calls = []
+    delivery = Delivery(FailingTransport(), {})
+    delivery.register_projection(
+        (PongPacket,), lambda client, packet: calls.append(packet)
+    )
+    assert not asyncio.run(
+        delivery.try_send(_client("builder"), PongPacket(type="pong", clientSentAt=1))
+    )
+    assert calls == []
+
+
 def test_send_to_client_outside_roster() -> None:
     client = _client("outside")
     transport = RecordingTransport()
