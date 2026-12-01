@@ -2,7 +2,6 @@ import { z } from 'zod';
 import { builderFieldSchema, builderFieldsSchema, builderProjectionSchema } from '../state/builderCatalog';
 import { pinPolicySchema } from '../state/pinPolicy';
 import { doorActionTargetSchema } from '../state/doorActions';
-import { TRAVELATOR_SPEED } from '../state/travelators';
 
 export const facingDegSchema = z.union([
   z.literal(0),
@@ -62,7 +61,7 @@ export const itemSchema = z.object({
 
 export const ambianceRegionSchema = z.object({
   id: z.string(),
-  name: z.string().min(1).max(100),
+  name: z.string().min(1),
   soundId: z.string().min(1),
   floorZ: z.number().int(),
   startX: z.number().int(),
@@ -70,12 +69,12 @@ export const ambianceRegionSchema = z.object({
   endX: z.number().int(),
   endY: z.number().int(),
   volume: z.number().int().min(0).max(100),
-  fadeDistance: z.number().finite().min(0).max(100),
+  fadeDistance: z.number().finite().nonnegative(),
 });
 
 export const namedRegionSchema = z.object({
   id: z.string(),
-  name: z.string().min(1).max(100),
+  name: z.string().min(1),
   floorZ: z.number().int(),
   startX: z.number().int(),
   startY: z.number().int(),
@@ -85,14 +84,13 @@ export const namedRegionSchema = z.object({
 });
 
 export const travelatorSchema = namedRegionSchema.extend({
-  secondsPerSquare: z.number().finite().min(TRAVELATOR_SPEED.min).max(TRAVELATOR_SPEED.max)
-    .multipleOf(TRAVELATOR_SPEED.step).default(TRAVELATOR_SPEED.defaultValue),
+  secondsPerSquare: z.number().finite().positive().optional(),
 });
 
 export const ambianceTypeSchema = z.object({ id: z.string(), title: z.string(), url: z.string() });
 
 export const platformSchema = z.object({
-  id: z.string(), name: z.string().min(1).max(100),
+  id: z.string(), name: z.string().min(1),
   startX: z.number().int(), startY: z.number().int(), endX: z.number().int(), endY: z.number().int(), z: z.number().int(),
   footstepSet: z.string().min(1).optional(),
   teleportable: z.boolean().default(true),
@@ -104,7 +102,7 @@ export const doorSchema = z.object({
   id: z.string(), offset: z.number().int().nonnegative(), title: z.string(),
   isOpen: z.boolean(), isLocked: z.boolean(), hasPin: z.boolean(),
   unlockMode: z.enum(['none','keypad']), keypadSides: z.enum(['negative','positive','both']),
-  pinRequiredFor: z.enum(['unlock','lock','both']), unlockTimeoutSeconds: z.number().int().min(0).max(300),
+  pinRequiredFor: z.enum(['unlock','lock','both']), unlockTimeoutSeconds: z.number().int().nonnegative(),
   revision: z.number().int(), unlockDeadlineMs: z.number().nullable().optional(),
 });
 const doorResultSchema = z.object({
