@@ -859,12 +859,8 @@ class SignalingServer:
     async def _send_auth_permissions(self, client: ClientConnection) -> None:
         """Push one authenticated client's current role + permission set."""
 
-        could_publish = self._client_has_permission(client, "voice.send")
         permissions = self._refresh_client_permissions(client)
-        if could_publish != ("voice.send" in permissions):
-            self.media_authorization.change(
-                client.id, "voice.send" in permissions, client.media_token_expires_at
-            )
+        self._sync_media_permission(client)
         await self.delivery.send(
             client,
             AuthPermissionsPacket(
@@ -875,6 +871,19 @@ class SignalingServer:
                 adminMenuActions=self._build_admin_menu_actions_for_client(client),
             ),
         )
+
+    def _sync_media_permission(self, client: ClientConnection) -> None:
+        """Track media grants separately from signaling permission cache refreshes."""
+        allowed = self._client_has_permission(client, "voice.send")
+        if (
+            client.media_publish_allowed is not None
+            and client.media_publish_allowed != allowed
+        ):
+            self.media_authorization.change(
+                client.id, allowed, client.media_token_expires_at
+            )
+        if client.media_token_expires_at:
+            client.media_publish_allowed = allowed
 
     def _connections_for_user(self, user_id: str) -> list[ClientConnection]:
         """Return every authenticated connection for one user, joined or not."""
@@ -1607,6 +1616,7 @@ class SignalingServer:
         if self.livekit_enabled and client.authenticated and not client.revoked:
             token = self._generate_livekit_token(client)
             client.media_token_expires_at = time.monotonic() + TOKEN_TTL_SECONDS
+            self._sync_media_permission(client)
             await self.delivery.send(
                 client,
                 LiveKitTokenPacket(
