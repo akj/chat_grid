@@ -108,6 +108,11 @@ export class ItemBehaviorRegistry {
   }
 
   /** Returns palette-visible commands for the active item-owned mode, if any. */
+  onModeCommandsOpen(mode: GameMode): void {
+    for (const behavior of this.behaviors) behavior.onModeCommandsOpen?.(mode);
+  }
+
+  /** Returns the most recently accepted commands for the active item-owned mode. */
   getModeCommands(mode: GameMode): Array<CommandDescriptor & { run?: () => void }> {
     const commands: Array<CommandDescriptor & { run?: () => void }> = [];
     for (const behavior of this.behaviors) {

@@ -50,6 +50,7 @@ export type ItemBehavior = {
   handleModeKeyUp?: (mode: GameMode, input: Pick<ModeInput, 'code' | 'shiftKey'>) => boolean;
   releaseHeldKeys?: () => void;
   canOpenModeCommandPalette?: (mode: GameMode) => boolean;
+  onModeCommandsOpen?: (mode: GameMode) => void;
   getModeKeyUpTarget?: (activeMode: GameMode, returnMode: GameMode) => GameMode | null;
   getModeCommands?: (mode: GameMode) => Array<CommandDescriptor & { run?: () => void }>;
   getTextEntry?: () => MobileTextEntry | null;

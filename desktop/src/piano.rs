@@ -40,11 +40,6 @@ struct Command {
     code: String,
     shift: bool,
     id: String,
-    label: String,
-    shortcut: String,
-    tooltip: String,
-    #[serde(default, rename = "disabledRecordingStates")]
-    disabled_recording_states: Vec<String>,
     #[serde(default, rename = "repeat")]
     repeatable: bool,
 }
@@ -90,20 +85,6 @@ pub fn binding(code: &str, shift: bool) -> Option<Binding> {
     keyboard().keys.get(code).copied().map(Binding::Note)
 }
 
-/// Use the shared command availability hints while the server validates every action.
-pub fn command_available(id: &str, recording_state: &str) -> bool {
-    keyboard()
-        .commands
-        .iter()
-        .find(|entry| entry.id == id)
-        .is_some_and(|command| {
-            !command
-                .disabled_recording_states
-                .iter()
-                .any(|state| state == recording_state)
-        })
-}
-
 /// Octave stepping repeats; actions that start/stop sessions wait for key release.
 pub fn command_repeats(id: &str) -> bool {
     keyboard()
@@ -111,53 +92,6 @@ pub fn command_repeats(id: &str) -> bool {
         .iter()
         .find(|entry| entry.id == id)
         .is_some_and(|entry| entry.repeatable)
-}
-
-/// One palette row from the same presentation definition as the browser.
-pub struct CommandDescriptor {
-    pub id: String,
-    pub label: String,
-    pub shortcut: String,
-    pub tooltip: String,
-}
-
-/// Project current command availability and the grid's configured instrument slots.
-pub fn command_descriptors(
-    recording_state: &str,
-    instruments: &[String],
-    can_edit: bool,
-) -> Vec<CommandDescriptor> {
-    keyboard()
-        .commands
-        .iter()
-        .filter(|row| command_available(&row.id, recording_state))
-        .filter_map(|row| {
-            let mut instrument = String::new();
-            let mut slot = String::new();
-            if let Some(index) = row
-                .id
-                .strip_prefix("instrumentPreset")
-                .and_then(|value| value.parse::<usize>().ok())
-            {
-                if !can_edit {
-                    return None;
-                }
-                instrument = instruments.get(index.checked_sub(1)?)?.replace('_', " ");
-                slot = index.to_string();
-            } else if !can_edit && matches!(row.id.as_str(), "octaveDown" | "octaveUp") {
-                return None;
-            }
-            Some(CommandDescriptor {
-                id: row.id.clone(),
-                label: row.label.replace("{instrument}", &instrument),
-                shortcut: row.shortcut.clone(),
-                tooltip: row
-                    .tooltip
-                    .replace("{instrument}", &instrument)
-                    .replace("{slot}", &slot),
-            })
-        })
-        .collect()
 }
 
 /// One note transition, ready for local presentation and the existing server packet.
@@ -312,29 +246,6 @@ mod tests {
             Some(Binding::Command("instrumentPreset10"))
         );
         assert_eq!(native_code(59, 59), Some("Semicolon"));
-        assert!(!command_available("playDemo", "recording"));
-        assert!(!command_available("playbackRecording", "paused"));
-        assert!(command_available("playDemo", "idle"));
-        assert!(command_available("toggleRecord", "recording"));
-    }
-
-    #[test]
-    fn shared_command_rows_follow_recording_and_editing_availability() {
-        let instruments = vec!["piano".to_owned(), "electric_piano".to_owned()];
-        let blocked = command_descriptors("paused", &instruments, false);
-        assert!(blocked.iter().any(|row| row.id == "toggleRecord"));
-        assert!(!blocked.iter().any(|row| matches!(
-            row.id.as_str(),
-            "playDemo" | "playbackRecording" | "octaveUp"
-        ) || row.id.starts_with("instrumentPreset")));
-        let editable = command_descriptors("idle", &instruments, true);
-        let preset = editable
-            .iter()
-            .find(|row| row.id == "instrumentPreset2")
-            .unwrap();
-        assert_eq!(preset.label, "Switch to electric piano preset");
-        assert_eq!(preset.shortcut, "2");
-        assert!(!preset.tooltip.is_empty());
     }
 
     #[test]

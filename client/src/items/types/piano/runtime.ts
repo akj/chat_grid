@@ -11,9 +11,8 @@ import { worldItemAcousticZoneId } from '../../../audio/acousticZones';
 import type { AcousticMix } from '../../../audio/acoustics';
 import type { SpatialAudioPosition } from '../../../audio/audioEngine';
 import { type CommandDescriptor, type ModeInput } from '../../../input/commandTypes';
-import { type OutgoingMessage } from '../../../network/protocol';
+import { type IncomingMessage, type OutgoingMessage } from '../../../network/protocol';
 import { type GameMode, type WorldItem } from '../../../state/gameState';
-import { getItemPropertyOptionValues } from '../../itemRegistry';
 
 
 
@@ -41,6 +40,8 @@ type HelpItem = {
   keys: string;
   description: string;
 };
+
+type PianoControl = NonNullable<Extract<IncomingMessage, { type: 'item_piano_status' }>['controls']>[number];
 
 type HelpSection = {
   title: string;
@@ -91,7 +92,7 @@ export class PianoController {
   private useSession = 0;
   private activePianoMonophonicKey: string | null = null;
   private activePianoDemoItemId: string | null = null;
-  private activePianoRecordingState: 'idle' | 'recording' | 'paused' = 'idle';
+  private controls: PianoControl[] = [];
   private pianoPreviewTimeoutId: number | null = null;
 
   constructor(deps: PianoControllerDeps) {
@@ -126,7 +127,7 @@ export class PianoController {
     this.activePianoKeyMidi.clear();
     this.activePianoHeldOrder.length = 0;
     this.activePianoMonophonicKey = null;
-    this.activePianoRecordingState = 'idle';
+    this.controls = [];
     this.deps.state.mode = 'pianoUse';
     await this.deps.audio.ensureContext();
     this.deps.updateStatus(`using ${item.title}, press question mark for help.`);
@@ -140,7 +141,7 @@ export class PianoController {
     this.releaseHeldNotes();
     this.useSession += 1;
     this.activePianoItemId = null;
-    this.activePianoRecordingState = 'idle';
+    this.controls = [];
     this.deps.state.mode = 'normal';
     if (announce) {
       this.deps.updateStatus('Stopped piano.');
@@ -149,19 +150,23 @@ export class PianoController {
   }
 
   /** Returns palette-visible commands while piano item mode is active. */
+  refreshControls(): void {
+    if (this.activePianoItemId) {
+      this.deps.signalingSend({ type: 'item_piano_recording', itemId: this.activePianoItemId, action: 'controls' });
+    }
+  }
+
+  /** Adapt the grid's accepted actions to the shared command menu. */
   getModeCommands(): CommandDescriptor<PianoModeCommandId>[] {
     if (!this.activePianoItemId) {
       return [];
     }
-    const instruments = this.getShortcutInstruments();
-    return keyboard.commands.filter((command) => this.isCommandAvailable(command.id as PianoModeCommandId)).map((command) => {
-      const slot = Number(command.id.replace('instrumentPreset', ''));
-      const instrument = this.formatInstrumentLabel(instruments[slot - 1] ?? 'piano');
+    return this.controls.map((command) => {
       return {
         id: command.id as PianoModeCommandId,
-        label: command.label.replace('{instrument}', instrument),
+        label: command.label,
         shortcut: command.shortcut,
-        tooltip: command.tooltip.replace('{instrument}', instrument).replace('{slot}', String(slot)),
+        tooltip: command.tooltip,
         section: 'Piano',
       };
     });
@@ -443,6 +448,7 @@ export class PianoController {
   onPianoStatus(message: {
     itemId: string;
     event:
+      | 'controls'
       | 'use_mode_entered'
       | 'record_started'
       | 'record_paused'
@@ -451,6 +457,7 @@ export class PianoController {
       | 'playback_started'
       | 'playback_stopped';
     recordingState?: 'idle' | 'recording' | 'paused' | 'playback';
+    controls?: PianoControl[];
   }): void {
     if (message.event === 'use_mode_entered') {
       void this.startUseMode(message.itemId);
@@ -459,16 +466,7 @@ export class PianoController {
       return;
     }
     if (message.event === 'playback_stopped' && this.activePianoDemoItemId === message.itemId) this.activePianoDemoItemId = null;
-    const state = message.recordingState;
-    if (state === 'recording') {
-      this.activePianoRecordingState = 'recording';
-      return;
-    }
-    if (state === 'paused') {
-      this.activePianoRecordingState = 'paused';
-      return;
-    }
-    this.activePianoRecordingState = 'idle';
+    if (message.controls) this.controls = message.controls;
   }
 
   /** Exits piano mode if the active piano item disappears from local world state. */
@@ -598,24 +596,6 @@ export class PianoController {
     return 'piano';
   }
 
-  private getShortcutInstruments(): PianoInstrumentId[] {
-    const options = getItemPropertyOptionValues('piano', 'instrument') ?? [];
-    const normalized: PianoInstrumentId[] = [];
-    const seen = new Set<string>();
-    for (const option of options) {
-      const raw = option.trim().toLowerCase();
-      if (!isPianoInstrumentId(raw) || seen.has(raw)) continue;
-      seen.add(raw);
-      normalized.push(raw);
-      if (normalized.length >= 10) break;
-    }
-    return normalized;
-  }
-
-  private formatInstrumentLabel(instrument: PianoInstrumentId): string {
-    return instrument.replace(/_/g, ' ');
-  }
-
   private resolveCommand(input: Pick<ModeInput, 'code' | 'shiftKey'>): PianoModeCommandId | null {
     const binding = keyboard.commands.find((entry) => entry.code === input.code && entry.shift === input.shiftKey);
     return binding ? binding.id as PianoModeCommandId : null;
@@ -625,12 +605,7 @@ export class PianoController {
     if (!this.activePianoItemId) {
       return false;
     }
-    if (keyboard.commands.find((entry) => entry.id === commandId)?.disabledRecordingStates?.includes(this.activePianoRecordingState)) return false;
-    if (commandId.startsWith('instrumentPreset')) {
-      const slot = Number(commandId.slice('instrumentPreset'.length));
-      return Number.isInteger(slot) && slot >= 1 && slot <= this.getShortcutInstruments().length;
-    }
-    return true;
+    return commandId === 'stopUseMode' || commandId === 'openHelp' || this.controls.some(row => row.id === commandId);
   }
 
   private executeCommand(commandId: PianoModeCommandId): boolean {
@@ -653,27 +628,13 @@ export class PianoController {
       this.stopUseMode(false);
       return false;
     }
-    if (commandId === 'playDemo') {
-      this.activePianoDemoItemId = itemId;
-      this.deps.signalingSend({ type: 'item_piano_recording', itemId, action: 'demo' });
-      return true;
-    }
-    if (commandId === 'toggleRecord') {
-      this.deps.signalingSend({ type: 'item_piano_recording', itemId, action: 'toggle_record' });
-      return true;
-    }
-    if (commandId === 'playbackRecording') {
-      this.stopDemo(true);
-      this.deps.signalingSend({ type: 'item_piano_recording', itemId, action: 'playback' });
-      return true;
-    }
-    if (commandId === 'stopPlaybackAndRecording') {
-      this.stopDemo(true);
-      this.deps.signalingSend({ type: 'item_piano_recording', itemId, action: 'stop_playback' });
-      this.deps.signalingSend({ type: 'item_piano_recording', itemId, action: 'stop_record' });
-      this.activePianoRecordingState = 'idle';
-      this.deps.updateStatus('Stopped piano playback and recording.');
-      this.deps.audio.sfxUiCancel();
+    const control = this.controls.find(row => row.id === commandId);
+    if (!control) return false;
+    if (control.recordingActions) {
+      if (control.recordingActions.includes('demo')) this.activePianoDemoItemId = itemId;
+      for (const action of control.recordingActions) {
+        this.deps.signalingSend({ type: 'item_piano_recording', itemId, action });
+      }
       return true;
     }
     const session = this.useSession;
@@ -681,17 +642,14 @@ export class PianoController {
       isCurrent: () => this.useSession === session && this.activePianoItemId === itemId,
       onAccepted: (_item: WorldItem, value: string) => this.deps.updateStatus(value),
     };
-    if (commandId === 'octaveDown' || commandId === 'octaveUp') {
+    if (control.field && control.operation) {
       this.deps.requestPropertyChange({
-        itemId, key: 'octave', code: commandId === 'octaveUp' ? 'ArrowRight' : 'ArrowLeft', context,
+        itemId, key: control.field, code: control.operation === 'next' ? 'ArrowRight' : 'ArrowLeft', context,
       });
       return true;
     }
-    if (commandId.startsWith('instrumentPreset')) {
-      const slot = Number(commandId.slice('instrumentPreset'.length));
-      const instrument = this.getShortcutInstruments()[slot - 1];
-      if (!instrument) return false;
-      this.deps.requestPropertyChange({ itemId, key: 'instrument', value: instrument, context });
+    if (control.field && control.value !== undefined) {
+      this.deps.requestPropertyChange({ itemId, key: control.field, value: control.value, context });
       return true;
     }
     return false;

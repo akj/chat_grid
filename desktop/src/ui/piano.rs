@@ -7,7 +7,51 @@ pub(super) struct ActivePiano {
     item_id: String,
     sender_id: String,
     keyboard: KeyboardState,
-    recording_state: String,
+    controls: Vec<Value>,
+}
+
+fn supported_control(row: &Value) -> bool {
+    let known_operation = row
+        .get("operation")
+        .is_none_or(|operation| matches!(operation.as_str(), Some("next" | "previous")));
+    let known_actions = row.get("recordingActions").is_none_or(|actions| {
+        actions.as_array().is_some_and(|actions| {
+            actions.iter().all(|action| {
+                matches!(
+                    action.as_str(),
+                    Some(
+                        "demo"
+                            | "stop_demo"
+                            | "toggle_record"
+                            | "playback"
+                            | "stop_playback"
+                            | "stop_record"
+                    )
+                )
+            })
+        })
+    });
+    let known_value = row
+        .get("value")
+        .is_none_or(|value| value.is_string() || value.is_number() || value.is_boolean());
+    known_operation && known_actions && known_value
+}
+
+#[cfg(test)]
+mod control_tests {
+    use super::*;
+
+    #[test]
+    fn future_controls_cannot_submit_an_unrecognized_edit() {
+        let controls: Vec<Value> = serde_json::from_str(include_str!(
+            "../../../client/src/items/types/piano/controls.fixture.json"
+        ))
+        .unwrap();
+        assert!(controls.iter().all(supported_control));
+        assert!(!supported_control(&json!({"operation":"future"})));
+        assert!(!supported_control(&json!({"recordingActions":["future"]})));
+        assert!(!supported_control(&json!({"value":{"future":true}})));
+    }
 }
 
 impl App {
@@ -31,7 +75,7 @@ impl App {
             piano.keyboard.release_all(),
             send,
         );
-        if send && self.piano_demo_supported() {
+        if send {
             self.send(json!({"type":"item_piano_recording", "itemId":piano.item_id, "action":"stop_demo"}));
         }
         if let Some(sounds) = &self.sounds {
@@ -110,10 +154,12 @@ impl App {
         };
         let screen = Screen::PianoCommands {
             item_id: piano.item_id.clone(),
-            recording_state: piano.recording_state.clone(),
+            controls: piano.controls.clone(),
         };
+        let id = piano.item_id.clone();
         self.release_piano_keys();
         self.open_screen(screen);
+        self.send(json!({"type":"item_piano_recording","itemId":id,"action":"controls"}));
     }
 
     pub(super) fn grid_context(&mut self) {
@@ -174,14 +220,6 @@ impl App {
         true
     }
 
-    fn piano_demo_supported(&self) -> bool {
-        self.state
-            .welcome
-            .as_ref()
-            .and_then(|welcome| welcome["serverInfo"]["capabilities"].as_array())
-            .is_some_and(|capabilities| capabilities.iter().any(|value| value == "piano_demo"))
-    }
-
     pub(super) fn piano_command(&mut self, command: &str) {
         let Some(piano) = &self.piano else {
             return;
@@ -193,72 +231,39 @@ impl App {
                 self.release_piano_keys();
                 self.show_help(crate::resources::HelpDocument::Piano);
             }
-            "playDemo" | "toggleRecord" | "playbackRecording" | "stopPlaybackAndRecording" => {
-                let actions: &[&str] = match command {
-                    "playDemo" => &["demo"],
-                    "toggleRecord" => &["toggle_record"],
-                    "playbackRecording" => &["playback"],
-                    _ => &["stop_playback", "stop_record"],
-                };
-                if !input::command_available(command, &piano.recording_state) {
-                    self.say("Stop recording before playback.", true);
-                    return;
-                }
-                if command == "playDemo" && !self.piano_demo_supported() {
-                    self.say("Update this server to play piano demos.", true);
-                    return;
-                }
-                for action in actions {
-                    self.send(
-                        json!({"type":"item_piano_recording","itemId":item_id,"action":action}),
-                    );
-                }
-            }
-            "octaveDown" | "octaveUp" => {
-                let Some(item) = self.state.items.get(&item_id) else {
-                    return;
-                };
-                if !browser::can_edit_item(&self.state, item) {
-                    self.say("Item editing permission required.", true);
-                    return;
-                }
-                self.step_item_field(
-                    &item_id,
-                    "octave",
-                    if command == "octaveUp" {
-                        browser::PropertyKey::Right
-                    } else {
-                        browser::PropertyKey::Left
-                    },
-                    crate::sound::UiCue::Confirm,
-                );
-            }
-            _ if command.starts_with("instrumentPreset") => {
-                let Some(item) = self.state.items.get(&item_id) else {
-                    return;
-                };
-                if !browser::can_edit_item(&self.state, item) {
-                    self.say("Item editing permission required.", true);
-                    return;
-                }
-                let Some(slot) = command
-                    .strip_prefix("instrumentPreset")
-                    .and_then(|value| value.parse::<usize>().ok())
-                    .and_then(|value| value.checked_sub(1))
+            _ => {
+                let Some(control) = piano
+                    .controls
+                    .iter()
+                    .find(|row| row["id"] == command)
+                    .cloned()
                 else {
+                    self.say("This piano action is unavailable.", true);
                     return;
                 };
-                let value = browser::item_type(&self.state, item)
-                    .and_then(|definition| {
-                        definition["propertyMetadata"]["instrument"]["options"].as_array()
-                    })
-                    .and_then(|options| options.get(slot))
-                    .cloned();
-                if let Some(value) = value {
-                    self.queue_property(&item_id, "instrument", value);
+                if let Some(actions) = control["recordingActions"].as_array() {
+                    for action in actions {
+                        self.send(
+                            json!({"type":"item_piano_recording","itemId":item_id,"action":action}),
+                        );
+                    }
+                } else if let Some(field) = control["field"].as_str() {
+                    if let Some(operation) = control["operation"].as_str() {
+                        self.step_item_field(
+                            &item_id,
+                            field,
+                            if operation == "next" {
+                                browser::PropertyKey::Right
+                            } else {
+                                browser::PropertyKey::Left
+                            },
+                            crate::sound::UiCue::Confirm,
+                        );
+                    } else if let Some(value) = control.get("value") {
+                        self.queue_property(&item_id, field, value.clone());
+                    }
                 }
             }
-            _ => {}
         }
     }
 
@@ -360,20 +365,26 @@ impl App {
                     item_id: item_id.into(),
                     sender_id,
                     keyboard: KeyboardState::default(),
-                    recording_state: "idle".into(),
+                    controls: Vec::new(),
                 });
             }
             if let Some(piano) = self.piano.as_mut()
                 && piano.item_id == item_id
             {
-                piano.recording_state = packet["recordingState"].as_str().unwrap_or("idle").into();
+                piano.controls = packet["controls"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|row| supported_control(row))
+                    .cloned()
+                    .collect();
                 if let Screen::PianoCommands {
                     item_id: selected,
-                    recording_state,
+                    controls,
                 } = &mut self.screen
                     && selected == item_id
                 {
-                    *recording_state = piano.recording_state.clone();
+                    *controls = piano.controls.clone();
                 }
             }
         }

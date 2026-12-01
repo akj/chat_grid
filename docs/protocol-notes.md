@@ -452,3 +452,6 @@ The nickname draft has a separate `nicknameInputMaxLength` raw-input budget.
 Final nickname length applies after server NFC normalization, so a decomposed
 accented draft can normalize to a valid name even when its raw length is larger.
 Clients send these drafts unchanged for canonical validation.
+Elevator snapshots include `elevatorControls` with a selector title, ordered destination `options` and `autoOpen` on entry. These rows use the actual current or target landing, platform names and configured stops. Clients render the projection and submit the selected elevation through `elevator_select_floor`; the server rechecks cabin occupancy and the destination.
+
+`item_piano_status.controls` supplies per-client piano action rows with labels, shortcuts and help. Recording actions carry `recordingActions`; setting actions carry a `field` and either a relative `operation` or a `value`. `item_piano_recording` accepts `action: "controls"` to request a fresh projection, returned with status event `controls`. Permission changes and other nearby recording transitions refresh the projection. Clients keep held keys, note releases, key repeat and local synthesis. Existing server recording and item-field validation apply when commands execute.

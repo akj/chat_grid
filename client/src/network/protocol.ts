@@ -42,6 +42,7 @@ export const itemSchema = z.object({
   params: z.record(z.string(), z.unknown()),
   carrierId: z.string().nullable().optional(),
   display: z.record(z.string(), z.string()).optional(),
+  elevatorControls: z.object({ title: z.string(), autoOpen: z.boolean(), options: z.array(actionMetadataSchema) }).nullish(),
   elevatorAcousticPhase: z.object({
     id: z.number().int(), state: z.enum(['opening', 'arriving', 'closing']),
     elapsedMs: z.number().int().nonnegative(), durationMs: z.number().positive(),
@@ -544,10 +545,17 @@ export const itemPianoNoteSchema = z.object({
   emitRange: z.number().int().min(1),
 });
 
+const pianoControlSchema = z.object({
+  id: z.string(), label: z.string(), shortcut: z.string(), tooltip: z.string(),
+  recordingActions: z.array(z.enum(['toggle_record', 'playback', 'stop_playback', 'stop_record', 'demo', 'stop_demo'])).optional(),
+  field: z.string().optional(), value: z.union([z.string(), z.number(), z.boolean()]).optional(), operation: z.enum(['previous', 'next']).optional(),
+});
+
 export const itemPianoStatusSchema = z.object({
   type: z.literal('item_piano_status'),
   itemId: z.string(),
   event: z.enum([
+    'controls',
     'use_mode_entered',
     'record_started',
     'record_paused',
@@ -557,6 +565,10 @@ export const itemPianoStatusSchema = z.object({
     'playback_stopped',
   ]),
   recordingState: z.enum(['idle', 'recording', 'paused', 'playback']).optional(),
+  controls: z.array(z.unknown()).transform(rows => rows.flatMap(row => {
+    const parsed = pianoControlSchema.safeParse(row);
+    return parsed.success ? [parsed.data] : [];
+  })).optional(),
 });
 
 export const elevatorPassengerSchema = z.object({
@@ -910,7 +922,7 @@ export type OutgoingMessage =
     }
   | { type: 'structure_delete'; structureId: string; requestId?: string }
   | { type: 'item_piano_note'; itemId: string; keyId: string; midi: number; on: boolean }
-  | { type: 'item_piano_recording'; itemId: string; action: 'toggle_record' | 'playback' | 'stop_playback' | 'stop_record' | 'demo' | 'stop_demo' }
+  | { type: 'item_piano_recording'; itemId: string; action: 'toggle_record' | 'playback' | 'stop_playback' | 'stop_record' | 'demo' | 'stop_demo' | 'controls' }
   | {
       type: 'item_update';
       itemId: string;

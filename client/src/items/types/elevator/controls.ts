@@ -2,7 +2,6 @@ import type { CommandDescriptor } from '../../../input/commandTypes';
 import type { OptionSelectorRequest } from '../../../input/optionSelector';
 import type { IncomingMessage, OutgoingMessage } from '../../../network/protocol';
 import type { GameState } from '../../../state/gameState';
-import { platformAt } from '../../../state/platformGeometry';
 
 type ElevatorControlsDeps = {
   state: GameState;
@@ -29,35 +28,21 @@ export function createElevatorControls(deps: ElevatorControlsDeps) {
   function choiceContext(): string {
     const item = deps.state.items.get(deps.state.elevatorItemId ?? '');
     if (!item) return '';
-    const moving = item.params.state === 'moving';
-    return `${moving ? 'moving' : 'parked'}:${item.params.currentZ}:${moving ? item.params.targetZ : ''}`;
+    return JSON.stringify(item.elevatorControls);
   }
 
   function buildChoice(): OptionSelectorRequest | null {
     const itemId = deps.state.elevatorItemId;
     const item = itemId ? deps.state.items.get(itemId) : undefined;
     if (!item || item.type !== 'elevator') return null;
-    const currentZ = Number(item.params.currentZ ?? item.z);
-    const moving = item.params.state === 'moving';
-    const targetZ = Number(item.params.targetZ);
-    const referenceZ = moving ? targetZ : currentZ;
-    const floors = Array.isArray(item.params.floorZs) ? item.params.floorZs.filter((value): value is number => Number.isInteger(value)) : [];
-    const options = [...floors].sort((a, b) => a - b).filter((z) => z !== (moving ? targetZ : currentZ)).map((z) => {
-      const platform = platformAt(deps.state.platforms, item.x, item.y, z);
-      const landing = platform?.name ?? 'open air';
-      const direction = moving
-        ? z > referenceZ ? 'above destination' : 'below destination'
-        : z > referenceZ ? 'up' : 'down';
-      return { id: String(z), label: `${landing}, ${z}, ${direction}`, tooltip: `Request this elevator stop at height ${z}.` };
-    });
+    const controls = item.elevatorControls;
+    const options = controls?.options ?? [];
     if (!options.length) {
       deps.updateStatus('No other elevator stops.');
       return null;
     }
     return {
-      title: moving
-        ? `Choose floor, traveling to ${platformAt(deps.state.platforms, item.x, item.y, targetZ)?.name ?? 'open air'}, ${targetZ}`
-        : `Choose floor, current stop ${platformAt(deps.state.platforms, item.x, item.y, currentZ)?.name ?? 'open air'}, ${currentZ}`,
+      title: controls!.title,
       options,
       onCancel: () => { reset(); deps.state.mode = 'normal'; },
       onSelect: (value) => {
@@ -102,7 +87,7 @@ export function createElevatorControls(deps: ElevatorControlsDeps) {
   function handleStatus(message: Extract<IncomingMessage, { type: 'item_elevator_status' }>): void {
     reconcile();
     const item = deps.state.items.get(message.itemId);
-    if (message.event === 'entered' && Array.isArray(item?.params.floorZs) && item.params.floorZs.length > 2) open();
+    if (message.event === 'entered' && item?.elevatorControls?.autoOpen) open();
   }
 
   function commands(): Array<CommandDescriptor & { run: () => void }> {

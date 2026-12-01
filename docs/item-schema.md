@@ -396,3 +396,5 @@ Ordinary item interaction views are runtime presentation, not persisted item
 properties. Plugins author list/text/confirm views and opaque actions; whiteboard
 entries remain `{id, text}` records in `params.entries` with stable IDs. Authoring
 limits and conflict checks remain server-owned even when a client bypasses UI.
+
+`elevatorControls` is a transient outbound projection of destination labels, ordering and automatic selector opening. It is excluded from persisted items and checkpoint data. Piano action controls are per-client runtime status data and derive from recording ownership, saved songs and current item permissions.

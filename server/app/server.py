@@ -871,6 +871,7 @@ class SignalingServer:
                 adminMenuActions=self._build_admin_menu_actions_for_client(client),
             ),
         )
+        await self.item_runtime.piano.refresh_controls(client)
 
     def _sync_media_permission(self, client: ClientConnection) -> None:
         """Track media grants separately from signaling permission cache refreshes."""
