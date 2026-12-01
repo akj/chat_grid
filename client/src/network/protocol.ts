@@ -580,6 +580,7 @@ const pianoControlSchema = z.object({
 
 export const itemPianoStatusSchema = z.object({
   type: z.literal('item_piano_status'),
+  sessionId: z.string().nullish(),
   itemId: z.string(),
   event: z.enum([
     'controls',
@@ -786,7 +787,11 @@ export type ItemInteractionView = z.infer<typeof itemInteractionViewSchema>;
 export type ItemInteractionAction = z.infer<typeof itemInteractionActionSchema>;
 export const itemInteractionResultSchema = z.object({
   type:z.literal('item_interaction_result'),itemId:z.string(),requestId:z.string().nullish(),ok:z.boolean(),message:z.string().default(''),
-  view:itemInteractionViewSchema.nullish(),close:z.boolean().default(false),
+  view:itemInteractionViewSchema.nullish(),close:z.boolean().default(false),sessionId:z.string().nullish(),
+});
+export const itemSessionClosedSchema = z.object({
+  type: z.literal('item_session_closed'), itemId: z.string(), sessionId: z.string(),
+  kind: z.enum(['interaction', 'piano']), reason: z.string().default(''),
 });
 
 export const builderAuthoringResultSchema = z.object({
@@ -810,6 +815,7 @@ export const incomingMessageSchema = z.discriminatedUnion('type', [
   locationArrivalSchema,
   builderAuthoringResultSchema,
   itemInteractionResultSchema,
+  itemSessionClosedSchema,
   authRequiredSchema,
   authResultSchema,
   sessionReplacedSchema,
@@ -878,7 +884,8 @@ export type DoorAction = {
 export type OutgoingMessage =
   | { type: 'command_menu'; requestId: string; supportedIds: string[]; localFacts: Record<string, boolean> }
   | BuilderAuthoring
-  | { type: 'item_interaction'; itemId: string; requestId: string; action: ItemInteractionAction; value?: string }
+  | { type: 'item_interaction'; itemId: string; requestId: string; action: ItemInteractionAction; value?: string; sessionId?: string }
+  | { type: 'item_session_exit'; itemId: string; sessionId: string }
   | { type: 'elevator_select_floor'; itemId: string; z: number }
   | DoorAction
   | { type: 'checkpoint_action'; action: 'capture' | 'list' | 'preview' | 'restore'; requestId?: string; label?: string; checkpointId?: string; page?: number; worldRevision?: string }

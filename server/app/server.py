@@ -191,6 +191,7 @@ from .models import (
     WelcomeReadyPacket,
     WelcomePacket,
     WorldRestoredPacket,
+    TeleportTransitionPacket,
     WallStructure,
     WorldSoundPacket,
     WorldItem,
@@ -519,6 +520,18 @@ class SignalingServer:
                 ItemRemovePacket,
             ),
             lambda actor, event: project_arrival(self, actor, event),
+        )
+        self.delivery.register_projection(
+            (
+                BroadcastPositionPacket,
+                ItemUpsertPacket,
+                ItemRemovePacket,
+                TeleportTransitionPacket,
+                AuthPermissionsPacket,
+                WorldRestoredPacket,
+                SessionReplacedPacket,
+            ),
+            self.item_runtime.item_sessions.project,
         )
 
     def _project_door_actions(

@@ -203,3 +203,27 @@ def test_stalled_client_is_dropped_so_broadcasts_keep_flowing() -> None:
         "one",
         "two",
     ]
+
+
+def test_async_projections_are_awaited_and_followups_do_not_reenter() -> None:
+    client = _client("async")
+    transport = RecordingTransport()
+    delivery = Delivery(transport, {})
+    calls = []
+
+    async def project(actor, event):
+        await asyncio.sleep(0)
+        calls.append((actor, event))
+        # Mutating registration while awaiting must not extend this event's iteration.
+        delivery.register_projection(
+            (PongPacket,), lambda *_: PongPacket(type="pong", clientSentAt=2)
+        )
+        return PongPacket(type="pong", clientSentAt=1)
+
+    delivery.register_projection((PongPacket,), project)
+    event = PongPacket(type="pong", clientSentAt=0)
+    asyncio.run(delivery.send(client, event))
+    assert len(calls) == 1
+    assert [
+        packet.clientSentAt for packet in transport.packets_of_type(client, PongPacket)
+    ] == [0, 1]

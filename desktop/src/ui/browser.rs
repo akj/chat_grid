@@ -1,7 +1,7 @@
 //! Snapshot-backed native list rows and property descriptions.
 use super::entity_builder::{Kind, Target};
 
-use chatgrid::session::{Player, SessionState};
+use chatgrid::session::SessionState;
 use serde_json::{Value, json};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -153,10 +153,6 @@ pub(super) fn held(state: &SessionState, item: &Value) -> bool {
         .is_some_and(|player| item["carrierId"] == player.id)
 }
 
-pub(super) fn on_item(player: &Player, item: &Value) -> bool {
-    item_at(item, player.x, player.y, player.z)
-}
-
 fn within_item_axis(item: &Value, start: &str, end: &str, pos: i32) -> bool {
     item[start]
         .as_i64()
@@ -191,14 +187,6 @@ pub(super) fn item_at(item: &Value, x: i32, y: i32, z: i32) -> bool {
         });
     }
     within_item_axis(item, "x", "endX", x) && within_item_axis(item, "y", "endY", y)
-}
-
-pub(super) fn available_here(state: &SessionState, item: &Value) -> bool {
-    held(state, item)
-        || state
-            .player
-            .as_ref()
-            .is_some_and(|player| on_item(player, item))
 }
 
 pub(super) fn item_type<'a>(state: &'a SessionState, item: &Value) -> Option<&'a Value> {
@@ -716,6 +704,7 @@ pub(super) fn projected_doors(state: &SessionState, secondary: bool) -> Vec<Near
 
 #[cfg(test)]
 mod tests {
+    use chatgrid::session::Player;
     #[test]
     fn only_server_projected_keypad_doors_offer_secondary_use() {
         use serde_json::json;
@@ -929,15 +918,15 @@ mod tests {
         let mut state = state();
         let player = state.player.as_mut().unwrap();
         let mut item = json!({"x":1,"y":1,"z":0,"endX":3,"endY":2,"endZ":1,"carrierId":null});
-        assert!(on_item(player, &item));
+        assert!(item_at(&item, player.x, player.y, player.z));
         player.x = 3;
         player.z = 1;
-        assert!(on_item(player, &item));
+        assert!(item_at(&item, player.x, player.y, player.z));
         player.x = 4;
-        assert!(!on_item(player, &item));
+        assert!(!item_at(&item, player.x, player.y, player.z));
         player.x = 2;
         item["carrierId"] = json!("other");
-        assert!(!on_item(player, &item));
+        assert!(!item_at(&item, player.x, player.y, player.z));
     }
 
     #[test]
@@ -948,12 +937,12 @@ mod tests {
         player.x = 2;
         player.y = 1;
         player.z = 40;
-        assert!(on_item(player, &item));
+        assert!(item_at(&item, player.x, player.y, player.z));
         player.z = 0;
-        assert!(!on_item(player, &item));
+        assert!(!item_at(&item, player.x, player.y, player.z));
         player.z = -5;
         player.x = 1;
-        assert!(!on_item(player, &item));
+        assert!(!item_at(&item, player.x, player.y, player.z));
     }
 
     #[test]

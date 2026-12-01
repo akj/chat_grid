@@ -18,6 +18,11 @@ export function createInteractionBehavior(deps: ItemBehaviorDeps): ItemBehavior 
     onCleanup: controller.reset,
     onWorldUpdate: controller.reconcile,
     onIncomingMessage: (message) => {
+      if (message.type === 'item_session_closed') {
+        if (message.kind !== 'interaction') return false;
+        controller.closed(message);
+        return true;
+      }
       if (message.type !== 'item_interaction_result')
         return false;
       controller.result(message);

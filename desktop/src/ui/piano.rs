@@ -5,6 +5,7 @@ use chatgrid::world_audio::AudioPosition;
 
 pub(super) struct ActivePiano {
     item_id: String,
+    session_id: String,
     sender_id: String,
     keyboard: KeyboardState,
     controls: Vec<Value>,
@@ -58,7 +59,9 @@ impl App {
             piano.keyboard.release_all(),
             send,
         );
-        if send {
+        if send && !piano.session_id.is_empty() {
+            self.send(json!({"type":"item_session_exit","itemId":piano.item_id,"sessionId":piano.session_id}));
+        } else if send {
             self.send(json!({"type":"item_piano_recording", "itemId":piano.item_id, "action":"stop_demo"}));
         }
         if let Some(sounds) = &self.sounds {
@@ -340,6 +343,7 @@ impl App {
                 self.close_screen();
                 self.piano = Some(ActivePiano {
                     item_id: item_id.into(),
+                    session_id: browser::text(packet, "sessionId").into(),
                     sender_id,
                     keyboard: KeyboardState::default(),
                     controls: Vec::new(),
@@ -396,15 +400,22 @@ impl App {
                 }
             }
         }
-        if self.piano.as_ref().is_some_and(|piano| {
-            !self
-                .state
-                .items
-                .get(&piano.item_id)
-                .is_some_and(|item| browser::available_here(&self.state, item))
-                || !self.state.permitted("item.use")
-        }) {
-            self.stop_piano(true, false);
+        if kind == "item_session_closed"
+            && packet["kind"] == "piano"
+            && self.piano.as_ref().is_some_and(|piano| {
+                packet["itemId"] == piano.item_id && packet["sessionId"] == piano.session_id
+            })
+        {
+            self.stop_piano(false, false);
+            if matches!(self.screen, Screen::PianoCommands { .. }) {
+                self.close_screen();
+            }
+            if let Some(reason) = packet["reason"]
+                .as_str()
+                .filter(|reason| !reason.is_empty())
+            {
+                self.say(reason, true);
+            }
         }
     }
 }

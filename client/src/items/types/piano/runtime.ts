@@ -89,6 +89,7 @@ export class PianoController {
 
   private helpViewerLines: string[] = [];
   private activePianoItemId: string | null = null;
+  private activePianoSessionId: string | null = null;
   private useSession = 0;
   private activePianoMonophonicKey: string | null = null;
   private activePianoDemoItemId: string | null = null;
@@ -118,11 +119,12 @@ export class PianoController {
   }
 
   /** Starts local piano key mode for one used piano item. */
-  async startUseMode(itemId: string): Promise<void> {
+  async startUseMode(itemId: string, sessionId?: string | null): Promise<void> {
     const item = this.deps.state.items.get(itemId);
     if (!item || item.type !== 'piano') return;
-    this.useSession += 1;
+    const session = ++this.useSession;
     this.activePianoItemId = itemId;
+    this.activePianoSessionId = sessionId ?? null;
     this.activePianoKeys.clear();
     this.activePianoKeyMidi.clear();
     this.activePianoHeldOrder.length = 0;
@@ -130,19 +132,22 @@ export class PianoController {
     this.controls = [];
     this.deps.state.mode = 'pianoUse';
     await this.deps.audio.ensureContext();
+    if (this.useSession !== session || this.activePianoItemId !== itemId) return;
     this.deps.updateStatus(`using ${item.title}, press question mark for help.`);
     this.deps.audio.sfxUiBlip();
   }
 
   /** Exits local piano key mode and releases any held notes. */
-  stopUseMode(announce = true): void {
+  stopUseMode(announce = true, notify = true): void {
     if (!this.activePianoItemId) return;
-    this.stopDemo(true);
-    this.releaseHeldNotes();
+    this.stopDemo(notify && !this.activePianoSessionId);
+    this.releaseHeldNotes(notify);
+    if (notify && this.activePianoSessionId) this.deps.signalingSend({ type: 'item_session_exit', itemId: this.activePianoItemId, sessionId: this.activePianoSessionId });
+    this.activePianoSessionId = null;
     this.useSession += 1;
     this.activePianoItemId = null;
     this.controls = [];
-    this.deps.state.mode = 'normal';
+    if (this.deps.state.mode === 'pianoUse') this.deps.state.mode = 'normal';
     if (announce) {
       this.deps.updateStatus('Stopped piano.');
       this.deps.audio.sfxUiCancel();
@@ -227,14 +232,14 @@ export class PianoController {
   }
 
   /** Sends note-off for every held piano key and clears held-key state. */
-  releaseHeldNotes(): void {
+  releaseHeldNotes(notify = true): void {
     this.activePianoCommandKeys.clear();
     const itemId = this.activePianoItemId;
     if (!itemId) return;
     for (const code of Array.from(this.activePianoKeys)) {
       const midi = this.activePianoKeyMidi.get(code);
       if (typeof midi !== 'number' || !Number.isFinite(midi)) continue;
-      this.deps.signalingSend({ type: 'item_piano_note', itemId, keyId: code, midi, on: false });
+      if (notify) this.deps.signalingSend({ type: 'item_piano_note', itemId, keyId: code, midi, on: false });
       this.pianoSynth.noteOff(code);
     }
     this.activePianoKeys.clear();
@@ -447,6 +452,7 @@ export class PianoController {
   /** Applies server-reported piano mode/recording/playback state transitions. */
   onPianoStatus(message: {
     itemId: string;
+    sessionId?: string | null;
     event:
       | 'controls'
       | 'use_mode_entered'
@@ -460,7 +466,7 @@ export class PianoController {
     controls?: PianoControl[];
   }): void {
     if (message.event === 'use_mode_entered') {
-      void this.startUseMode(message.itemId);
+      void this.startUseMode(message.itemId, message.sessionId);
     }
     if (!this.activePianoItemId || message.itemId !== this.activePianoItemId) {
       return;
@@ -469,11 +475,11 @@ export class PianoController {
     if (message.controls) this.controls = message.controls;
   }
 
-  /** Exits piano mode if the active piano item disappears from local world state. */
-  syncAfterWorldUpdate(): void {
-    if (this.activePianoItemId && !this.deps.state.items.has(this.activePianoItemId)) {
-      this.stopUseMode(false);
-    }
+  /** Apply only a close addressed to this opened server session. */
+  onSessionClosed(message: { kind: string; itemId: string; sessionId: string; reason: string }): void {
+    if (message.kind !== 'piano' || message.itemId !== this.activePianoItemId || message.sessionId !== this.activePianoSessionId) return;
+    this.stopUseMode(false, false);
+    if (message.reason) this.deps.updateStatus(message.reason);
   }
 
   /** Applies live preview hooks for editable piano properties in item property menus. */

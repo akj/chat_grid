@@ -14,6 +14,16 @@ RateLimitName = Literal[
 ]
 
 
+@dataclass(frozen=True)
+class ItemSession:
+    """One server-issued interaction or piano session owned by this connection."""
+
+    id: str
+    item_id: str
+    kind: Literal["interaction", "piano"]
+    requires_proximity: bool = True
+
+
 @dataclass
 class ClientConnection:
     """Represents one connected websocket client and its world state."""
@@ -50,6 +60,7 @@ class ClientConnection:
     blocked_walk_at_ms: int = 0
     discovery_position: tuple[int, int, int, str] | None = None
     discovery_features: frozenset[str] = frozenset()
+    item_session: ItemSession | None = None
     # Fixed-window state per limit: (window index, actions used in that window).
     rate_limit_windows: dict[RateLimitName, tuple[int, int]] = field(
         default_factory=dict
