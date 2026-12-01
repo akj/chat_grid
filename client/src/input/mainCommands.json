@@ -1,397 +1,47 @@
 [
-  {
-    "id": "editNickname",
-    "label": "Edit nickname",
-    "shortcut": "N",
-    "tooltip": "Edit your current nickname.",
-    "section": "Users",
-    "whenAny": []
-  },
-  {
-    "id": "toggleMute",
-    "label": "Mute or unmute microphone",
-    "shortcut": "M",
-    "tooltip": "Toggle local microphone mute.",
-    "section": "Audio",
-    "whenAny": []
-  },
-  {
-    "id": "toggleOutputMode",
-    "label": "Toggle stereo or mono output",
-    "shortcut": "Shift+M",
-    "tooltip": "Switch between stereo and mono output.",
-    "section": "Audio",
-    "whenAny": []
-  },
-  {
-    "id": "toggleLoopback",
-    "label": "Toggle loopback monitor",
-    "shortcut": "Shift+1",
-    "tooltip": "Toggle local microphone loopback monitoring.",
-    "section": "Audio",
-    "whenAny": []
-  },
-  {
-    "id": "toggleVoiceLayer",
-    "label": "Toggle voice layer",
-    "shortcut": "1",
-    "tooltip": "Enable or disable voice audio.",
-    "section": "Audio",
-    "whenAny": []
-  },
-  {
-    "id": "toggleItemLayer",
-    "label": "Toggle item layer",
-    "shortcut": "2",
-    "tooltip": "Enable or disable item sounds.",
-    "section": "Audio",
-    "whenAny": []
-  },
-  {
-    "id": "toggleMediaLayer",
-    "label": "Toggle media layer",
-    "shortcut": "3",
-    "tooltip": "Enable or disable media audio such as radio.",
-    "section": "Audio",
-    "whenAny": []
-  },
-  {
-    "id": "toggleHrtf",
-    "label": "Toggle HRTF mode",
-    "shortcut": "Shift+4",
-    "tooltip": "Toggle HRTF spatial audio.",
-    "section": "Audio",
-    "whenAny": []
-  },
-  {
-    "id": "toggleWorldLayer",
-    "label": "Toggle world layer",
-    "shortcut": "4",
-    "tooltip": "Enable or disable other world sounds.",
-    "section": "Audio",
-    "whenAny": []
-  },
-  {
-    "id": "masterVolumeUp",
-    "label": "Raise master volume",
-    "shortcut": "=",
-    "tooltip": "Increase overall output volume.",
-    "section": "Audio",
-    "whenAny": []
-  },
-  {
-    "id": "masterVolumeDown",
-    "label": "Lower master volume",
-    "shortcut": "-",
-    "tooltip": "Decrease overall output volume.",
-    "section": "Audio",
-    "whenAny": []
-  },
-  {
-    "id": "openEffectSelect",
-    "label": "Open effect select",
-    "shortcut": "Shift+E",
-    "tooltip": "Open the effects menu.",
-    "section": "Audio",
-    "whenAny": []
-  },
-  {
-    "id": "effectValueUp",
-    "label": "Raise active effect value",
-    "shortcut": "Shift+=",
-    "tooltip": "Increase the selected effect amount.",
-    "section": "Audio",
-    "whenAny": []
-  },
-  {
-    "id": "effectValueDown",
-    "label": "Lower active effect value",
-    "shortcut": "Shift+-",
-    "tooltip": "Decrease the selected effect amount.",
-    "section": "Audio",
-    "whenAny": []
-  },
-  {
-    "id": "turnLeft",
-    "label": "Turn left 45 degrees",
-    "shortcut": "Q",
-    "tooltip": "Turn left 45 degrees.",
-    "section": "Navigation",
-    "whenAny": []
-  },
-  {
-    "id": "turnRight",
-    "label": "Turn right 45 degrees",
-    "shortcut": "E",
-    "tooltip": "Turn right 45 degrees.",
-    "section": "Navigation",
-    "whenAny": []
-  },
-  {
-    "id": "speakFacing",
-    "label": "Announce facing direction",
-    "shortcut": "F",
-    "tooltip": "Announce the direction you are facing.",
-    "section": "Navigation",
-    "whenAny": []
-  },
-  {
-    "id": "speakCoordinates",
-    "label": "Speak coordinates",
-    "shortcut": "C",
-    "tooltip": "Announce your current coordinates.",
-    "section": "Navigation",
-    "whenAny": []
-  },
-  {
-    "id": "openMicGainEdit",
-    "label": "Set microphone gain",
-    "shortcut": "V",
-    "tooltip": "Open microphone gain editing.",
-    "section": "Audio",
-    "whenAny": [
-      "voiceSendAllowed"
-    ]
-  },
-  {
-    "id": "calibrateMicrophone",
-    "label": "Calibrate microphone",
-    "shortcut": "Shift+V",
-    "tooltip": "Run microphone calibration.",
-    "section": "Audio",
-    "whenAny": [
-      "voiceSendAllowed"
-    ]
-  },
-  {
-    "id": "useItem",
-    "label": "Use item or door",
-    "shortcut": "Enter",
-    "tooltip": "Use an item or adjacent door.",
-    "section": "Items",
-    "whenAny": [
-      "usableItemCount",
-      "nearbyDoorCount"
-    ]
-  },
-  {
-    "id": "secondaryUseItem",
-    "label": "Secondary item action or door lock",
-    "shortcut": "Shift+Enter",
-    "tooltip": "Secondary item action.",
-    "section": "Items",
-    "whenAny": [
-      "usableItemCount",
-      "nearbyKeypad"
-    ]
-  },
-  {
-    "id": "speakUsers",
-    "label": "Speak connected users",
-    "shortcut": "U",
-    "tooltip": "Announce connected users including yourself.",
-    "section": "Users",
-    "whenAny": []
-  },
-  {
-    "id": "addItem",
-    "label": "Add item",
-    "shortcut": "Shift+A",
-    "tooltip": "Open the add-item menu.",
-    "section": "Items",
-    "whenAny": [
-      "itemTypeCount"
-    ]
-  },
-  {
-    "id": "locateNearestItem",
-    "label": "Locate nearest item",
-    "shortcut": "I",
-    "tooltip": "Announce the nearest visible item.",
-    "section": "Items",
-    "whenAny": [
-      "visibleItemCount"
-    ]
-  },
-  {
-    "id": "listItems",
-    "label": "List items",
-    "shortcut": "Shift+I",
-    "tooltip": "Open the nearby item list and teleport with Enter.",
-    "section": "Items",
-    "whenAny": [
-      "visibleItemCount"
-    ]
-  },
-  {
-    "id": "pickupDropItem",
-    "label": "Pick up or drop item",
-    "shortcut": "Shift+D",
-    "tooltip": "Pick up or drop item.",
-    "section": "Items",
-    "whenAny": [
-      "hasCarriedItem",
-      "squareItemCount"
-    ]
-  },
-  {
-    "id": "speakHeldItems",
-    "label": "What are you holding?",
-    "shortcut": "H",
-    "tooltip": "What are you holding?",
-    "section": "Items",
-    "whenAny": []
-  },
-  {
-    "id": "openItemManagement",
-    "label": "Manage items",
-    "shortcut": "Z",
-    "tooltip": "Manage items.",
-    "section": "Items",
-    "whenAny": [
-      "manageableItemCount"
-    ]
-  },
-  {
-    "id": "editItem",
-    "label": "Edit item properties",
-    "shortcut": "O",
-    "tooltip": "Edit item properties.",
-    "section": "Items",
-    "whenAny": [
-      "hasEditableItemTarget"
-    ]
-  },
-  {
-    "id": "inspectItem",
-    "label": "Inspect item properties",
-    "shortcut": "Shift+O",
-    "tooltip": "Read all item properties.",
-    "section": "Items",
-    "whenAny": [
-      "hasInspectableItemTarget"
-    ]
-  },
-  {
-    "id": "pingServer",
-    "label": "Ping server",
-    "shortcut": "P",
-    "tooltip": "Measure round-trip latency to the server.",
-    "section": "Network",
-    "whenAny": []
-  },
-  {
-    "id": "locateNearestUser",
-    "label": "Locate nearest user",
-    "shortcut": "L",
-    "tooltip": "Announce the nearest connected user.",
-    "section": "Users",
-    "whenAny": [
-      "userCount"
-    ]
-  },
-  {
-    "id": "listUsers",
-    "label": "List users",
-    "shortcut": "Shift+L",
-    "tooltip": "Open the user list; Enter teleports and left or right adjust listen volume.",
-    "section": "Users",
-    "whenAny": [
-      "userCount"
-    ]
-  },
-  {
-    "id": "openHelp",
-    "label": "Open help",
-    "shortcut": "?",
-    "tooltip": "Open the main help viewer.",
-    "section": "Help",
-    "whenAny": [
-      "mainHelpAvailable"
-    ]
-  },
-  {
-    "id": "openChat",
-    "label": "Open chat",
-    "shortcut": "/",
-    "tooltip": "Start typing a chat message.",
-    "section": "Chat",
-    "whenAny": []
-  },
-  {
-    "id": "openPrivateChat",
-    "label": "Send private message",
-    "shortcut": "'",
-    "tooltip": "Enter a full nickname and a message for that person.",
-    "section": "Chat",
-    "whenAny": []
-  },
-  {
-    "id": "openWorldBuilder",
-    "label": "Open World Builder",
-    "shortcut": "Shift+W",
-    "tooltip": "Create and manage world structures when permitted.",
-    "section": "World Builder",
-    "whenAny": [
-      "hasWorldBuilder"
-    ]
-  },
-  {
-    "id": "openAdminMenu",
-    "label": "Open users",
-    "shortcut": "Shift+Z",
-    "tooltip": "List registered users and open available user actions.",
-    "section": "Users",
-    "whenAny": [
-      "hasAdminActions"
-    ]
-  },
-  {
-    "id": "chatPrev",
-    "label": "Previous chat message",
-    "shortcut": ",",
-    "tooltip": "Read the previous buffered chat message.",
-    "section": "Chat",
-    "whenAny": [
-      "chatMessageCount"
-    ]
-  },
-  {
-    "id": "chatNext",
-    "label": "Next chat message",
-    "shortcut": ".",
-    "tooltip": "Read the next buffered chat message.",
-    "section": "Chat",
-    "whenAny": [
-      "chatMessageCount"
-    ]
-  },
-  {
-    "id": "chatFirst",
-    "label": "First chat message",
-    "shortcut": "Shift+,",
-    "tooltip": "Jump to the first buffered chat message.",
-    "section": "Chat",
-    "whenAny": [
-      "chatMessageCount"
-    ]
-  },
-  {
-    "id": "chatLast",
-    "label": "Last chat message",
-    "shortcut": "Shift+.",
-    "tooltip": "Jump to the last buffered chat message.",
-    "section": "Chat",
-    "whenAny": [
-      "chatMessageCount"
-    ]
-  },
-  {
-    "id": "escape",
-    "label": "Disconnect prompt",
-    "shortcut": "Escape",
-    "tooltip": "Press once for a disconnect prompt and again to disconnect.",
-    "section": "System",
-    "whenAny": []
-  }
+  "chooseElevatorFloor",
+  "editNickname",
+  "toggleMute",
+  "toggleOutputMode",
+  "toggleLoopback",
+  "toggleVoiceLayer",
+  "toggleItemLayer",
+  "toggleMediaLayer",
+  "toggleHrtf",
+  "toggleWorldLayer",
+  "masterVolumeUp",
+  "masterVolumeDown",
+  "openEffectSelect",
+  "effectValueUp",
+  "effectValueDown",
+  "turnLeft",
+  "turnRight",
+  "speakFacing",
+  "speakCoordinates",
+  "openMicGainEdit",
+  "calibrateMicrophone",
+  "useItem",
+  "secondaryUseItem",
+  "speakUsers",
+  "addItem",
+  "locateNearestItem",
+  "listItems",
+  "pickupDropItem",
+  "speakHeldItems",
+  "openItemManagement",
+  "editItem",
+  "inspectItem",
+  "pingServer",
+  "locateNearestUser",
+  "listUsers",
+  "openHelp",
+  "openChat",
+  "openPrivateChat",
+  "openWorldBuilder",
+  "openAdminMenu",
+  "chatPrev",
+  "chatNext",
+  "chatFirst",
+  "chatLast",
+  "escape"
 ]

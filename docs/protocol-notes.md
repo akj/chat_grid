@@ -3,6 +3,7 @@
 Clients check incoming world data for a usable shape. The server validates builder policy, including
 name length, fade distance, lock timeout, and travelator interval increments. Grids can adjust those
 limits while existing clients continue to read their snapshots.
+The `command_menu` request contains `requestId`, `supportedIds` and `localFacts`. The server returns ordered `command_menu_result.actions` with IDs, labels, shortcuts, tooltips and sections. It accepts only local help/history facts, computes permissions and world availability from canonical item, door, builder and presence rules, and filters to the supplied supported semantic IDs. A client supports new server presentation independently of its local keyboard dispatch. An explicitly empty action list stays empty. Both clients correlate the result with the open menu and discard stale replies. Normal command metadata in welcome remains under `uiDefinitions.commandMetadata.mainModeActions`.
 
 ## Item action availability
 

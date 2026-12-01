@@ -46,7 +46,7 @@ describe('elevator floor controls', () => {
     selector.handleInput('Escape', 'Escape');
     expect(state.elevatorItemId).toBe('car');
     expect(send).not.toHaveBeenCalled();
-    controls.commands()[0].run();
+    controls.open();
     expect(state.mode).toBe('optionSelect');
   });
 

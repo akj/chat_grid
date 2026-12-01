@@ -29,7 +29,7 @@ from websockets.http11 import Request as HttpRequest, Response as HttpResponse
 from websockets.typing import Origin
 from websockets.protocol import State
 
-from . import builder_authoring, rectangle_editor
+from . import builder_authoring, rectangle_editor, command_palette
 from .auth_service import AuthError, AuthService, AuthSession, VerifiedLogin
 from .chat_submission import parse_chat_submission
 from .teleport_targets import TeleportTargetRuntime, TeleportTargetCallbacks
@@ -144,6 +144,7 @@ from .models import (
     ChatMessagePacket,
     ChatSubmitPacket,
     ChatSubmitResultPacket,
+    CommandMenuRequestPacket,
     PrivateMessagePacket,
     PrivateRecipientLookupPacket,
     PrivateRecipientResultPacket,
@@ -206,7 +207,6 @@ from .models import (
 from .ui_metadata import (
     ADMIN_MENU_ACTION_DEFINITIONS,
     ITEM_MANAGEMENT_ACTION_DEFINITIONS,
-    MAIN_MODE_SERVER_COMMAND_DEFINITIONS,
 )
 from .version import format_server_version
 
@@ -1624,6 +1624,7 @@ class SignalingServer:
                 "instanceId": self.instance_id,
                 "capabilities": [
                     "chat_submit",
+                    "command_menu",
                     "move",
                     "teleport_to",
                     "travelator_motion",
@@ -2099,9 +2100,7 @@ class SignalingServer:
             },
             "itemTypeOrder": list(ITEM_TYPE_SEQUENCE),
             "itemTypes": item_types,
-            "commandMetadata": {
-                "mainModeActions": list(MAIN_MODE_SERVER_COMMAND_DEFINITIONS)
-            },
+            "commandMetadata": {"mainModeActions": command_palette.COMMANDS},
             "itemManagement": {"actions": list(ITEM_MANAGEMENT_ACTION_DEFINITIONS)},
             "adminMenu": {"actions": self._build_admin_menu_actions_for_client(client)},
         }
@@ -3794,6 +3793,12 @@ class SignalingServer:
         """Serialize gameplay mutations with checkpoint publication and restore."""
 
         if client.revoked:
+            return
+
+        if isinstance(packet, CommandMenuRequestPacket):
+            await self.delivery.send(
+                client, command_palette.project(self, client, packet)
+            )
             return
 
         if isinstance(packet, CheckpointActionPacket):

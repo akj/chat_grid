@@ -33,13 +33,13 @@ import {
   shouldReplaceCurrentText,
 } from './input/textInput';
 import { formatCommandMenuLabel, type CommandDescriptor, type ModeInput } from './input/commandTypes';
-import { getAvailableMainModeCommands } from './input/mainModeCommands';
-import { describeHeldItems, formatCarryingSuffix, getCarriedItems } from './items/carriedItems';
+import { createMainCommandMenu, type MainPaletteCommand } from './input/mainModeCommands';
+import { describeHeldItems, formatCarryingSuffix } from './items/carriedItems';
 import { getInteractionItems } from './items/itemTargets';
 import { resolveMainModeCommand, type MainModeCommand } from './input/mainCommandRouter';
 import { dispatchModeInput } from './input/modeDispatcher';
 import { handleListControlKey, handleMenuRowKey } from './input/listController';
-import { createAdminController, type AdminMenuAction } from './input/adminController';
+import { createAdminController } from './input/adminController';
 import { createDoorControls } from './input/doorControls';
 import { landingDoorLabels } from './state/structureGeometry';
 import { createWorldBuilderController } from './input/worldBuilderController';
@@ -85,7 +85,6 @@ import {
 } from './state/structureGeometry';
 import {
   applyServerItemUiDefinitions,
-  getServerMainModeCommandMetadata,
   getItemTypeGlobalProperties,
   getItemTypeSequence,
   getEditableItemPropertyKeys,
@@ -456,6 +455,25 @@ let helpViewerReturnMode: GameMode = 'normal';
 const commandPaletteCommands: Array<CommandDescriptor & { run: () => void | Promise<void> }> = [];
 let commandPaletteIndex = 0;
 let commandPaletteReturnMode: GameMode = 'normal';
+let mainCommandOwner: string | null = null;
+let mainCommandRows: Array<CommandDescriptor<MainPaletteCommand>> = [];
+const mainCommandMenu = createMainCommandMenu({
+  send: (packet) => signaling.send(packet),
+  isCurrent: () => state.mode === 'commandPalette' && commandPaletteReturnMode === 'normal' && state.player.id === mainCommandOwner,
+  accept: (rows) => {
+    mainCommandRows = rows;
+    const commands = getAvailableCommandPaletteEntriesForMode('normal');
+    commandPaletteCommands.splice(0, commandPaletteCommands.length, ...commands);
+    commandPaletteIndex = 0;
+    if (!commands.length) {
+      state.mode = 'normal';
+      updateStatus('No commands available.');
+      audio.sfxUiCancel();
+      return;
+    }
+    announceMenuEntry('Commands', formatCommandMenuLabel(commands[0]));
+  },
+});
 let heartbeatTimerId: number | null = null;
 let heartbeatNextPingId = -1;
 let heartbeatAwaitingPong = false;
@@ -1668,11 +1686,6 @@ function handleAuthPermissions(message: Extract<IncomingMessage, { type: 'auth_p
   authController.handleAuthPermissions(message);
 }
 
-/** Returns available admin-menu root actions based on current permission set. */
-function getAvailableAdminActions(): AdminMenuAction[] {
-  return adminController.getAvailableAdminActions();
-}
-
 /** Handles server role-list response for admin menu flows. */
 function handleAdminRolesList(message: Extract<IncomingMessage, { type: 'admin_roles_list' }>): void {
   adminController.handleAdminRolesList(message);
@@ -1923,6 +1936,7 @@ const onAppMessage = createOnMessageHandler({
   handleItemTransferTargets,
   handleItemHandTargets,
   handleItemActions: itemActionRequests.handle,
+  handleCommandMenu: mainCommandMenu.result,
   handleDoorResult: doorControls.result,
   handleCheckpointResult: (message) => worldBuilderController.handleCheckpointResult(message),
   handleElevatorStatus: (message) => elevatorControls.handleStatus(message),
@@ -2075,28 +2089,12 @@ function toggleMute(): void {
   updateStatus(state.isMuted ? 'Muted.' : 'Unmuted.');
 }
 
-function getCurrentSquareItems(): WorldItem[] {
-  return getItemsAtPosition(state.player.x, state.player.y);
-}
-
 function getUsableInteractionItems(): WorldItem[] {
   if (state.elevatorItemId) {
     const elevator = state.items.get(state.elevatorItemId);
     return elevator ? [elevator] : [];
   }
   return getCurrentInteractionItems().filter((item) => item.capabilities.includes('usable'));
-}
-
-function getManageableInteractionItems(): WorldItem[] {
-  return getCurrentInteractionItems();
-}
-
-function canEditCurrentItem(): boolean {
-  return getCurrentInteractionItems().length > 0;
-}
-
-function canInspectCurrentItem(): boolean {
-  return canEditCurrentItem();
 }
 
 function openNicknameEditor(): void {
@@ -2531,6 +2529,7 @@ function itemContextActions(itemId: string) {
 }
 
 function openItemContext(itemId: string): void {
+  mainCommandMenu.cancel();
   itemActionRequests.request(itemId, false, () => {
     const commands = itemContextActions(itemId);
     if (!commands.length) { updateStatus('No item actions available.'); audio.sfxUiCancel(); return; }
@@ -2557,30 +2556,10 @@ function getAvailableCommandPaletteEntriesForMode(mode: GameMode): Array<Command
     });
   }
   if (mode === 'normal') {
-    const descriptors = getAvailableMainModeCommands({
-      voiceSendAllowed: authController.getVoiceSendAllowed(),
-      mainHelpAvailable: mainHelpViewerLines.length > 0,
-      hasAdminActions: getAvailableAdminActions().length > 0,
-      hasWorldBuilder: worldBuilderController.hasActions(),
-      itemTypeCount: getItemTypeSequence().length,
-      visibleItemCount: Array.from(state.items.values()).filter((item) => !item.carrierId).length,
-      userCount: state.peers.size,
-      chatMessageCount: messageBuffer.length,
-      hasCarriedItem: getCarriedItems(state.items.values(), state.player.id).length > 0,
-      squareItemCount: getCurrentSquareItems().length,
-      usableItemCount: getUsableInteractionItems().length,
-      nearbyDoorCount: state.doorActions.length,
-      nearbyKeypad: state.doorActions.some(door => Boolean(door.secondaryLabel)),
-      manageableItemCount: getManageableInteractionItems().length,
-      hasEditableItemTarget: canEditCurrentItem(),
-      hasInspectableItemTarget: canInspectCurrentItem(),
-    });
-    return [...elevatorControls.commands(), ...descriptors.map((descriptor) => ({
+    return mainCommandRows.map((descriptor) => ({
       ...descriptor,
-      label: getServerMainModeCommandMetadata(descriptor.id)?.label ?? descriptor.label,
-      tooltip: getServerMainModeCommandMetadata(descriptor.id)?.tooltip ?? descriptor.tooltip,
-      run: mainModeCommandHandlers[descriptor.id],
-    }))];
+      run: descriptor.id === 'chooseElevatorFloor' ? elevatorControls.open : mainModeCommandHandlers[descriptor.id],
+    }));
   }
   if (itemBehaviorRegistry.canOpenModeCommandPalette(mode)) {
     return itemBehaviorRegistry.getModeCommands(mode).map((descriptor) => ({
@@ -2601,6 +2580,18 @@ function openCommandPalette(): void {
   if (state.mode === 'listItems') { openItemContext(state.sortedItemIds[state.itemListIndex]); return; }
   const sourceMode = state.mode;
   if (sourceMode === 'commandPalette') {
+    return;
+  }
+  mainCommandMenu.cancel();
+  if (sourceMode === 'normal') {
+    commandPaletteCommands.length = 0;
+    commandPaletteReturnMode = 'normal';
+    mainCommandOwner = state.player.id;
+    state.mode = 'commandPalette';
+    if (!mainCommandMenu.open({mainHelpAvailable: mainHelpViewerLines.length > 0, chatMessageCount: messageBuffer.length > 0})) {
+      state.mode = 'normal';
+      updateStatus('Connect to a grid first.');
+    }
     return;
   }
   itemBehaviorRegistry.onModeCommandsOpen(sourceMode);
@@ -2676,6 +2667,15 @@ function handleHelpViewModeInput(code: string): void {
 
 /** Handles command palette list navigation, tooltips, and execution. */
 function handleCommandPaletteModeInput(code: string, key: string): void {
+  if (mainCommandMenu.pending) {
+    if (code === 'Escape') {
+      mainCommandMenu.cancel();
+      state.mode = commandPaletteReturnMode;
+      updateStatus('Closed commands.');
+      audio.sfxUiCancel();
+    }
+    return;
+  }
   if (commandPaletteCommands.length === 0) {
     state.mode = commandPaletteReturnMode;
     updateStatus('No commands available.');
