@@ -1394,8 +1394,12 @@ pub fn run() {
             if let Ok(app) = state.try_borrow()
                 && let Some(menu) = app.frame.get_menu_bar()
             {
-                menu.enable_item(BUILDER, app.command_context("hasWorldBuilder"));
-                menu.enable_item(ADMIN, app.command_context("hasAdminActions"));
+                menu.enable_item(BUILDER, !app.navigation_rows(&Screen::Builder).is_empty());
+                menu.enable_item(
+                    ADMIN,
+                    !app.navigation_rows(&Screen::Admin(admin::Page::Home))
+                        .is_empty(),
+                );
                 menu.enable_item(
                     CHOOSE_FLOOR,
                     browser::occupied_elevator(&app.state).is_some(),
