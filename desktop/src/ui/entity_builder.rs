@@ -87,7 +87,7 @@ fn descriptor(app: &App, kind: Kind, key: &str) -> Value {
         .cloned()
         .unwrap_or_default()
 }
-fn field(app: &App, key: &str) -> Value {
+pub(super) fn field(app: &App, key: &str) -> Value {
     app.entity_builder.projection["fields"]
         .as_array()
         .and_then(|rows| rows.iter().find(|row| row["id"] == key))

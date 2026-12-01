@@ -104,10 +104,9 @@ impl Entry {
 }
 impl App {
     pub(super) fn start_builder_pin(&mut self, target: Target, properties: bool) {
-        let policy = self.entity_builder.projection["fields"]
-            .as_array()
-            .and_then(|fields| fields.iter().find(|field| field["id"] == "pin"))
-            .and_then(|field| serde_json::from_value::<PinPolicy>(field["pinPolicy"].clone()).ok())
+        let field = super::entity_builder::field(self, "pin");
+        let policy = serde_json::from_value::<PinPolicy>(field["pinPolicy"].clone())
+            .ok()
             .filter(|policy| policy.length > 0);
         let Some(policy) = policy else {
             self.say("This grid did not provide PIN controls.", true);
