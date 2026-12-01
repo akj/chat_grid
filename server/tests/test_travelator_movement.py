@@ -57,6 +57,10 @@ async def test_entrance_waits_then_automatic_steps_and_manual_walking_are_indepe
     await runtime.tick()
     assert client.x == 22
     assert (
+        world.transport.last_packet_of_type(client, BroadcastPositionPacket).movement
+        == "travelator"
+    )
+    assert (
         world.transport.last_packet_of_type(
             client, BroadcastPositionPacket
         ).travelatorId
@@ -373,3 +377,35 @@ async def test_negative_and_vertical_directions_use_the_same_server_clock(
     now[0] += 100
     await runtime.tick()
     assert (rider.x, rider.y) == expected
+
+
+async def test_walk_after_automatic_push_uses_the_new_origin(world, monkeypatch):
+    belt = add_belt(world)
+    client = world.join("Rider", x=21, y=20)
+    clock(world, monkeypatch)
+    await world.server._advance_travelator(client, belt)
+    assert client.x == 22
+    await walk(world, client, dx=-1)
+    assert client.x == 21
+    accepted = world.transport.last_packet_of_type(client, BroadcastPositionPacket)
+    assert accepted.movement == "walk" and accepted.travelatorId is None
+
+
+async def test_walk_edge_sound_comes_from_the_server_once_per_contact(
+    world, monkeypatch
+):
+    client = world.join("Walker", x=0, y=0)
+    observer = world.join("Observer")
+    now = clock(world, monkeypatch)
+    await walk(world, client, dx=-1)
+    await walk(world, client, dx=-1)
+    assert (
+        world.transport.last_packet_of_type(client, BroadcastPositionPacket).movement
+        is None
+    )
+    for listener in (client, observer):
+        sounds = world.transport.packets_of_type(listener, WorldSoundPacket)
+        assert len(sounds) == 1 and sounds[0].sound == "/sounds/wall.ogg"
+    now[0] += world.server.movement_tick_ms * 2 + 1
+    await walk(world, client, dx=-1)
+    assert len(world.transport.packets_of_type(client, WorldSoundPacket)) == 2

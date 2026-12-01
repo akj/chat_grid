@@ -367,6 +367,7 @@ export const updatePositionSchema = z.object({
   acousticZoneId: z.string().min(1),
   ridingTravelatorId: z.string().nullable().optional(),
   travelatorId: z.string().nullable().optional(),
+  movement: z.enum(['walk', 'travelator']).nullish(),
 });
 
 export const teleportTransitionSchema = z.object({

@@ -281,3 +281,11 @@ Existing editor writes carry the displayed entity revision and a semantic scalar
 field. The server checks that revision before applying canonical geometry and
 returns fresh controls on rejection. Typed edits and confirmations retain their
 original revision while incoming world packets continue to be processed.
+
+Browser walking follows the same intent path as Windows. Held arrows and WASD
+encode compass input plus the local facing-relative preference. The server uses
+its current player position and heading after earlier turns and belt pushes,
+validates the step, and tags accepted position packets with the movement cause.
+Only changed, confirmed walking/belt positions produce local arrival feedback.
+This keeps rate-limit corrections and repeated packets from replaying footsteps
+or item/door discovery. Native footsteps also require the canonical walking tag.

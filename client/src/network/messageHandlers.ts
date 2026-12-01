@@ -15,7 +15,7 @@ import { formatLandingAnnouncement } from '../state/locationReadout';
 type MessageHandlerDeps = {
   handleLocate: (message: Extract<IncomingMessage, { type: 'locate_result' }>) => void;
   handleLocalPosition?: (message: Extract<IncomingMessage, { type: 'update_position' }>) => void;
-  handleTravelatorLanding?: (previous: { x: number; y: number; z: number }) => void;
+  handleMovementLanding?: (previous: { x: number; y: number; z: number }, movement: 'walk' | 'travelator') => void;
   handlePrivateRecipientResult?: (message: Extract<IncomingMessage, { type: 'private_recipient_result' }>) => void;
   handleChatSubmitResult?: (message: Extract<IncomingMessage, { type: 'chat_submit_result' }>) => void;
   handleElevatorStatus?: (message: Extract<IncomingMessage, { type: 'item_elevator_status' }>) => void;
@@ -345,8 +345,8 @@ export function createOnMessageHandler(deps: MessageHandlerDeps): (message: Inco
           if (facingChanged) {
             deps.updateStatus(getFacingDirection(message.facingDeg));
           }
-          if (message.travelatorId && (previousPosition.x !== message.x || previousPosition.y !== message.y || previousPosition.z !== message.z)) {
-            deps.handleTravelatorLanding?.(previousPosition);
+          if (message.movement && (previousPosition.x !== message.x || previousPosition.y !== message.y || previousPosition.z !== message.z)) {
+            deps.handleMovementLanding?.(previousPosition, message.movement);
           }
           break;
         }
@@ -379,7 +379,7 @@ export function createOnMessageHandler(deps: MessageHandlerDeps): (message: Inco
         deps.refreshAcousticModel();
         if (peer) {
           const movementDelta = Math.hypot(message.x - prevX, message.y - prevY);
-          if (movementDelta > 0 && movementDelta <= 1.5 && !message.travelatorId) {
+          if (message.movement === 'walk' && movementDelta > 0 && movementDelta <= 1.5) {
             deps.playWorldSound(deps.randomFootstepUrl(peer.x, peer.y, peer.z), {
               x: peer.x,
               y: peer.y,

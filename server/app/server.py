@@ -1144,6 +1144,19 @@ class SignalingServer:
         client.rate_limit_windows[name] = (window_index, used + 1)
         return True
 
+    def _new_walk_contact(
+        self, client: ClientConnection, contact: tuple[str, int, int]
+    ) -> bool:
+        """Play contact once while a direction is held, or again after a pause."""
+        now = self.item_service.now_ms()
+        changed = (
+            client.blocked_walk_contact != contact
+            or now - client.blocked_walk_at_ms > self.movement_tick_ms * 2
+        )
+        client.blocked_walk_contact = contact
+        client.blocked_walk_at_ms = now
+        return changed
+
     async def _apply_position(
         self,
         client: ClientConnection,
@@ -1183,6 +1196,19 @@ class SignalingServer:
                         )
                     )
                 return
+            if audible_to_actor and self._new_walk_contact(
+                client, ("platform-edge", packet.x - client.x, packet.y - client.y)
+            ):
+                await self.delivery.broadcast(
+                    WorldSoundPacket(
+                        type="world_sound",
+                        sound="/sounds/wall.ogg",
+                        x=client.x,
+                        y=client.y,
+                        z=client.z,
+                        acousticZoneId=client_acoustic_zone_id(client),
+                    )
+                )
             PACKET_LOGGER.warning(
                 "out-of-bounds position ignored id=%s x=%d y=%d grid_size=%d",
                 client.id,
@@ -1240,16 +1266,19 @@ class SignalingServer:
             if travelator_step and client.blocked_travelator_contact == contact:
                 return
             client.blocked_travelator_contact = contact if travelator_step else None
-            await self._broadcast_wall_sound(
-                blocking_wall,
-                x=client.x,
-                y=client.y,
-                z=client.z,
-                exclude=None if audible_to_actor else client,
-            )
+            if not audible_to_actor or self._new_walk_contact(client, contact):
+                await self._broadcast_wall_sound(
+                    blocking_wall,
+                    x=client.x,
+                    y=client.y,
+                    z=client.z,
+                    exclude=None if audible_to_actor else client,
+                )
             await self.delivery.send(client, client_position_packet(client))
             return
         client.blocked_travelator_contact = None
+        client.blocked_walk_contact = None
+        moved = (client.x, client.y) != (packet.x, packet.y)
         client.x = packet.x
         client.y = packet.y
         client.last_position_update_ms = now_ms
@@ -1257,6 +1286,8 @@ class SignalingServer:
         self.travelator_runtime.observe(client, now_ms)
         position_packet = client_position_packet(client)
         position_packet.travelatorId = packet.travelatorId
+        if moved:
+            position_packet.movement = "travelator" if travelator_step else "walk"
         await self.delivery.send(
             client,
             position_packet,

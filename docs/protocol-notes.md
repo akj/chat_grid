@@ -48,7 +48,7 @@ This is a behavior guide for packet semantics beyond raw schemas.
 - `admin_user_ban` / `admin_user_unban`: disable/enable user account. A ban closes every authenticated connection for that user.
 - Disabling or deleting an account also discards its world actions still waiting for the world mutation gate.
 - `admin_user_delete`: permanently delete target account and close every authenticated connection for that user.
-- `update_position`: client movement intent with `x`, `y`, and `z`; server enforces bounds, wall crossings, rate policy, and an unchanged floor. Movement does not change the server-owned facing.
+- `update_position`: retained absolute-position input with `x`, `y`, and `z`; server enforces bounds, wall crossings, rate policy, and an unchanged floor. Web and Windows walking send `move` intents from held keys.
 - `turn`: request a validated 45-degree relative turn in either audio mode with `{ "type": "turn", "direction": "left" | "right" }`; the server persists the resulting facing and republishes the canonical position.
 - `update_facing`: retained absolute-facing packet for one of the eight headings with `facingDeg` in 45-degree steps. The server validates the heading and republishes the canonical position.
 - `locate` takes `kind` of `user` or `item`. The server replies only to the requester with `locate_result`, the same `kind`, and a `target` containing `id`, `x`, `y`, and `z`, or null when none is on this level. Items use the nearest occupied square, including configured elevator stops. Carried items and the requesting player are excluded.
@@ -410,3 +410,15 @@ after the server accepts them.
 Platform creation uses the shared catalog and validates its complete draft on
 the server. Region creation keeps the existing one-square placement behavior.
 Public item snapshots carry ordered `editorFields` with field IDs and raw current values. The welcome catalog supplies their control metadata. To edit, send `item_update.fieldEdit` with a field and operation. Absolute `set` requests include the observed item version and a value. Relative `next`, `previous`, `pageUp`, and `pageDown` operations adjust the current authoritative value. The server checks edit permission, field visibility and validation again when applying the change.
+
+Both clients send walking as `move` intents without predicting coordinates or
+rotating against a locally cached heading. Accepted presence updates include
+`movement: "walk" | "travelator"` only when the server actually changes placement
+through its walking/belt path. Rejections, unchanged placement, elevator travel,
+and other corrections omit this tag. Clients announce landing discovery and play
+walking samples from confirmed movement once. A manual step while riding a belt
+is tagged `walk`; a belt push is tagged `travelator` and suppresses ordinary
+footsteps. Travelator entrance and boarding sounds keep their existing shared
+presentation. Wall and platform-edge contact sounds come from the server. Held
+contact repeats are suppressed until the contact changes, movement succeeds, or
+input pauses for more than two walking ticks.
