@@ -64,6 +64,28 @@ def test_client_facts_cannot_invent_world_permissions_or_targets(world):
     assert "openHelp" not in ids(world, actor)
 
 
+def test_microphone_gain_uses_the_servers_grant_and_the_installed_action(world):
+    actor = world.join("NativeUi", permissions={"voice.send"})
+    request = CommandMenuRequestPacket(
+        type="command_menu",
+        requestId="gain",
+        supportedIds=["openMicGainEdit"],
+        localFacts={"voiceSendAllowed": False},
+    )
+    assert project(world.server, actor, request).actions == [
+        {
+            "id": "openMicGainEdit",
+            "label": "Set microphone gain",
+            "shortcut": "V",
+            "tooltip": "Open microphone gain editing.",
+            "section": "Audio",
+        }
+    ]
+    actor.permissions.clear()
+    request.localFacts["voiceSendAllowed"] = True
+    assert project(world.server, actor, request).actions == []
+
+
 def test_remote_actions_and_nearby_secondary_use_share_existing_server_rules(world):
     actor = world.join("owner")
     server = world.server

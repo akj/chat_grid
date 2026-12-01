@@ -235,7 +235,7 @@ impl App {
     }
 
     pub(super) fn refresh_screen(&mut self) {
-        if self.screen == Screen::Grid {
+        if self.screen == Screen::Grid || self.awaiting_grid_commands() {
             return;
         }
         let rows = self.rows_for(&self.screen);

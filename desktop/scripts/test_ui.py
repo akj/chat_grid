@@ -309,7 +309,12 @@ def main() -> None:
 
         with (runtime / "server.log").open("w+", encoding="utf-8") as log:
             process = subprocess.Popen(
-                [sys.executable, "main.py", "--config", str(config)],
+                [
+                    sys.executable,
+                    str(desktop / "scripts/ui_server.py"),
+                    "--config",
+                    str(config),
+                ],
                 cwd=server,
                 env=environment,
                 stdout=log,
@@ -325,7 +330,12 @@ def main() -> None:
 
                     def spawn_again():
                         return subprocess.Popen(
-                            [sys.executable, "main.py", "--config", str(config)],
+                            [
+                                sys.executable,
+                                str(desktop / "scripts/ui_server.py"),
+                                "--config",
+                                str(config),
+                            ],
                             cwd=server,
                             env=environment,
                             stdout=log,
