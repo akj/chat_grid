@@ -348,3 +348,4 @@ notes after forced movement. New recording/playback/demo runs consume the existi
 piano rate budget; cleanup actions remain available. Browser and native clients
 release held notes on focus loss and exit and preserve the MIDI captured at key
 press even if the octave subsequently changes.
+An installed client skips editable item fields whose optional control type it does not recognize. Known controls and required world state retain their normal validation.
