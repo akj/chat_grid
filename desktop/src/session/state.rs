@@ -46,6 +46,9 @@ pub struct AuthPolicy {
 
 #[derive(Default, Debug)]
 pub struct SessionState {
+    pub readouts: BTreeMap<String, Vec<Value>>,
+    pub item_action_order: Vec<String>,
+    pub item_default_use: Option<String>,
     pub item_actions: BTreeMap<String, Vec<Value>>,
     pub auth_policy: Option<AuthPolicy>,
     pub player: Option<Player>,
@@ -75,6 +78,9 @@ impl SessionState {
             .ok_or("Server message has no type.")?
         {
             "welcome" | "world_restored" => {
+                self.readouts.clear();
+                self.item_action_order.clear();
+                self.item_default_use = None;
                 let welcome = packet["type"] == "welcome";
                 if welcome {
                     let player: Player = serde_json::from_value(packet["player"].clone())

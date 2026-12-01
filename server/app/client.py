@@ -48,6 +48,8 @@ class ClientConnection:
     blocked_travelator_contact: tuple[str, int, int] | None = None
     blocked_walk_contact: tuple[str, int, int] | None = None
     blocked_walk_at_ms: int = 0
+    discovery_position: tuple[int, int, int, str] | None = None
+    discovery_features: frozenset[str] = frozenset()
     # Fixed-window state per limit: (window index, actions used in that window).
     rate_limit_windows: dict[RateLimitName, tuple[int, int]] = field(
         default_factory=dict

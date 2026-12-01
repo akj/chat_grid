@@ -216,6 +216,54 @@ class LocatedTarget(BaseModel):
     x: int
     y: int
     z: int
+    description: str = ""
+
+
+class WorldReadoutPacket(BasePacket):
+    """Request a current canonical description or list when its UI is opened."""
+
+    type: Literal["world_readout"]
+    requestId: str = Field(min_length=1, max_length=128)
+    kind: Literal["location", "users", "items", "people", "held"]
+
+
+class WorldReadoutEntry(BaseModel):
+    """One ordered identity with its canonical location and relative description."""
+
+    id: str
+    label: str
+    x: int
+    y: int
+    z: int
+    location: str
+    direction: str
+    carrying: str = ""
+    description: str
+
+
+class WorldReadoutResultPacket(BasePacket):
+    """Return an opening-time snapshot without repeated world-wide recomputation."""
+
+    type: Literal["world_readout_result"] = "world_readout_result"
+    requestId: str
+    kind: Literal["location", "users", "items", "people", "held"]
+    entries: list[WorldReadoutEntry] = Field(default_factory=list)
+    text: str = ""
+    hasStructures: bool = False
+
+
+class LocationArrivalPacket(BasePacket):
+    """Describe newly discovered features for the moving player only."""
+
+    type: Literal["location_arrival"] = "location_arrival"
+    x: int
+    y: int
+    z: int
+    acousticZoneId: str
+    labels: list[str]
+    hasItem: bool = False
+    hasDoor: bool = False
+    hasUser: bool = False
 
 
 class LocateResultPacket(BasePacket):
@@ -257,6 +305,8 @@ class ItemActionsResultPacket(BasePacket):
     type: Literal["item_actions_result"] = "item_actions_result"
     requestId: str
     items: dict[str, list[ItemActionDescriptor]]
+    itemOrder: list[str] = Field(default_factory=list)
+    defaultUseItemId: str | None = None
 
 
 class ItemPickupPacket(BasePacket):
@@ -813,6 +863,7 @@ ClientPacket = (
     | AdminUserUnbanPacket
     | AdminUserDeletePacket
     | LocatePacket
+    | WorldReadoutPacket
     | PingPacket
     | ItemAddPacket
     | ItemDuplicatePacket

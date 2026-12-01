@@ -1,6 +1,5 @@
 //! Shared grid command metadata and one native semantic action dispatcher.
 use super::{App, ItemPurpose, Screen, browser, dialogs, epoch_millis};
-use chatgrid::session::SessionState;
 use serde_json::json;
 use wxdragon::WxWidget;
 use wxdragon::prelude::{WXK_ESCAPE, WXK_F10, WXK_MENU, WXK_RETURN, WXK_WINDOWS_MENU};
@@ -145,12 +144,12 @@ impl App {
                     self.say("Connecting to voice.", true);
                 }
             }
-            "speakCoordinates" => self.coordinates(),
+            "speakCoordinates" => self.request_readout("location"),
             "pingServer" => {
                 self.send(json!({"type":"ping", "clientSentAt":epoch_millis()}));
             }
-            "listUsers" => self.open_screen(Screen::Users),
-            "listItems" => self.open_screen(Screen::Items),
+            "listUsers" => self.request_readout("users"),
+            "listItems" => self.request_readout("items"),
             "addItem" => self.open_screen(Screen::AddItems),
             "openWorldBuilder" => self.open_builder(),
             "editItem" => self.select_here(ItemPurpose::Edit),
@@ -158,7 +157,7 @@ impl App {
             "openAdminMenu" => self.open_admin(),
             "openItemManagement" => self.select_here(ItemPurpose::Manage),
             "pickupDropItem" => self.select_here(ItemPurpose::Pickup),
-            "speakHeldItems" => self.say(&held_readout(&self.state), true),
+            "speakHeldItems" => self.request_readout("held"),
             "useItem" => self.select_here(ItemPurpose::Use),
             "secondaryUseItem" => self.select_here(ItemPurpose::SecondaryUse),
 
@@ -167,7 +166,7 @@ impl App {
                     self.say(&format!("Facing {}.", player.facing_direction()), true);
                 }
             }
-            "speakUsers" => self.say(&connected_users(&self.state), true),
+            "speakUsers" => self.request_readout("people"),
             "editNickname" => {
                 if let Some(player) = &self.state.player {
                     self.request_dialog(dialogs::Request::Text {
@@ -342,42 +341,6 @@ fn command_cue(command: &str, master: f32) -> Option<crate::sound::UiCue> {
     }
 }
 
-fn held_readout(state: &SessionState) -> String {
-    let titles = state
-        .items
-        .values()
-        .filter(|item| browser::held(state, item))
-        .filter_map(|item| item["title"].as_str())
-        .collect::<Vec<_>>();
-    if titles.is_empty() {
-        "You are holding nothing.".into()
-    } else {
-        format!("You are holding {}.", browser::format_titles(&titles))
-    }
-}
-
-fn connected_users(state: &SessionState) -> String {
-    let mut peers: Vec<&str> = state
-        .users
-        .values()
-        .filter_map(|user| user["nickname"].as_str())
-        .collect();
-    peers.sort_by_key(|name| name.to_lowercase());
-    let names: Vec<&str> = state
-        .player
-        .as_ref()
-        .map(|player| player.nickname.as_str())
-        .into_iter()
-        .chain(peers)
-        .collect();
-    format!(
-        "{} {}: {}",
-        names.len(),
-        if names.len() == 1 { "user" } else { "users" },
-        names.join(", ")
-    )
-}
-
 fn palette_rows(commands: &[serde_json::Value]) -> Vec<browser::Row> {
     commands
         .iter()
@@ -464,42 +427,12 @@ mod tests {
         );
     }
     #[test]
-    fn held_item_readout_uses_the_same_conjunction_as_other_item_readouts() {
-        let mut state = SessionState {
-            player: Some(chatgrid::session::Player {
-                id: "self".into(),
-                ..Default::default()
-            }),
-            ..Default::default()
-        };
-        assert_eq!(held_readout(&state), "You are holding nothing.");
-        for (id, title) in [("1", "Lantern"), ("2", "Map"), ("3", "Key")] {
-            state
-                .items
-                .insert(id.into(), json!({"title":title,"carrierId":"self"}));
-        }
-        assert_eq!(
-            held_readout(&state),
-            "You are holding Lantern, Map, and Key."
-        );
-    }
-
-    #[test]
-    fn connected_user_readout_includes_the_local_player_and_canonical_peer_count() {
-        let mut state = SessionState {
-            player: Some(chatgrid::session::Player {
-                nickname: "Native".into(),
-                ..Default::default()
-            }),
-            ..Default::default()
-        };
-        assert_eq!(connected_users(&state), "1 user: Native");
-        state
-            .users
-            .insert("peer".into(), json!({"nickname":"Scout"}));
-        assert_eq!(connected_users(&state), "2 users: Native, Scout");
+    fn keyboard_shortcuts_keep_their_documented_modifiers() {
         assert_eq!(resolve(WXK_ESCAPE, '\0', true), None);
         assert_eq!(resolve(WXK_ESCAPE, '\0', false), Some("escape"));
+        assert_eq!(resolve(0, 'a', false), None);
+        assert_eq!(resolve(0, 'a', true), Some("addItem"));
+        assert_eq!(resolve(WXK_RETURN, '\0', true), Some("secondaryUseItem"));
     }
 }
 

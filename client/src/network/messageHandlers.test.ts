@@ -1,4 +1,5 @@
 import { incomingMessageSchema } from './protocol';
+import readouts from '../state/fixtures/worldReadouts.json';
 import { describe, expect, it, vi } from 'vitest';
 import { createInitialState, type WallStructure, type WorldItem } from '../state/gameState';
 import { createOnMessageHandler } from './messageHandlers';
@@ -26,6 +27,7 @@ function setupRemoteMovement() {
   const audioUiCancel = vi.fn();
   const handleLocalPosition = vi.fn();
   const handleMovementLanding = vi.fn();
+  const handleLocationArrival = vi.fn();
   const shouldAnnounceItemPropertyEcho = vi.fn(() => true);
   const peerManager = {
     ensurePeer: vi.fn(),
@@ -36,6 +38,7 @@ function setupRemoteMovement() {
   const provided = {
     handleLocalPosition,
     handleMovementLanding,
+    handleLocationArrival,
     state,
     peerManager,
     refreshAcousticModel: vi.fn(),
@@ -59,6 +62,7 @@ function setupRemoteMovement() {
   return {
     handleLocalPosition,
     handleMovementLanding,
+    handleLocationArrival,
     deps,
     handler: createOnMessageHandler(deps),
     playWorldSound,
@@ -116,9 +120,7 @@ describe('travelator position audio', () => {
     const accepted = { ...packet, x: previous.x + 2, movement: 'walk' };
     await handler(incomingMessageSchema.parse(accepted));
     await handler(incomingMessageSchema.parse(accepted));
-    expect(handleMovementLanding).toHaveBeenCalledExactlyOnceWith(
-      { ...previous, x: previous.x + 1 }, 'walk',
-    );
+    expect(handleMovementLanding).toHaveBeenCalledExactlyOnceWith('walk');
   });
 
   it('presents an automatic local landing only after canonical state changes', async () => {
@@ -134,7 +136,32 @@ describe('travelator position audio', () => {
     });
     await handler(packet);
     await handler(packet);
-    expect(handleMovementLanding).toHaveBeenCalledExactlyOnceWith({ x: 3, y: 4, z: 0 }, 'travelator');
+    expect(handleMovementLanding).toHaveBeenCalledExactlyOnceWith('travelator');
+  });
+
+  it('renders a step and both discovery cues from their respective grid events', async () => {
+    const { handler, handleMovementLanding, handleLocationArrival, state } = setupRemoteMovement();
+    state.player.x = 0;
+    const position = { type: 'update_position', id: 'self', x: 1, y: 1, z: 0, facingDeg: 0, acousticZoneId: 'floor:0' };
+    await handler(incomingMessageSchema.parse({ ...position, movement: 'walk' }));
+    expect(handleLocationArrival).not.toHaveBeenCalled();
+    await handler(incomingMessageSchema.parse(readouts.arrival));
+    await handler(incomingMessageSchema.parse(position));
+    expect(handleMovementLanding).toHaveBeenCalledExactlyOnceWith('walk');
+    expect(handleLocationArrival).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ hasItem: true, hasDoor: true }));
+  });
+
+  it('presents the canonical arrival only at its matching position and cabin', async () => {
+    const { handler, handleLocationArrival, state } = setupRemoteMovement();
+    await handler(incomingMessageSchema.parse(readouts.arrival));
+    expect(handleLocationArrival).not.toHaveBeenCalled();
+    state.player.x = 1; state.player.y = 1; state.player.z = 0;
+    state.player.acousticZoneId = 'floor:0';
+    await handler(incomingMessageSchema.parse(readouts.arrival));
+    expect(handleLocationArrival).toHaveBeenCalledExactlyOnceWith(readouts.arrival);
+    state.player.acousticZoneId = 'elevator:car';
+    await handler(incomingMessageSchema.parse(readouts.arrival));
+    expect(handleLocationArrival).toHaveBeenCalledOnce();
   });
 
   it('retains canonical peer boarding changes even without movement', async () => {
@@ -188,20 +215,20 @@ describe('elevator landing doors', () => {
     return test;
   }
 
-  it('combines nearby doors with the normal exit result exactly once', async () => {
+  it('leaves discovery to the server while reading normal exit results', async () => {
     const { handler, updateStatus, pushChatMessage } = setup();
     await handler({ type: 'item_elevator_status', itemId: 'car', event: 'exited', z: 0 });
     expect(updateStatus).not.toHaveBeenCalled();
     await handler({ type: 'item_action_result', itemId: 'car', action: 'use', ok: true, message: 'You exit Elevator on Ground.' });
-    expect(pushChatMessage).toHaveBeenLastCalledWith('You exit Elevator on Ground. Door north');
+    expect(pushChatMessage).toHaveBeenLastCalledWith('You exit Elevator on Ground.');
     await handler({ type: 'item_action_result', itemId: 'car', action: 'use', ok: true, message: 'The elevator door is opening.' });
     expect(pushChatMessage).toHaveBeenLastCalledWith('The elevator door is opening.');
   });
 
-  it('includes nearby doors in an unexpected exit announcement', async () => {
+  it('keeps the canonical unexpected-exit message intact', async () => {
     const { handler, updateStatus, pushChatMessage } = setup();
     await handler({ type: 'item_elevator_status', itemId: 'car', event: 'exited', z: 0, message: 'Elevator stopped unexpectedly.' });
-    expect(updateStatus).toHaveBeenLastCalledWith('Elevator stopped unexpectedly. Door north');
+    expect(updateStatus).toHaveBeenLastCalledWith('Elevator stopped unexpectedly.');
     expect(pushChatMessage).not.toHaveBeenCalled();
   });
 

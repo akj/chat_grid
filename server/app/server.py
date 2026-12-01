@@ -41,6 +41,7 @@ from .names import (
     normalize_nickname,
     normalize_username,
 )
+from .world_readouts import entry as readout_entry, readout, project_arrival
 from .acoustic_zones import (
     client_acoustic_zone_id,
     client_position_packet,
@@ -163,6 +164,10 @@ from .models import (
     LiveKitTokenRequestPacket,
     NicknameResultPacket,
     LocatePacket,
+    BroadcastPositionPacket,
+    ItemUpsertPacket,
+    ItemRemovePacket,
+    WorldReadoutPacket,
     PingPacket,
     PongPacket,
     RemoteUser,
@@ -198,7 +203,6 @@ from .models import (
     BuilderAuthoringResultPacket,
     DoorActionPacket,
     DoorActionsPacket,
-    BroadcastPositionPacket,
     BroadcastTeleportCompletePacket,
     ItemElevatorStatusPacket,
     DoorActionResultPacket,
@@ -505,6 +509,16 @@ class SignalingServer:
                 WorldRestoredPacket,
             ),
             self._project_door_actions,
+        )
+        self.delivery.register_projection(
+            (
+                BroadcastPositionPacket,
+                WelcomePacket,
+                WorldRestoredPacket,
+                ItemUpsertPacket,
+                ItemRemovePacket,
+            ),
+            lambda actor, event: project_arrival(self, actor, event),
         )
 
     def _project_door_actions(
@@ -3734,10 +3748,19 @@ class SignalingServer:
             )
             return
 
+        if isinstance(packet, WorldReadoutPacket):
+            await self.delivery.send(client, readout(self, client, packet))
+            return
+
         if isinstance(packet, LocatePacket):
             result = locate(
                 client, packet.kind, self.clients.values(), self.items.values()
             )
+            if result.target is not None:
+                target = result.target
+                target.description = readout_entry(
+                    self, client, packet.kind, target.id, target.x, target.y, target.z
+                ).description
             await self.delivery.send(client, result)
             return
 

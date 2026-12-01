@@ -405,6 +405,21 @@ export const teleportTargetResultSchema = z.object({
   type: z.literal('teleport_target_result'), ok: z.boolean(), message: z.string(), requestId: z.string().optional(),
 });
 
+export const worldReadoutEntrySchema = z.object({
+  id: z.string(), label: z.string(), x: z.number().int(), y: z.number().int(), z: z.number().int(),
+  location: z.string(), direction: z.string(), carrying: z.string(), description: z.string(),
+});
+export const worldReadoutResultSchema = z.object({
+  type: z.literal('world_readout_result'), requestId: z.string(),
+  kind: z.enum(['location', 'users', 'items', 'people', 'held']), entries: z.array(worldReadoutEntrySchema),
+  text: z.string(), hasStructures: z.boolean(),
+});
+export const locationArrivalSchema = z.object({
+  type: z.literal('location_arrival'), x: z.number().int(), y: z.number().int(), z: z.number().int(),
+  acousticZoneId: z.string(), labels: z.array(z.string()),
+  hasItem: z.boolean(), hasDoor: z.boolean(), hasUser: z.boolean(),
+});
+
 export const teleportCompleteSchema = z.object({
   type: z.literal('teleport_complete'),
   id: z.string(),
@@ -453,7 +468,7 @@ export const privateRecipientResultSchema = z.object({
 const locateResultSchema = z.object({
   type: z.literal('locate_result'),
   kind: z.enum(['user', 'item']),
-  target: z.object({ id: z.string(), x: z.number().int(), y: z.number().int(), z: z.number().int() }).nullable(),
+  target: z.object({ id: z.string(), x: z.number().int(), y: z.number().int(), z: z.number().int(), description: z.string() }).nullable(),
 });
 
 export const pongSchema = z.object({
@@ -482,6 +497,8 @@ export const itemRemoveSchema = z.object({
 export const itemActionsResultSchema = z.object({
   type: z.literal('item_actions_result'),
   requestId: z.string(),
+  itemOrder: z.array(z.string()).optional(),
+  defaultUseItemId: z.string().nullish(),
   items: z.record(z.string(), z.array(z.object({ id: z.string(), label: z.string(), tooltip: z.string() }))),
 });
 
@@ -789,6 +806,8 @@ export type BuilderAuthoring = {
 export const incomingMessageSchema = z.discriminatedUnion('type', [
   doorActionsSchema,
   commandMenuResultSchema,
+  worldReadoutResultSchema,
+  locationArrivalSchema,
   builderAuthoringResultSchema,
   itemInteractionResultSchema,
   authRequiredSchema,
@@ -878,6 +897,7 @@ export type OutgoingMessage =
   | { type: 'admin_user_ban'; username: string }
   | { type: 'admin_user_unban'; username: string }
   | { type: 'admin_user_delete'; username: string }
+  | { type: 'world_readout'; requestId: string; kind: 'location' | 'users' | 'items' | 'people' | 'held' }
   | { type: 'move'; dx: -1 | 0 | 1; dy: -1 | 0 | 1; relativeToFacing?: boolean }
   | { type: 'update_position'; x: number; y: number; z: number }
   | { type: 'update_facing'; facingDeg: FacingDeg }

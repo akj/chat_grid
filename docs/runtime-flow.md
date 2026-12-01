@@ -317,3 +317,15 @@ world changes. After a selected event reaches a client, its changed door choices
 are delivered directly to that client. Follow-up packets do not trigger another
 projection. Unrelated traffic and other players' walking do not refresh the
 listener's door choices.
+C, connected-user and item lists, held-item announcements and nearest-target
+readouts request a canonical opening-time snapshot from the grid. Navigation
+stays local after the response. A late response from a previous screen or world
+is discarded. Selecting a target still resolves its current position and grants
+on the server. This avoids regenerating all users' item and location lists for
+every movement packet.
+
+Arrival discovery is projected only for the player whose canonical placement
+changed, after the position packet. Its server-maintained feature IDs prevent
+repeated item announcements while crossing a multisquare widget and permit a
+fresh announcement after leaving and returning. Item and door flags can both
+be true, preserving their combined audio cues.

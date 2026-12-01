@@ -268,16 +268,12 @@ impl App {
     }
 
     pub(super) fn select_here(&mut self, purpose: ItemPurpose) {
-        if purpose == ItemPurpose::Inspect {
-            self.select_here_loaded(purpose);
-        } else {
-            self.request_item_actions(None, true, super::item_actions::Intent::Select(purpose));
-        }
+        self.request_item_actions(None, true, super::item_actions::Intent::Select(purpose));
     }
 
     pub(super) fn select_here_loaded(&mut self, purpose: ItemPurpose) {
         if matches!(purpose, ItemPurpose::Use | ItemPurpose::SecondaryUse)
-            && let Some(id) = browser::occupied_elevator(&self.state).map(str::to_owned)
+            && let Some(id) = self.state.item_default_use.clone()
         {
             self.perform_item(&id, purpose);
             return;
@@ -970,11 +966,7 @@ impl App {
         });
     }
 
-    pub(super) fn present_navigation(
-        &mut self,
-        packet: &Value,
-        previous_items: &std::collections::BTreeMap<String, String>,
-    ) {
+    pub(super) fn present_navigation(&mut self, packet: &Value) {
         let kind = browser::text(packet, "type");
         if kind == "item_actions_result" {
             self.item_actions_result(packet);
@@ -1025,22 +1017,6 @@ impl App {
             self.present_interaction(packet);
         }
         self.reconcile_interaction();
-        if matches!(kind, "update_position" | "teleport_complete")
-            && self
-                .state
-                .player
-                .as_ref()
-                .is_some_and(|player| packet["id"] == player.id)
-        {
-            let discovery = browser::tile_discovery(&self.state, previous_items);
-            if !discovery.labels.is_empty() {
-                self.ui_cue(crate::sound::UiCue::TileDiscovery {
-                    has_item: discovery.has_item,
-                    has_door: discovery.has_door,
-                });
-                self.say(&discovery.labels.join(", "), false);
-            }
-        }
         self.refresh_screen();
     }
 }

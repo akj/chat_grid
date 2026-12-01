@@ -12,6 +12,7 @@ pub enum UiCue {
     Confirm,
     Cancel,
     TileDiscovery { has_item: bool, has_door: bool },
+    TileUser,
     EffectLevel { at_default: bool },
 }
 
@@ -43,6 +44,7 @@ pub(super) fn render(cue: UiCue, master: f32) -> SamplesBuffer {
                 tones.push((Box::new(SineWave::new(1760.0)), 120, 0.45));
             }
         }
+        UiCue::TileUser => tones.push((Box::new(SineWave::new(880.0)), 120, 0.45)),
     }
     let master = if master.is_finite() {
         master.clamp(0.0, 1.0)
