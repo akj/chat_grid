@@ -1,5 +1,20 @@
 # Runtime Flow
 
+## Where shared behavior lives
+
+The server decides what occupies a square, which actions a user can take, and what changes when
+an intent succeeds. It supplies editable properties, choices, bounds, help text, and the result
+of each world edit. Use the same server operation for a keyboard shortcut, menu, or touch action.
+Recheck permission and world state when applying the operation because either can change while a
+menu is open.
+
+| Client responsibility | Reason it belongs on the device |
+| --- | --- |
+| Physical keys, touch, focus, and screen-reader output | Browser events and Windows accessibility events use different APIs. Both dispatch the selected action and present its result. |
+| Draft text, selection, and error focus | A user can keep typing while a request is in flight and can correct an entry after a rejection. A draft becomes world state only when the server accepts it. |
+| Audio devices, HRTF, panning, fades, and piano synthesis | Playback uses the device clock, listener preferences, and audio buffers. The grid supplies sources, geometry, hearing range, and instrument state. |
+| Saved server addresses and connection recovery | The client must be able to choose a grid before connecting and recover when it cannot reach the server. |
+
 ## Walkable platforms
 
 Platforms are flat rectangles in shared world coordinates. Both corners are inclusive. A new default world starts with two 41-by-41 platforms at elevations 0 and 40. The configured grid size sets the dimensions used when seeding an older world. Builders can add connected rooms, narrow bridges, or detached islands at signed coordinates. Rectangles at one elevation may share an edge, and rectangles at different elevations may cover the same horizontal space.
