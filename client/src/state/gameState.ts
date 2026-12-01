@@ -1,3 +1,4 @@
+import type { BuilderProjection } from './builderCatalog';
 import { type Platform } from './platformGeometry';
 
 export const GRID_SIZE = 41;
@@ -27,6 +28,8 @@ export type WorldItem = {
   params: Record<string, unknown>;
   carrierId?: string | null;
   display?: Record<string, string>;
+  elevatorAcousticPhase?: { id: number; state: 'opening' | 'arriving' | 'closing'; elapsedMs: number; durationMs: number };
+  editorFields?: Array<{ id: string; value: string | number | boolean }> | null;
   occupiedOffsets: Array<{ x: number; y: number }>;
 };
 
@@ -52,6 +55,7 @@ export type NamedRegion = {
   startY: number;
   endX: number;
   endY: number;
+  editor?: BuilderProjection;
 };
 
 /** Ordered endpoints of a one-square-wide moving sidewalk. */
@@ -90,9 +94,8 @@ export type GameMode =
   | 'helpView'
   | 'nickname'
   | 'chat'
-  | 'whiteboardRead'
-  | 'whiteboardActions'
-  | 'whiteboardEdit'
+  | 'itemInteraction'
+  | 'itemInteractionText'
   | 'micGainEdit'
   | 'effectSelect'
   | 'listUsers'

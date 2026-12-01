@@ -15,8 +15,6 @@ use std::time::{Duration, Instant};
 
 pub const HEARING_RADIUS: f64 = 20.0;
 pub const FOOTSTEP_GAIN: f32 = 0.7;
-const OPEN_SECONDS: f32 = 2.563_107;
-const CLOSE_SECONDS: f32 = 3.765_601;
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -116,9 +114,19 @@ struct TransitionGain {
     duration: Duration,
 }
 
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+struct DoorPhase {
+    id: u64,
+    state: String,
+    elapsed_ms: f32,
+    duration_ms: f32,
+}
+
 struct Cabin {
     state: String,
-    started: Instant,
+    phase: Option<DoorPhase>,
+    received: Instant,
 }
 
 /// Reusable acoustic state for positional recordings and remote voice tracks.
@@ -214,12 +222,18 @@ impl AudioScene {
                 continue;
             }
             let next = item["params"]["state"].as_str().unwrap_or("idle");
-            if self.cabins.get(id).is_none_or(|cabin| cabin.state != next) {
+            let phase = serde_json::from_value(item["elevatorAcousticPhase"].clone()).ok();
+            if self
+                .cabins
+                .get(id)
+                .is_none_or(|cabin| cabin.state != next || cabin.phase != phase)
+            {
                 self.cabins.insert(
                     id.clone(),
                     Cabin {
                         state: next.into(),
-                        started: now,
+                        phase,
+                        received: now,
                     },
                 );
             }
@@ -451,11 +465,22 @@ impl AudioScene {
         else {
             return 0.0;
         };
-        let elapsed = now.saturating_duration_since(cabin.started).as_secs_f32();
+        if cabin.state == "door_open" {
+            return 1.0;
+        }
+        let Some(phase) = &cabin.phase else {
+            return 0.0;
+        };
+        if phase.state != cabin.state || !phase.duration_ms.is_finite() || phase.duration_ms <= 0.0
+        {
+            return 0.0;
+        }
+        let elapsed =
+            phase.elapsed_ms + now.saturating_duration_since(cabin.received).as_secs_f32() * 1000.0;
+        let progress = (elapsed / phase.duration_ms).clamp(0.0, 1.0);
         match cabin.state.as_str() {
-            "door_open" => 1.0,
-            "opening" | "arriving" => (elapsed / OPEN_SECONDS).min(1.0),
-            "closing" => (1.0 - elapsed / CLOSE_SECONDS).max(0.0),
+            "opening" | "arriving" => progress,
+            "closing" => 1.0 - progress,
             _ => 0.0,
         }
     }

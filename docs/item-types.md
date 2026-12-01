@@ -341,3 +341,8 @@ A minimal new item type usually needs:
   - optionally return delayed result text
 
 Select **Edit item** in the item list or on the map to edit a ground item from any square, or to edit one you are holding. Each update requires edit-all permission or ownership with edit-own permission. An item held by another player cannot be edited.
+
+Whiteboard lists, writer labels/limits and Replace/Erase confirmation are
+server-authored ordinary item interactions rendered by shared controls in both
+clients. Adding an ordinary interaction to another plugin requires no new
+client mode. Signs keep their existing read-on-use behavior.

@@ -1,5 +1,16 @@
 # Protocol Notes
 
+## Item action availability
+
+`item_actions` accepts a correlated `requestId`, an optional `itemId`, and `nearby` to select held items and items on the caller's square. The grid replies with `item_actions_result`, containing an `items` map from item ID to ordered action rows with stable `id`, `label` and `tooltip` values. A missing item produces an empty map. A present item with no applicable actions has an empty list.
+
+The web and Windows clients request this projection for item menus and keyboard selection, then refresh the selected item's eligibility when an action is activated. Remote edit, duplication and transfer follow the current grants. Pickup requires proximity. Delete is omitted for a moving elevator or one occupied by any player. Inspection remains available locally. Existing mutation packets validate the live state again when executed, including after a confirmation or target-selection screen.
+## Browser World Builder field sessions
+
+The browser uses `builder_authoring` inspections and revision-bound `set` requests for wall, door and ambiance properties. It presents the returned fields, current values, display values, limits, choices and help through the existing global controls. Repeated arrow and Page keys queue behind the previous reply and adjust the latest accepted value. Rejected changes preserve canonical world state and refresh the available fields.
+
+Wall and ambiance creation/deletion retain their existing packets. Door placement and deletion retain the existing door menu. PIN entry stays private, confirms the new PIN, and plays digit beeps. The confirmed PIN is sent through the authoring request's `pin` field and is excluded from public field values.
+
 ## Replaced login sessions
 
 `session_replaced` carries the server's sign-out `message`. The browser stops automatic reconnect and any pending connection, clears this tab's account and private history, tears down local/remote media and the world, and returns focus to login. It announces the reason once. Replacement and failed resume do not clear the shared HttpOnly cookie: another tab may already have stored a newer login. A later login requires deliberately entered credentials.
@@ -51,7 +62,8 @@ This is a behavior guide for packet semantics beyond raw schemas.
 - `private_message` carries the recipient's live connection ID in `targetId` and the text in `message`. The server checks the sender's `chat.send` permission, uses the same rate limit as public chat, and accepts a nonblank body of up to 500 characters.
 - `ping`: latency measurement.
 - `item_add`, `item_pickup`, `item_drop`, `item_delete`, `item_use`, `item_update`: item actions.
-- `whiteboard_action` includes the board's `itemId` and a `requestId`. Add supplies `text`. Replace supplies `entryId`, `expectedText` and the new `text`. Erase (`remove`) supplies `entryId` and the text shown in the confirmation as `expectedText`. The server checks item-use permission, current access and the expected text before applying the change. Successful changes use the normal item upsert and persistence paths.
+- `item_interaction` includes `itemId`, a correlated `requestId`, an opaque server-authored `action: {id, data}`, and an optional text `value`. Plugins return `item_interaction_result` with `ok`, feedback, and a `view` of kind `list`, `text`, or `confirm`. List rows have stable IDs, labels, Space help and opaque actions; commands can advertise shortcuts. Text views supply label, initial value, character limit and submit/back actions. Confirmations default to No. Clients echo actions without interpreting their data. The server checks item-use permission, current proximity/carrier and teleport state on every request; mutations also consume the item edit budget and use normal validation, item upserts, persistence and optional use sound. `close` ends unavailable interactions. Read-only views do not spend the edit budget.
+- Whiteboard is the first managed interaction: use returns its message list, secondary use returns the writer, and server views provide Add/Replace/Erase. The plugin retains stable entry IDs and expected-text conflict checks in opaque action data. Live read lists refresh after item changes; open text/confirmation views keep their original conflict context. Rejected text submissions retain their draft. No whiteboard-specific wire packet or client mode is required.
 - `item_transfer_targets`: request active ownership-transfer accounts, including offline accounts and excluding the current owner. The item must be on the ground or held by the sender, who needs transfer permission for it.
 - `item_transfer`: transfer item ownership to another account (`targetUserId` required), without moving it or changing its carrier. The server rechecks the source and transfer permission before changing ownership.
 - `item_hand_targets`: request eligible recipients for an item held by the sender: online, another user on the same floor within five grid squares (Chebyshev distance), with pickup permission for the item and a free carrying slot. The sender also needs pickup/drop permission.
@@ -115,7 +127,7 @@ This is a behavior guide for packet semantics beyond raw schemas.
 - `item_upsert.item.display` is server-owned display text for readonly/system properties (for example: `createdBy`, `updatedBy`, `createdAt`, `updatedAt`, `capabilities`, `useSound`, `emitSound`).
 - `item_action_result` messages are intended for direct screen-reader/user status feedback.
   - `action` includes: `add`, `pickup`, `drop`, `delete`, `transfer`, `hand`, `use`, `secondary_use`, `update`
-- Successful use and secondary-use results open the whiteboard reader and writer respectively. A `whiteboard_result` goes to the writer with the matching request ID, success flag and feedback.
+- A use result with a managed interaction sends `item_interaction_result` directly instead of a redundant generic use announcement. Subsequent results are correlated by item/request ID; stale replies cannot overwrite another interaction or a newer draft.
 - Successful `item_pickup` and `item_drop` also emit system chat lines to other users in the room.
 - Ownership transfer is account-based and permits ground items on the sender’s square or items held by the sender; recipients may be offline, distant, or at carrying capacity. Handing an item changes only possession, requires the sender to hold it, and validates recipient eligibility again on execution. Failed handoffs leave ownership, carrier, position, and audit fields unchanged.
 - Piano runtime control no longer depends on parsing `item_action_result.message` text.
@@ -348,3 +360,53 @@ notes after forced movement. New recording/playback/demo runs consume the existi
 piano rate budget; cleanup actions remain available. Browser and native clients
 release held notes on focus loss and exit and preserve the MIDI captured at key
 press even if the octave subsequently changes.
+An installed client skips editable item fields whose optional control type it does not recognize. Known controls and required world state retain their normal validation.
+World Builder categories are ordered by the server in `uiDefinitions.builderCatalog.root`. Each row has a stable ID, label and tooltip. A live role change replaces the rows using `auth_permissions.builderMenu`. Each client opens supported categories through its native controls. The server rechecks permissions for every builder mutation.
+
+
+### Elevator acoustic phases and passengers
+
+Outbound elevator items include `elevatorAcousticPhase` while their doors are
+opening, arriving or closing. Its `id` identifies the server phase, `state`
+identifies its direction, `elapsedMs` is sampled when the snapshot is built, and
+`durationMs` gives the complete phase duration. The server supplies the same
+representation in item upserts and full world snapshots, including reconnects.
+Clients advance the sampled elapsed time on their local monotonic clock and
+interpolate transmission from zero to one while opening or one to zero while
+closing. Repeated local audio updates preserve that clock. Both clients receive
+the door fade duration from the server. A fully open door transmits fully and a
+closed or moving cabin remains isolated.
+
+`elevator_passenger` carries `itemId`, `playerId`, `event` (`entered` or `left`) and
+one ready-to-read `message`. The server targets each notice to the other riders
+and floor listeners within 20 squares of the doorway. For an exit over empty
+space, the audience is based on the departure landing before the passenger falls.
+Clients present the event once without inferring another notice from position
+changes. These notices are live events and are not replayed by world snapshots.
+
+
+### Platform and named-region editor projections
+
+Public platform and region snapshots carry an `editor` projection with an opaque
+`revision` and ordered `fields`. Each editable row includes its current `value`,
+shared help and limits, available choices and optional `displayValue`. Region
+edge limits and slide limits come from the current canonical rectangle. These
+projections appear in welcome/restore snapshots and upserts and are excluded from
+world persistence and checkpoints.
+
+The clients submit existing property edits as `platform_update` or
+`region_update` with a scalar `field`, `value`, and the projection's
+`expectedRevision`. Region edge coordinates and slide positions are absolute
+field values. The server validates and translates those fields through the live
+geometry services. Platform support checks, player relocation, save scheduling
+and broadcasts use the existing mutation path. A stale or rejected mutation
+returns the current public snapshot before its correlated failure result so the
+editor can refresh without applying a local prediction. Delete confirmations
+also carry the revision they displayed.
+
+Clients discard rejected queued adjustments and evaluate subsequent arrow/Page
+adjustments from accepted server values. Typed values become canonical only
+after the server accepts them.
+Platform creation uses the shared catalog and validates its complete draft on
+the server. Region creation keeps the existing one-square placement behavior.
+Public item snapshots carry ordered `editorFields` with field IDs and raw current values. The welcome catalog supplies their control metadata. To edit, send `item_update.fieldEdit` with a field and operation. Absolute `set` requests include the observed item version and a value. Relative `next`, `previous`, `pageUp`, and `pageDown` operations adjust the current authoritative value. The server checks edit permission, field visibility and validation again when applying the change.

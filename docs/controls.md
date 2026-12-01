@@ -108,6 +108,7 @@ Open **World Builder** with Shift+W or through Commands. **World checkpoints** o
 - On transmission or low-pass, `ArrowLeft`/`ArrowRight` changes one numeric step and `PageDown`/`PageUp` changes ten steps. Inside the numeric editor, use `ArrowDown`/`ArrowUp` and the corresponding page keys.
 - `Space`: Read specific help for the selected World Builder action, preset, direction, or wall. Property help uses shared metadata to report its type, options or numeric range, and editability.
 - In **Walls**, select a wall and choose **Doors** to list its attached doors. Add door selects an unused unit edge by number and coordinates. A wall can have multiple doors. Sliding and rotating moves them with the wall. Remove a door before trimming away its edge.
+- When a door has a PIN, its **Clear PIN** row asks for confirmation before clearing it.
 - Door settings uses the World Builder controls. Up/Down selects a property, Left/Right adjusts an option or timeout, Enter edits a value or opens its option list, and Escape goes back. Choosing Keypad and confirming its PIN arms the lock. An open door stays open and requires the PIN on its protected side after it closes. Keypad mode adds a four-digit PIN, keypad side(s), Require PIN for (Unlock by default, Lock, or Both), and an unlock timeout of 0 to 300 seconds. A newly configured keypad defaults to 10 seconds. Zero keeps the door unlocked until manually locked. Expiry arms the lock even if the door is open; passage remains possible until it closes.
 - Walls are edited live. Other connected clients receive and render changes immediately.
 - In **Regions**, **Add region** creates a one-square region at your current tile. Edit its name with Enter, adjust Start X/Y and End X/Y with Left/Right, or slide its complete rectangle with Slide X/Y. Deletion uses the default-No confirmation. Regions may overlap and have no audio settings.
@@ -293,3 +294,21 @@ In Windows, U includes your own nickname and announces the connected-user count.
 Windows C reads nearby wall titles and door direction/open/lock state after your current location. Its higher blip indicates an adjacent structure. Command feedback uses interface audio independently of voice, item, media and world layers; master-volume feedback uses the newly selected volume.
 
 Windows user-list rows include current listen volume, distance/direction (or different floor), named regions/platform and carried items. Item-list rows include the item type and nearest occupied-square location; both lists retain stable entity selection through updates.
+
+Ordinary item interactions are described by the server and use the same list,
+text-entry and default-No confirmation controls in web and Windows. Up/Down
+browse, Enter chooses, Space reads the selected row's help, and Escape returns
+to the server-provided parent or the grid. The server supplies shortcut commands,
+text labels and character limits. On a whiteboard, Enter lists messages,
+Shift+Enter writes when there is room, and selecting a message offers Replace
+message and Erase message. Rejected edits keep their typed text.
+
+Platform and named-region property rows use the grid's current editor projection
+for row order, labels, help, values, choices and numeric limits. Arrow and Page
+adjustments read the accepted server value once. Region Page adjustments submit
+one canonical field change. If another builder changes the object while a text
+edit or delete confirmation is open, the server rejects the stale operation and
+refreshes its controls. Review the refreshed value before trying again.
+
+In platform and region property lists, Enter opens a typed coordinate using the
+row's server-provided numeric bounds. Escape returns to the selected row.

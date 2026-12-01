@@ -10,7 +10,8 @@ ITEM_TYPE_PLUGIN = {
         definition,
         validate_update=validator.validate_update,
         use_item=actions.use_item,
-        secondary_use_item=actions.use_item,
+        interact=actions.interact,
+        secondary_use_item=actions.secondary_use_item,
         include_emit_controls=False,
     ),
 }

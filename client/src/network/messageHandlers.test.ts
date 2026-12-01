@@ -1,9 +1,8 @@
-import { applyServerItemUiDefinitions } from '../items/itemRegistry';
 import { incomingMessageSchema } from './protocol';
 import { describe, expect, it, vi } from 'vitest';
 import { createInitialState, type WallStructure, type WorldItem } from '../state/gameState';
 import { createOnMessageHandler } from './messageHandlers';
-import { createWhiteboardBehavior } from '../items/types/whiteboard/behavior';
+import { createInteractionBehavior } from '../items/types/interactionBehavior';
 import type { ItemBehaviorDeps } from '../items/types/runtimeShared';
 
 function setupRemoteMovement() {
@@ -82,25 +81,15 @@ it('dispatches a replaced session without treating it as ordinary chat or a reco
 });
 
 describe('other elevator passengers', () => {
-  const position = { type: 'update_position' as const, id: 'peer-1', x: 4, y: 4, facingDeg: 0 as const };
-  it('announces boarding and leaving once to a fellow passenger, including an exit over a gap', async () => {
-    const { handler, state, pushChatMessage } = setupRemoteMovement();
-    state.items.set('car-1', { id: 'car-1', title: 'West lift', type: 'elevator' } as WorldItem);
-    for (const z of [0, 1, 40]) {
-      await handler({ ...position, z, acousticZoneId: 'elevator:car-1' });
-    }
+  it('presents server notices once and does not infer a duplicate from movement', async () => {
+    const { handler, pushChatMessage } = setupRemoteMovement();
+    const position = { type: 'update_position' as const, id: 'peer-1', x: 4, y: 4, z: 40, facingDeg: 0 as const };
+    await handler({ ...position, acousticZoneId: 'elevator:car-1' });
+    const notice = { type: 'elevator_passenger', itemId: 'car-1', playerId: 'peer-1', event: 'entered', message: 'Other user entered West lift.' };
+    await handler(incomingMessageSchema.parse(notice));
     await handler({ ...position, z: 0, acousticZoneId: 'floor:0' });
+    await handler(incomingMessageSchema.parse({ ...notice, event: 'left', message: 'Other user left West lift.' }));
     expect(pushChatMessage.mock.calls).toEqual([['Other user entered West lift.'], ['Other user left West lift.']]);
-  });
-
-  it.each([
-    ['floor:40', 24, 1], ['floor:40', 25, 0], ['floor:0', 4, 0], ['elevator:other', 4, 0],
-  ] as const)('checks the departure doorway for listener %s at x=%d', async (zone, x, count) => {
-    const { handler, state, pushChatMessage } = setupRemoteMovement();
-    Object.assign(state.player, { x, y: 4, z: zone === 'floor:0' ? 0 : 40, acousticZoneId: zone });
-    Object.assign(state.peers.get('peer-1')!, { z: 40, acousticZoneId: 'elevator:car-1' });
-    await handler({ ...position, z: 0, acousticZoneId: 'floor:0' });
-    expect(pushChatMessage).toHaveBeenCalledTimes(count);
   });
 });
 
@@ -229,32 +218,16 @@ describe('remote account identity', () => {
   });
 });
 
-describe('whiteboard interaction routing', () => {
-  it.each(['use', 'secondary_use'] as const)('opens authorized %s without a generic announcement or locate cue', async (action) => {
-    applyServerItemUiDefinitions({ itemTypes: [{ type: 'whiteboard', interactionMetadata: { maxEntries: 20, maxMessageLength: 255, secondaryUse: true } }] });
+describe('ordinary interaction routing', () => {
+  it('opens a server view without a generic chat or locate cue', async () => {
     const { state, updateStatus, pushChatMessage, deps } = setupRemoteMovement();
-    const board: WorldItem = {
-      id: 'board', type: 'whiteboard', title: 'Notes', x: 0, y: 0, z: 0,
-      params: { entries: [] }, capabilities: ['usable'], occupiedOffsets: [{ x: 0, y: 0 }],
-      createdBy: 'owner', updatedBy: 'owner', createdAt: 0, updatedAt: 0, version: 1,
-    };
-    state.items.set(board.id, board);
-    const behavior = createWhiteboardBehavior({
-      state, updateStatus, signalingSend: vi.fn(),
-      audio: { sfxUiBlip: vi.fn(), sfxUiCancel: vi.fn() },
-      confirm: vi.fn(), closeConfirmation: vi.fn(),
-      applyTextInputEdit: vi.fn(), setReplaceTextOnNextType: vi.fn(),
-    } as unknown as ItemBehaviorDeps);
-    const playLocateToneAt = vi.fn();
-    const handler = createOnMessageHandler({
-      ...deps, getItemById: (id) => state.items.get(id),
-      handleItemActionResultStatus: (message) => behavior.onActionResultStatus?.(message) ?? false,
-      playLocateToneAt,
-    });
-    await handler({ type: 'item_action_result', ok: true, action, itemId: board.id, message: '' });
-    expect(state.mode).toBe(action === 'use' ? 'whiteboardRead' : 'whiteboardEdit');
+    const behavior = createInteractionBehavior({state,updateStatus,signalingSend:vi.fn(),audio:{sfxUiBlip:vi.fn(),sfxUiCancel:vi.fn()},confirm:vi.fn(),closeConfirmation:vi.fn(),applyTextInputEdit:vi.fn(),setReplaceTextOnNextType:vi.fn()} as unknown as ItemBehaviorDeps);
+    const playLocateToneAt=vi.fn();
+    const handler=createOnMessageHandler({...deps,handleItemBehaviorIncomingMessage:message=>behavior.onIncomingMessage?.(message)??false,playLocateToneAt});
+    await handler(incomingMessageSchema.parse({type:'item_interaction_result',ok:true,itemId:'any-kind',view:{id:'choices',kind:'list',title:'Choices',rows:[{id:'one',label:'First',tooltip:'Help',action:{id:'select'}}]}}));
+    expect(state.mode).toBe('itemInteraction');
+    expect(updateStatus).toHaveBeenLastCalledWith('First');
     expect(pushChatMessage).not.toHaveBeenCalled();
-    expect(updateStatus).toHaveBeenCalledOnce();
     expect(playLocateToneAt).not.toHaveBeenCalled();
   });
 });

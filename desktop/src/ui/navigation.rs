@@ -14,11 +14,6 @@ pub(super) struct PropertyRequest {
     pub feedback: crate::sound::UiCue,
 }
 
-pub(super) struct BoardRequest {
-    pub key: (String, String),
-    pub text: String,
-}
-
 impl App {
     pub(super) fn listen_scope(&self) -> (&str, &str) {
         let grid = self
@@ -142,6 +137,14 @@ impl App {
     }
 
     pub(super) fn open_screen(&mut self, screen: Screen) {
+        if let Screen::ItemActions { item_id } = &screen {
+            self.request_item_actions(
+                Some(&item_id.clone()),
+                false,
+                super::item_actions::Intent::Menu(item_id.clone()),
+            );
+            return;
+        }
         let selection = if screen == Screen::VoiceEffects {
             chatgrid::effects::PRESETS
                 .iter()
@@ -162,7 +165,7 @@ impl App {
         self.cancel_builder_pin();
         self.cancel_door_context();
         let rows = self.rows_for(&screen);
-        if rows.is_empty() {
+        if rows.is_empty() && !matches!(screen, Screen::Interaction { .. }) {
             self.close_screen();
             self.say(
                 match screen {
@@ -212,8 +215,7 @@ impl App {
             Screen::ItemActions { .. } => "Item actions",
             Screen::UserActions { .. } => "User actions",
             Screen::Targets { .. } => "Choose user",
-            Screen::Whiteboard { .. } => "Whiteboard",
-            Screen::WhiteboardEntry { .. } => "Message actions",
+            Screen::Interaction { ref view, .. } => browser::text(view, "title"),
             _ => "Choose item",
         });
         self.menu.update_labelled(
@@ -253,6 +255,7 @@ impl App {
     }
 
     pub(super) fn close_screen(&mut self) {
+        self.item_action_request = None;
         self.abandon_admin();
         self.screen = Screen::Grid;
         self.menu_rows.clear();
@@ -265,6 +268,14 @@ impl App {
     }
 
     pub(super) fn select_here(&mut self, purpose: ItemPurpose) {
+        if purpose == ItemPurpose::Inspect {
+            self.select_here_loaded(purpose);
+        } else {
+            self.request_item_actions(None, true, super::item_actions::Intent::Select(purpose));
+        }
+    }
+
+    pub(super) fn select_here_loaded(&mut self, purpose: ItemPurpose) {
         if matches!(purpose, ItemPurpose::Use | ItemPurpose::SecondaryUse)
             && let Some(id) = browser::occupied_elevator(&self.state).map(str::to_owned)
         {
@@ -286,6 +297,20 @@ impl App {
         };
         if key.control_down() || key.alt_down() || key.meta_down() {
             return false;
+        }
+        if key.get_key_code() == Some(WXK_RETURN)
+            && key.shift_down()
+            && let Screen::Interaction { view, .. } = &self.screen
+        {
+            if let Some(command) = view["commands"]
+                .as_array()
+                .and_then(|rows| rows.iter().find(|row| row["shortcut"] == "Shift+Enter"))
+            {
+                self.send_interaction(command["action"].clone(), None);
+            } else {
+                self.ui_cue(crate::sound::UiCue::Cancel);
+            }
+            return true;
         }
         match key.get_key_code().unwrap_or_default() {
             WXK_RETURN => {
@@ -363,9 +388,7 @@ impl App {
                     Screen::Properties { item_id, .. } => {
                         self.open_screen(Screen::ItemActions { item_id })
                     }
-                    Screen::WhiteboardEntry { item_id, .. } => {
-                        self.open_screen(Screen::Whiteboard { item_id })
-                    }
+                    Screen::Interaction { .. } => self.interaction_back(),
                     _ => self.close_screen(),
                 };
                 self.ui_cue(crate::sound::UiCue::Cancel);
@@ -468,6 +491,20 @@ impl App {
         let Some(id) = self.menu.selected() else {
             return;
         };
+        if let Screen::ItemActions { item_id } = &self.screen
+            && id != "inspect"
+        {
+            self.request_item_actions(
+                Some(&item_id.clone()),
+                false,
+                super::item_actions::Intent::Activate(item_id.clone(), id),
+            );
+            return;
+        }
+        self.activate_menu_row(id);
+    }
+
+    pub(super) fn activate_menu_row(&mut self, id: String) {
         if self.entity_select(self.screen.clone(), &id)
             || self.travelator_select(self.screen.clone(), &id)
             || self.region_select(self.screen.clone(), &id)
@@ -530,6 +567,7 @@ impl App {
                 }
             }
             Screen::PropertyOptions {
+                expected_version,
                 item_id,
                 key,
                 options,
@@ -539,7 +577,7 @@ impl App {
                     .ok()
                     .and_then(|index| options.get(index))
                 {
-                    self.queue_property(&item_id, &key, value.clone());
+                    self.queue_property_at_version(&item_id, &key, value.clone(), expected_version);
                     self.open_screen_key(
                         Screen::Properties {
                             item_id,
@@ -626,38 +664,12 @@ impl App {
                 }
                 _ => {}
             },
-            Screen::Whiteboard { item_id } => {
-                if id == "add" {
-                    self.write_whiteboard(&item_id, None);
-                } else {
-                    if let Some(entry) = self.board_entry(&item_id, &id) {
-                        self.board_expected.insert(
-                            (item_id.clone(), id.clone()),
-                            browser::text(entry, "text").into(),
-                        );
-                    }
-                    self.open_screen(Screen::WhiteboardEntry {
-                        item_id,
-                        entry_id: id,
-                    });
-                }
-            }
-            Screen::WhiteboardEntry { item_id, entry_id } => {
-                if id == "replace" {
-                    self.write_whiteboard(&item_id, Some(&entry_id));
-                } else if id == "remove"
-                    && let Some(entry) = self.board_entry(&item_id, &entry_id)
+            Screen::Interaction { view, .. } => {
+                if let Some(row) = view["rows"]
+                    .as_array()
+                    .and_then(|rows| rows.iter().find(|row| row["id"] == id))
                 {
-                    let expected = self
-                        .board_expected
-                        .get(&(item_id.clone(), entry_id.clone()))
-                        .cloned()
-                        .unwrap_or_else(|| browser::text(entry, "text").into());
-                    let request_id = self.next_request_id("board");
-                    self.request_dialog(dialogs::Request::Confirm {
-                        title:"Erase message?".into(), message:"Erase the selected message?".into(),
-                        packet:json!({"type":"whiteboard_action","itemId":item_id,"requestId":request_id,"action":"remove","entryId":entry_id,"expectedText":expected}), close:false,
-                    });
+                    self.send_interaction(row["action"].clone(), None);
                 }
             }
             Screen::Grid
@@ -706,6 +718,18 @@ impl App {
     }
 
     pub(super) fn perform_item(&mut self, item_id: &str, purpose: ItemPurpose) {
+        if matches!(purpose, ItemPurpose::Inspect | ItemPurpose::Manage) {
+            self.perform_allowed_item(item_id, purpose);
+        } else {
+            self.request_item_actions(
+                Some(item_id),
+                false,
+                super::item_actions::Intent::Perform(item_id.into(), purpose),
+            );
+        }
+    }
+
+    pub(super) fn perform_allowed_item(&mut self, item_id: &str, purpose: ItemPurpose) {
         let Some(item) = self.state.items.get(item_id) else {
             return;
         };
@@ -747,18 +771,49 @@ impl App {
     }
 
     pub(super) fn queue_property(&mut self, item_id: &str, key: &str, value: Value) {
-        self.queue_property_feedback(item_id, key, value, crate::sound::UiCue::Confirm);
+        let version = self
+            .state
+            .items
+            .get(item_id)
+            .and_then(|item| item["version"].as_u64());
+        self.queue_property_at_version(item_id, key, value, version);
     }
 
-    fn queue_property_feedback(
+    pub(super) fn queue_property_at_version(
         &mut self,
         item_id: &str,
         key: &str,
         value: Value,
+        version: Option<u64>,
+    ) {
+        self.queue_field_operation(
+            item_id,
+            key,
+            "set",
+            value,
+            version,
+            crate::sound::UiCue::Confirm,
+        );
+    }
+
+    fn queue_field_operation(
+        &mut self,
+        item_id: &str,
+        key: &str,
+        operation: &str,
+        value: Value,
+        version: Option<u64>,
         feedback: crate::sound::UiCue,
     ) {
         let request_id = self.next_request_id("property");
-        let packet = if key == "title" {
+        let managed = self
+            .state
+            .items
+            .get(item_id)
+            .is_some_and(super::item_fields::managed);
+        let packet = if managed {
+            super::item_fields::packet(item_id, &request_id, key, operation, &value, version)
+        } else if key == "title" {
             json!({"type":"item_update","itemId":item_id,"requestId":request_id,"title":value})
         } else {
             json!({"type":"item_update","itemId":item_id,"requestId":request_id,"params":{key:value}})
@@ -775,9 +830,60 @@ impl App {
                     draft_text: self
                         .property_drafts
                         .get(&(item_id.into(), key.into()))
-                        .cloned(),
+                        .map(|draft| draft.text.clone()),
                 },
             );
+        }
+    }
+
+    pub(super) fn step_item_field(
+        &mut self,
+        item_id: &str,
+        key: &str,
+        keypress: browser::PropertyKey,
+        feedback: crate::sound::UiCue,
+    ) {
+        let Some(item) = self.state.items.get(item_id) else {
+            return;
+        };
+        let Some(definition) = browser::item_type(&self.state, item) else {
+            return;
+        };
+        let metadata = &definition["propertyMetadata"][key];
+        if super::item_fields::managed(item) {
+            if !matches!(metadata["valueType"].as_str(), Some("number" | "boolean"))
+                && !metadata["options"]
+                    .as_array()
+                    .is_some_and(|options| !options.is_empty())
+            {
+                return;
+            }
+            self.property_drafts.remove(&(item_id.into(), key.into()));
+            self.queue_field_operation(
+                item_id,
+                key,
+                super::item_fields::operation(keypress),
+                Value::Null,
+                None,
+                feedback,
+            );
+            return;
+        }
+        // Older grids do not provide semantic fields; keep their existing adapter.
+        let current = self
+            .property_requests
+            .values()
+            .rev()
+            .find(|request| request.item_id == item_id && request.key == key)
+            .map(|request| request.value.clone())
+            .unwrap_or_else(|| browser::property_value(item, key));
+        if let Some(adjustment) = browser::adjust(&current, metadata, keypress) {
+            if adjustment.hit_boundary {
+                self.ui_cue(crate::sound::UiCue::Cancel);
+                return;
+            }
+            self.property_drafts.remove(&(item_id.into(), key.into()));
+            self.queue_field_operation(item_id, key, "set", adjustment.value, None, feedback);
         }
     }
 
@@ -792,30 +898,8 @@ impl App {
         let Some(key) = self.menu.selected() else {
             return;
         };
-        let Some(item) = self.state.items.get(item_id) else {
-            return;
-        };
-        let Some(definition) = browser::item_type(&self.state, item) else {
-            return;
-        };
-        let metadata = &definition["propertyMetadata"][&key];
-        let current = self
-            .property_requests
-            .values()
-            .rev()
-            .find(|request| request.item_id == *item_id && request.key == key)
-            .map(|request| request.value.clone())
-            .unwrap_or_else(|| browser::property_value(item, &key));
-        if let Some(adjustment) = browser::adjust(&current, metadata, keypress) {
-            if adjustment.hit_boundary {
-                self.ui_cue(crate::sound::UiCue::Cancel);
-                return;
-            }
-            let value = adjustment.value;
-            let item_id = item_id.clone();
-            self.property_drafts.remove(&(item_id.clone(), key.clone()));
-            self.queue_property_feedback(&item_id, &key, value, crate::sound::UiCue::Blip);
-        }
+        let item_id = item_id.clone();
+        self.step_item_field(&item_id, &key, keypress, crate::sound::UiCue::Blip);
     }
 
     fn edit_property(&mut self, item_id: &str, key: &str) {
@@ -832,16 +916,20 @@ impl App {
             .filter(|options| !options.is_empty())
         {
             self.open_screen(Screen::PropertyOptions {
+                expected_version: item["version"].as_u64(),
                 item_id: item_id.into(),
                 key: key.into(),
                 options: options.clone(),
             });
             return;
         }
-        if metadata["valueType"] == "boolean"
-            && let Some(value) = browser::adjust(&current, metadata, browser::PropertyKey::Right)
-        {
-            self.queue_property(item_id, key, value.value);
+        if metadata["valueType"] == "boolean" {
+            self.step_item_field(
+                item_id,
+                key,
+                browser::PropertyKey::Right,
+                crate::sound::UiCue::Confirm,
+            );
             return;
         }
         let label = browser::property_label(key, metadata);
@@ -849,17 +937,17 @@ impl App {
             .as_u64()
             .and_then(|maximum| usize::try_from(maximum).ok())
             .unwrap_or_default();
-        let initial = self
-            .property_drafts
-            .get(&(item_id.into(), key.into()))
-            .cloned()
-            .unwrap_or_else(|| {
-                if current.is_null() {
-                    String::new()
-                } else {
-                    browser::value_label(&current)
-                }
-            });
+        let draft = self.property_drafts.get(&(item_id.into(), key.into()));
+        let expected_version = draft
+            .and_then(|draft| draft.version)
+            .or_else(|| item["version"].as_u64());
+        let initial = draft.map(|draft| draft.text.clone()).unwrap_or_else(|| {
+            if current.is_null() {
+                String::new()
+            } else {
+                browser::value_label(&current)
+            }
+        });
         self.request_dialog(dialogs::Request::Text {
             title: label.clone(),
             label,
@@ -870,60 +958,10 @@ impl App {
                 current.clone(),
             ),
             action: dialogs::TextAction::Property {
+                expected_version,
                 item_id: item_id.into(),
                 key: key.into(),
                 numeric: metadata["valueType"] == "number",
-            },
-        });
-    }
-
-    fn board_entry(&self, item_id: &str, entry_id: &str) -> Option<&Value> {
-        self.state.items.get(item_id)?["params"]["entries"]
-            .as_array()?
-            .iter()
-            .find(|entry| entry["id"] == entry_id)
-    }
-
-    fn write_whiteboard(&mut self, item_id: &str, entry_id: Option<&str>) {
-        let expected = entry_id
-            .and_then(|id| self.board_entry(item_id, id))
-            .map(|entry| browser::text(entry, "text").to_owned())
-            .unwrap_or_default();
-        let key = (item_id.to_owned(), entry_id.unwrap_or_default().to_owned());
-        let expected = self
-            .board_expected
-            .entry(key.clone())
-            .or_insert(expected)
-            .clone();
-        let initial = self
-            .board_drafts
-            .get(&key)
-            .cloned()
-            .unwrap_or_else(|| expected.clone());
-        let maximum = self
-            .state
-            .items
-            .get(item_id)
-            .and_then(|item| browser::item_type(&self.state, item))
-            .and_then(|definition| definition["interactionMetadata"]["maxMessageLength"].as_u64())
-            .unwrap_or(0) as usize;
-        if maximum == 0 {
-            self.say(
-                "The server did not provide whiteboard writing limits.",
-                true,
-            );
-            return;
-        }
-        self.request_dialog(dialogs::Request::Text {
-            title: "Whiteboard message".into(),
-            label: "Message".into(),
-            initial,
-            maximum,
-            controls: None,
-            action: dialogs::TextAction::Whiteboard {
-                item_id: item_id.into(),
-                entry_id: entry_id.map(str::to_owned),
-                expected,
             },
         });
     }
@@ -934,6 +972,10 @@ impl App {
         previous_items: &std::collections::BTreeMap<String, String>,
     ) {
         let kind = browser::text(packet, "type");
+        if kind == "item_actions_result" {
+            self.item_actions_result(packet);
+            return;
+        }
         if kind == "item_action_result" {
             let request_id = browser::text(packet, "requestId");
             let sequence = self
@@ -945,36 +987,18 @@ impl App {
                 let request = self.property_requests.remove(&sequence).unwrap();
                 if packet["ok"] == true {
                     let key = (request.item_id.clone(), request.key.clone());
-                    if request
-                        .draft_text
-                        .as_ref()
-                        .is_some_and(|draft| self.property_drafts.get(&key) == Some(draft))
-                    {
+                    if request.draft_text.as_ref().is_some_and(|draft| {
+                        self.property_drafts
+                            .get(&key)
+                            .is_some_and(|saved| &saved.text == draft)
+                    }) {
                         self.property_drafts.remove(&key);
                     }
-                    self.say(&browser::value_label(&request.value), true);
+                    self.say(&super::item_fields::feedback(packet, &request.value), true);
                     self.ui_cue(request.feedback);
                 } else if let Some(message) = packet["message"].as_str() {
                     self.say(message, true);
                     self.ui_cue(crate::sound::UiCue::Cancel);
-                }
-            } else if packet["ok"] == true
-                && matches!(browser::text(packet, "action"), "use" | "secondary_use")
-            {
-                let item_id = browser::text(packet, "itemId");
-                if self
-                    .state
-                    .items
-                    .get(item_id)
-                    .is_some_and(|item| item["type"] == "whiteboard")
-                {
-                    if packet["action"] == "secondary_use" {
-                        self.write_whiteboard(item_id, None);
-                    } else {
-                        self.open_screen(Screen::Whiteboard {
-                            item_id: item_id.into(),
-                        });
-                    }
                 }
             }
         }
@@ -993,27 +1017,10 @@ impl App {
                 });
             }
         }
-        if kind == "whiteboard_result"
-            && let Some(request) = self
-                .board_requests
-                .remove(browser::text(packet, "requestId"))
-        {
-            if packet["ok"] == true && self.board_drafts.get(&request.key) == Some(&request.text) {
-                self.board_drafts.remove(&request.key);
-                self.board_expected.remove(&request.key);
-            } else if packet["ok"] != true {
-                self.say("Your draft was kept.", false);
-            }
+        if kind == "item_interaction_result" {
+            self.present_interaction(packet);
         }
-        if kind == "whiteboard_result" && packet["ok"] == true {
-            let item_id = browser::text(packet, "itemId");
-            if matches!(&self.screen,Screen::Whiteboard{item_id:selected}|Screen::WhiteboardEntry{item_id:selected,..} if selected==item_id)
-            {
-                self.open_screen(Screen::Whiteboard {
-                    item_id: item_id.into(),
-                });
-            }
-        }
+        self.reconcile_interaction();
         if matches!(kind, "update_position" | "teleport_complete")
             && self
                 .state

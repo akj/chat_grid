@@ -256,3 +256,28 @@ the item editor. Repeated adjustments start from each accepted canonical value.
 The client does not alter item parameters or preview a setting before acceptance;
 permission failures leave the shared item unchanged. Replies from an earlier use
 session cannot announce, preview, or consume a newer session's pending change.
+
+
+Elevator door phases begin on the server before their state and sounds are
+published. Outbound items sample that phase's elapsed and total duration, so a
+listener joining or reconnecting during a phase renders the remaining fade.
+Both clients interpolate locally for continuous playback. Cabin and landing
+passenger notices are targeted by the server when boarding or leaving succeeds,
+including an exit that falls to a lower platform. Chimes and door recordings
+continue to use the existing server sound packets and direction selection.
+### Ordinary item interactions
+
+An item plugin can return an interaction view from use/secondary use and expose
+an `interact(item, action, value)` callback via `build_item_module`. Views use
+shared list/text/confirm descriptions; clients only present them and return
+opaque actions. `ItemRuntime` rechecks permission and current item access for
+every request and persists validated plugin mutations through the normal item
+path. Read-only navigation does not consume the edit budget. Message conflict
+context stays unchanged while a text or confirmation view is open. The shared
+`client/src/items/fixtures/ordinary-interaction.json` and a test-only review-note plugin
+exercise a second interaction without another production client mode.
+Platform and region public snapshots attach transient server editor projections.
+Existing editor writes carry the displayed entity revision and a semantic scalar
+field. The server checks that revision before applying canonical geometry and
+returns fresh controls on rejection. Typed edits and confirmations retain their
+original revision while incoming world packets continue to be processed.

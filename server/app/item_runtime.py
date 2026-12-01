@@ -19,10 +19,12 @@ from .client import ClientConnection, RateLimitName
 from .delivery import Delivery
 from .item_catalog import (
     get_item_definition,
+    get_item_interaction_metadata,
     get_item_use_cooldown_ms,
     is_known_item_type,
 )
 from .item_service import ItemService
+from .item_editor import editor_fields, resolve_edit
 from .item_geometry import (
     END_COORDINATES,
     ITEM_DIMENSIONS,
@@ -39,7 +41,6 @@ from .items.types.elevator.runtime import ElevatorRuntime, ElevatorRuntimeCallba
 from .items.types.piano.runtime import PianoRuntime
 from .items.types.radio_station.runtime import RadioRuntime
 from .items.types.teleporter.validator import parse_destination
-from .items.types.whiteboard.actions import change_entries
 from .teleport_runtime import (
     TeleportDestination,
     TeleportRuntime,
@@ -49,6 +50,9 @@ from .models import (
     BroadcastChatMessagePacket,
     ClientPacket,
     ItemActionResultPacket,
+    ItemActionsPacket,
+    ItemActionsResultPacket,
+    ItemActionDescriptor,
     ItemAddPacket,
     ItemDeletePacket,
     ItemDropPacket,
@@ -71,11 +75,20 @@ from .models import (
     ItemUsePacket,
     ItemUseSoundPacket,
     WorldItem,
-    WhiteboardActionPacket,
-    WhiteboardResultPacket,
+    ItemInteractionView,
+    ItemInteractionPacket,
+    ItemInteractionResultPacket,
 )
 
 LOGGER = logging.getLogger("chgrid.server")
+
+_ACTION_TEXT = {
+    "use": ("Use", "Use this item."),
+    "secondary_use": ("Secondary action", "Use this item's secondary action."),
+    "edit": ("Edit item", "Open this item's editable properties."),
+    "pickup": ("Pick up item", "Pick up this item on your square."),
+    "drop": ("Drop item", "Drop this held item on your square."),
+}
 
 
 class ItemRuntimeHost(Protocol):
@@ -313,6 +326,26 @@ class ItemRuntime:
     ) -> bool:
         """Route an item-domain packet and report whether it was consumed."""
 
+        if isinstance(packet, ItemActionsPacket):
+            items = [
+                item
+                for item in self.items.values()
+                if packet.itemId is None or item.id == packet.itemId
+            ]
+            await self.delivery.send(
+                client,
+                ItemActionsResultPacket(
+                    requestId=packet.requestId,
+                    items={
+                        item.id: self.available_actions(client, item)
+                        for item in items
+                        if not packet.nearby
+                        or item.carrierId == client.id
+                        or self.item_is_on_client_square(item, client)
+                    },
+                ),
+            )
+            return True
         if isinstance(packet, ItemAddPacket):
             await self._handle_add(client, packet)
             return True
@@ -343,8 +376,8 @@ class ItemRuntime:
         if isinstance(packet, ItemUsePacket):
             await self._handle_use(client, packet)
             return True
-        if isinstance(packet, WhiteboardActionPacket):
-            await self._handle_whiteboard_action(client, packet)
+        if isinstance(packet, ItemInteractionPacket):
+            await self._handle_item_interaction(client, packet)
             return True
         if isinstance(packet, ItemSecondaryUsePacket):
             await self._handle_secondary_use(client, packet)
@@ -370,6 +403,93 @@ class ItemRuntime:
             await self._handle_update(client, packet)
             return True
         return False
+
+    def available_actions(
+        self, client: ClientConnection, item: WorldItem
+    ) -> list[ItemActionDescriptor]:
+        """Project currently applicable item actions from the grid's live state."""
+
+        from .ui_metadata import ITEM_MANAGEMENT_ACTION_DEFINITIONS
+
+        if item.carrierId not in (None, client.id):
+            return []
+        nearby = item.carrierId == client.id or self.item_is_on_client_square(
+            item, client
+        )
+        actions: list[ItemActionDescriptor] = []
+
+        def add(action: str) -> None:
+            label, tooltip = _ACTION_TEXT[action]
+            actions.append(
+                ItemActionDescriptor(id=action, label=label, tooltip=tooltip)
+            )
+
+        if (
+            nearby
+            and "usable" in item.capabilities
+            and self.client_has_permission(client, "item.use")
+        ):
+            add("use")
+            if get_item_interaction_metadata(item.type).get("secondaryUse"):
+                add("secondary_use")
+        if "editable" in item.capabilities and self._item_permission(
+            client, item, "edit"
+        ):
+            add("edit")
+        if (
+            nearby
+            and "carryable" in item.capabilities
+            and self._can_pickup_drop_item(client, item)
+        ):
+            if item.carrierId == client.id:
+                add("drop")
+            elif self._can_receive_carried_item(client, item):
+                add("pickup")
+        for definition in ITEM_MANAGEMENT_ACTION_DEFINITIONS:
+            action = definition["id"]
+            allowed = self.client_has_permission(
+                client, definition["anyPermission"]
+            ) or (
+                self._owns_item(client, item)
+                and self.client_has_permission(client, definition["ownPermission"])
+            )
+            if action == "delete":
+                allowed = allowed and nearby and not self._elevator_busy(item)
+            elif action == "hand":
+                allowed = (
+                    allowed
+                    and item.carrierId == client.id
+                    and "carryable" in item.capabilities
+                )
+            elif action == "duplicate":
+                allowed = allowed and (
+                    not client.user_id
+                    or self._owned_item_count(client.user_id)
+                    < self.host.max_items_per_user
+                )
+            if allowed:
+                actions.append(
+                    ItemActionDescriptor(
+                        id=action,
+                        label=definition["label"],
+                        tooltip=definition["tooltip"],
+                    )
+                )
+        return actions
+
+    def _item_permission(
+        self, client: ClientConnection, item: WorldItem, action: str
+    ) -> bool:
+        return self.client_has_permission(client, f"item.{action}.any") or (
+            self._owns_item(client, item)
+            and self.client_has_permission(client, f"item.{action}.own")
+        )
+
+    def _elevator_busy(self, item: WorldItem) -> bool:
+        return item.type == "elevator" and (
+            item.params.get("state") == "moving"
+            or any(other.elevator_id == item.id for other in self.clients.values())
+        )
 
     async def _handle_add(
         self, client: ClientConnection, packet: ItemAddPacket
@@ -598,11 +718,7 @@ class ItemRuntime:
                 pickup_item.id,
             )
             return
-        can_pickup_any = self.client_has_permission(client, "item.pickup_drop.any")
-        can_pickup_own = self.client_has_permission(
-            client, "item.pickup_drop.own"
-        ) and self._owns_item(client, pickup_item)
-        if not can_pickup_any and not can_pickup_own:
+        if not self._item_permission(client, pickup_item, "pickup_drop"):
             await self.send_result(
                 client,
                 False,
@@ -664,11 +780,7 @@ class ItemRuntime:
                 drop_item.id,
             )
             return
-        can_drop_any = self.client_has_permission(client, "item.pickup_drop.any")
-        can_drop_own = self.client_has_permission(
-            client, "item.pickup_drop.own"
-        ) and self._owns_item(client, drop_item)
-        if not can_drop_any and not can_drop_own:
+        if not self._item_permission(client, drop_item, "pickup_drop"):
             await self.send_result(
                 client,
                 False,
@@ -737,12 +849,7 @@ class ItemRuntime:
                 delete_item.id,
             )
             return
-        if delete_item.type == "elevator" and (
-            str(delete_item.params.get("state", "idle")) == "moving"
-            or any(
-                other.elevator_id == delete_item.id for other in self.clients.values()
-            )
-        ):
+        if self._elevator_busy(delete_item):
             await self.send_result(
                 client,
                 False,
@@ -762,11 +869,7 @@ class ItemRuntime:
                 delete_item.id,
             )
             return
-        can_delete_any = self.client_has_permission(client, "item.delete.any")
-        can_delete_own = self.client_has_permission(
-            client, "item.delete.own"
-        ) and self._owns_item(client, delete_item)
-        if not can_delete_any and not can_delete_own:
+        if not self._item_permission(client, delete_item, "delete"):
             await self.send_result(
                 client,
                 False,
@@ -821,11 +924,7 @@ class ItemRuntime:
                 item.id,
             )
             return None
-        can_transfer_any = self.client_has_permission(client, "item.transfer.any")
-        can_transfer_own = self.client_has_permission(
-            client, "item.transfer.own"
-        ) and self._owns_item(client, item)
-        if not can_transfer_any and not can_transfer_own:
+        if not self._item_permission(client, item, "transfer"):
             await self.send_result(
                 client,
                 False,
@@ -1249,7 +1348,12 @@ class ItemRuntime:
                 recording_state=self.piano.recording_state_for(use_item.id),
             )
         await self.send_result(
-            client, True, "use", use_result.self_message, use_item.id
+            client,
+            True,
+            "use",
+            use_result.self_message,
+            use_item.id,
+            interaction=use_result.interaction,
         )
         if (
             use_result.delayed_self_message is not None
@@ -1377,63 +1481,77 @@ class ItemRuntime:
             "secondary_use",
             secondary_result.self_message,
             secondary_item.id,
+            interaction=secondary_result.interaction,
         )
         return
 
-    async def _handle_whiteboard_action(
-        self, client: ClientConnection, packet: WhiteboardActionPacket
+    async def _handle_item_interaction(
+        self, client: ClientConnection, packet: ItemInteractionPacket
     ) -> None:
-        """Apply one authorized shared message change against the latest board state."""
+        """Authorize an item plugin's ordinary interaction against current state."""
 
         item = self.items.get(packet.itemId)
         error = None
+        result = None
+        unavailable = False
         if not self.client_has_permission(client, "item.use"):
             error = "Not authorized to use items."
-        elif item is None or item.type != "whiteboard":
-            error = "Whiteboard not found."
+            unavailable = True
+        elif item is None:
+            error = "Item not found."
+            unavailable = True
         elif item.carrierId not in (None, client.id):
             error = "Item is not available."
+            unavailable = True
         elif item.carrierId is None and not self.item_is_on_client_square(item, client):
             error = "Item is not on your square."
+            unavailable = True
         elif self.is_teleporting(client):
             error = "You are already in a teleport transition."
-        elif not self.consume_rate_limit(client, "item_updates"):
-            error = "You are changing items too quickly. Please wait a moment."
+            unavailable = True
         else:
+            handler = get_item_type_handler(item.type)
             try:
-                entries = change_entries(
-                    item,
-                    packet.action,
-                    packet.text,
-                    packet.entryId,
-                    packet.expectedText,
-                )
+                if handler.interact is None:
+                    raise ValueError("This item has no managed interaction.")
+                result = handler.interact(item, packet.action, packet.value)
+                if result.updated_params is not None:
+                    if not self.consume_rate_limit(client, "item_updates"):
+                        raise ValueError(
+                            "You are changing items too quickly. Please wait a moment."
+                        )
+                    candidate = item.model_copy(
+                        update={"params": {**item.params, **result.updated_params}}
+                    )
+                    item.params = handler.validate_update(candidate, candidate.params)
+                    item.updatedAt = self.item_service.now_ms()
+                    actor_id, actor_name = self._item_updated_actor(client)
+                    item.updatedBy = actor_id
+                    item.updatedByName = actor_name
+                    item.version += 1
+                    self.request_state_save()
+                    await self.broadcast_item(item)
+                    if result.play_use_sound:
+                        await self._play_item_use_sound(item)
+                    # Delivery can yield to another writer. Refresh read-only
+                    # projections from the latest canonical item afterward.
+                    if result.view.refresh is not None:
+                        refreshed = handler.interact(item, result.view.refresh, None)
+                        result = type(result)(
+                            view=refreshed.view, message=result.message
+                        )
             except ValueError as exc:
                 error = str(exc)
-            else:
-                item.params = {"entries": entries}
-                item.updatedAt = self.item_service.now_ms()
-                actor_id, actor_name = self._item_updated_actor(client)
-                item.updatedBy = actor_id
-                item.updatedByName = actor_name
-                item.version += 1
-                self.request_state_save()
-                await self.broadcast_item(item)
-                if packet.action in ("add", "replace"):
-                    await self._play_item_use_sound(item)
         await self.delivery.send(
             client,
-            WhiteboardResultPacket(
-                type="whiteboard_result",
+            ItemInteractionResultPacket(
+                type="item_interaction_result",
                 itemId=packet.itemId,
                 requestId=packet.requestId,
                 ok=error is None,
-                message=error
-                or {
-                    "add": "Message added.",
-                    "replace": "Message replaced.",
-                    "remove": "Message erased.",
-                }[packet.action],
+                message=error or (result.message if result else ""),
+                view=result.view if result and error is None else None,
+                close=unavailable,
             ),
         )
 
@@ -1472,11 +1590,7 @@ class ItemRuntime:
                 update_item.id,
             )
             return
-        can_edit_any = self.client_has_permission(client, "item.edit.any")
-        can_edit_own = self.client_has_permission(
-            client, "item.edit.own"
-        ) and self._owns_item(client, update_item)
-        if not can_edit_any and not can_edit_own:
+        if not self._item_permission(client, update_item, "edit"):
             await send_result(
                 client,
                 False,
@@ -1486,6 +1600,17 @@ class ItemRuntime:
             )
             return
         current_item = update_item
+        if packet.fieldEdit is not None:
+            try:
+                if packet.title is not None or packet.params is not None:
+                    raise ValueError("Submit one field edit at a time.")
+                value = resolve_edit(current_item, packet.fieldEdit)
+                key = packet.fieldEdit.field
+                patch = {"title": value} if key == "title" else {"params": {key: value}}
+                packet = packet.model_copy(update=patch)
+            except ValueError as exc:
+                await send_result(client, False, "update", str(exc), current_item.id)
+                return
         previous_stop = (
             int(update_item.params["currentZ"])
             if update_item.type == "elevator"
@@ -1602,15 +1727,41 @@ class ItemRuntime:
         update_item.updatedBy = actor_id
         update_item.updatedByName = actor_name
         update_item.version += 1
-        await self.broadcast_item(update_item)
-        self.request_state_save()
+        accepted_field = None
+        if packet.fieldEdit:
+            key = packet.fieldEdit.field
+            accepted_field = next(
+                (row for row in editor_fields(update_item) if row["id"] == key), None
+            )
+            if accepted_field:
+                display = self._build_item_display_values(update_item)
+                raw = accepted_field["value"]
+                if isinstance(raw, bool):
+                    formatted = "on" if raw else "off"
+                elif isinstance(raw, float) and raw.is_integer():
+                    formatted = str(int(raw))
+                else:
+                    formatted = str(raw)
+                accepted_field["displayValue"] = display.get(key, formatted)
         result_message = f"Updated {update_item.title}."
         if (
             previous_stop is not None
             and previous_stop != update_item.params["currentZ"]
         ):
-            result_message += f" Car parked at height {update_item.params['currentZ']}."
-        await send_result(client, True, "update", result_message, update_item.id)
+            relocation = f"Car parked at height {update_item.params['currentZ']}."
+            result_message += f" {relocation}"
+            if accepted_field:
+                accepted_field["displayValue"] += f". {relocation}"
+        await self.broadcast_item(update_item)
+        self.request_state_save()
+        await send_result(
+            client,
+            True,
+            "update",
+            result_message,
+            update_item.id,
+            accepted_field=accepted_field,
+        )
         return
 
     @staticmethod
@@ -1718,7 +1869,13 @@ class ItemRuntime:
         """Return one outbound item snapshot enriched with server-owned display values."""
 
         return item.model_copy(
-            update={"display": self._build_item_display_values(item)}
+            update={
+                "display": self._build_item_display_values(item),
+                "elevatorAcousticPhase": self.elevator.acoustic_phase(item)
+                if item.type == "elevator"
+                else None,
+                "editorFields": editor_fields(item),
+            }
         )
 
     @staticmethod
@@ -1757,10 +1914,7 @@ class ItemRuntime:
     def _can_pickup_drop_item(self, client: ClientConnection, item: WorldItem) -> bool:
         """Return whether a client may receive or hand one item."""
 
-        return self.client_has_permission(client, "item.pickup_drop.any") or (
-            self.client_has_permission(client, "item.pickup_drop.own")
-            and self._owns_item(client, item)
-        )
+        return self._item_permission(client, item, "pickup_drop")
 
     def _can_receive_carried_item(
         self, client: ClientConnection, item: WorldItem
@@ -1891,9 +2045,22 @@ class ItemRuntime:
         item_id: str | None = None,
         *,
         request_id: str | None = None,
+        interaction: ItemInteractionView | None = None,
+        accepted_field: dict | None = None,
     ) -> None:
         """Send a structured item action result to one client."""
 
+        if interaction is not None and item_id is not None:
+            await self.delivery.send(
+                client,
+                ItemInteractionResultPacket(
+                    type="item_interaction_result",
+                    itemId=item_id,
+                    ok=True,
+                    view=interaction,
+                ),
+            )
+            return
         await self.delivery.send(
             client,
             ItemActionResultPacket(
@@ -1903,6 +2070,7 @@ class ItemRuntime:
                 message=message,
                 itemId=item_id,
                 requestId=request_id,
+                acceptedField=accepted_field,
             ),
         )
 

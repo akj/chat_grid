@@ -12,6 +12,9 @@ mod entity_builder;
 mod forms;
 mod grid_map;
 mod history;
+mod interactions;
+mod item_actions;
+mod item_fields;
 mod listen;
 mod locate;
 mod mic_gain;
@@ -65,10 +68,8 @@ struct App {
     admin_request: Option<admin::Pending>,
     menu_rows: Vec<browser::Row>,
     property_requests: BTreeMap<u64, navigation::PropertyRequest>,
-    property_drafts: BTreeMap<(String, String), String>,
-    board_requests: BTreeMap<String, navigation::BoardRequest>,
-    board_drafts: BTreeMap<(String, String), String>,
-    board_expected: BTreeMap<(String, String), String>,
+    property_drafts: BTreeMap<(String, String), item_fields::Draft>,
+    interaction: interactions::State,
     request_sequence: u64,
     walking_keys: BTreeSet<i32>,
     last_move_at: Option<Instant>,
@@ -81,6 +82,7 @@ struct App {
     dialog_active: bool,
     world_generation: u64,
     builder: builder::Builder,
+    item_action_request: Option<item_actions::Request>,
     entity_builder: entity_builder::Editor,
     region_builder: region_builder::RegionBuilder,
     travelator_builder: travelator_builder::TravelatorBuilder,
@@ -108,6 +110,7 @@ struct App {
     servers_path: PathBuf,
     preferences: Preferences,
     update_check: Option<crate::updates::UpdateCheck>,
+    help_request: Option<crate::resources::HelpRequest>,
     update_install: Option<mpsc::Receiver<Result<(), String>>>,
 }
 
@@ -248,6 +251,7 @@ impl App {
     fn connect_to_mode(&mut self, url: &str, login_required: bool) {
         match Session::connect(url) {
             Ok(session) => {
+                self.help_request = None;
                 self.frame.set_title("ChatGrid");
                 self.reconnect = Default::default();
                 if login_required {
@@ -275,9 +279,7 @@ impl App {
                 self.reset_teleport();
                 self.property_requests.clear();
                 self.property_drafts.clear();
-                self.board_requests.clear();
-                self.board_drafts.clear();
-                self.board_expected.clear();
+                self.interaction = interactions::State::default();
                 self.close_screen();
 
                 self.update_audio_scene();
@@ -336,6 +338,7 @@ impl App {
     }
 
     fn clear_connection(&mut self) {
+        self.help_request = None;
         self.frame.set_title("ChatGrid");
         self.stop_piano(true, false);
         self.monitor = None;
@@ -361,9 +364,7 @@ impl App {
         self.reset_teleport();
         self.property_requests.clear();
         self.property_drafts.clear();
-        self.board_requests.clear();
-        self.board_drafts.clear();
-        self.board_expected.clear();
+        self.interaction = interactions::State::default();
         self.walking_keys.clear();
         self.close_screen();
 
@@ -403,6 +404,26 @@ impl App {
             .filter(|message| !message.is_empty())
             .unwrap_or("You were signed out because this account logged in elsewhere.");
         self.say(reason, true);
+    }
+
+    fn show_help(&mut self, kind: crate::resources::HelpDocument) {
+        if let Some(session) = &self.session {
+            if self
+                .help_request
+                .as_ref()
+                .is_none_or(|request| request.kind != kind)
+            {
+                self.help_request = Some(crate::resources::HelpRequest::start(
+                    &session.server_url,
+                    kind,
+                ));
+            }
+        } else {
+            self.request_dialog(dialogs::Request::Document {
+                title: kind.title().into(),
+                body: kind.bundled(),
+            });
+        }
     }
 
     fn poll(&mut self) {
@@ -465,9 +486,7 @@ impl App {
                     self.walking_keys.clear();
                     self.property_requests.clear();
                     self.property_drafts.clear();
-                    self.board_requests.clear();
-                    self.board_drafts.clear();
-                    self.board_expected.clear();
+                    self.interaction = interactions::State::default();
                     self.close_screen();
                     self.update_audio_scene();
                     self.connection_lost(&reason);
@@ -477,13 +496,13 @@ impl App {
                         self.session_replaced(&packet);
                         continue;
                     }
-                    let crossing = browser::elevator_notice(&self.state, &packet);
                     if matches!(
                         packet["type"].as_str(),
                         Some("welcome" | "world_restored" | "auth_required")
                     ) {
                         self.world_generation = self.world_generation.wrapping_add(1);
                         self.checkpoint_world_restored();
+                        self.interaction = interactions::State::default();
                         self.builder = builder::Builder::default();
                         self.entity_builder = entity_builder::Editor::default();
                         self.region_builder = region_builder::RegionBuilder::default();
@@ -583,9 +602,6 @@ impl App {
                     {
                         self.present(&packet);
                     }
-                    if let Some(notice) = crossing {
-                        self.chat_line(&notice);
-                    }
                     self.present_navigation(&packet, &previous_items);
                 }
             }
@@ -622,6 +638,21 @@ impl App {
             }
         }
         self.advance_movement();
+        if let Some(request) = &self.help_request {
+            if !request.belongs_to(
+                self.session
+                    .as_ref()
+                    .map(|session| session.server_url.as_str()),
+            ) {
+                self.help_request = None;
+            } else if !self.dialog_active
+                && let Some(body) = request.poll()
+            {
+                let title = request.kind.title().into();
+                self.help_request = None;
+                self.request_dialog(dialogs::Request::Document { title, body });
+            }
+        }
         if !self.dialog_active
             && let Some(check) = &self.update_check
             && let Some(result) = check.poll(self.session.is_none())
@@ -763,6 +794,11 @@ impl App {
                 }
             }
 
+            "elevator_passenger" => {
+                if let Some(message) = packet["message"].as_str() {
+                    self.chat_line(message);
+                }
+            }
             "chat_message" => {
                 let nickname = packet["senderNickname"].as_str().unwrap_or("Unknown");
                 let message = packet["message"].as_str().unwrap_or_default();
@@ -1165,9 +1201,7 @@ pub fn run() {
             menu_rows: vec![],
             property_requests: BTreeMap::new(),
             property_drafts: BTreeMap::new(),
-            board_requests: BTreeMap::new(),
-            board_drafts: BTreeMap::new(),
-            board_expected: BTreeMap::new(),
+            interaction: interactions::State::default(),
             request_sequence: 0,
             walking_keys: BTreeSet::new(),
             last_move_at: None,
@@ -1180,6 +1214,7 @@ pub fn run() {
             dialog_active: false,
             world_generation: 0,
             builder: builder::Builder::default(),
+            item_action_request: None,
             entity_builder: entity_builder::Editor::default(),
             region_builder: region_builder::RegionBuilder::default(),
             travelator_builder: travelator_builder::TravelatorBuilder::default(),
@@ -1207,6 +1242,7 @@ pub fn run() {
             servers_path,
             preferences,
             update_check: Some(crate::updates::UpdateCheck::start(false)),
+            help_request: None,
             update_install: None,
         }));
         let state = app.clone();
@@ -1365,8 +1401,8 @@ pub fn run() {
                 ABOUT => {
                     state.borrow_mut().request_dialog(dialogs::Request::Document { title:"About ChatGrid".into(), body:format!("ChatGrid\nAn Audio-first, Multiplayer Interactive Playground\nWindows version {}\nBy jage9\nBridge footsteps by Zapsplat (www.zapsplat.com). See Third-party notices.txt in the installation folder for credits.", env!("CARGO_PKG_VERSION")) });
                 }
-                COMMANDS => { let mut app = state.borrow_mut(); let body = if app.piano.is_some() { crate::resources::piano_commands() } else { crate::resources::commands() }; app.request_dialog(dialogs::Request::Document {title:"Commands".into(), body}); },
-                CHANGELOG => state.borrow_mut().request_dialog(dialogs::Request::Document {title:"Changelog".into(), body:crate::resources::changelog()}),
+                COMMANDS => { let mut app = state.borrow_mut(); let kind = if app.piano.is_some() { crate::resources::HelpDocument::Piano } else { crate::resources::HelpDocument::Commands }; app.show_help(kind); },
+                CHANGELOG => state.borrow_mut().show_help(crate::resources::HelpDocument::Changelog),
                 QUIT => { frame.close(false); }
                 command => {
                     let mut app = state.borrow_mut();

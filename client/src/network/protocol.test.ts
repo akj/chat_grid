@@ -1,7 +1,18 @@
 import { describe, expect, it } from 'vitest';
-import { incomingMessageSchema } from './protocol';
+import { incomingMessageSchema, itemSchema } from './protocol';
 
 describe('item target protocol messages', () => {
+  it('keeps a usable world item when a future editor projects a structured value', () => {
+    const item = {
+      id: 'widget', type: 'widget', title: 'Widget', x: 0, y: 0, z: 0,
+      createdBy: 'builder', updatedBy: 'builder', createdAt: 1, updatedAt: 1,
+      version: 1, capabilities: [], params: {}, occupiedOffsets: [],
+      editorFields: [{ id: 'gradient', value: { stops: [] } }, { id: 'width', value: 1 }],
+    };
+    expect(itemSchema.parse(item).editorFields).toEqual([{ id: 'width', value: 1 }]);
+    expect(itemSchema.safeParse({ ...item, x: 'bad' }).success).toBe(false);
+  });
+
   it('parses checkpoint previews with the revision required for a safe restore', () => {
     const packet = { type: 'checkpoint_result', action: 'preview', ok: true, message: '', preview: {
       checkpoint: { id: 'saved', label: 'Before remodel', createdAt: 1, createdBy: 'Builder', counts: { items: 3 } },

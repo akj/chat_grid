@@ -304,7 +304,10 @@ class PlatformService:
 
     def dump_state(self) -> list[dict]:
         """Encode the shared live and checkpoint dataset."""
-        return [platform.model_dump() for platform in self.platforms.values()]
+        return [
+            platform.model_dump(exclude={"editor"})
+            for platform in self.platforms.values()
+        ]
 
     def restore_state(self, raw: object) -> None:
         """Validate all IDs, bounds and overlaps before replacing geometry."""

@@ -27,22 +27,23 @@ pub(super) enum TextAction {
         key: String,
         numeric: bool,
     },
-    RegionName {
+    RegionProperty {
         id: String,
+        key: String,
+        numeric: bool,
     },
     BuilderProperty {
         key: String,
         numeric: bool,
     },
     Property {
+        expected_version: Option<u64>,
         item_id: String,
         key: String,
         numeric: bool,
     },
-    Whiteboard {
-        item_id: String,
-        entry_id: Option<String>,
-        expected: String,
+    Interaction {
+        action: Value,
     },
 }
 
@@ -52,6 +53,11 @@ pub(super) enum Request {
         message: String,
         packet: Value,
         operation: super::entity_builder::Confirmation,
+    },
+    InteractionConfirm {
+        title: String,
+        message: String,
+        action: Value,
     },
     MicrophoneGain,
     Server,
@@ -143,6 +149,22 @@ fn dispatch(state: &Rc<RefCell<App>>) {
                 app.entity_confirmation(packet, operation);
             }
         }
+        Request::InteractionConfirm {
+            title,
+            message,
+            action,
+        } => {
+            let accepted = forms::confirm(&frame, &title, &message);
+            let mut app = state.borrow_mut();
+            app.dialog_active = false;
+            if valid(&app, pending.generation) {
+                if accepted {
+                    app.send_interaction(action, None);
+                } else {
+                    app.interaction_back();
+                }
+            }
+        }
         Request::ConfirmTravelatorDelete => {
             let accepted = forms::confirm(&frame, "Delete travelator?", "Delete this travelator?");
             let mut app = state.borrow_mut();
@@ -203,6 +225,7 @@ fn dispatch(state: &Rc<RefCell<App>>) {
                     item_id,
                     key,
                     numeric: true,
+                    ..
                 } => Some((item_id.clone(), key.clone())),
                 _ => None,
             };
@@ -232,10 +255,12 @@ fn dispatch(state: &Rc<RefCell<App>>) {
             );
             let mut app = state.borrow_mut();
             app.dialog_active = false;
-            if let Some(value) = value
-                && valid(&app, pending.generation)
-            {
-                apply_text(&mut app, action, value);
+            if valid(&app, pending.generation) {
+                if let Some(value) = value {
+                    apply_text(&mut app, action, value);
+                } else if matches!(action, TextAction::Interaction { .. }) {
+                    app.interaction_back();
+                }
             }
         }
         Request::Confirm {
@@ -310,18 +335,33 @@ fn apply_text(app: &mut App, action: TextAction, value: String) {
         TextAction::TravelatorProperty { key, numeric } => {
             app.travelator_text(&key, value, numeric);
         }
-        TextAction::RegionName { id } => app.rename_region(&id, value),
+        TextAction::RegionProperty { id, key, numeric } => {
+            let parsed = match parse_property_text(&value, numeric) {
+                Ok(value) => value,
+                Err(error) => {
+                    app.say(error, true);
+                    return;
+                }
+            };
+            app.set_region_property(&id, &key, parsed, value);
+        }
         TextAction::NewAdminRole => app.create_admin_role(value),
         TextAction::Nickname => {
             app.send(json!({"type":"update_nickname", "nickname":value}));
         }
         TextAction::Property {
+            expected_version,
             item_id,
             key,
             numeric,
         } => {
-            app.property_drafts
-                .insert((item_id.clone(), key.clone()), value.clone());
+            app.property_drafts.insert(
+                (item_id.clone(), key.clone()),
+                super::item_fields::Draft {
+                    text: value.clone(),
+                    version: expected_version,
+                },
+            );
             let value = match parse_property_text(&value, numeric) {
                 Ok(value) => value,
                 Err(error) => {
@@ -329,28 +369,9 @@ fn apply_text(app: &mut App, action: TextAction, value: String) {
                     return;
                 }
             };
-            app.queue_property(&item_id, &key, value);
+            app.queue_property_at_version(&item_id, &key, value, expected_version);
         }
-        TextAction::Whiteboard {
-            item_id,
-            entry_id,
-            expected,
-        } => {
-            let key = (item_id.clone(), entry_id.clone().unwrap_or_default());
-            app.board_drafts.insert(key.clone(), value.clone());
-            let request_id = app.next_request_id("board");
-            let mut packet = json!({"type":"whiteboard_action","itemId":item_id,"requestId":request_id,"action":if entry_id.is_some(){"replace"}else{"add"},"text":value});
-            if let Some(entry_id) = entry_id {
-                packet["entryId"] = json!(entry_id);
-                packet["expectedText"] = json!(expected);
-            }
-            if app.send(packet) {
-                app.board_requests.insert(
-                    request_id,
-                    super::navigation::BoardRequest { key, text: value },
-                );
-            }
-        }
+        TextAction::Interaction { action } => app.send_interaction(action, Some(value)),
     }
 }
 

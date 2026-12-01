@@ -32,6 +32,7 @@ pub(super) enum Screen {
     },
     AddItems,
     PropertyOptions {
+        expected_version: Option<u64>,
         item_id: String,
         key: String,
         options: Vec<Value>,
@@ -48,8 +49,8 @@ pub(super) enum Screen {
         action: String,
         users: Vec<Value>,
     },
-    Whiteboard {
-        item_id: String,
+    Interaction {
+        view: Value,
     },
     WorldObjects {
         kind: Kind,
@@ -87,10 +88,6 @@ pub(super) enum Screen {
     BuilderOptions {
         key: String,
         options: Vec<Value>,
-    },
-    WhiteboardEntry {
-        item_id: String,
-        entry_id: String,
     },
 }
 
@@ -247,14 +244,28 @@ pub(super) fn properties(state: &SessionState, item: &Value, inspect: bool) -> V
     let Some(definition) = item_type(state, item) else {
         return vec![];
     };
-    let mut keys: Vec<String> = definition["editableProperties"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .map(str::to_owned)
-        .filter(|key| property_visible(item, &definition["propertyMetadata"][key]))
-        .collect();
+    let mut keys: Vec<String> = if let Some(fields) = item["editorFields"].as_array() {
+        fields
+            .iter()
+            .filter_map(|field| field["id"].as_str())
+            .map(str::to_owned)
+            .collect()
+    } else {
+        definition["editableProperties"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .filter(|key| property_visible(item, &definition["propertyMetadata"][key]))
+            .collect()
+    };
+    keys.retain(|key| {
+        matches!(
+            definition["propertyMetadata"][key]["valueType"].as_str(),
+            None | Some("boolean" | "text" | "number" | "list" | "sound")
+        )
+    });
     if inspect && let Some(display) = item["display"].as_object() {
         keys.extend(
             display
@@ -286,6 +297,9 @@ fn property_visible(item: &Value, metadata: &Value) -> bool {
 }
 
 pub(super) fn property_value(item: &Value, key: &str) -> Value {
+    if let Some(value) = super::item_fields::value(item, key) {
+        return value;
+    }
     if key == "title" {
         return item["title"].clone();
     }
@@ -511,21 +525,11 @@ pub(super) fn rows(screen: &Screen, state: &SessionState) -> Vec<Row> {
                     if let Screen::MapItems { x, y, z } = screen {
                         item_at(item, *x, *y, *z)
                     } else if let Screen::SelectItem { purpose } = screen {
-                        available_here(state, item)
-                            && match purpose {
-                                ItemPurpose::Edit => {
-                                    capability(item, "editable")
-                                        && item_permitted(state, item, "edit")
-                                }
-                                ItemPurpose::Pickup => {
-                                    capability(item, "carryable")
-                                        && item_permitted(state, item, "pickup_drop")
-                                }
-                                ItemPurpose::Use | ItemPurpose::SecondaryUse => {
-                                    capability(item, "usable") && permitted(state, "item.use")
-                                }
-                                _ => true,
-                            }
+                        if *purpose == ItemPurpose::Inspect {
+                            available_here(state, item)
+                        } else {
+                            super::item_actions::permits(state, item, *purpose)
+                        }
                     } else {
                         true
                     }
@@ -590,60 +594,23 @@ pub(super) fn rows(screen: &Screen, state: &SessionState) -> Vec<Row> {
             rows
         }
         Screen::ItemActions { item_id } => {
-            let Some(item) = state.items.get(item_id) else {
+            if !state.items.contains_key(item_id) {
                 return vec![];
-            };
-            let available = available_here(state, item);
-            let own_carrier = item["carrierId"].is_null() || held(state, item);
-            let mut rows = vec![];
-            if available && capability(item, "usable") && permitted(state, "item.use") {
-                rows.push(row("use", "Use", "Use this item."));
-                if item_type(state, item).is_some_and(|definition| {
-                    definition["interactionMetadata"]["secondaryUse"] == true
-                }) {
-                    rows.push(row(
-                        "secondary_use",
-                        "Secondary action",
-                        "Use this item's secondary action.",
-                    ));
-                }
             }
-            if can_edit_item(state, item) {
-                rows.push(row("edit", "Edit", "Edit this item's properties."));
-            }
-            rows.push(row("inspect", "Inspect", "Read all item properties."));
-            if available
-                && capability(item, "carryable")
-                && item_permitted(state, item, "pickup_drop")
-            {
-                rows.push(row(
-                    if held(state, item) { "drop" } else { "pickup" },
-                    if held(state, item) { "Drop" } else { "Pick up" },
-                    "Pick up or drop this item.",
-                ));
-            }
-            let definitions = state
-                .welcome
-                .as_ref()
-                .and_then(|welcome| {
-                    welcome["uiDefinitions"]["itemManagement"]["actions"].as_array()
-                })
+            let mut rows: Vec<Row> = state
+                .item_actions
+                .get(item_id)
                 .into_iter()
-                .flatten();
-            for action in definitions {
-                let id = text(action, "id");
-                let can = permitted(state, text(action, "anyPermission"))
-                    || (owned(state, item) && permitted(state, text(action, "ownPermission")));
-                let applicable = own_carrier
-                    && match id {
-                        "hand" => held(state, item),
-                        "delete" => available && capability(item, "deletable"),
-                        _ => true,
-                    };
-                if can && applicable {
-                    rows.push(row(id, text(action, "label"), text(action, "tooltip")));
-                }
-            }
+                .flatten()
+                .map(|action| {
+                    row(
+                        text(action, "id"),
+                        text(action, "label"),
+                        text(action, "tooltip"),
+                    )
+                })
+                .collect();
+            rows.push(row("inspect", "Inspect", "Read all item properties."));
             rows
         }
         Screen::PropertyOptions { options, .. } => options
@@ -693,38 +660,18 @@ pub(super) fn rows(screen: &Screen, state: &SessionState) -> Vec<Row> {
                 )
             })
             .collect(),
-        Screen::Whiteboard { item_id } => {
-            let Some(item) = state.items.get(item_id) else {
-                return vec![];
-            };
-            let mut rows: Vec<Row> = item["params"]["entries"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .map(|entry| {
-                    row(
-                        text(entry, "id"),
-                        text(entry, "text"),
-                        "Enter offers Replace message or Erase message.",
-                    )
-                })
-                .collect();
-            let maximum = item_type(state, item)
-                .and_then(|definition| definition["interactionMetadata"]["maxEntries"].as_u64())
-                .unwrap_or(0) as usize;
-            if rows.len() < maximum {
-                rows.push(row(
-                    "add",
-                    "Add message",
-                    "Write a message on the whiteboard.",
-                ));
-            }
-            rows
-        }
-        Screen::WhiteboardEntry { .. } => vec![
-            row("replace", "Replace message", "Replace this message."),
-            row("remove", "Erase message", "Erase this message."),
-        ],
+        Screen::Interaction { view, .. } => view["rows"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|entry| {
+                row(
+                    text(entry, "id"),
+                    text(entry, "label"),
+                    text(entry, "tooltip"),
+                )
+            })
+            .collect(),
     }
 }
 
@@ -914,44 +861,6 @@ pub(super) fn occupied_elevator(state: &SessionState) -> Option<&str> {
         .map(|_| id)
 }
 
-/// Announce crossings to riders and to people within hearing range of that doorway.
-pub(super) fn elevator_notice(state: &SessionState, packet: &Value) -> Option<String> {
-    if packet["type"] != "update_position" {
-        return None;
-    }
-    let listener = state.player.as_ref()?;
-    let previous = state.users.get(packet["id"].as_str()?)?;
-    let name = previous["nickname"].as_str()?;
-    let old = previous["acousticZoneId"].as_str()?;
-    let new = packet["acousticZoneId"].as_str()?;
-    if old == new || name == "user..." {
-        return None;
-    }
-    let (id, doorway, verb) = if let Some(id) = new.strip_prefix("elevator:") {
-        (id, packet, "entered")
-    } else {
-        (old.strip_prefix("elevator:")?, previous, "left")
-    };
-    let zone = doorway["acousticZoneId"].as_str()?;
-    if listener.acoustic_zone_id != zone {
-        let z = doorway["z"].as_i64()?;
-        let dx = f64::from(listener.x) - doorway["x"].as_f64()?;
-        let dy = f64::from(listener.y) - doorway["y"].as_f64()?;
-        if listener.acoustic_zone_id != format!("floor:{z}")
-            || dx.hypot(dy) > chatgrid::world_audio::HEARING_RADIUS
-        {
-            return None;
-        }
-    }
-    let title = state
-        .items
-        .get(id)
-        .and_then(|item| item["title"].as_str())
-        .filter(|s| !s.is_empty())
-        .unwrap_or("the elevator");
-    Some(format!("{name} {verb} {title}."))
-}
-
 pub(super) fn elevator_floors(state: &SessionState, id: &str) -> Option<(String, Vec<Row>)> {
     if occupied_elevator(state)? != id {
         return None;
@@ -1116,21 +1025,6 @@ mod tests {
         assert!(!item_at(&lift, 5, 6, 40));
     }
     #[test]
-    fn passenger_falling_after_exit_is_heard_at_departure_and_inside_the_car() {
-        use serde_json::json;
-        let mut state = super::SessionState::default();
-        state.apply(&json!({"type":"welcome","player":{"id":"self","x":0,"y":0,"z":20,"facingDeg":0,"acousticZoneId":"floor:20"},"users":[{"id":"peer","nickname":"Alex","x":3,"y":4,"z":20,"acousticZoneId":"elevator:c"}],"items":[{"id":"c","type":"elevator","title":"Studio lift"}]})).unwrap();
-        let exit = json!({"type":"update_position","id":"peer","x":3,"y":4,"z":0,"acousticZoneId":"floor:0"});
-        assert_eq!(
-            super::elevator_notice(&state, &exit).as_deref(),
-            Some("Alex left Studio lift.")
-        );
-        state.player.as_mut().unwrap().acoustic_zone_id = "elevator:c".into();
-        assert!(super::elevator_notice(&state, &exit).is_some());
-        state.player.as_mut().unwrap().acoustic_zone_id = "floor:0".into();
-        assert!(super::elevator_notice(&state, &exit).is_none());
-    }
-    #[test]
     fn rider_floor_choices_follow_the_car_and_distinguish_open_air() {
         use serde_json::json;
         let mut state = super::SessionState::default();
@@ -1173,6 +1067,18 @@ mod tests {
     }
 
     #[test]
+    fn an_unknown_optional_control_cannot_be_edited() {
+        let mut state = state();
+        let definition = &mut state.welcome.as_mut().unwrap()["uiDefinitions"]["itemTypes"][0];
+        definition["editableProperties"] = json!(["title", "future"]);
+        definition["propertyMetadata"]["future"] = json!({"valueType":"gradient"});
+        assert_eq!(
+            properties(&state, &json!({"type":"widget"}), false),
+            vec!["title"]
+        );
+    }
+
+    #[test]
     fn property_controls_honor_server_anchor_and_describe_limits() {
         let metadata = json!({"valueType":"number","tooltip":"Choose the cutoff.","range":{"min":20,"max":20000,"step":100,"anchor":0}});
         assert_eq!(
@@ -1193,29 +1099,14 @@ mod tests {
     }
 
     #[test]
-    fn remote_item_actions_follow_ownership_and_carrier_permissions() {
+    fn item_actions_use_the_server_projection_and_preserve_local_inspection() {
         let mut state = state();
-        state.permissions = vec![
-            "item.create".into(),
-            "item.transfer.own".into(),
-            "item.edit.own".into(),
-            "item.delete.own".into(),
-            "item.pickup_drop.own".into(),
-        ];
-        state.items.insert("item".into(),json!({"id":"item","title":"Widget","type":"widget","x":20,"y":20,"z":0,"createdBy":"owner","carrierId":null,"capabilities":["editable","carryable","deletable"]}));
+        state
+            .items
+            .insert("item".into(), json!({"id":"item","title":"Widget"}));
         let screen = Screen::ItemActions {
             item_id: "item".into(),
         };
-        let ids: Vec<String> = rows(&screen, &state)
-            .iter()
-            .map(|row| row.id.clone())
-            .collect();
-        assert!(ids.contains(&"edit".into()));
-        assert!(ids.contains(&"duplicate".into()));
-        assert!(ids.contains(&"transfer".into()));
-        assert!(!ids.contains(&"pickup".into()));
-        assert!(!ids.contains(&"delete".into()));
-        state.items.get_mut("item").unwrap()["carrierId"] = json!("other");
         assert_eq!(
             rows(&screen, &state)
                 .iter()
@@ -1223,27 +1114,25 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec!["inspect"]
         );
-    }
-
-    #[test]
-    fn current_square_actions_hide_edit_and_pickup_without_their_grants() {
-        let mut state = state();
-        state.items.insert("item".into(), json!({"id":"item","title":"Widget","type":"widget","x":1,"y":1,"z":0,"createdBy":"owner","carrierId":null,"capabilities":["editable","carryable"]}));
-        let screen = Screen::ItemActions {
-            item_id: "item".into(),
-        };
-        let ids = |state: &SessionState| {
-            rows(&screen, state)
-                .into_iter()
-                .map(|row| row.id)
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(ids(&state), vec!["inspect"]);
-        state.permissions.push("item.pickup_drop.own".into());
-        assert!(ids(&state).contains(&"pickup".into()));
-        assert!(!ids(&state).contains(&"edit".into()));
-        state.permissions.push("item.edit.own".into());
-        assert!(ids(&state).contains(&"edit".into()));
+        state.item_actions.insert(
+            "item".into(),
+            vec![
+                json!({"id":"duplicate","label":"Copy here","tooltip":"Grid copy help"}),
+                json!({"id":"edit","label":"Edit item","tooltip":"Grid editor help"}),
+            ],
+        );
+        let projected = rows(&screen, &state);
+        assert_eq!(
+            projected
+                .iter()
+                .map(|row| row.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["duplicate", "edit", "inspect"]
+        );
+        assert_eq!(projected[0].label, "Copy here");
+        assert_eq!(projected[0].tooltip, "Grid copy help");
+        state.item_actions.insert("item".into(), vec![]);
+        assert_eq!(rows(&screen, &state).len(), 1);
     }
 
     #[test]
@@ -1326,6 +1215,24 @@ mod tests {
     }
 
     #[test]
+    fn canonical_editor_projection_owns_field_order_visibility_and_raw_values() {
+        let mut state = state();
+        let definition = &mut state.welcome.as_mut().unwrap()["uiDefinitions"]["itemTypes"][0];
+        definition["propertyMetadata"]["future"] = json!({"valueType":"gradient"});
+        let item = json!({"type":"widget","title":"old","params":{"emitSound":"","width":99},"editorFields":[{"id":"width","value":3},{"id":"future","value":0},{"id":"emitRange","value":42},{"id":"title","value":"Canonical"}]});
+        assert_eq!(
+            properties(&state, &item, false),
+            vec!["width", "emitRange", "title"]
+        );
+        assert_eq!(property_value(&item, "width"), 3);
+        assert_eq!(property_value(&item, "title"), "Canonical");
+        assert_eq!(
+            properties(&state, &json!({"type":"widget","editorFields":[]}), false),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
     fn property_visibility_and_adjustment_follow_catalog_descriptors() {
         let state = state();
         let mut item = json!({"type":"widget","params":{"emitSound":""}});
@@ -1355,35 +1262,16 @@ mod tests {
     }
 
     #[test]
-    fn whiteboard_add_row_uses_the_server_limit() {
-        let mut state = state();
-        state.items.insert("board".into(),json!({"id":"board","type":"whiteboard","params":{"entries":[{"id":"a","text":"A"},{"id":"b","text":"B"}]}}));
-        assert_eq!(
-            rows(
-                &Screen::Whiteboard {
-                    item_id: "board".into()
-                },
-                &state
-            )
-            .len(),
-            2
-        );
-        state.items.get_mut("board").unwrap()["params"]["entries"]
-            .as_array_mut()
-            .unwrap()
-            .pop();
-        assert_eq!(
-            rows(
-                &Screen::Whiteboard {
-                    item_id: "board".into()
-                },
-                &state
-            )
-            .last()
-            .unwrap()
-            .id,
-            "add"
-        );
+    fn ordinary_interactions_render_server_rows_without_item_rules() {
+        let state = state();
+        let view: Value = serde_json::from_str(include_str!(
+            "../../../client/src/items/fixtures/ordinary-interaction.json"
+        ))
+        .unwrap();
+        let rows = rows(&Screen::Interaction { view }, &state);
+        assert_eq!(rows[0].id, "write");
+        assert_eq!(rows[0].label, "Write a note");
+        assert_eq!(rows[0].tooltip, "Enter writes a short note.");
     }
     #[test]
     fn user_list_readout_keeps_volume_direction_places_and_carried_items() {

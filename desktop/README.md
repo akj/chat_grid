@@ -49,7 +49,7 @@ In the user list (Shift+L), Left and Right adjust the selected person's voice fr
 
 Press Enter on an elevator to call it, board, or exit. A car with more than two stops opens the floor list when you board. Use Up and Down to browse, Enter to request a floor, and Escape to stay aboard. **Grid → Choose floor** reopens the list while riding. Shift+Enter reports the elevator's status.
 
-Walking uses confirmed server movement. Local footsteps use the landing platform's sound set, and a travelator entrance replaces its normal step recording. Nearby users' footsteps and canonical world sounds use the web client's three-dimensional distance falloff, stereo positioning, wall filtering, and elevator cabin transmission. Opening and closing cabin doors fade cross-zone sound using the same timing as the browser.
+Walking uses confirmed server movement. Local footsteps use the landing platform's sound set, and a travelator entrance replaces its normal step recording. Nearby users' footsteps and canonical world sounds use the web client's three-dimensional distance falloff, stereo positioning, wall filtering, and elevator cabin transmission. Opening and closing cabin doors fade cross-zone sound from the server-provided timeline, including when joining or reconnecting partway through a door phase. The grid sends passenger enter and leave notices to riders and people near that doorway.
 
 Generic item emitters use the server's sound, volume, range, and horizontal direction settings. Their source follows the nearest point of a multi-square footprint or the current carrier. Ambiance rectangles use their configured volume and edge fade, and matching recordings share a playback clock. Compressed recordings are decoded as they play. Item audio uses layer 2, and ambiances use layer 4.
 
@@ -222,3 +222,4 @@ retry, then verifies session resume, incoming chat and server-confirmed movement
 It never stops a server outside that isolated fixture.
 
 Shift+L lists connected users alphabetically, with their listen volume, distance or different-floor status, location, named regions/platform and held items. Shift+I lists unheld items occupying your current elevation, nearest occupied footprint first, with item type, direction and location. Enter requests travel through the server; Applications opens the selected row’s actions.
+While connected, Commands, Piano commands and Changelog load from the selected grid. Offline, or if a document cannot be loaded, Help opens the copy bundled with Windows.

@@ -29,7 +29,7 @@ from websockets.http11 import Request as HttpRequest, Response as HttpResponse
 from websockets.typing import Origin
 from websockets.protocol import State
 
-from . import builder_authoring
+from . import builder_authoring, rectangle_editor
 from .auth_service import AuthError, AuthService, AuthSession, VerifiedLogin
 from .chat_submission import parse_chat_submission
 from .teleport_targets import TeleportTargetRuntime, TeleportTargetCallbacks
@@ -66,7 +66,7 @@ from .models import (
     PlatformActionResultPacket,
 )
 from .ambiance_service import AmbianceError, AmbianceService
-from .builder_catalog import builder_catalog
+from .builder_catalog import builder_catalog, builder_menu
 from .client import ClientConnection, RateLimitName
 from .config import RateLimitsConfigSection, load_config, resolve_storage_paths
 from .delivery import Delivery, Transport, WebsocketTransport
@@ -843,6 +843,7 @@ class SignalingServer:
                 type="auth_permissions",
                 role=client.role,
                 permissions=permissions,
+                builderMenu=builder_menu(set(permissions)),
                 adminMenuActions=self._build_admin_menu_actions_for_client(client),
             ),
         )
@@ -1511,6 +1512,7 @@ class SignalingServer:
                     "piano_demo",
                     "door_interact",
                     "builder_authoring",
+                    "item_actions",
                 ],
                 "releaseVersion": self.release_version,
                 "serverVersion": self.server_version,
@@ -1941,11 +1943,16 @@ class SignalingServer:
                 }
             )
         return {
-            "builderCatalog": builder_catalog(
-                self.platform_service.footstep_sets,
-                wall_presets=self.structure_service.preset_snapshot(),
-                ambiance_types=self.ambiance_service.ambiance_type_snapshot(),
-            ),
+            "builderCatalog": {
+                **builder_catalog(
+                    self.platform_service.footstep_sets,
+                    wall_presets=self.structure_service.preset_snapshot(),
+                    ambiance_types=self.ambiance_service.ambiance_type_snapshot(),
+                ),
+                "root": builder_menu(
+                    (client.permissions or set()) if client else set()
+                ),
+            },
             "itemTypeOrder": list(ITEM_TYPE_SEQUENCE),
             "itemTypes": item_types,
             "commandMetadata": {
@@ -2359,11 +2366,32 @@ class SignalingServer:
             return True
         try:
             values = packet.model_dump(
-                exclude_none=True, exclude={"type", "platformId", "requestId"}
+                exclude_none=True,
+                exclude={
+                    "type",
+                    "platformId",
+                    "requestId",
+                    "field",
+                    "value",
+                    "expectedRevision",
+                },
             )
             platform_id = getattr(packet, "platformId", None)
             removed = isinstance(packet, PlatformDeletePacket)
             previous = self.platform_service.platforms.get(platform_id or "")
+            if isinstance(packet, PlatformUpdatePacket) and packet.field is not None:
+                if previous is None:
+                    raise ValueError("Platform not found.")
+                values = rectangle_editor.set_field(
+                    self, previous, packet.field, packet.value, packet.expectedRevision
+                )
+            elif (
+                previous is not None
+                and getattr(packet, "expectedRevision", None) is not None
+            ):
+                rectangle_editor.check_revision(
+                    previous, getattr(packet, "expectedRevision")
+                )
             relocate_players = previous is not None and (
                 removed or values.get("z", previous.z) == previous.z
             )
@@ -2410,7 +2438,10 @@ class SignalingServer:
             broadcast = (
                 PlatformRemovePacket(type="platform_remove", platformId=platform.id)
                 if removed
-                else PlatformUpsertPacket(type="platform_upsert", platform=platform)
+                else PlatformUpsertPacket(
+                    type="platform_upsert",
+                    platform=rectangle_editor.public_entity(self, platform),
+                )
             )
             await self.delivery.broadcast(broadcast)
             # A client may cancel list travel after this geometry change even
@@ -2438,6 +2469,17 @@ class SignalingServer:
                 ),
             )
         except (ValueError, TypeError) as exc:
+            current = self.platform_service.platforms.get(
+                getattr(packet, "platformId", "")
+            )
+            if current is not None:
+                await self.delivery.send(
+                    client,
+                    PlatformUpsertPacket(
+                        type="platform_upsert",
+                        platform=rectangle_editor.public_entity(self, current),
+                    ),
+                )
             await self.delivery.send(
                 client,
                 PlatformActionResultPacket(
@@ -2669,6 +2711,20 @@ class SignalingServer:
             if isinstance(packet, RegionAddPacket):
                 region = self.region_service.add_region(client)
                 result_message = f"Added {region.name}."
+            elif isinstance(packet, RegionUpdatePacket) and packet.field is not None:
+                current = self.region_service.regions.get(packet.regionId)
+                if current is None:
+                    raise RegionError("Region not found.")
+                values = rectangle_editor.set_field(
+                    self, current, packet.field, packet.value, packet.expectedRevision
+                )
+                region = self.region_service.update_properties(packet.regionId, values)
+                row = next(
+                    row
+                    for row in rectangle_editor.project(self, region).fields
+                    if row["id"] == packet.field
+                )
+                result_message = str(row.get("displayValue", row.get("value", "")))
             elif isinstance(packet, RegionUpdatePacket):
                 region = self.region_service.update_region(
                     packet.regionId,
@@ -2699,6 +2755,11 @@ class SignalingServer:
                     else f"{region.startY} to {region.endY}"
                 )
             else:
+                if packet.expectedRevision is not None:
+                    current = self.region_service.regions.get(packet.regionId)
+                    if current is None:
+                        raise RegionError("Region not found.")
+                    rectangle_editor.check_revision(current, packet.expectedRevision)
                 removed = self.region_service.remove(packet.regionId)
                 self._request_state_save()
                 await self.delivery.broadcast(
@@ -2716,7 +2777,16 @@ class SignalingServer:
                     ),
                 )
                 return True
-        except RegionError as exc:
+        except (ValueError, TypeError) as exc:
+            current = self.region_service.regions.get(getattr(packet, "regionId", ""))
+            if current is not None:
+                await self.delivery.send(
+                    client,
+                    RegionUpsertPacket(
+                        type="region_upsert",
+                        region=rectangle_editor.public_entity(self, current),
+                    ),
+                )
             await self.delivery.send(
                 client,
                 RegionActionResultPacket(
@@ -2731,7 +2801,10 @@ class SignalingServer:
 
         self._request_state_save()
         await self.delivery.broadcast(
-            RegionUpsertPacket(type="region_upsert", region=region)
+            RegionUpsertPacket(
+                type="region_upsert",
+                region=rectangle_editor.public_entity(self, region),
+            )
         )
         await self.delivery.send(
             client,

@@ -13,6 +13,7 @@ pub(super) struct Builder {
     pending: Option<Pending>,
     edits: VecDeque<Edit>,
     drafts: BTreeMap<String, String>,
+    entry_revision: Option<Value>,
 }
 
 enum Edit {
@@ -41,7 +42,10 @@ fn catalog(app: &App) -> &[Value] {
 }
 
 fn descriptor(app: &App, key: &str) -> Value {
-    catalog(app)
+    let projected = current(app).and_then(|value| value["editor"]["fields"].as_array());
+    projected
+        .map(Vec::as_slice)
+        .unwrap_or_else(|| catalog(app))
         .iter()
         .find(|row| row["id"] == key)
         .cloned()
@@ -75,57 +79,24 @@ pub(super) fn rows(app: &App, screen: &Screen) -> Option<Vec<Row>> {
     }
     match screen {
         Screen::Checkpoints(page) => Some(page.rows(&app.state)),
-        Screen::Builder => {
-            let mut entries = Vec::new();
-            if browser::permitted(&app.state, "world.platform.edit") && !catalog(app).is_empty() {
-                entries.push(browser::row(
-                    "platform",
-                    "Platforms",
-                    "Create or edit flat platforms on every elevation.",
-                ));
-            }
-            if browser::permitted(&app.state, "world.structure.edit")
-                && browser::server_supports(&app.state, "builder_authoring")
-            {
-                entries.push(browser::row(
-                    "wall",
-                    "Walls",
-                    "Create or edit wall runs and their doors on every elevation.",
-                ));
-                entries.push(browser::row(
-                    "ambiance",
-                    "Ambiances",
-                    "Create or edit looping sound areas on every elevation.",
-                ));
-            }
-            if browser::permitted(&app.state, "world.structure.edit")
-                && browser::server_supports(&app.state, "builder_action_ids")
-                && !catalog_for(app, "region").is_empty()
-            {
-                entries.push(browser::row(
-                    "region",
-                    "Regions",
-                    "Name and edit areas on every elevation.",
-                ));
-            }
-            if browser::permitted(&app.state, "world.structure.edit")
-                && browser::server_supports(&app.state, "travelator_authoring")
-            {
-                entries.push(browser::row(
-                    "travelator",
-                    "Travelators",
-                    "Create or edit moving sidewalks on every elevation.",
-                ));
-            }
-            if !super::checkpoints::Page::Home.rows(&app.state).is_empty() {
-                entries.push(browser::row(
-                    "checkpoints",
-                    "World checkpoints",
-                    "Save, preview and restore the authored world.",
-                ));
-            }
-            Some(entries)
-        }
+        Screen::Builder => Some(
+            catalog_for(app, "root")
+                .iter()
+                .filter(|entry| {
+                    matches!(
+                        browser::text(entry, "id"),
+                        "wall" | "ambiance" | "region" | "checkpoints" | "travelator" | "platform"
+                    )
+                })
+                .map(|entry| {
+                    browser::row(
+                        browser::text(entry, "id"),
+                        browser::text(entry, "label"),
+                        browser::text(entry, "tooltip"),
+                    )
+                })
+                .collect(),
+        ),
         Screen::BuilderPlatforms => {
             let mut rows = catalog(app)
                 .iter()
@@ -179,7 +150,14 @@ pub(super) fn rows(app: &App, screen: &Screen) -> Option<Vec<Row>> {
                     }
                 });
             Some(platform.map_or_else(Vec::new, |platform| {
-                catalog(app)
+                let fields = if id.is_some() {
+                    platform["editor"]["fields"]
+                        .as_array()
+                        .map_or(&[][..], Vec::as_slice)
+                } else {
+                    catalog(app)
+                };
+                fields
                     .iter()
                     .filter_map(|entry| {
                         let key = browser::text(entry, "id");
@@ -193,7 +171,10 @@ pub(super) fn rows(app: &App, screen: &Screen) -> Option<Vec<Row>> {
                         let label = browser::text(entry, "label");
                         let label =
                             if entry["valueType"].is_string() && entry["valueType"] != "action" {
-                                format!("{label}: {}", display(&platform[key], entry))
+                                format!(
+                                    "{label}: {}",
+                                    display(entry.get("value").unwrap_or(&platform[key]), entry)
+                                )
                             } else {
                                 label.into()
                             };
@@ -309,7 +290,7 @@ impl App {
                         self.request_dialog(dialogs::Request::Confirm {
                             title: "Delete platform?".into(),
                             message: "Delete this platform?".into(),
-                            packet: json!({"type":"platform_delete","platformId":id}),
+                            packet: json!({"type":"platform_delete","platformId":id,"expectedRevision":current(self).map(|p| p["editor"]["revision"].clone())}),
                             close: true,
                         });
                     }
@@ -318,7 +299,8 @@ impl App {
                     let Some(platform) = current(self) else {
                         return true;
                     };
-                    let value = platform[selected].clone();
+                    let value = entry.get("value").unwrap_or(&platform[selected]).clone();
+                    self.builder.entry_revision = platform["editor"].get("revision").cloned();
                     if let Some(options) = entry["options"].as_array() {
                         self.builder_option_parent = Some(id);
                         self.open_screen(Screen::BuilderOptions {
@@ -418,8 +400,13 @@ impl App {
             return;
         }
         if let Screen::BuilderPlatform { id: Some(id) } = &self.screen {
+            let revision = self.builder.entry_revision.take().unwrap_or_else(|| {
+                current(self)
+                    .map(|value| value["editor"]["revision"].clone())
+                    .unwrap_or_default()
+            });
             self.send_builder(
-                json!({"type":"platform_update","platformId":id,key:value}),
+                json!({"type":"platform_update","platformId":id,"field":key,"value":value,"expectedRevision":revision}),
                 "update",
                 Some(key.into()),
                 value,
@@ -428,6 +415,7 @@ impl App {
     }
 
     pub(super) fn adjust_builder(&mut self, delta: browser::PropertyKey) {
+        self.builder.entry_revision = None;
         let Some(key) = self.menu.selected() else {
             return;
         };

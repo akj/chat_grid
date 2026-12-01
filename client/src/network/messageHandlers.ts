@@ -5,7 +5,7 @@ import { getFacingDirection, type NamedRegion, type Travelator, type AmbianceReg
 import { WORLD_FOOTSTEP_GAIN, type WorldSoundSource } from '../audio/worldAudio';
 import { announcePropertyValue } from '../input/propertyControls';
 import { resolveWorldItemSourcePosition } from '../audio/worldItemPosition';
-import { elevatorPresenceNotice, worldItemAcousticZoneId } from '../audio/acousticZones';
+import { worldItemAcousticZoneId } from '../audio/acousticZones';
 import { landingDoorLabels } from '../state/structureGeometry';
 import { formatLandingAnnouncement } from '../state/locationReadout';
 
@@ -102,9 +102,11 @@ type MessageHandlerDeps = {
   handleAdminActionResult: (message: Extract<IncomingMessage, { type: 'admin_action_result' }>) => void;
   handleItemTransferTargets: (message: Extract<IncomingMessage, { type: 'item_transfer_targets' }>) => void;
   handleItemHandTargets: (message: Extract<IncomingMessage, { type: 'item_hand_targets' }>) => void;
+  handleItemActions?: (message: Extract<IncomingMessage, { type: 'item_actions_result' }>) => void;
   handleCheckpointResult?: (message: Extract<IncomingMessage, { type: 'checkpoint_result' }>) => void;
   handleWorldRestored?: () => void;
   handleDoorResult?: (message: Extract<IncomingMessage, {type: 'door_action_result'}>) => void;
+  handleBuilderAuthoringResult?: (message: Extract<IncomingMessage, {type: 'builder_authoring_result'}>) => void;
   handleStructureActionResult: (message: Extract<IncomingMessage, { type: 'structure_action_result' }>) => void;
   handleTravelatorAuthoringResult?: (message: Extract<IncomingMessage, { type: 'travelator_authoring_result' }>) => void;
   handleTravelatorActionResult?: (message: Extract<IncomingMessage, { type: 'travelator_action_result' }>) => void;
@@ -126,6 +128,12 @@ export function createOnMessageHandler(deps: MessageHandlerDeps): (message: Inco
 
   return async function onMessage(message: IncomingMessage): Promise<void> {
     switch (message.type) {
+      case 'item_actions_result':
+        deps.handleItemActions?.(message);
+        break;
+      case 'builder_authoring_result':
+        deps.handleBuilderAuthoringResult?.(message);
+        break;
       case 'session_replaced':
         deps.handleSessionReplaced(message);
         break;
@@ -137,6 +145,7 @@ export function createOnMessageHandler(deps: MessageHandlerDeps): (message: Inco
         await deps.handleAuthResult(message);
         break;
       case 'auth_permissions':
+        if (message.builderMenu) deps.state.builderCatalog.root = message.builderMenu;
         deps.handleAuthPermissions(message);
         break;
       case 'admin_roles_list':
@@ -345,8 +354,6 @@ export function createOnMessageHandler(deps: MessageHandlerDeps): (message: Inco
         const prevX = peer?.x ?? message.x;
         const prevY = peer?.y ?? message.y;
         if (peer) {
-          const notice = elevatorPresenceNotice(peer, message, deps.state.player, deps.state.items);
-          if (notice) deps.pushChatMessage(notice);
           if (message.userId !== undefined) peer.userId = message.userId;
           peer.x = message.x;
           peer.y = message.y;
@@ -509,6 +516,9 @@ export function createOnMessageHandler(deps: MessageHandlerDeps): (message: Inco
         break;
       }
 
+      case 'elevator_passenger':
+        deps.pushChatMessage(message.message);
+        break;
       case 'item_elevator_status': {
         const previousElevatorItemId = deps.state.elevatorItemId;
         deps.state.elevatorItemId = message.event === 'exited' ? null : message.itemId;
@@ -537,7 +547,7 @@ export function createOnMessageHandler(deps: MessageHandlerDeps): (message: Inco
         break;
       }
 
-      case 'whiteboard_result': {
+      case 'item_interaction_result': {
         deps.handleItemBehaviorIncomingMessage(message);
         break;
       }

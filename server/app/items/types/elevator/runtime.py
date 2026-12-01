@@ -6,7 +6,7 @@ import asyncio
 import logging
 from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
-from math import ceil, isfinite
+from math import ceil, hypot, isfinite
 from typing import Literal
 
 from .actions import describe_car
@@ -20,6 +20,8 @@ from ....acoustic_zones import (
 from ....client import ClientConnection
 from ....delivery import Delivery
 from ....models import (
+    ElevatorAcousticPhase,
+    ElevatorPassengerPacket,
     ItemElevatorStatusPacket,
     ItemUseSoundPacket,
     WorldItem,
@@ -66,17 +68,22 @@ class ElevatorRuntime:
         self.callbacks = callbacks
         self.delivery = callbacks.delivery
         self._tasks: dict[str, asyncio.Task[None]] = {}
+        self._phases: dict[
+            str, tuple[Literal["opening", "arriving", "closing"], int, float]
+        ] = {}
 
     def shutdown(self) -> Awaitable[None]:
         """Cancel and await every active elevator transition task."""
 
         tasks = list(self._tasks.values())
         self._tasks.clear()
+        self._phases.clear()
         return cancel_and_join(tasks)
 
     async def cancel(self, item_id: str) -> None:
         """Cancel one elevator's active transition task, if present."""
 
+        self._phases.pop(item_id, None)
         task = self._tasks.pop(item_id, None)
         if task is None:
             return
@@ -186,6 +193,7 @@ class ElevatorRuntime:
                 carried.updatedByName = client.username or client.nickname
                 await self.callbacks.broadcast_item(carried)
             await self.delivery.broadcast(client_position_packet(client))
+            await self._announce_passenger(client, item, "left", current_z)
             await self.delivery.send(
                 client,
                 ItemElevatorStatusPacket(
@@ -254,6 +262,7 @@ class ElevatorRuntime:
             self._queue_destination(item, next(z for z in floors if z != current_z))
         self._touch(item)
         await self.delivery.broadcast(client_position_packet(client))
+        await self._announce_passenger(client, item, "entered", current_z)
         await self.callbacks.broadcast_item(item)
         self._restart_task(item.id)
         door_open_seconds = self._duration_seconds(
@@ -292,7 +301,9 @@ class ElevatorRuntime:
                     await self.advance_travel(item, origin_z, target_z)
                     item.params["currentZ"] = target_z
                     item.params["targetZ"] = None
-                    item.params["state"] = "arriving"
+                    self._begin_phase(
+                        item, "arriving", ELEVATOR_DOOR_OPEN_SOUND_SECONDS
+                    )
                     item.params["doorOpen"] = False
                     self._touch(item)
                     await self.callbacks.broadcast_item(item)
@@ -302,6 +313,7 @@ class ElevatorRuntime:
                 if state in {"opening", "arriving"}:
                     await asyncio.sleep(ELEVATOR_DOOR_OPEN_SOUND_SECONDS)
                     current_z = int(item.params.get("currentZ", 0))
+                    self._phases.pop(item.id, None)
                     item.params["state"] = "door_open"
                     item.params["doorOpen"] = True
                     self._touch(item)
@@ -316,7 +328,9 @@ class ElevatorRuntime:
                         )
                     )
                     current_z = int(item.params.get("currentZ", 0))
-                    item.params["state"] = "closing"
+                    self._begin_phase(
+                        item, "closing", ELEVATOR_DOOR_CLOSE_SOUND_SECONDS
+                    )
                     item.params["doorOpen"] = False
                     self._touch(item)
                     await self.callbacks.broadcast_item(item)
@@ -326,6 +340,7 @@ class ElevatorRuntime:
                     continue
                 if state == "closing":
                     await asyncio.sleep(ELEVATOR_DOOR_CLOSE_SOUND_SECONDS)
+                    self._phases.pop(item.id, None)
                     current_z = int(item.params.get("currentZ", 0))
                     next_z = self._next_destination(item, current_z)
                     if next_z is None:
@@ -385,6 +400,63 @@ class ElevatorRuntime:
             last_z = travel_z
             await self._broadcast_travel_position(item, travel_z)
 
+    def acoustic_phase(self, item: WorldItem) -> ElevatorAcousticPhase | None:
+        """Sample the live door phase for upserts, late joins and reconnects."""
+
+        phase = self._phases.get(item.id)
+        if phase is None or phase[0] != item.params.get("state"):
+            return None
+        state, started, duration = phase
+        return ElevatorAcousticPhase(
+            id=started,
+            state=state,
+            elapsedMs=max(0, self.callbacks.now_ms() - started),
+            durationMs=duration * 1000,
+        )
+
+    def _begin_phase(
+        self,
+        item: WorldItem,
+        state: Literal["opening", "arriving", "closing"],
+        duration: float,
+    ) -> None:
+        """Own both the door state and the acoustic phase's canonical timeline."""
+
+        item.params["state"] = state
+        self._phases[item.id] = (state, self.callbacks.now_ms(), duration)
+
+    async def _announce_passenger(
+        self,
+        passenger: ClientConnection,
+        item: WorldItem,
+        event: Literal["entered", "left"],
+        doorway_z: int,
+    ) -> None:
+        """Target one notice at the departure doorway even if an exit falls below it."""
+
+        packet = ElevatorPassengerPacket(
+            itemId=item.id,
+            playerId=passenger.id,
+            event=event,
+            message=f"{passenger.nickname} {event} {item.title}.",
+        )
+        recipients = [
+            listener
+            for listener in tuple(self.callbacks.iter_clients())
+            if listener is not passenger
+            and (
+                listener.elevator_id == item.id
+                or (
+                    listener.elevator_id is None
+                    and listener.z == doorway_z
+                    and hypot(listener.x - item.x, listener.y - item.y) <= 20
+                )
+            )
+        ]
+        await asyncio.gather(
+            *(self.delivery.send(listener, packet) for listener in recipients)
+        )
+
     async def _broadcast_opening_sounds(self, item: WorldItem, current_z: int) -> None:
         """Start the direction chime and door clip together at this landing."""
 
@@ -401,7 +473,7 @@ class ElevatorRuntime:
     async def _begin_opening(self, item: WorldItem, current_z: int) -> None:
         """Enter the non-traversable opening phase and start its sound."""
 
-        item.params["state"] = "opening"
+        self._begin_phase(item, "opening", ELEVATOR_DOOR_OPEN_SOUND_SECONDS)
         item.params["doorOpen"] = False
         self._touch(item)
         await self.callbacks.broadcast_item(item)
@@ -526,6 +598,7 @@ class ElevatorRuntime:
         item = self.callbacks.get_item(item_id)
         if item is None or item.type != "elevator":
             return
+        self._phases.pop(item_id, None)
         # Settle all state before the first await, so a cycle started during
         # the broadcasts sees a parked car with riders at the landing.
         item.params.update(
@@ -565,6 +638,7 @@ class ElevatorRuntime:
             if any(client is rider for client in self.callbacks.iter_clients()):
                 await self.delivery.broadcast(client_position_packet(rider))
                 if rider in ejected and rider.elevator_id is None:
+                    await self._announce_passenger(rider, item, "left", landing_z)
                     await self.delivery.send(
                         rider,
                         ItemElevatorStatusPacket(

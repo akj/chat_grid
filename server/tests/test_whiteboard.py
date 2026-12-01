@@ -9,7 +9,7 @@ from app.item_catalog import get_item_definition, ITEM_TYPE_EDITABLE_PROPERTIES
 from app.models import (
     ItemActionResultPacket,
     ItemUseSoundPacket,
-    WhiteboardResultPacket,
+    ItemInteractionResultPacket,
 )
 
 
@@ -24,15 +24,20 @@ async def change(world, actor, item, action="add", **fields):
         actor,
         json.dumps(
             {
-                "type": "whiteboard_action",
+                "type": "item_interaction",
                 "itemId": item.id,
                 "requestId": "test",
-                "action": action,
-                **fields,
+                "action": {
+                    "id": action,
+                    "data": {
+                        key: value for key, value in fields.items() if key != "text"
+                    },
+                },
+                "value": fields.get("text"),
             }
         ),
     )
-    return world.transport.last_packet_of_type(actor, WhiteboardResultPacket)
+    return world.transport.last_packet_of_type(actor, ItemInteractionResultPacket)
 
 
 @pytest.mark.asyncio
@@ -44,8 +49,11 @@ async def test_board_opens_through_authorized_use_and_secondary_without_sounds(w
         await world.server._handle_message(
             visitor, json.dumps({"type": packet, "itemId": item.id})
         )
-        result = world.transport.last_packet_of_type(visitor, ItemActionResultPacket)
+        result = world.transport.last_packet_of_type(
+            visitor, ItemInteractionResultPacket
+        )
         assert result.ok and result.itemId == item.id and result.message == ""
+        assert result.view.kind == ("list" if packet == "item_use" else "text")
     assert not world.transport.packets_to(owner)
     definition = get_item_definition("whiteboard")
     assert (
@@ -73,7 +81,7 @@ async def test_visitors_append_and_remove_by_id_without_losing_other_messages(wo
     stale = await change(world, two, item, "remove", entryId=first["id"])
     assert not stale.ok
     assert item.params["entries"] == [second]
-    assert not world.transport.packets_of_type(owner, WhiteboardResultPacket)
+    assert not world.transport.packets_of_type(owner, ItemInteractionResultPacket)
     sounds = world.transport.packets_of_type(owner, ItemUseSoundPacket)
     assert [(s.itemId, s.sound, s.x, s.y, s.z) for s in sounds] == [
         (item.id, "sounds/whiteboard.ogg", item.x, item.y, item.z)
@@ -268,3 +276,50 @@ def test_whiteboard_interaction_limits_are_published_from_the_definition(world):
         "maxMessageLength": MAX_MESSAGE_LENGTH,
         "secondaryUse": True,
     }
+
+
+@pytest.mark.asyncio
+async def test_whiteboard_views_supply_controls_limits_stable_actions_and_full_state(
+    world,
+):
+    actor = world.join("reader")
+    item = board(world, actor)
+    item.params["entries"] = [{"id": "entry", "text": "Original"}]
+    result = await change(world, actor, item, "read")
+    row = result.view.rows[0]
+    assert row.id == "entry" and row.label == "Original"
+    assert result.view.commands[0].shortcut == "Shift+Enter"
+    await world.server._handle_message(
+        actor,
+        json.dumps(
+            {
+                "type": "item_interaction",
+                "itemId": item.id,
+                "requestId": "entry",
+                "action": row.action.model_dump(),
+            }
+        ),
+    )
+    choices = world.transport.last_packet_of_type(
+        actor, ItemInteractionResultPacket
+    ).view
+    assert [row.label for row in choices.rows] == ["Replace message", "Erase message"]
+    edit = await change(world, actor, item, "edit", **row.action.data)
+    assert (
+        edit.view.kind == "text"
+        and edit.view.maxLength == 255
+        and edit.view.value == "Original"
+    )
+    erase = await change(world, actor, item, "erase", **row.action.data)
+    assert erase.view.kind == "confirm" and erase.view.submit.id == "remove"
+    assert erase.view.submit.data["expectedText"] == "Original"
+    item.params["entries"][0]["text"] = "Changed"
+    assert not (
+        await change(
+            world, actor, item, "replace", text="Mine", **edit.view.submit.data
+        )
+    ).ok
+    item.params["entries"] = [{"id": str(i), "text": "x"} for i in range(20)]
+    full = await change(world, actor, item, "read")
+    assert len(full.view.rows) == 20 and not full.view.commands
+    assert not (await change(world, actor, item, "write")).ok

@@ -46,6 +46,7 @@ pub struct AuthPolicy {
 
 #[derive(Default, Debug)]
 pub struct SessionState {
+    pub item_actions: BTreeMap<String, Vec<Value>>,
     pub auth_policy: Option<AuthPolicy>,
     pub player: Option<Player>,
     pub users: BTreeMap<String, Value>,
@@ -121,6 +122,12 @@ impl SessionState {
                 };
             }
             "auth_permissions" => {
+                if packet["builderMenu"].is_array()
+                    && let Some(welcome) = self.welcome.as_mut()
+                {
+                    welcome["uiDefinitions"]["builderCatalog"]["root"] =
+                        packet["builderMenu"].clone();
+                }
                 self.permissions = permissions(packet);
                 self.admin_actions = if self.authenticated {
                     packet["adminMenuActions"]

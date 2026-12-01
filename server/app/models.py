@@ -230,6 +230,31 @@ class ItemAddPacket(BasePacket):
     itemType: str = Field(min_length=1)
 
 
+class ItemActionsPacket(BasePacket):
+    """Request the current player's applicable actions, optionally on nearby items."""
+
+    type: Literal["item_actions"]
+    requestId: str = Field(min_length=1, max_length=128)
+    itemId: str | None = None
+    nearby: bool = False
+
+
+class ItemActionDescriptor(BaseModel):
+    """One stable action presented by both client implementations."""
+
+    id: str
+    label: str
+    tooltip: str
+
+
+class ItemActionsResultPacket(BasePacket):
+    """Correlated action projection for each requested item."""
+
+    type: Literal["item_actions_result"] = "item_actions_result"
+    requestId: str
+    items: dict[str, list[ItemActionDescriptor]]
+
+
 class ItemPickupPacket(BasePacket):
     type: Literal["item_pickup"]
     itemId: str
@@ -286,26 +311,61 @@ class ItemUsePacket(BasePacket):
     itemId: str
 
 
-class WhiteboardActionPacket(BasePacket):
-    """Request one shared whiteboard message mutation."""
+class ItemInteractionAction(BaseModel):
+    """Opaque plugin action, echoed unchanged by presentation clients."""
 
-    type: Literal["whiteboard_action"]
+    id: str = Field(min_length=1, max_length=128)
+    data: dict[str, str] = Field(default_factory=dict, max_length=16)
+
+
+class ItemInteractionRow(BaseModel):
+    """Accessible row or shortcut in a server-authored interaction."""
+
+    id: str
+    label: str
+    tooltip: str
+    action: ItemInteractionAction
+    shortcut: str = ""
+
+
+class ItemInteractionView(BaseModel):
+    """Common list, text entry and default-No confirmation presentation."""
+
+    id: str
+    kind: Literal["list", "text", "confirm"]
+    title: str
+    message: str = ""
+    rows: list[ItemInteractionRow] = Field(default_factory=list)
+    commands: list[ItemInteractionRow] = Field(default_factory=list)
+    back: ItemInteractionAction | None = None
+    refresh: ItemInteractionAction | None = None
+    submit: ItemInteractionAction | None = None
+    value: str = ""
+    maxLength: int = Field(default=1000, ge=1, le=10000)
+    submitLabel: str = "Save"
+    label: str = "Text"
+
+
+class ItemInteractionPacket(BasePacket):
+    """Return an opaque action selected from a plugin-authored view."""
+
+    type: Literal["item_interaction"]
     itemId: str
     requestId: str = Field(min_length=1, max_length=128)
-    action: Literal["add", "replace", "remove"]
-    text: str | None = None
-    entryId: str | None = None
-    expectedText: str | None = None
+    action: ItemInteractionAction
+    value: str | None = Field(default=None, max_length=10000)
 
 
-class WhiteboardResultPacket(BasePacket):
-    """Acknowledge one message mutation only to its requester."""
+class ItemInteractionResultPacket(BasePacket):
+    """Correlated interaction feedback and the next accessible view."""
 
-    type: Literal["whiteboard_result"]
+    type: Literal["item_interaction_result"]
     itemId: str
-    requestId: str
+    requestId: str | None = None
     ok: bool
-    message: str
+    message: str = ""
+    view: ItemInteractionView | None = None
+    close: bool = False
 
 
 class ElevatorSelectFloorPacket(BasePacket):
@@ -337,12 +397,22 @@ class ItemPianoRecordingPacket(BasePacket):
     ]
 
 
+class ItemFieldEdit(BaseModel):
+    """An absolute edit of a revision, or a relative edit of the current value."""
+
+    field: str = Field(min_length=1, max_length=80)
+    operation: Literal["set", "previous", "next", "pageUp", "pageDown"]
+    value: str | int | float | bool | None = None
+    expectedVersion: int | None = Field(default=None, ge=0)
+
+
 class ItemUpdatePacket(BasePacket):
     type: Literal["item_update"]
     itemId: str
     requestId: str | None = Field(default=None, max_length=128)
     title: str | None = Field(default=None, max_length=80)
     params: dict | None = None
+    fieldEdit: ItemFieldEdit | None = None
 
 
 class StructureAddWallPacket(BasePacket):
@@ -497,6 +567,9 @@ class RegionUpdatePacket(BasePacket):
     requestId: str | None = None
     regionId: str
     name: str | None = Field(default=None, max_length=100)
+    field: str | None = Field(default=None, min_length=1, max_length=80)
+    value: str | int | float | bool | None = None
+    expectedRevision: str | None = Field(default=None, min_length=1, max_length=128)
 
 
 class RegionResizePacket(BasePacket):
@@ -525,6 +598,7 @@ class RegionDeletePacket(BasePacket):
     type: Literal["region_delete"]
     requestId: str | None = None
     regionId: str
+    expectedRevision: str | None = Field(default=None, min_length=1, max_length=128)
 
 
 class TravelatorAuthoringPacket(BasePacket):
@@ -616,6 +690,9 @@ class PlatformUpdatePacket(BasePacket):
         pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]*$",
     )
     teleportable: bool | None = None
+    field: str | None = Field(default=None, min_length=1, max_length=80)
+    value: str | int | float | bool | None = None
+    expectedRevision: str | None = Field(default=None, min_length=1, max_length=128)
 
 
 class PlatformDeletePacket(BasePacket):
@@ -624,6 +701,7 @@ class PlatformDeletePacket(BasePacket):
     type: Literal["platform_delete"]
     requestId: str | None = Field(default=None, max_length=128)
     platformId: str
+    expectedRevision: str | None = Field(default=None, min_length=1, max_length=128)
 
 
 class CheckpointActionPacket(BasePacket):
@@ -701,6 +779,7 @@ ClientPacket = (
     | PingPacket
     | ItemAddPacket
     | ItemDuplicatePacket
+    | ItemActionsPacket
     | ItemPickupPacket
     | ItemDropPacket
     | ItemDeletePacket
@@ -709,7 +788,7 @@ ClientPacket = (
     | ItemHandPacket
     | ItemHandTargetsPacket
     | ItemUsePacket
-    | WhiteboardActionPacket
+    | ItemInteractionPacket
     | ItemSecondaryUsePacket
     | ElevatorSelectFloorPacket
     | ItemPianoNotePacket
@@ -807,6 +886,7 @@ class AuthPermissionsPacket(BasePacket):
     type: Literal["auth_permissions"]
     role: str
     permissions: list[str]
+    builderMenu: list[dict[str, str]] | None = None
     adminMenuActions: list[dict[str, str]] | None = None
 
 
@@ -909,6 +989,15 @@ class NicknameResultPacket(BasePacket):
     reason: str | None = None
 
 
+class ElevatorAcousticPhase(BaseModel):
+    """A server-sampled door timeline, advanced locally after receipt."""
+
+    id: int
+    state: Literal["opening", "arriving", "closing"]
+    elapsedMs: int = Field(ge=0)
+    durationMs: float = Field(gt=0)
+
+
 class WorldItem(BaseModel):
     id: str
     type: str = Field(min_length=1)
@@ -932,6 +1021,8 @@ class WorldItem(BaseModel):
     params: dict
     carrierId: str | None = None
     display: dict[str, str] | None = None
+    elevatorAcousticPhase: ElevatorAcousticPhase | None = None
+    editorFields: list[dict] | None = None
     occupiedOffsets: list[dict[str, int]] = Field(
         default_factory=lambda: [{"x": 0, "y": 0}]
     )
@@ -994,6 +1085,13 @@ class FootstepSet(BaseModel):
     urls: list[str]
 
 
+class BuilderProjection(BaseModel):
+    """Current server-owned editor fields and an opaque entity revision."""
+
+    revision: str
+    fields: list[dict]
+
+
 class Platform(BaseModel):
     """One named flat standing surface with inclusive integer coordinates."""
 
@@ -1011,6 +1109,7 @@ class Platform(BaseModel):
         pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]*$",
     )
     teleportable: bool = True
+    editor: BuilderProjection | None = None
 
     def contains(self, x: int, y: int, z: int) -> bool:
         """Return whether the cell lies on this platform, including its edges."""
@@ -1089,6 +1188,7 @@ class NamedRegion(BaseModel):
     startY: WorldCoordinate
     endX: WorldCoordinate
     endY: WorldCoordinate
+    editor: BuilderProjection | None = None
 
 
 class Travelator(BaseModel):
@@ -1195,6 +1295,7 @@ class AmbianceActionResultPacket(BasePacket):
 
 class ItemActionResultPacket(BasePacket):
     type: Literal["item_action_result"]
+    acceptedField: dict | None = None
     ok: bool
     action: Literal[
         "add",
@@ -1301,6 +1402,16 @@ class ItemPianoStatusPacket(BasePacket):
         "playback_stopped",
     ]
     recordingState: Literal["idle", "recording", "paused", "playback"] | None = None
+
+
+class ElevatorPassengerPacket(BasePacket):
+    """One passenger crossing announced only to cabin and landing listeners."""
+
+    type: Literal["elevator_passenger"] = "elevator_passenger"
+    itemId: str
+    playerId: str
+    event: Literal["entered", "left"]
+    message: str
 
 
 class ItemElevatorStatusPacket(BasePacket):
