@@ -1,5 +1,13 @@
 import characterNames from './characterNames.json';
 
+function previousIndex(value: string, index: number): number {
+  return index - (index >= 2 && (value.codePointAt(index - 2) ?? 0) > 0xffff ? 2 : 1);
+}
+
+function nextIndex(value: string, index: number): number {
+  return index + ((value.codePointAt(index) ?? 0) > 0xffff ? 2 : 1);
+}
+
 export function applyTextInput(
   key: string,
   currentString: string,
@@ -11,25 +19,25 @@ export function applyTextInput(
   const lowerKey = key.toLowerCase();
 
   if (lowerKey === 'arrowleft') {
-    newCursorPos = Math.max(0, cursorPos - 1);
+    newCursorPos = Math.max(0, previousIndex(currentString, cursorPos));
   } else if (lowerKey === 'arrowright') {
-    newCursorPos = Math.min(newString.length, cursorPos + 1);
+    newCursorPos = Math.min(newString.length, nextIndex(currentString, cursorPos));
   } else if (lowerKey === 'backspace') {
     if (cursorPos > 0) {
-      newString = newString.slice(0, cursorPos - 1) + newString.slice(cursorPos);
-      newCursorPos = cursorPos - 1;
+      newString = newString.slice(0, previousIndex(currentString, cursorPos)) + newString.slice(cursorPos);
+      newCursorPos = previousIndex(currentString, cursorPos);
     }
   } else if (lowerKey === 'delete') {
     if (cursorPos < newString.length) {
-      newString = newString.slice(0, cursorPos) + newString.slice(cursorPos + 1);
+      newString = newString.slice(0, cursorPos) + newString.slice(nextIndex(currentString, cursorPos));
     }
   } else if (lowerKey === 'home') {
     newCursorPos = 0;
   } else if (lowerKey === 'end') {
     newCursorPos = newString.length;
-  } else if (key.length === 1 && newString.length < maxLength) {
+  } else if (Array.from(key).length === 1 && Array.from(newString).length < maxLength) {
     newString = newString.slice(0, cursorPos) + key + newString.slice(cursorPos);
-    newCursorPos = cursorPos + 1;
+    newCursorPos = cursorPos + key.length;
   }
 
   return { newString, newCursorPos };
@@ -47,7 +55,7 @@ export function shouldReplaceCurrentText(
   if (code === 'Backspace' || code === 'Delete') {
     return { replaceTextOnNextType: false, shouldReplace: false };
   }
-  if (key.length === 1) {
+  if (Array.from(key).length === 1) {
     return { replaceTextOnNextType: false, shouldReplace: true };
   }
   return { replaceTextOnNextType: true, shouldReplace: false };
@@ -73,7 +81,7 @@ export function applyPastedText(
     return { handled: true, newString: currentString, newCursorPos: cursorPos, replaceTextOnNextType };
   }
   if (replaceTextOnNextType) {
-    const replacement = text.slice(0, maxLength);
+    const replacement = Array.from(text).slice(0, maxLength).join('');
     return {
       handled: true,
       newString: replacement,
@@ -81,11 +89,11 @@ export function applyPastedText(
       replaceTextOnNextType: false,
     };
   }
-  const available = Math.max(0, maxLength - currentString.length);
+  const available = Math.max(0, maxLength - Array.from(currentString).length);
   if (available <= 0) {
     return { handled: true, newString: currentString, newCursorPos: cursorPos, replaceTextOnNextType: false };
   }
-  const insert = text.slice(0, available);
+  const insert = Array.from(text).slice(0, available).join('');
   return {
     handled: true,
     newString: currentString.slice(0, cursorPos) + insert + currentString.slice(cursorPos),
@@ -111,7 +119,7 @@ function isWordCharacter(ch: string): boolean {
 
 export function moveCursorWordLeft(text: string, cursorPos: number): number {
   if (cursorPos <= 0) return 0;
-  let pos = cursorPos - 1;
+  let pos = previousIndex(text, cursorPos);
   while (pos > 0 && !isWordCharacter(text[pos])) pos -= 1;
   while (pos > 0 && isWordCharacter(text[pos - 1])) pos -= 1;
   return pos;
@@ -131,7 +139,7 @@ function wordAtCursor(text: string, cursorPos: number): string | null {
   }
   let start = cursorPos;
   while (start > 0 && isWordCharacter(text[start - 1])) start -= 1;
-  let end = cursorPos + 1;
+  let end = nextIndex(text, cursorPos);
   while (end < text.length && isWordCharacter(text[end])) end += 1;
   return text.slice(start, end);
 }
@@ -145,7 +153,7 @@ export function describeCharacter(ch: string): string {
 export function describeCursorCharacter(text: string, cursorPos: number): string | null {
   if (cursorPos < 0 || cursorPos > text.length) return null;
   if (cursorPos === text.length) return 'space';
-  return describeCharacter(text[cursorPos]);
+  return describeCharacter(text.slice(cursorPos, nextIndex(text, cursorPos)));
 }
 
 export function describeCursorWordOrCharacter(text: string, cursorPos: number): string | null {
@@ -157,10 +165,10 @@ export function describeCursorWordOrCharacter(text: string, cursorPos: number): 
 
 export function describeBackspaceDeletedCharacter(text: string, cursorPos: number): string | null {
   if (cursorPos <= 0 || cursorPos > text.length) return null;
-  return describeCharacter(text[cursorPos - 1]);
+  return describeCharacter(text.slice(previousIndex(text, cursorPos), cursorPos));
 }
 
 export function describeDeleteDeletedCharacter(text: string, cursorPos: number): string | null {
   if (cursorPos < 0 || cursorPos >= text.length) return null;
-  return describeCharacter(text[cursorPos]);
+  return describeCharacter(text.slice(cursorPos, nextIndex(text, cursorPos)));
 }

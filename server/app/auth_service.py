@@ -17,7 +17,7 @@ import time
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
 
-from .names import normalize_username
+from .names import normalize_nickname, normalize_username
 
 
 SESSION_TTL_MS = 14 * 24 * 60 * 60 * 1000
@@ -918,11 +918,9 @@ class AuthService:
         self._db_commit()
 
     def set_last_nickname(self, user_id: str, nickname: str) -> None:
-        """Persist the most recent nickname for one user."""
+        """Persist a canonical display nickname, rejecting invalid names before writing."""
 
-        cleaned = nickname.strip()
-        if not cleaned:
-            return
+        cleaned = normalize_nickname(nickname)
         try:
             user_id_value = int(user_id)
         except (TypeError, ValueError):

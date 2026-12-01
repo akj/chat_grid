@@ -78,7 +78,6 @@ function setupHarness(options: HarnessOptions = {}) {
       instructions: element<HTMLDivElement>('instructions'),
       audioInputSelect: element<HTMLSelectElement>('audioInputSelect'),
     },
-    sanitizeName: (value) => value.trim(),
     updateStatus: (message) => statusMessages.push(message),
     updateConnectAvailability,
     mediaIsConnecting,

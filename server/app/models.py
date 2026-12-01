@@ -6,6 +6,8 @@ from typing import Annotated, Literal, TypeAlias
 
 from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, StrictInt
 
+from .names import CHAT_COMPOSE_MAX_LENGTH, CHAT_MESSAGE_MAX_LENGTH
+
 COORDINATE_LIMIT = 1_000_000
 WorldCoordinate: TypeAlias = Annotated[
     StrictInt, Field(ge=-COORDINATE_LIMIT, le=COORDINATE_LIMIT)
@@ -74,12 +76,12 @@ class TeleportTargetResultPacket(BasePacket):
 
 class UpdateNicknamePacket(BasePacket):
     type: Literal["update_nickname"]
-    nickname: str = Field(min_length=1, max_length=32)
+    nickname: str = Field(max_length=CHAT_COMPOSE_MAX_LENGTH)
 
 
 class ChatMessagePacket(BasePacket):
     type: Literal["chat_message"]
-    message: str = Field(min_length=1, max_length=500)
+    message: str = Field(min_length=1, max_length=CHAT_MESSAGE_MAX_LENGTH)
 
 
 class ChatSubmitPacket(BasePacket):
@@ -87,7 +89,7 @@ class ChatSubmitPacket(BasePacket):
 
     type: Literal["chat_submit"]
     requestId: str = Field(min_length=1, max_length=128)
-    message: str = Field(max_length=4096)
+    message: str = Field(max_length=CHAT_COMPOSE_MAX_LENGTH)
     privateOnly: bool = False
     targetId: str | None = Field(default=None, min_length=1, max_length=128)
 
@@ -108,7 +110,7 @@ class PrivateRecipientLookupPacket(BasePacket):
 
     type: Literal["private_recipient_lookup"]
     requestId: str = Field(min_length=1, max_length=128)
-    nickname: str = Field(min_length=1, max_length=128)
+    nickname: str = Field(max_length=CHAT_COMPOSE_MAX_LENGTH)
 
 
 class PrivateMessagePacket(BasePacket):
@@ -116,7 +118,7 @@ class PrivateMessagePacket(BasePacket):
 
     type: Literal["private_message"]
     targetId: str = Field(min_length=1, max_length=128)
-    message: str = Field(min_length=1, max_length=500)
+    message: str = Field(min_length=1, max_length=CHAT_MESSAGE_MAX_LENGTH)
 
 
 class AuthRegisterPacket(BasePacket):

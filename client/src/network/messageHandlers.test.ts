@@ -31,6 +31,7 @@ function setupRemoteMovement() {
     ensurePeer: vi.fn(),
     setPeerPosition: vi.fn(),
     setListenerPosition: vi.fn(),
+    setPeerNickname: vi.fn(),
   };
   const provided = {
     handleLocalPosition,
@@ -414,6 +415,16 @@ describe('local facing announcements', () => {
 });
 
 describe('remote movement audio', () => {
+  it('displays the exact canonical nickname supplied by the grid', async () => {
+    const { handler, state, updateStatus, audioUiConfirm } = setupRemoteMovement();
+    await handler({ type: 'update_nickname', id: 'peer-1', nickname: '<É> 👩‍💻' });
+    expect(state.peers.get('peer-1')?.nickname).toBe('<É> 👩‍💻');
+    await handler({ type: 'nickname_result', accepted: true, requestedNickname: ' <É> ', effectiveNickname: '<É>' });
+    expect(state.player.nickname).toBe('<É>');
+    expect(updateStatus).toHaveBeenCalledExactlyOnceWith('<É>');
+    expect(audioUiConfirm).toHaveBeenCalledOnce();
+  });
+
   it('routes footsteps with the authoritative peer acoustic zone', async () => {
     const { handler, playWorldSound, state } = setupRemoteMovement();
 

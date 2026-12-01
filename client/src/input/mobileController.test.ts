@@ -164,6 +164,17 @@ beforeEach(() => {
 });
 
 describe('mobile controls', () => {
+  it('accepts 500 supplementary characters through the real chat input', () => {
+    const harness = setupHarness();
+    element<HTMLButtonElement>('chat').click();
+    const input = element<HTMLInputElement>('textInput');
+    expect(input.maxLength).toBe(1000);
+    input.value = '😀'.repeat(501);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    expect(harness.getTextValue()).toBe('😀'.repeat(500));
+    expect(input.value).toBe(harness.getTextValue());
+  });
+
   it('opens native chat entry and submits through the shared mode dispatcher', () => {
     const harness = setupHarness();
 

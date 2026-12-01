@@ -195,6 +195,13 @@ export const welcomeMessageSchema = z.object({
   worldConfig: z
     .object({
       gridSize: z.number().int().positive(),
+      textPolicy: z.object({
+        nicknameMaxLength: z.number().int().positive(),
+        nicknameInputMaxLength: z.number().int().positive(),
+        messageMaxLength: z.number().int().positive(),
+        composeMaxLength: z.number().int().positive(),
+        lengthUnit: z.literal('unicodeCodePoints'),
+      }).optional(),
       movementTickMs: z.number().int().positive().optional(),
       movementMaxStepsPerTick: z.number().int().positive().optional(),
       floors: z.array(
@@ -399,7 +406,7 @@ export const teleportCompleteSchema = z.object({
 export const updateNicknameSchema = z.object({
   type: z.literal('update_nickname'),
   id: z.string(),
-  nickname: z.string().min(1).max(32),
+  nickname: z.string().min(1),
 });
 
 export const userLeftSchema = z.object({

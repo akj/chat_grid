@@ -291,3 +291,8 @@ validates the step, and tags accepted position packets with the movement cause.
 Only changed, confirmed walking/belt positions produce local arrival feedback.
 This keeps rate-limit corrections and repeated packets from replaying footsteps
 or item/door discovery. Native footsteps also require the canonical walking tag.
+Nickname editing submits the draft to the server for canonicalization. The
+server validates and reserves stored display names before welcome, using the
+same Unicode lookup key for duplicate checks and private-message addressing.
+Clients use welcome text-policy limits and display canonical nickname packets
+without local character removal or truncation.

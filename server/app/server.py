@@ -33,8 +33,14 @@ from . import builder_authoring, rectangle_editor
 from .auth_service import AuthError, AuthService, AuthSession, VerifiedLogin
 from .chat_submission import parse_chat_submission
 from .teleport_targets import TeleportTargetRuntime, TeleportTargetCallbacks
-from .names import nickname_key, normalize_username
 from .media_authorization import MediaAuthorization, TOKEN_TTL_SECONDS
+from .names import (
+    NICKNAME_MAX_LENGTH,
+    TEXT_POLICY,
+    nickname_key,
+    normalize_nickname,
+    normalize_username,
+)
 from .acoustic_zones import (
     client_acoustic_zone_id,
     client_position_packet,
@@ -946,10 +952,12 @@ class SignalingServer:
     def _is_nickname_taken(
         self, nickname: str, exclude_client_id: str | None = None
     ) -> bool:
-        """Check whether nickname is already used by another active client."""
+        """Check active and authenticated reservations using the canonical lookup key."""
 
         wanted = nickname_key(nickname)
-        for other in self.clients.values():
+        for other in {**self.clients, **self.authenticated_clients}.values():
+            if other.revoked:
+                continue
             if exclude_client_id is not None and other.id == exclude_client_id:
                 continue
             if nickname_key(other.nickname) == wanted:
@@ -1539,6 +1547,7 @@ class SignalingServer:
             **public_world(self),
             worldConfig={
                 "gridSize": self.grid_size,
+                "textPolicy": TEXT_POLICY,
                 "movementTickMs": self.movement_tick_ms,
                 "movementMaxStepsPerTick": self.movement_max_steps_per_tick,
                 "floors": [
@@ -1599,9 +1608,26 @@ class SignalingServer:
                 ),
             )
 
+    def _prepare_client_nickname(self, client: ClientConnection) -> None:
+        """Reserve and persist canonical spelling before any identity packet is sent."""
+        try:
+            nickname = normalize_nickname(client.nickname)
+        except ValueError:
+            nickname = normalize_nickname(client.username or "User")
+        base = nickname
+        suffix = 1
+        while self._is_nickname_taken(nickname, exclude_client_id=client.id):
+            suffix += 1
+            ending = f" ({suffix})"
+            nickname = base[: NICKNAME_MAX_LENGTH - len(ending)] + ending
+        if nickname != client.nickname and client.user_id:
+            self.auth_service.set_last_nickname(client.user_id, nickname)
+        client.nickname = nickname
+
     async def _send_authenticated_welcome(self, client: ClientConnection) -> None:
         """Prepare authenticated client state and send welcome before world activation."""
 
+        self._prepare_client_nickname(client)
         saved_x = getattr(client, "saved_x", None)
         saved_y = getattr(client, "saved_y", None)
         saved_z = getattr(client, "saved_z", None)
@@ -1785,6 +1811,7 @@ class SignalingServer:
             client.permissions = set(session.user.permissions)
             client.session_token = session.token
             client.nickname = session.user.last_nickname or client.nickname
+            self._prepare_client_nickname(client)
             client.saved_x = session.user.last_x
             client.saved_y = session.user.last_y
             client.saved_z = session.user.last_z
@@ -3820,8 +3847,9 @@ class SignalingServer:
                     ),
                 )
                 return
-            requested_nickname = packet.nickname.strip()
-            if not requested_nickname:
+            try:
+                requested_nickname = normalize_nickname(packet.nickname)
+            except ValueError as exc:
                 await self.delivery.send(
                     client,
                     NicknameResultPacket(
@@ -3829,7 +3857,7 @@ class SignalingServer:
                         accepted=False,
                         requestedNickname=packet.nickname,
                         effectiveNickname=client.nickname,
-                        reason="Nickname is required.",
+                        reason=str(exc),
                     ),
                 )
                 return
@@ -4074,7 +4102,10 @@ class SignalingServer:
         self, client: ClientConnection, nickname: str
     ) -> tuple[ClientConnection | None, str | None]:
         """Match one full current nickname using the shared canonical name rules."""
-        wanted = nickname_key(nickname)
+        try:
+            wanted = nickname_key(normalize_nickname(nickname))
+        except ValueError as exc:
+            return None, str(exc)
         matches = [
             peer
             for peer in self.clients.values()
