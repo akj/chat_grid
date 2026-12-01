@@ -160,6 +160,23 @@ async fn real_room_positions_and_filters_remote_pcm() {
     }
     let (left, right) = energy(&mut pcm);
     assert!(left + right < 0.01, "Muted microphone still audible");
+    // Both real SFU participants are still connected for the grid's grant checks.
+    let status = std::process::Command::new("uv")
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .args([
+            "run",
+            "--project",
+            "../server",
+            "--frozen",
+            "python",
+            "scripts/check_voice_grants.py",
+        ])
+        .status()
+        .expect("start the grid's LiveKit grant smoke test");
+    assert!(
+        status.success(),
+        "grid media grants were not enforced by the SFU"
+    );
     replacement.disconnect_device();
     drop(voice);
     tone.abort();

@@ -110,6 +110,8 @@ def main():
                     CHATGRID_TEST_VOICE_URL=f"ws://127.0.0.1:{port}",
                     CHATGRID_TEST_VOICE_SENDER=token(secret, "speaker"),
                     CHATGRID_TEST_VOICE_RECEIVER=token(secret, "listener"),
+                    CHATGRID_TEST_VOICE_API_SECRET=secret,
+                    PYTHONPATH=str(desktop.parent / "server"),
                 )
                 subprocess.run(
                     [
