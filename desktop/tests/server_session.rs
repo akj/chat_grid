@@ -114,8 +114,13 @@ fn real_server_registration_login_movement_and_chat() {
         "Server must reject changing floors by sending coordinates"
     );
     let token = result["sessionToken"].as_str().unwrap();
-    session.disconnect();
-    drop(session);
+    {
+        let (observer, mut presence) = register(&url, "reconnect_observer");
+        session.disconnect();
+        drop(session);
+        // Closing the local socket can precede the server retiring its presence.
+        while wait_for(&observer, &mut presence, "user_left")["id"] != initial.id {}
+    }
     let session = Session::connect(&url).unwrap();
     let mut state = SessionState::default();
     wait_for(&session, &mut state, "auth_required");
