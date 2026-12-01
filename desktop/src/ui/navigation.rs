@@ -1017,7 +1017,7 @@ impl App {
                 });
             }
         }
-        if kind == "item_interaction_result" {
+        if matches!(kind, "item_interaction_result" | "item_session_closed") {
             self.present_interaction(packet);
         }
         self.reconcile_interaction();

@@ -12,7 +12,7 @@ function setup(kind = 'whiteboard') {
   const status = vi.fn(), send = vi.fn(), applyTextInputEdit = vi.fn();
   const confirmation = createConfirmationController({ state, announceMenuEntry: status, updateStatus: status, blip: vi.fn(), cancel: vi.fn() });
   const controller = createInteractionController({ state, send, status, confirm: confirmation.open, closeConfirmation: confirmation.close, blip: vi.fn(), cancel: vi.fn(), applyTextInputEdit, setReplaceTextOnNextType: vi.fn() });
-  const show = (view: unknown, requestId?: string, ok = true, message = '') => controller.result({ type: 'item_interaction_result', itemId: 'item', requestId, ok, message, view: view ? itemInteractionViewSchema.parse(view) : null, close: false });
+  const show = (view: unknown, requestId?: string, ok = true, message = '') => controller.result({ type: 'item_interaction_result', itemId: 'item', requestId, ok, message, sessionId: 'session', view: view ? itemInteractionViewSchema.parse(view) : null, close: false });
   const input = (code: string, key = '', shiftKey = false) => controller.handleInput(state.mode, { code, key, shiftKey, ctrlKey: false });
   return { state, item, status, send, controller, show, input, confirmation, applyTextInputEdit };
 }
@@ -71,6 +71,8 @@ describe('server-authored ordinary interactions', () => {
     t.show({ id: 'erase', kind: 'confirm', title: 'Erase?', submit: { id: 'erase' } });
     t.state.items.delete('item');
     t.controller.reconcile();
+    expect(t.state.mode).toBe('confirmYesNo');
+    t.controller.closed({ type: 'item_session_closed', kind: 'interaction', itemId: 'item', sessionId: 'session', reason: '' });
     expect(t.state.mode).toBe('normal');
     t.confirmation.handleInput('ArrowDown', '');
     t.confirmation.handleInput('Enter', '');
@@ -98,5 +100,44 @@ describe('server-authored ordinary interactions', () => {
     t.show(list, 'interaction-1');
     t.input('Escape');
     expect(t.state.mode).toBe('normal');
+  });
+});
+
+
+describe('authoritative interaction lifecycle', () => {
+  it('retains a multisquare view until the matching server close, ignoring old sessions', () => {
+    const t = setup('widget');
+    t.item.endX = t.item.x + 2;
+    t.show(list);
+    t.state.player.x++; t.controller.reconcile();
+    expect(t.state.mode).toBe('itemInteraction');
+    t.state.player.x += 20; t.controller.reconcile();
+    expect(t.state.mode).toBe('itemInteraction');
+    t.controller.closed({ type: 'item_session_closed', kind: 'interaction', itemId: 'item', sessionId: 'old', reason: '' });
+    expect(t.state.mode).toBe('itemInteraction');
+    t.controller.closed({ type: 'item_session_closed', kind: 'interaction', itemId: 'item', sessionId: 'session', reason: 'Unavailable.' });
+    expect(t.state.mode).toBe('normal');
+    expect(t.send).not.toHaveBeenCalled();
+    expect(t.status).toHaveBeenLastCalledWith('Unavailable.');
+  });
+  it('keeps a remote property draft when an older interaction is revoked', () => {
+    const t = setup(); t.show(list);
+    t.state.mode = 'itemPropertyEdit'; t.state.nicknameInput = 'Unsaved title'; t.state.cursorPos = 4;
+    t.controller.closed({ type: 'item_session_closed', kind: 'interaction', itemId: 'item', sessionId: 'session', reason: '' });
+    expect(t.state.mode).toBe('itemPropertyEdit'); expect(t.state.nicknameInput).toBe('Unsaved title'); expect(t.state.cursorPos).toBe(4);
+  });
+  it('does not refresh or reopen a background interaction over a property draft', () => {
+    const t = setup(); t.show({ ...list, refresh: { id: 'read' } }); t.input('Enter');
+    t.state.mode = 'itemPropertyEdit'; t.state.nicknameInput = 'Unsaved title';
+    t.show(list, 'interaction-1');
+    expect(t.state.mode).toBe('itemPropertyEdit'); expect(t.state.nicknameInput).toBe('Unsaved title');
+    t.send.mockClear(); t.item.version++; t.controller.reconcile();
+    expect(t.send).not.toHaveBeenCalled();
+  });
+  it('sends the session identity on action and exit, once only', () => {
+    const t = setup(); t.show(list); t.input('Enter');
+    expect(t.send).toHaveBeenLastCalledWith(expect.objectContaining({ sessionId: 'session' }));
+    t.show(list, 'interaction-1'); t.input('Escape'); t.controller.reset();
+    expect(t.send.mock.calls.filter(([packet]) => packet.type === 'item_session_exit')).toEqual([[{ type: 'item_session_exit', itemId: 'item', sessionId: 'session' }]]);
   });
 });

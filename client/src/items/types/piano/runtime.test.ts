@@ -79,7 +79,7 @@ function setup() {
     openHelpViewer: vi.fn(),
     getWallAcousticMix: vi.fn(() => ({ gain: 1, lowpassHz: 20_000 })),
   });
-  return { audio, controller, item, items, listener, signalingSend, requestPropertyChange, transmission, updateSpatialAudio };
+  return { state, audio, controller, item, items, listener, signalingSend, requestPropertyChange, transmission, updateSpatialAudio };
 }
 
 beforeEach(() => {
@@ -275,4 +275,25 @@ it('routes presets and octave shortcuts through the shared accepted-property que
   await controller.startUseMode(item.id);
   expect(context.isCurrent()).toBe(false);
   expect(piano.MockPianoSynth.instances[0].noteOn).not.toHaveBeenCalled();
+});
+
+
+describe('server-owned piano session lifetime', () => {
+  it('ignores stale closure and preserves a remote property editor on current closure', async () => {
+    const { controller, item, state, signalingSend } = setup();
+    await controller.startUseMode(item.id, 'fresh');
+    controller.onSessionClosed({ kind: 'piano', itemId: item.id, sessionId: 'old', reason: '' });
+    expect(state.mode).toBe('pianoUse');
+    (state as { mode: string }).mode = 'itemPropertyEdit';
+    controller.onSessionClosed({ kind: 'piano', itemId: item.id, sessionId: 'fresh', reason: '' });
+    expect(state.mode).toBe('itemPropertyEdit');
+    expect(signalingSend).not.toHaveBeenCalled();
+    controller.stopUseMode(); expect(signalingSend).not.toHaveBeenCalled();
+  });
+  it('sends an addressed exit once when the player leaves piano mode', async () => {
+    const { controller, item, signalingSend } = setup();
+    await controller.startUseMode(item.id, 'fresh');
+    controller.stopUseMode(false); controller.stopUseMode(false);
+    expect(signalingSend.mock.calls).toEqual([[{ type: 'item_session_exit', itemId: item.id, sessionId: 'fresh' }]]);
+  });
 });

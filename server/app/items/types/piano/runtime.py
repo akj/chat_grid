@@ -1021,6 +1021,11 @@ class PianoRuntime:
                 itemId=item_id,
                 event=event,
                 recordingState=recording_state,
+                sessionId=client.item_session.id
+                if client.item_session is not None
+                and client.item_session.kind == "piano"
+                and client.item_session.item_id == item_id
+                else None,
             ),
         )
 
@@ -1050,6 +1055,27 @@ class PianoRuntime:
         for item_id, session in list(self.recording_state_by_item.items()):
             if session.get("ownerClientId") == client.id:
                 await self._finalize_piano_recording(item_id)
+
+    async def release_client_item(self, client: ClientConnection, item_id: str) -> None:
+        """Release only this session's notes and owned runtime before its UI closes."""
+        keys = list(self.active_keys_by_client.get(client.id, ()))
+        for active_item, key_id in keys:
+            if active_item == item_id:
+                await self.handle_note(
+                    client,
+                    ItemPianoNotePacket(
+                        type="item_piano_note",
+                        itemId=item_id,
+                        keyId=key_id,
+                        midi=0,
+                        on=False,
+                    ),
+                )
+        if self.demo_owner_by_item.get(item_id) == client.id:
+            self._cancel_piano_playback(item_id)
+        session = self.recording_state_by_item.get(item_id)
+        if session is not None and session.get("ownerClientId") == client.id:
+            await self._finalize_piano_recording(item_id)
 
     def shutdown(self) -> Awaitable[None]:
         """Cancel and await all active piano background tasks."""

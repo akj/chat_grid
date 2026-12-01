@@ -276,6 +276,23 @@ path. Read-only navigation does not consume the edit budget. Message conflict
 context stays unchanged while a text or confirmation view is open. The shared
 `client/src/items/fixtures/ordinary-interaction.json` and a test-only review-note plugin
 exercise a second interaction without another production client mode.
+Opened ordinary views and piano mode have one server-issued session ID per
+connection. Typed deliveries for that actor's confirmed position, the active
+item's upsert/removal, or changed permissions recheck canonical availability.
+Walking between squares of the same widget keeps its view; leaving its footprint,
+entering an incompatible cabin, moving/removing the item, or losing item-use
+permission closes it. A server-only `requiresProximity` view policy can opt an
+ordinary interaction into remote use. Property editors are separate remote
+sessions and keep their unsaved drafts.
+
+Closures and explicit exits carry the exact session ID, so old messages and late
+native dialog responses cannot close or submit against a reopened view. Close,
+reset, replacement and disconnect clear identity before piano note/recording
+cleanup awaits. Cleanup releases accepted notes even after permission revocation,
+without recursively closing the session when finalizing a recording updates its
+item. Clients render the targeted closure rather than infer its validity from
+local coordinates; no polling or per-frame requests are required.
+
 Platform and region public snapshots attach transient server editor projections.
 Existing editor writes carry the displayed entity revision and a semantic scalar
 field. The server checks that revision before applying canonical geometry and

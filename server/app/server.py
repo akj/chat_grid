@@ -148,6 +148,9 @@ from .models import (
     LiveKitTokenRequestPacket,
     NicknameResultPacket,
     LocatePacket,
+    BroadcastPositionPacket,
+    ItemUpsertPacket,
+    ItemRemovePacket,
     PingPacket,
     PongPacket,
     RemoteUser,
@@ -171,6 +174,7 @@ from .models import (
     WelcomeReadyPacket,
     WelcomePacket,
     WorldRestoredPacket,
+    TeleportTransitionPacket,
     WallStructure,
     WorldSoundPacket,
     WorldItem,
@@ -465,6 +469,18 @@ class SignalingServer:
             publish=self._publish_door_wall,
             notify=self.delivery.send,
             sound=self._play_door_sound,
+        )
+        self.delivery.register_projection(
+            (
+                BroadcastPositionPacket,
+                ItemUpsertPacket,
+                ItemRemovePacket,
+                TeleportTransitionPacket,
+                AuthPermissionsPacket,
+                WorldRestoredPacket,
+                SessionReplacedPacket,
+            ),
+            self.item_runtime.item_sessions.project,
         )
 
     async def _publish_door_wall(self, wall: WallStructure) -> None:

@@ -344,6 +344,7 @@ class ItemInteractionView(BaseModel):
     maxLength: int = Field(default=1000, ge=1, le=10000)
     submitLabel: str = "Save"
     label: str = "Text"
+    requiresProximity: bool = Field(default=True, exclude=True)
 
 
 class ItemInteractionPacket(BasePacket):
@@ -351,6 +352,7 @@ class ItemInteractionPacket(BasePacket):
 
     type: Literal["item_interaction"]
     itemId: str
+    sessionId: str | None = None
     requestId: str = Field(min_length=1, max_length=128)
     action: ItemInteractionAction
     value: str | None = Field(default=None, max_length=10000)
@@ -366,6 +368,25 @@ class ItemInteractionResultPacket(BasePacket):
     message: str = ""
     view: ItemInteractionView | None = None
     close: bool = False
+    sessionId: str | None = None
+
+
+class ItemSessionExitPacket(BasePacket):
+    """Retire only the view or piano session explicitly exited by the client."""
+
+    type: Literal["item_session_exit"]
+    itemId: str
+    sessionId: str = Field(min_length=1, max_length=128)
+
+
+class ItemSessionClosedPacket(BasePacket):
+    """Close one matching session without dismissing a newer view or property draft."""
+
+    type: Literal["item_session_closed"] = "item_session_closed"
+    itemId: str
+    sessionId: str
+    kind: Literal["interaction", "piano"]
+    reason: str = ""
 
 
 class ElevatorSelectFloorPacket(BasePacket):
@@ -789,6 +810,7 @@ ClientPacket = (
     | ItemHandTargetsPacket
     | ItemUsePacket
     | ItemInteractionPacket
+    | ItemSessionExitPacket
     | ItemSecondaryUsePacket
     | ElevatorSelectFloorPacket
     | ItemPianoNotePacket
@@ -1392,6 +1414,7 @@ class ItemPianoNoteBroadcastPacket(BasePacket):
 class ItemPianoStatusPacket(BasePacket):
     type: Literal["item_piano_status"]
     itemId: str
+    sessionId: str | None = None
     event: Literal[
         "use_mode_entered",
         "record_started",

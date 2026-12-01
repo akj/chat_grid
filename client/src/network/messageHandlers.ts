@@ -547,6 +547,7 @@ export function createOnMessageHandler(deps: MessageHandlerDeps): (message: Inco
         break;
       }
 
+      case 'item_session_closed':
       case 'item_interaction_result': {
         deps.handleItemBehaviorIncomingMessage(message);
         break;

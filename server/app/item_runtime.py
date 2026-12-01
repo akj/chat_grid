@@ -24,6 +24,7 @@ from .item_catalog import (
     is_known_item_type,
 )
 from .item_service import ItemService
+from .item_sessions import ItemSessions
 from .item_editor import editor_fields, resolve_edit
 from .item_geometry import (
     END_COORDINATES,
@@ -78,6 +79,7 @@ from .models import (
     ItemInteractionView,
     ItemInteractionPacket,
     ItemInteractionResultPacket,
+    ItemSessionExitPacket,
 )
 
 LOGGER = logging.getLogger("chgrid.server")
@@ -135,6 +137,7 @@ class ItemRuntime:
         )
         self.item_last_use_ms: dict[str, int] = {}
         self.piano = PianoRuntime(self)
+        self.item_sessions = ItemSessions(self)
         self.radio = RadioRuntime(self)
         self.clock = ClockRuntime(self)
         self.teleport = TeleportRuntime(
@@ -222,6 +225,7 @@ class ItemRuntime:
     async def prepare_client_disconnect(self, client: ClientConnection) -> None:
         """Release per-client item runtime state before position persistence."""
 
+        await self.item_sessions.close(client, notify=False)
         await self.teleport.client_disconnected(client)
         await self.piano.client_disconnected(client)
         self.elevator.restore_rider_to_landing(client)
@@ -326,6 +330,13 @@ class ItemRuntime:
     ) -> bool:
         """Route an item-domain packet and report whether it was consumed."""
 
+        if isinstance(packet, ItemSessionExitPacket):
+            session = client.item_session
+            if session is not None and session.item_id == packet.itemId:
+                await self.item_sessions.close(
+                    client, expected_id=packet.sessionId, notify=False
+                )
+            return True
         if isinstance(packet, ItemActionsPacket):
             items = [
                 item
@@ -1341,6 +1352,18 @@ class ItemRuntime:
                 use_item, top_of_hour=False, alarm=False
             )
         if use_item.type == "piano":
+            session_id = await self.item_sessions.open(
+                client, use_item.id, "piano", renew=True
+            )
+            if session_id is None:
+                await self.send_result(
+                    client,
+                    False,
+                    "use",
+                    "The item is no longer available here.",
+                    use_item.id,
+                )
+                return
             await self.piano.send_status(
                 client,
                 item_id=use_item.id,
@@ -1491,25 +1514,37 @@ class ItemRuntime:
         """Authorize an item plugin's ordinary interaction against current state."""
 
         item = self.items.get(packet.itemId)
-        error = None
+        session = client.item_session
+        if packet.sessionId is not None and (
+            session is None
+            or session.id != packet.sessionId
+            or session.item_id != packet.itemId
+            or session.kind != "interaction"
+        ):
+            await self.delivery.send(
+                client,
+                ItemInteractionResultPacket(
+                    type="item_interaction_result",
+                    itemId=packet.itemId,
+                    requestId=packet.requestId,
+                    sessionId=packet.sessionId,
+                    ok=False,
+                    message="This interaction has ended.",
+                ),
+            )
+            return
+        requires_proximity = (
+            session.requires_proximity
+            if session and session.item_id == packet.itemId
+            else True
+        )
+        error = self.item_sessions.error(client, packet.itemId, requires_proximity)
         result = None
-        unavailable = False
-        if not self.client_has_permission(client, "item.use"):
-            error = "Not authorized to use items."
-            unavailable = True
-        elif item is None:
-            error = "Item not found."
-            unavailable = True
-        elif item.carrierId not in (None, client.id):
-            error = "Item is not available."
-            unavailable = True
-        elif item.carrierId is None and not self.item_is_on_client_square(item, client):
-            error = "Item is not on your square."
-            unavailable = True
-        elif self.is_teleporting(client):
-            error = "You are already in a teleport transition."
-            unavailable = True
+        unavailable = error is not None
+        if error is not None:
+            await self.item_sessions.close(client, notify=False)
         else:
+            assert item is not None
             handler = get_item_type_handler(item.type)
             try:
                 if handler.interact is None:
@@ -1542,6 +1577,17 @@ class ItemRuntime:
                         )
             except ValueError as exc:
                 error = str(exc)
+        session_id = session.id if session is not None else None
+        if result is not None and error is None:
+            session_id = await self.item_sessions.open(
+                client,
+                packet.itemId,
+                "interaction",
+                requires_proximity=result.view.requiresProximity,
+            )
+            if session_id is None:
+                error = "The item is no longer available here."
+                unavailable = True
         await self.delivery.send(
             client,
             ItemInteractionResultPacket(
@@ -1552,6 +1598,7 @@ class ItemRuntime:
                 message=error or (result.message if result else ""),
                 view=result.view if result and error is None else None,
                 close=unavailable,
+                sessionId=session_id,
             ),
         )
 
@@ -2051,13 +2098,25 @@ class ItemRuntime:
         """Send a structured item action result to one client."""
 
         if interaction is not None and item_id is not None:
+            session_id = await self.item_sessions.open(
+                client,
+                item_id,
+                "interaction",
+                requires_proximity=interaction.requiresProximity,
+                renew=True,
+            )
             await self.delivery.send(
                 client,
                 ItemInteractionResultPacket(
                     type="item_interaction_result",
                     itemId=item_id,
-                    ok=True,
-                    view=interaction,
+                    ok=session_id is not None,
+                    close=session_id is None,
+                    message="The item is no longer available here."
+                    if session_id is None
+                    else "",
+                    view=interaction if session_id is not None else None,
+                    sessionId=session_id,
                 ),
             )
             return
