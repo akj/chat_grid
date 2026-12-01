@@ -8,6 +8,7 @@ pub(super) enum Intent {
     Select(ItemPurpose),
     Perform(String, ItemPurpose),
     Activate(String, String),
+    RefreshEditor(String),
 }
 
 pub(super) struct Request {
@@ -82,6 +83,17 @@ impl App {
             }
         }
         match request.intent {
+            Intent::RefreshEditor(item_id) => {
+                if !self
+                    .state
+                    .items
+                    .get(&item_id)
+                    .is_some_and(|item| permits(&self.state, item, ItemPurpose::Edit))
+                {
+                    self.close_screen();
+                    self.say("Item editing is no longer available.", true);
+                }
+            }
             Intent::Menu(item_id) => {
                 self.open_screen_at(Screen::ItemActions { item_id }, Select::Start)
             }

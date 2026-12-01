@@ -972,6 +972,22 @@ impl App {
         previous_items: &std::collections::BTreeMap<String, String>,
     ) {
         let kind = browser::text(packet, "type");
+        if kind == "auth_permissions" {
+            match self.screen.clone() {
+                Screen::Properties {
+                    item_id,
+                    inspect: false,
+                }
+                | Screen::PropertyOptions { item_id, .. } => {
+                    self.request_item_actions(
+                        Some(&item_id.clone()),
+                        false,
+                        super::item_actions::Intent::RefreshEditor(item_id),
+                    );
+                }
+                _ => {}
+            }
+        }
         if kind == "item_actions_result" {
             self.item_actions_result(packet);
             return;

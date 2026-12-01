@@ -268,15 +268,9 @@ impl App {
         );
     }
 
+    /// Preview a draft within an active piano or an already-authorized item editor.
     pub(super) fn preview_piano_numeric(&self, item_id: &str, key: &str, value: &Value) {
-        if self
-            .state
-            .items
-            .get(item_id)
-            .is_some_and(|item| browser::can_edit_item(&self.state, item))
-        {
-            self.preview_piano_setting(item_id, key, Some(value));
-        }
+        self.preview_piano_setting(item_id, key, Some(value));
     }
 
     fn preview_piano_setting(&self, item_id: &str, key: &str, draft: Option<&Value>) {

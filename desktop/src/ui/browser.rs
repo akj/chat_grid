@@ -146,26 +146,6 @@ pub(super) fn permitted(state: &SessionState, permission: &str) -> bool {
     !permission.is_empty() && state.permissions.iter().any(|value| value == permission)
 }
 
-pub(super) fn item_permitted(state: &SessionState, item: &Value, action: &str) -> bool {
-    permitted(state, &format!("item.{action}.any"))
-        || (owned(state, item) && permitted(state, &format!("item.{action}.own")))
-}
-
-fn owned(state: &SessionState, item: &Value) -> bool {
-    let user_id = state
-        .welcome
-        .as_ref()
-        .and_then(|welcome| welcome["auth"]["userId"].as_str());
-    user_id.is_some_and(|id| !id.is_empty() && item["createdBy"] == id)
-}
-
-/// Editing follows grants, capabilities and carrier state without requiring the item's square.
-pub(super) fn can_edit_item(state: &SessionState, item: &Value) -> bool {
-    capability(item, "editable")
-        && item_permitted(state, item, "edit")
-        && (item["carrierId"].is_null() || held(state, item))
-}
-
 pub(super) fn held(state: &SessionState, item: &Value) -> bool {
     state
         .player
@@ -219,12 +199,6 @@ pub(super) fn available_here(state: &SessionState, item: &Value) -> bool {
             .player
             .as_ref()
             .is_some_and(|player| on_item(player, item))
-}
-
-fn capability(item: &Value, name: &str) -> bool {
-    item["capabilities"]
-        .as_array()
-        .is_some_and(|values| values.iter().any(|value| value == name))
 }
 
 pub(super) fn item_type<'a>(state: &'a SessionState, item: &Value) -> Option<&'a Value> {
@@ -604,9 +578,6 @@ pub(super) fn rows(screen: &Screen, state: &SessionState) -> Vec<Row> {
             let Some(item) = state.items.get(item_id) else {
                 return vec![];
             };
-            if !inspect && !item_permitted(state, item, "edit") {
-                return vec![];
-            }
             let Some(definition) = item_type(state, item) else {
                 return vec![];
             };
@@ -1018,6 +989,38 @@ mod tests {
             rows[3].tooltip,
             "Switch to instrument preset 2: electric piano."
         );
+    }
+
+    #[test]
+    fn an_authorized_editor_renders_projected_fields_without_rebuilding_grant_rules() {
+        let mut state = state();
+        state.permissions.clear();
+        let item = json!({"id":"remote","type":"widget","createdBy":"another-owner","capabilities":[],"x":100,"y":100,"z":40,"params":{},"editorFields":[{"id":"title","value":"Projected"}]});
+        state.items.insert("remote".into(), item.clone());
+        state
+            .item_actions
+            .insert("remote".into(), vec![json!({"id":"edit","label":"Edit"})]);
+        assert!(super::super::item_actions::permits(
+            &state,
+            &item,
+            super::super::ItemPurpose::Edit
+        ));
+        let rows = rows(
+            &Screen::Properties {
+                item_id: "remote".into(),
+                inspect: false,
+            },
+            &state,
+        );
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].id, "title");
+        assert!(rows[0].label.contains("Projected"));
+        state.item_actions.insert("remote".into(), vec![]);
+        assert!(!super::super::item_actions::permits(
+            &state,
+            &item,
+            super::super::ItemPurpose::Edit
+        ));
     }
     use super::*;
     fn state() -> SessionState {
