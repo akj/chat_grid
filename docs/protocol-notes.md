@@ -409,8 +409,11 @@ also carry the revision they displayed.
 Clients discard rejected queued adjustments and evaluate subsequent arrow/Page
 adjustments from accepted server values. Typed values become canonical only
 after the server accepts them.
-Platform creation uses the shared catalog and validates its complete draft on
-the server. Region creation keeps the existing one-square placement behavior.
+Platform creation begins with a correlated `platform_new` request. Its
+`platform_action_result` supplies the server-positioned `draft` and ordered
+`fields`. The clients edit that draft through the shared controls and submit
+`platform_add` for complete server validation. Region creation keeps the
+existing one-square placement behavior.
 Public item snapshots carry ordered `editorFields` with field IDs and raw current values. The welcome catalog supplies their control metadata. To edit, send `item_update.fieldEdit` with a field and operation. Absolute `set` requests include the observed item version and a value. Relative `next`, `previous`, `pageUp`, and `pageDown` operations adjust the current authoritative value. The server checks edit permission, field visibility and validation again when applying the change.
 
 Both clients send walking as `move` intents without predicting coordinates or
@@ -424,3 +427,8 @@ footsteps. Travelator entrance and boarding sounds keep their existing shared
 presentation. Wall and platform-edge contact sounds come from the server. Held
 contact repeats are suppressed until the contact changes, movement succeeds, or
 input pauses for more than two walking ticks.
+Wall inspection supplies available absolute door positions in `placement.options`.
+Both clients submit door creation through `builder_authoring` with the inspected
+parent wall revision. The server checks current wall and platform support again.
+An unsupported optional builder control is skipped before its value is decoded.
+Supported controls and required world state retain their ordinary validation.

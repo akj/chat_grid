@@ -739,7 +739,7 @@ const doorControls = createDoorControls({
   choose: (request) => optionSelector.open(request),
   confirm: (request) => confirmationController.open(request),
   status: updateStatus, normal: () => { state.mode = 'normal'; },
-  focusGrid: () => dom.canvas.focus(), hasPlatform: (x, y, z) => Boolean(platformAt(state.platforms, x, y, z)),
+  focusGrid: () => dom.canvas.focus(),
   cue: (success) => success ? audio.sfxUiConfirm() : audio.sfxUiCancel(),
   keypadSound: (name) => audio.playSample(resolveIncomingSoundUrl(`/sounds/${name}.ogg`), 1, 0, true),
 });

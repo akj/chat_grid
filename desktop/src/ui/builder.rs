@@ -150,13 +150,9 @@ pub(super) fn rows(app: &App, screen: &Screen) -> Option<Vec<Row>> {
                     }
                 });
             Some(platform.map_or_else(Vec::new, |platform| {
-                let fields = if id.is_some() {
-                    platform["editor"]["fields"]
-                        .as_array()
-                        .map_or(&[][..], Vec::as_slice)
-                } else {
-                    catalog(app)
-                };
+                let fields = platform["editor"]["fields"]
+                    .as_array()
+                    .map_or_else(|| catalog(app), Vec::as_slice);
                 fields
                     .iter()
                     .filter_map(|entry| {
@@ -173,7 +169,14 @@ pub(super) fn rows(app: &App, screen: &Screen) -> Option<Vec<Row>> {
                             if entry["valueType"].is_string() && entry["valueType"] != "action" {
                                 format!(
                                     "{label}: {}",
-                                    display(entry.get("value").unwrap_or(&platform[key]), entry)
+                                    display(
+                                        if id.is_none() {
+                                            &platform[key]
+                                        } else {
+                                            entry.get("value").unwrap_or(&platform[key])
+                                        },
+                                        entry
+                                    )
                                 )
                             } else {
                                 label.into()
@@ -255,17 +258,7 @@ impl App {
             Screen::BuilderPlatforms => {
                 self.builder = Builder::default();
                 if selected == "add" {
-                    let Some(player) = &self.state.player else {
-                        return true;
-                    };
-                    let mut draft = json!({"startX":player.x,"endX":player.x,"startY":player.y,"endY":player.y,"z":player.z});
-                    for entry in catalog(self) {
-                        if let Some(value) = entry.get("default") {
-                            draft[browser::text(entry, "id")] = value.clone();
-                        }
-                    }
-                    self.builder.draft = Some(draft);
-                    self.open_screen(Screen::BuilderPlatform { id: None });
+                    self.send_builder(json!({"type":"platform_new"}), "new", None, Value::Null);
                 } else {
                     self.open_screen(Screen::BuilderPlatform {
                         id: Some(selected.into()),
@@ -282,6 +275,9 @@ impl App {
                     }
                     if let Some(draft) = &self.builder.draft {
                         let mut packet = draft.clone();
+                        if let Some(values) = packet.as_object_mut() {
+                            values.remove("editor");
+                        }
                         packet["type"] = json!("platform_add");
                         self.send_builder(packet, "add", None, Value::Null);
                     }
@@ -457,7 +453,17 @@ impl App {
         }
         let pending = self.builder.pending.take().unwrap();
         if packet["ok"] == true {
-            if pending.operation == "add" {
+            if pending.operation == "new" {
+                if matches!(self.screen, Screen::BuilderPlatforms)
+                    && packet["draft"].is_object()
+                    && packet["fields"].is_array()
+                {
+                    let mut draft = packet["draft"].clone();
+                    draft["editor"] = json!({"fields":packet["fields"]});
+                    self.builder.draft = Some(draft);
+                    self.open_screen(Screen::BuilderPlatform { id: None });
+                }
+            } else if pending.operation == "add" {
                 self.builder.draft = None;
                 if matches!(self.screen, Screen::BuilderPlatform { id: None })
                     && let Some(id) = packet["platformId"].as_str()

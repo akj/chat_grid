@@ -60,6 +60,7 @@ from .elevator_geometry import validate_shaft_support
 from .items.types.teleporter.validator import parse_destination
 from .models import (
     PlatformAddPacket,
+    PlatformNewPacket,
     PlatformUpdatePacket,
     PlatformDeletePacket,
     PlatformUpsertPacket,
@@ -2395,7 +2396,13 @@ class SignalingServer:
     ) -> bool:
         """Apply permission-gated geometry changes after complete support validation."""
         if not isinstance(
-            packet, (PlatformAddPacket, PlatformUpdatePacket, PlatformDeletePacket)
+            packet,
+            (
+                PlatformNewPacket,
+                PlatformAddPacket,
+                PlatformUpdatePacket,
+                PlatformDeletePacket,
+            ),
         ):
             return False
         if not self._client_has_permission(client, "world.platform.edit"):
@@ -2406,6 +2413,22 @@ class SignalingServer:
                     requestId=packet.requestId,
                     ok=False,
                     message="Not authorized to edit platforms.",
+                ),
+            )
+            return True
+        if isinstance(packet, PlatformNewPacket):
+            draft, fields = rectangle_editor.new_platform_draft(
+                self, client.x, client.y, client.z
+            )
+            await self.delivery.send(
+                client,
+                PlatformActionResultPacket(
+                    type="platform_action_result",
+                    requestId=packet.requestId,
+                    ok=True,
+                    message="",
+                    draft=draft,
+                    fields=fields,
                 ),
             )
             return True

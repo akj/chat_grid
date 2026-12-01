@@ -166,11 +166,25 @@ def placement(
     start = wall.startX if horizontal else wall.startY
     end = start + wall.length - 1
     coordinate = min(end, max(start, client.x if horizontal else client.y))
+    positions = server.structure_service.door_positions(wall)
+    if positions:
+        coordinate = min(positions, key=lambda value: abs(value - coordinate))
     row["range"].update(min=start, max=end)
     row["value"] = coordinate
     row["displayValue"] = (
         f"{coordinate if horizontal else wall.startX}, {wall.startY if horizontal else coordinate}, {wall.floorZ}"
     )
+    row["options"] = [
+        {
+            "id": str(position),
+            "label": (
+                f"Edge {position - start + 1}, "
+                f"{position if horizontal else wall.startX}, "
+                f"{wall.startY if horizontal else position}"
+            ),
+        }
+        for position in positions
+    ]
     return row
 
 

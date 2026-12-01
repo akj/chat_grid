@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { builderFieldSchema, builderProjectionSchema } from '../state/builderCatalog';
+import { builderFieldSchema, builderFieldsSchema, builderProjectionSchema } from '../state/builderCatalog';
 import { TRAVELATOR_SPEED } from '../state/travelators';
 
 export const facingDegSchema = z.union([
@@ -241,7 +241,7 @@ export const welcomeMessageSchema = z.object({
   uiDefinitions: z
     .object({
       itemTypeOrder: z.array(z.string().min(1)),
-      builderCatalog: z.record(z.string(), z.array(builderFieldSchema)).optional(),
+      builderCatalog: z.record(z.string(), builderFieldsSchema).optional(),
       itemTypes: z.array(
         z.preprocess(omitUnknownItemControls, z.object({
           type: z.string().min(1),
@@ -568,7 +568,7 @@ export const authPermissionsSchema = z.object({
   type: z.literal('auth_permissions'),
   role: z.string(),
   permissions: z.array(z.string()),
-  builderMenu: z.array(builderFieldSchema).nullish(),
+  builderMenu: builderFieldsSchema.nullish(),
   adminMenuActions: z.array(actionMetadataSchema).optional(),
 });
 
@@ -660,7 +660,7 @@ export const travelatorAuthoringResultSchema = z.object({
   type: z.literal('travelator_authoring_result'), action: z.enum(['new', 'inspect', 'set', 'create']),
   requestId: z.string(), ok: z.boolean(), message: z.string(), travelatorId: z.string().optional(),
   draft: travelatorSchema.omit({ id: true }).optional(),
-  fields: z.array(builderFieldSchema.extend({ value: z.union([z.string(), z.number(), z.boolean()]).optional(), displayValue: z.string().optional() })).optional(),
+  fields: builderFieldsSchema.optional(),
   revision: z.string().optional(),
 });
 export const travelatorActionResultSchema = z.object({
@@ -676,6 +676,8 @@ export const platformUpsertSchema = z.object({ type: z.literal('platform_upsert'
 export const platformRemoveSchema = z.object({ type: z.literal('platform_remove'), platformId: z.string() });
 export const platformActionResultSchema = z.object({
   type: z.literal('platform_action_result'), ok: z.boolean(), message: z.string(), platformId: z.string().optional(), requestId: z.string().optional(),
+  draft: platformSchema.omit({ id: true, editor: true }).nullish(),
+  fields: builderFieldsSchema.nullish(),
 });
 export const regionRemoveSchema = z.object({
   type: z.literal('region_remove'),
@@ -745,7 +747,7 @@ export const builderAuthoringResultSchema = z.object({
   kind: z.enum(['wall', 'door', 'ambiance']), action: z.enum(['inspect', 'set', 'create']),
   ok: z.boolean(), message: z.string(), targetId: z.string().nullish(), parentId: z.string().nullish(),
   entity: z.record(z.string(), z.unknown()).nullish(), revision: z.string().nullish(),
-  fields: z.array(builderFieldSchema.extend({ value: z.union([z.string(), z.number(), z.boolean()]).optional(), displayValue: z.string().optional() })).nullish(),
+  fields: builderFieldsSchema.nullish(),
   placement: builderFieldSchema.extend({ value: z.number(), displayValue: z.string() }).nullish(),
 });
 export type BuilderAuthoring = {
@@ -872,6 +874,7 @@ export type OutgoingMessage =
   | { type: 'travelator_update'; travelatorId: string; name?: string; startX?: number; startY?: number; endX?: number; endY?: number; floorZ?: number; secondsPerSquare?: number; requestId?: string }
   | { type: 'travelator_delete'; travelatorId: string; requestId?: string }
   | { type: 'region_add'; requestId?: string }
+  | { type: 'platform_new'; requestId: string }
   | { type: 'platform_add'; requestId?: string; name: string; startX: number; startY: number; endX: number; endY: number; z: number; footstepSet?: string; teleportable?: boolean }
   | { type: 'platform_update'; platformId: string; field?: string; value?: string | number | boolean; expectedRevision?: string; requestId?: string; name?: string; startX?: number; startY?: number; endX?: number; endY?: number; z?: number; footstepSet?: string; teleportable?: boolean }
   | { type: 'platform_delete'; platformId: string; expectedRevision?: string; requestId?: string }

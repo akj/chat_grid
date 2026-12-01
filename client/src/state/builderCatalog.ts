@@ -17,5 +17,13 @@ export const builderFieldSchema = z.object({
 export type BuilderField = z.infer<typeof builderFieldSchema>;
 export type BuilderCatalog = Record<string, BuilderField[]>;
 
-export const builderProjectionSchema = z.object({ revision: z.string(), fields: z.array(builderFieldSchema) });
+const supportedControls = new Set(['text', 'number', 'boolean', 'list', 'action']);
+
+/** Ignore unfamiliar optional controls before validating the supported field contracts. */
+export const builderFieldsSchema = z.preprocess(value => Array.isArray(value)
+  ? value.filter(row => !row || typeof row !== 'object' || !('valueType' in row) || row.valueType === undefined
+    || supportedControls.has(String(row.valueType)))
+  : value, z.array(builderFieldSchema));
+
+export const builderProjectionSchema = z.object({ revision: z.string(), fields: builderFieldsSchema });
 export type BuilderProjection = z.infer<typeof builderProjectionSchema>;

@@ -746,6 +746,10 @@ impl App {
                         self.open_screen_key(object_screen(target), "doors");
                     } else {
                         let placement = &packet["placement"];
+                        if placement["options"].as_array().is_none_or(Vec::is_empty) {
+                            self.say("No available edges on this wall.", true);
+                            return true;
+                        }
                         self.request_dialog(dialogs::Request::Text {
                             title: "Door position".into(),
                             label: browser::text(placement, "label").into(),
