@@ -95,7 +95,7 @@ This is a behavior guide for packet semantics beyond raw schemas.
   - includes `gridName`, `welcomeMessage`, `serverVersion`, and `expectedClientRevision`.
 - `auth_result`: auth success/failure and session/account metadata.
 - `auth_permissions`: server-pushed live role/permission refresh for current session.
-- `admin_roles_list`: each role includes its Delete action label, tooltip, and an `unavailableMessage` when protected. Both menus keep the row visible and read that reason on activation.
+- `admin_roles_list` supplies the labels and help for Add role and replacement-role selection in `roleActions`. Each role includes its Delete action label, tooltip, and an `unavailableMessage` when protected. Both menus keep the row visible and read that reason on activation.
 - `welcome.uiDefinitions.userActions` and `auth_permissions.userActions` carry the ordered user Actions rows with stable IDs, labels and tooltips. The grid includes private messaging for listeners with chat permission. Both clients select the mute or unmute row from the listener's device preference and bind actions to the selected connection ID. Teleport uses the same grid operation as Enter in the user list.
 - `admin_users_list`: user list response payload, including `online` and the
   server-owned `lastSeenAt` Unix timestamp in milliseconds.

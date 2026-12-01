@@ -91,6 +91,13 @@ async def test_delegation_choices_and_mutations_share_current_grants(world):
     choices = world.transport.last_packet_of_type(actor, AdminRolesListResultPacket)
     assert {role.name for role in choices.roles} == {"manager", "stage"}
     assert set(choices.permissionKeys) == set(account.permissions)
+    assert choices.roleActions.model_dump() == {
+        "add": {"label": "Add role", "tooltip": "Create a new role."},
+        "replacement": {
+            "label": "Replacement role",
+            "tooltip": "Reassign affected users to this role.",
+        },
+    }
     assignment = {"type": "admin_user_set_role", "username": "member"}
     edit = {"type": "admin_role_update_permissions", "role": "stage", "enabled": True}
     for packet, allowed in [

@@ -21,6 +21,8 @@ export type AdminRoleSummary = {
   deleteAction: { label: string; tooltip: string; unavailableMessage?: string };
 };
 
+type AdminRoleActions = Extract<IncomingMessage, { type: 'admin_roles_list' }>['roleActions'];
+
 export type AdminUserSummary = {
   id: string;
   username: string;
@@ -81,6 +83,7 @@ export function createAdminController(deps: AdminControllerDeps): {
   let adminMenuIndex = 0;
   let adminRoles: AdminRoleSummary[] = [];
   let adminRoleIndex = 0;
+  let adminRoleActions: AdminRoleActions | null = null;
   let adminPermissionKeys: string[] = [];
   let adminPermissionTooltips: Record<string, string> = {};
   let adminRolePermissionIndex = 0;
@@ -122,6 +125,7 @@ export function createAdminController(deps: AdminControllerDeps): {
 
   function handleAdminRolesList(message: Extract<IncomingMessage, { type: 'admin_roles_list' }>): void {
     adminRoles = message.roles;
+    adminRoleActions = message.roleActions;
     adminPermissionKeys = message.permissionKeys;
     adminPermissionTooltips = { ...(message.permissionTooltips ?? {}) };
     if (adminPendingUserAction === 'set_role' && adminSelectedUsername) {
@@ -314,17 +318,24 @@ export function createAdminController(deps: AdminControllerDeps): {
   }
 
   function handleAdminRoleListModeInput(code: string, key: string): void {
-    const entries: Array<{ label: string; role?: AdminRoleSummary }> = [
-      ...adminRoles.map((role) => ({ label: `${role.name}, ${role.userCount}`, role })),
-      { label: 'Add role' },
+    const roleActions = adminRoleActions;
+    if (!roleActions) return;
+    const entries: Array<{ label: string; role?: AdminRoleSummary; tooltip: string }> = [
+      ...adminRoles.map((role) => ({ label: `${role.name}, ${role.userCount}`, role, tooltip: '' })),
+      { label: roleActions.add.label, tooltip: roleActions.add.tooltip },
     ];
-    const control = handleListControlKey(code, key, entries, adminRoleIndex, (entry) => entry.label);
+    const control = handleMenuRowKey(code, key, entries, adminRoleIndex, {
+      label: (entry) => entry.label,
+      tooltip: (entry) => entry.tooltip,
+      updateStatus: deps.updateStatus,
+      blip: deps.sfxUiBlip,
+      helpBlip: deps.sfxUiBlip,
+    });
     if (control.type === 'move') {
       adminRoleIndex = control.index;
-      deps.updateStatus(entries[adminRoleIndex]?.label || '');
-      deps.sfxUiBlip();
       return;
     }
+    if (code === 'Space') return;
     if (control.type === 'select') {
       const selected = entries[adminRoleIndex];
       if (!selected) return;
@@ -333,7 +344,7 @@ export function createAdminController(deps: AdminControllerDeps): {
         deps.state.nicknameInput = '';
         deps.state.cursorPos = 0;
         deps.setReplaceTextOnNextType(false);
-        deps.updateStatus('New role name.');
+        deps.updateStatus(`${roleActions.add.label}. New role name.`);
         deps.sfxUiBlip();
         return;
       }
@@ -353,7 +364,7 @@ export function createAdminController(deps: AdminControllerDeps): {
 
   function handleAdminRolePermissionListModeInput(code: string, key: string): void {
     const role = adminRoles.find((entry) => entry.name === adminSelectedRoleName);
-    if (!role) {
+    if (!role || !adminRoleActions) {
       deps.state.mode = 'adminRoleList';
       return;
     }
@@ -390,7 +401,7 @@ export function createAdminController(deps: AdminControllerDeps): {
         }
         adminRoleDeleteReplacementIndex = 0;
         deps.state.mode = 'adminRoleDeleteReplacement';
-        deps.updateStatus(`Replacement role: ${replacementCandidates[0].name}.`);
+        deps.updateStatus(`${adminRoleActions.replacement.label}: ${replacementCandidates[0].name}.`);
         deps.sfxUiBlip();
         return;
       }
@@ -408,18 +419,25 @@ export function createAdminController(deps: AdminControllerDeps): {
   }
 
   function handleAdminRoleDeleteReplacementModeInput(code: string, key: string): void {
+    const roleActions = adminRoleActions;
+    if (!roleActions) return;
     const candidates = adminRoles.filter((entry) => entry.name !== adminSelectedRoleName);
     if (candidates.length === 0) {
       deps.state.mode = 'adminRolePermissionList';
       return;
     }
-    const control = handleListControlKey(code, key, candidates, adminRoleDeleteReplacementIndex, (entry) => entry.name);
+    const control = handleMenuRowKey(code, key, candidates, adminRoleDeleteReplacementIndex, {
+      label: (entry) => entry.name,
+      tooltip: () => roleActions.replacement.tooltip,
+      updateStatus: deps.updateStatus,
+      blip: deps.sfxUiBlip,
+      helpBlip: deps.sfxUiBlip,
+    });
     if (control.type === 'move') {
       adminRoleDeleteReplacementIndex = control.index;
-      deps.updateStatus(candidates[adminRoleDeleteReplacementIndex].name);
-      deps.sfxUiBlip();
       return;
     }
+    if (code === 'Space') return;
     if (control.type === 'select') {
       const replacement = candidates[adminRoleDeleteReplacementIndex];
       deps.signalingSend({

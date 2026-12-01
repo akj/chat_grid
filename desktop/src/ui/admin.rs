@@ -100,7 +100,9 @@ impl Page {
             Self::Home | Self::Users { .. } => "Users",
             Self::Roles { .. } => "Roles",
             Self::Permissions { role, .. } => role,
-            Self::Replacement { .. } => "Replacement role",
+            Self::Replacement { catalog, .. } => {
+                text(&catalog["roleActions"]["replacement"], "label")
+            }
             Self::ConfirmAccount { .. } => "Confirm account deletion",
         }
     }
@@ -167,7 +169,11 @@ impl Page {
                     .collect();
                 // Role rows and action rows use distinct identifiers.
                 if username.is_none() {
-                    rows.push(row("add", "Add role", "Create a new role."));
+                    rows.push(row(
+                        "add",
+                        text(&catalog["roleActions"]["add"], "label"),
+                        text(&catalog["roleActions"]["add"], "tooltip"),
+                    ));
                 }
                 rows
             }
@@ -200,7 +206,7 @@ impl Page {
                     row(
                         text(r, "name"),
                         text(r, "name"),
-                        "Reassign affected users to this role.",
+                        text(&catalog["roleActions"]["replacement"], "tooltip"),
                     )
                 })
                 .collect(),
@@ -344,7 +350,7 @@ impl App {
                     }));
                 } else if id == "add" {
                     self.request_dialog(Request::Text {
-                        title: "Add role".into(),
+                        title: text(&catalog["roleActions"]["add"], "label").into(),
                         label: "Role name".into(),
                         initial: String::new(),
                         maximum: 32,
@@ -509,6 +515,43 @@ impl App {
 mod tests {
     use super::{Page, SessionState, delete_role_unavailable_message};
     use serde_json::json;
+
+    #[test]
+    fn role_picker_uses_the_catalog_for_add_and_replacement_help() {
+        let catalog = json!({
+            "roles": [{"name":"guest"}, {"name":"member"}],
+            "roleActions": {
+                "add": {"label":"New role", "tooltip":"Create one."},
+                "replacement": {"label":"Choose successor", "tooltip":"Move users here."}
+            }
+        });
+        let state = SessionState {
+            authenticated: true,
+            admin_actions: vec![json!({"id":"manage_roles"})],
+            ..Default::default()
+        };
+        let list = Page::Roles {
+            username: None,
+            catalog: catalog.clone(),
+        }
+        .rows(&state);
+        let add = list.last().unwrap();
+        assert_eq!(
+            (add.label.as_str(), add.tooltip.as_str()),
+            ("New role", "Create one.")
+        );
+        let picker = Page::Replacement {
+            role: "guest".into(),
+            catalog,
+        };
+        assert_eq!(picker.title(), "Choose successor");
+        let choices = picker.rows(&state);
+        assert_eq!(choices.len(), 1);
+        assert_eq!(
+            (choices[0].id.as_str(), choices[0].tooltip.as_str()),
+            ("member", "Move users here.")
+        );
+    }
 
     #[test]
     fn role_delete_rows_use_server_label_tooltip_and_availability() {

@@ -210,6 +210,7 @@ from .models import (
     WallDoor,
 )
 from .ui_metadata import (
+    ADMIN_ROLE_ACTIONS,
     ADMIN_MENU_ACTION_DEFINITIONS,
     ITEM_MANAGEMENT_ACTION_DEFINITIONS,
     user_actions,
@@ -3324,6 +3325,7 @@ class SignalingServer:
                         client.permissions or set()
                     ),
                     permissionTooltips=self.auth_service.list_all_permission_descriptions(),
+                    roleActions=ADMIN_ROLE_ACTIONS,
                 ),
             )
             return True

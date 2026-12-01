@@ -1572,6 +1572,20 @@ class AdminRoleDeleteAction(BaseModel):
     unavailableMessage: str | None = None
 
 
+class AdminRoleMenuAction(BaseModel):
+    """Label and help for one role-list action."""
+
+    label: str
+    tooltip: str
+
+
+class AdminRoleActions(BaseModel):
+    """Shared add and replacement actions for role menus."""
+
+    add: AdminRoleMenuAction
+    replacement: AdminRoleMenuAction
+
+
 class AdminRoleSummary(BaseModel):
     id: int
     name: str
@@ -1586,6 +1600,7 @@ class AdminRolesListResultPacket(BasePacket):
     roles: list[AdminRoleSummary]
     permissionKeys: list[str]
     permissionTooltips: dict[str, str] | None = None
+    roleActions: AdminRoleActions
 
 
 class AdminUserSummary(BaseModel):

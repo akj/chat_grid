@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import TypedDict
 
+from .models import AdminRoleActions, AdminRoleMenuAction
+
 
 class AdminMenuActionDefinition(TypedDict):
     """Server-authored metadata for one admin root action."""
@@ -22,6 +24,14 @@ class ItemManagementActionDefinition(TypedDict):
     tooltip: str
     anyPermission: str
     ownPermission: str
+
+
+ADMIN_ROLE_ACTIONS = AdminRoleActions(
+    add=AdminRoleMenuAction(label="Add role", tooltip="Create a new role."),
+    replacement=AdminRoleMenuAction(
+        label="Replacement role", tooltip="Reassign affected users to this role."
+    ),
+)
 
 
 ADMIN_MENU_ACTION_DEFINITIONS: tuple[AdminMenuActionDefinition, ...] = (

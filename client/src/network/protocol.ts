@@ -647,6 +647,10 @@ export const adminRolesListSchema = z.object({
   roles: z.array(adminRoleSummarySchema),
   permissionKeys: z.array(z.string()),
   permissionTooltips: z.record(z.string(), z.string()).optional(),
+  roleActions: z.object({
+    add: z.object({ label: z.string(), tooltip: z.string() }),
+    replacement: z.object({ label: z.string(), tooltip: z.string() }),
+  }),
 });
 
 export const adminUsersListSchema = z.object({
