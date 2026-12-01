@@ -9,7 +9,6 @@ import {
   adjacentDoors,
   adjacentWallDescriptions,
   landingDoorLabels,
-  blockingWallForMove,
   wallAcousticMixBetween,
 } from '../state/structureGeometry';
 import type { WallStructure } from '../state/gameState';
@@ -115,7 +114,7 @@ describe('door controls', () => {
     expect(landingDoorLabels([wall, crossing], 1, 1, 40)).toEqual([]);
   });
 
-  it('uses the approach side, movement state and acoustics of the selected edge', () => {
+  it('uses the approach side and acoustics of the selected edge', () => {
     const [protectedSide] = adjacentDoors([wall], 1, 1, 0);
     expect(protectedSide).toMatchObject({ direction: 'north' });
     expect(adjacentDoors([wall], 1, 2, 0)[0]).toMatchObject({ direction: 'south' });
@@ -125,8 +124,6 @@ describe('door controls', () => {
     const source = { x: 1, y: 2, z: 0 };
     expect(wallAcousticMixBetween([wall], listener, source).gain).toBe(wall.soundTransmission);
     const opened = { ...wall, doors: [{ ...protectedSide.door, isOpen: true }] };
-    expect(blockingWallForMove([opened], 1, 1, 0, 1, 2)).toBeNull();
-    expect(blockingWallForMove([opened], 0, 1, 0, 0, 2)).not.toBeNull();
     expect(wallAcousticMixBetween([opened], listener, source).gain).toBe(1);
   });
 

@@ -2,12 +2,10 @@ import { describe, expect, it } from 'vitest';
 import type { WallStructure } from './gameState';
 import {
   adjacentWallDescriptions,
-  blockingWallForMove,
   wallContainsEdge,
   wallEdgeAnchor,
   wallTransmissionBetween,
   wallAcousticMixBetween,
-  wallsCrossedForMove,
 } from './structureGeometry';
 
 function wall(overrides: Partial<WallStructure> = {}): WallStructure {
@@ -60,32 +58,6 @@ describe('wall structure geometry', () => {
     expect(wallEdgeAnchor(wall({ length: 1 }), 'end')).toEqual([2, 3, 0]);
     expect(wallEdgeAnchor(wall({ length: 3 }), 'end')).toEqual([4, 3, 0]);
     expect(wallEdgeAnchor(wall({ orientation: 'vertical', length: 2 }), 'end')).toEqual([2, 4, 0]);
-  });
-
-  it('blocks cardinal crossings', () => {
-    const north = wall({ startX: 4, startY: 5, length: 1 });
-    expect(blockingWallForMove([north], 4, 4, 0, 4, 5)).toBe(north);
-    expect(blockingWallForMove([north], 4, 4, 40, 4, 5)).toBeNull();
-  });
-
-  it('allows a diagonal past one blocked component but not two', () => {
-    const north = wall({ id: 'north', startX: 4, startY: 5, length: 1 });
-    const east = wall({ id: 'east', startX: 5, startY: 4, orientation: 'vertical', length: 1 });
-    expect(blockingWallForMove([north], 4, 4, 0, 5, 5)).toBeNull();
-    expect(blockingWallForMove([north, east], 4, 4, 0, 5, 5)).not.toBeNull();
-    expect(blockingWallForMove([north, east], 5, 5, 0, 4, 4)).not.toBeNull();
-  });
-
-  it('allows a diagonal when either complete route around the corner is open', () => {
-    const east = wall({ id: 'east', startX: 5, startY: 4, orientation: 'vertical', length: 1 });
-    const northeast = wall({ id: 'northeast', startX: 5, startY: 5, length: 1 });
-    expect(blockingWallForMove([east, northeast], 4, 4, 0, 5, 5)).toBeNull();
-  });
-
-  it('reports a passable wall crossing without blocking movement', () => {
-    const curtain = wall({ movementBlocked: false, startX: 5, startY: 4, orientation: 'vertical', length: 1 });
-    expect(wallsCrossedForMove([curtain], 4, 4, 0, 5, 4)).toEqual([curtain]);
-    expect(blockingWallForMove([curtain], 4, 4, 0, 5, 4)).toBeNull();
   });
 
   it('describes walls bordering a cell for accessible inspection', () => {

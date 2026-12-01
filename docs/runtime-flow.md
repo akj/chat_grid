@@ -4,7 +4,7 @@
 
 Platforms are flat rectangles in shared world coordinates. Both corners are inclusive. A new default world starts with two 41-by-41 platforms at elevations 0 and 40. The configured grid size sets the dimensions used when seeding an older world. Builders can add connected rooms, narrow bridges, or detached islands at signed coordinates. Rectangles at one elevation may share an edge, and rectangles at different elevations may cover the same horizontal space.
 
-Movement prediction and server validation check the destination cell. A diagonal step also requires both neighboring orthogonal cells. Wall and door checks apply across a platform seam. A platform introduces no acoustic boundary on its own. List travel sends a user/item target intent. The server chooses its landing and timing. The client animates the trip without publishing intermediate standing positions, including across gaps. Teleporters can connect different elevations. Elevators can connect configured stop elevations and open-air stops.
+The server checks the destination cell for each walking intent. A diagonal step also requires both neighboring orthogonal cells. Wall and door checks apply across a platform seam. A platform introduces no acoustic boundary on its own. List travel sends a user/item target intent. The server chooses its landing and timing. The client animates the trip without publishing intermediate standing positions, including across gaps. Teleporters can connect different elevations. Elevators can connect configured stop elevations and open-air stops.
 
 Location announcements use the name of the platform under the reported position. The canvas follows the local player on larger maps. A platform checkpoint restores its geometry together with the objects that depend on it.
 
@@ -42,7 +42,7 @@ Each travelator sets its own time per square, from 0.05 to 1.00 seconds in incre
    - applies `welcome.worldConfig.floors` for floor names and elevations
    - applies `welcome.worldConfig.movementTickMs` as movement pacing guidance
    - applies `welcome.worldConfig.movementMaxStepsPerTick` for movement-rate parity
-   - applies `welcome.worldConfig.structurePresets` and the canonical wall snapshot for World Builder, rendering, and collision prediction
+   - applies `welcome.worldConfig.structurePresets` and the canonical wall snapshot for World Builder and rendering
    - uses `welcome.player` as authoritative starting position and `facingDeg` (restored from account state on reconnect; new accounts start facing north)
    - records `welcome.serverInfo` (`instanceId`, `releaseVersion`, `serverVersion`, `expectedClientRevision`, `gridName`, `welcomeMessage`) for restart detection and client branding
    - if `welcome.serverInfo.expectedClientRevision` differs from the running client revision, auto-reloads the page
@@ -65,7 +65,7 @@ Each travelator sets its own time per square, from 0.05 to 1.00 seconds in incre
 Each frame:
 
 - Handle local movement input.
-- Predict bounds and wall collisions, then send movement intents; server remains authoritative on accepted movement updates.
+- Send relative walking intents. Update position and play step or collision cues when the server responds.
 - While connected to the grid, the client's 10-second heartbeat refreshes its
   server-owned last-seen timestamp. Database writes are debounced to 30 seconds,
   with immediate updates on grid activation and disconnect.
@@ -116,7 +116,7 @@ Core incoming message effects:
 - `item_piano_note`: start/stop synthesized piano notes from remote users (item layer gated).
 - `item_piano_status`: structured piano mode/record/playback transitions (client runtime state).
 - `item_elevator_status`: track local elevator entry, travel, arrival, and exit state.
-- `structure_upsert` / `structure_remove`: apply live wall-run changes used by rendering and collision prediction.
+- `structure_upsert` / `structure_remove`: apply live wall-run changes used by World Builder and audio rendering.
 - `structure_action_result`: announce World Builder mutation success/failure.
 - `world_sound`: route a server-validated positional structure contact sound for another user's blocked impact or successful crossing.
 - `pong`:
