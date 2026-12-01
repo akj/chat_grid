@@ -1,5 +1,6 @@
 [
   {"id":"openEffectSelect","label":"Open effect select","shortcut":"Shift+E","tooltip":"Open the effects menu.","section":"Audio"},
   {"id":"turnLeft","label":"Turn left 45 degrees","shortcut":"Q","tooltip":"Turn left 45 degrees.","section":"Navigation"},
-  {"id":"turnRight","label":"Turn right 45 degrees","shortcut":"E","tooltip":"Turn right 45 degrees.","section":"Navigation"}
+  {"id":"turnRight","label":"Turn right 45 degrees","shortcut":"E","tooltip":"Turn right 45 degrees.","section":"Navigation"},
+  {"id":"openMicGainEdit","label":"Set microphone gain","shortcut":"V","tooltip":"Open microphone gain editing.","section":"Audio"}
 ]

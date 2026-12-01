@@ -27,6 +27,18 @@ MAX_ACTIVE_PIANO_KEYS_PER_CLIENT = 12
 PIANO_RECORDING_MAX_MS = 30_000
 PIANO_RECORDING_MAX_EVENTS = 4096
 
+_RECORDING_PLAYBACK_DENIAL = "Stop recording before playback."
+_PLAYBACK_CONTROLS = (
+    ("playDemo", "Play demo", "Enter", "Play the piano demo melody.", "demo"),
+    (
+        "playbackRecording",
+        "Play recording",
+        "X",
+        "Play the saved piano recording.",
+        "playback",
+    ),
+)
+
 
 class PianoRecordingEvent(TypedDict):
     """One normalized note event captured during a piano recording."""
@@ -140,31 +152,29 @@ class PianoRuntime:
             session is not None and session.get("ownerClientId") == client.id
         )
         if usable:
-            if session is None:
-                actions.append(
-                    {
-                        "id": "playDemo",
-                        "label": "Play demo",
-                        "shortcut": "Enter",
-                        "tooltip": "Play the piano demo melody.",
-                        "recordingActions": ["demo"],
-                    }
-                )
-                if isinstance(
-                    self.item_service.piano_songs.get(
-                        str(item.params.get("songId", ""))
-                    ),
-                    dict,
-                ):
-                    actions.append(
-                        {
-                            "id": "playbackRecording",
-                            "label": "Play recording",
-                            "shortcut": "X",
-                            "tooltip": "Play the saved piano recording.",
-                            "recordingActions": ["playback"],
-                        }
+            for command, label, shortcut, tooltip, action in _PLAYBACK_CONTROLS:
+                if (
+                    session is None
+                    and action == "playback"
+                    and not isinstance(
+                        self.item_service.piano_songs.get(
+                            str(item.params.get("songId", ""))
+                        ),
+                        dict,
                     )
+                ):
+                    continue
+                control: dict = {
+                    "id": command,
+                    "label": label,
+                    "shortcut": shortcut,
+                    "tooltip": tooltip,
+                }
+                if session is None:
+                    control["recordingActions"] = [action]
+                else:
+                    control["unavailableMessage"] = _RECORDING_PLAYBACK_DENIAL
+                actions.append(control)
             if session is None or own_recording:
                 label = (
                     "Start recording"
@@ -501,7 +511,7 @@ class PianoRuntime:
                     client,
                     False,
                     "use",
-                    "Stop recording before playback.",
+                    _RECORDING_PLAYBACK_DENIAL,
                     recording_item.id,
                 )
                 return

@@ -182,3 +182,92 @@ async def test_deleting_piano_cancels_demo_and_releases_its_active_source(
     notes = world.transport.packets_of_type(peer, ItemPianoNoteBroadcastPacket)
     assert [note.on for note in notes] == [True, False]
     assert not runtime.demo_owner_by_item
+
+
+@pytest.mark.asyncio
+async def test_projected_denial_matches_raw_policy_and_recipient_permissions(world):
+    from pathlib import Path
+    from app.models import ItemActionResultPacket
+
+    actor, peer, item = setup(world)
+    runtime = world.server.item_runtime.piano
+    expected = json.loads(
+        (
+            Path(__file__).parents[2]
+            / "client/src/items/types/piano/denied-controls.fixture.json"
+        ).read_text()
+    )
+    await action(world, actor, item, "toggle_record")
+    try:
+        for state in ("recording", "paused"):
+            assert runtime.recording_state_for(item.id) == state
+            for viewer in (actor, peer):
+                status = world.transport.last_packet_of_type(
+                    viewer, ItemPianoStatusPacket
+                )
+                assert [
+                    row for row in status.controls if "unavailableMessage" in row
+                ] == expected
+                ids = {row["id"] for row in status.controls}
+                assert ("toggleRecord" in ids) == (viewer is actor)
+                for command in ("demo", "playback"):
+                    await action(world, viewer, item, command)
+                    result = world.transport.last_packet_of_type(
+                        viewer, ItemActionResultPacket
+                    )
+                    assert (
+                        not result.ok
+                        and result.message == expected[0]["unavailableMessage"]
+                    )
+                    assert runtime.recording_state_for(item.id) == state
+                    assert not runtime.playback_tasks_by_item
+            await action(world, actor, item, "toggle_record")
+        peer.permissions.clear()
+        await runtime.refresh_controls(peer, item.id)
+        status = world.transport.last_packet_of_type(peer, ItemPianoStatusPacket)
+        assert {row["id"] for row in status.controls} == {"openHelp", "stopUseMode"}
+        await action(world, peer, item, "demo")
+        assert (
+            "Not authorized"
+            in world.transport.last_packet_of_type(peer, ItemActionResultPacket).message
+        )
+    finally:
+        await action(world, actor, item, "stop_record")
+
+
+@pytest.mark.asyncio
+async def test_controls_allow_later_recording_playback_demo_and_owned_stop(world):
+    actor, peer, item = setup(world)
+    runtime = world.server.item_runtime.piano
+    await action(world, actor, item, "toggle_record")
+    for on in (True, False):
+        await world.server._handle_message(
+            actor,
+            json.dumps(
+                dict(
+                    type="item_piano_note", itemId=item.id, keyId="KeyA", midi=60, on=on
+                )
+            ),
+        )
+    await action(world, actor, item, "toggle_record")
+    assert runtime.recording_state_for(item.id) == "paused"
+    await action(world, actor, item, "toggle_record")
+    assert runtime.recording_state_for(item.id) == "recording"
+    controls = {row["id"]: row for row in runtime.controls(actor, item)}
+    for command in controls["stopPlaybackAndRecording"]["recordingActions"]:
+        await action(world, actor, item, command)
+    assert runtime.recording_state_for(item.id) == "idle"
+    controls = {row["id"]: row for row in runtime.controls(actor, item)}
+    assert not any("unavailableMessage" in row for row in controls.values())
+    for command in controls["playbackRecording"]["recordingActions"]:
+        await action(world, actor, item, command)
+    await wait_for_notes(world, peer, 2)
+    for command in controls["playDemo"]["recordingActions"]:
+        await action(world, actor, item, command)
+    try:
+        await wait_for_notes(world, peer, 3)
+        assert runtime.demo_owner_by_item[item.id] == actor.id
+        await runtime.release_client_item(actor, item.id)
+        assert item.id not in runtime.demo_owner_by_item
+    finally:
+        await runtime.shutdown()

@@ -59,10 +59,15 @@ def test_piano_projection_owns_recording_ownership_and_edit_permissions(world):
         next(row for row in projected if row["id"] == "toggleRecord")["label"]
         == "Resume recording"
     )
-    assert "playDemo" not in {row["id"] for row in projected}
+    demo = next(row for row in projected if row["id"] == "playDemo")
+    assert demo["unavailableMessage"] == "Stop recording before playback."
+    assert "recordingActions" not in demo
     neighbor = world.join("neighbor", permissions={"item.use"})
-    ids = {row["id"] for row in runtime.controls(neighbor, piano)}
-    assert ids == {"openHelp", "stopUseMode"}
+    neighbor_rows = runtime.controls(neighbor, piano)
+    assert {row["id"] for row in neighbor_rows if "unavailableMessage" not in row} == {
+        "openHelp",
+        "stopUseMode",
+    }
     owner.permissions = set()
     assert {row["id"] for row in runtime.controls(owner, piano)} == {
         "openHelp",
@@ -116,4 +121,13 @@ async def test_another_players_recording_refreshes_nearby_controls(world):
     )
     packet = world.transport.last_packet_of_type(listener, ItemPianoStatusPacket)
     assert packet.event == "controls"
-    assert {row["id"] for row in packet.controls} == {"openHelp", "stopUseMode"}
+    assert {
+        row["id"] for row in packet.controls if "unavailableMessage" not in row
+    } == {
+        "openHelp",
+        "stopUseMode",
+    }
+    assert {row["id"] for row in packet.controls if "unavailableMessage" in row} == {
+        "playDemo",
+        "playbackRecording",
+    }

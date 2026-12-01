@@ -35,7 +35,10 @@ fn supported_control(row: &Value) -> bool {
     let known_value = row
         .get("value")
         .is_none_or(|value| value.is_string() || value.is_number() || value.is_boolean());
-    known_operation && known_actions && known_value
+    known_operation
+        && known_actions
+        && known_value
+        && row.get("unavailableMessage").is_none_or(Value::is_string)
 }
 
 impl App {
@@ -227,6 +230,14 @@ impl App {
                     self.say("This piano action is unavailable.", true);
                     return;
                 };
+                if let Some(reason) = control["unavailableMessage"]
+                    .as_str()
+                    .filter(|reason| !reason.is_empty())
+                {
+                    self.say(reason, true);
+                    self.ui_cue(crate::sound::UiCue::Cancel);
+                    return;
+                }
                 if let Some(actions) = control["recordingActions"].as_array() {
                     for action in actions {
                         self.send(
@@ -433,6 +444,7 @@ mod control_tests {
         assert!(controls.iter().all(supported_control));
         assert!(!supported_control(&json!({"operation":"future"})));
         assert!(!supported_control(&json!({"recordingActions":["future"]})));
+        assert!(!supported_control(&json!({"unavailableMessage":false})));
         assert!(!supported_control(&json!({"value":{"future":true}})));
     }
 }

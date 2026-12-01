@@ -302,6 +302,14 @@ impl App {
         palette_rows(&self.grid_commands)
     }
 
+    pub(super) fn awaiting_grid_commands(&self) -> bool {
+        self.screen == Screen::GridCommands
+            && self
+                .grid_command_request
+                .as_ref()
+                .is_some_and(|request| request.generation == self.world_generation)
+    }
+
     pub(super) fn command_menu_result(&mut self, packet: &serde_json::Value) {
         if !self
             .grid_command_request
@@ -396,6 +404,8 @@ mod tests {
         assert_eq!(rows[0].label, "Open effect select: Shift+E");
         assert_eq!(rows[1].label, "Turn left 45 degrees: Q");
         assert_eq!(rows[2].tooltip, "Turn right 45 degrees.");
+        assert_eq!(rows[3].id, "openMicGainEdit");
+        assert_eq!(rows[3].label, "Set microphone gain: V");
     }
 
     #[test]

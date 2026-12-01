@@ -166,7 +166,7 @@ export class PianoController {
     if (!this.activePianoItemId) {
       return [];
     }
-    return this.controls.map((command) => {
+    return this.controls.filter(command => !command.unavailableMessage).map((command) => {
       return {
         id: command.id as PianoModeCommandId,
         label: command.label,
@@ -637,6 +637,11 @@ export class PianoController {
     }
     const control = this.controls.find(row => row.id === commandId);
     if (!control) return false;
+    if (control.unavailableMessage) {
+      this.deps.updateStatus(control.unavailableMessage);
+      this.deps.audio.sfxUiCancel();
+      return true;
+    }
     if (control.recordingActions) {
       if (control.recordingActions.includes('demo')) this.activePianoDemoItemId = itemId;
       for (const action of control.recordingActions) {

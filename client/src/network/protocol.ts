@@ -573,6 +573,7 @@ export const itemPianoNoteSchema = z.object({
 });
 
 const pianoControlSchema = z.object({
+  unavailableMessage: z.string().optional(),
   id: z.string(), label: z.string(), shortcut: z.string(), tooltip: z.string(),
   recordingActions: z.array(z.enum(['toggle_record', 'playback', 'stop_playback', 'stop_record', 'demo', 'stop_demo'])).optional(),
   field: z.string().optional(), value: z.union([z.string(), z.number(), z.boolean()]).optional(), operation: z.enum(['previous', 'next']).optional(),

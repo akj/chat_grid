@@ -49,6 +49,7 @@ jobs:
           # Native WebRTC gathers adapter addresses on hosted runners. Select the
           # default IPv4 adapter so both peers and the SFU have a matching ICE path.
           pwsh -NoProfile -File tests/rtc-ip.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $mediaIp = & ./scripts/rtc-ip.ps1
           python scripts/test_voice.py --release --rtc-ip "$mediaIp" "$fixture/livekit-server.exe"
       - name: Build installer
@@ -70,16 +71,27 @@ jobs:
           ./tests/seed-upgrade.ps1 -MakeNsis $env:CHGRID_NSIS
           $install = Start-Process $setup -ArgumentList /S -WindowStyle Hidden -Wait -PassThru
           if ($install.ExitCode -or !(Test-Path "$app/chatgrid.exe")) { throw 'Install failed' }
-          uv run --project ../server --frozen --all-groups python scripts/test_ui.py --admin --executable "$app/chatgrid.exe"
-          uv run --project ../server --frozen --all-groups python scripts/test_ui.py --world-builders --executable "$app/chatgrid.exe"
-          uv run --project ../server --frozen --all-groups python scripts/test_ui.py --map --executable "$app/chatgrid.exe"
-          uv run --project ../server --frozen --all-groups python scripts/test_ui.py --writing --executable "$app/chatgrid.exe"
-          uv run --project ../server --frozen --all-groups python scripts/test_ui.py --piano --executable "$app/chatgrid.exe"
-          uv run --project ../server --frozen --all-groups python scripts/test_ui.py --dialog-packets --builder --doors --peer-elevator --executable "$app/chatgrid.exe"
-          uv run --project ../server --frozen --all-groups python scripts/test_ui.py --regions --executable "$app/chatgrid.exe"
-
-          uv run --project ../server --frozen --all-groups python scripts/test_ui.py --travelators --executable "$app/chatgrid.exe"
-          uv run --project ../server --frozen --all-groups python scripts/test_ui.py --restart --executable "$app/chatgrid.exe"
+          $failedScenarios = [Collections.Generic.List[string]]::new()
+          function Test-InstalledGridUi {
+            $PSNativeCommandUseErrorActionPreference = $false
+            uv run --project ../server --frozen --all-groups python scripts/test_ui.py @args --executable "$app/chatgrid.exe"
+            $code = $LASTEXITCODE
+            $scenario = $args -join ' '
+            Write-Host "Installed UI $scenario exited with $code"
+            if ($code -ne 0) { $failedScenarios.Add($scenario) }
+          }
+          Test-InstalledGridUi --admin
+          Test-InstalledGridUi --world-builders
+          Test-InstalledGridUi --map
+          Test-InstalledGridUi --writing
+          Test-InstalledGridUi --piano
+          Test-InstalledGridUi --dialog-packets --builder --doors --peer-elevator
+          Test-InstalledGridUi --regions
+          Test-InstalledGridUi --travelators
+          Test-InstalledGridUi --restart
+          if ($failedScenarios.Count) {
+            throw "Installed UI checks failed: $($failedScenarios -join ', ')"
+          }
 
           $version = (cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json).packages[0].version
           $registration = Get-ItemProperty 'HKCU:/Software/Microsoft/Windows/CurrentVersion/Uninstall/ChatGrid'

@@ -31,8 +31,8 @@ function Map-Click([int]$X,[int]$Y) {
     return Find-NamedElement $window 'Menu' -ControlType ([Windows.Automation.ControlType]::List)
 }
 function Map-NoPickup($List) {
-    Find-NamedElement $List 'Edit' | Out-Null
-    $condition=New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty,'Pick up')
+    Find-NamedElement $List 'Edit item' | Out-Null
+    $condition=New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty,'Pick up item')
     if ($null -ne $List.FindFirst([Windows.Automation.TreeScope]::Descendants,$condition)) {throw 'Remote map selection incorrectly allows pickup away from the item.'}
 }
 function Map-WaitHistory([string]$Expected) {
@@ -57,7 +57,7 @@ function Map-At([string]$Expected) {
 $actions=Map-Click 3 3
 Find-NamedElement $window 'Item actions' -ControlType ([Windows.Automation.ControlType]::Text) | Out-Null
 Map-NoPickup $actions
-Invoke-Element (Find-NamedElement $actions 'Edit')
+Invoke-Element (Find-NamedElement $actions 'Edit item')
 $list=Find-NamedElement $window 'Menu' -ControlType ([Windows.Automation.ControlType]::List)
 Invoke-Element (Find-NamedElement $list 'Title: Map remote')
 $dialog=Find-NamedElement $root 'Title' -ControlType ([Windows.Automation.ControlType]::Window)
@@ -71,17 +71,17 @@ Find-NamedElement $choices 'Map overlap B, 5, 3, 40' | Out-Null
 Invoke-Element (Find-NamedElement $choices 'Map overlap B, 5, 3, 40')
 $actions=Find-NamedElement $window 'Menu' -ControlType ([Windows.Automation.ControlType]::List)
 Map-NoPickup $actions
-Invoke-Element (Find-NamedElement $actions 'Edit')
+Invoke-Element (Find-NamedElement $actions 'Edit item')
 Find-NamedElement $actions 'Title: Map overlap B' | Out-Null
 $actions=Map-Click 8 4
-Invoke-Element (Find-NamedElement $actions 'Edit')
+Invoke-Element (Find-NamedElement $actions 'Edit item')
 Find-NamedElement $actions 'Title: Map footprint' | Out-Null
 Map-Grid
 Map-At '0, 0, 40'
 foreach ($x in @(1,2,3)) {Map-Key $gridHandle 39; Map-At "$x, 0, 40"}
 foreach ($y in @(1,2,3)) {Map-Key $gridHandle 38; Map-At "3, $y, 40"}
 $actions=Map-Click 3 3
-Find-NamedElement $actions 'Pick up' | Out-Null
+Find-NamedElement $actions 'Pick up item' | Out-Null
 Map-Grid
 foreach ($x in @(2,1,0)) {Map-Key $gridHandle 37; Map-At "$x, 3, 40"}
 foreach ($y in @(2,1,0)) {Map-Key $gridHandle 40; Map-At "0, $y, 40"}

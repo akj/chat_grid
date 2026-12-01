@@ -401,6 +401,7 @@ pub(super) fn rows(screen: &Screen, state: &SessionState) -> Vec<Row> {
             }
             controls
                 .iter()
+                .filter(|command| text(command, "unavailableMessage").is_empty())
                 .map(|command| {
                     row(
                         text(command, "id"),
@@ -788,6 +789,28 @@ mod tests {
         assert_eq!(
             rows[3].tooltip,
             "Switch to instrument preset 2: electric piano."
+        );
+    }
+
+    #[test]
+    fn denied_piano_shortcuts_are_not_listed_as_available_menu_actions() {
+        let mut state = state();
+        state
+            .items
+            .insert("piano".into(), json!({"id":"piano","type":"piano"}));
+        let controls = serde_json::from_str(include_str!(
+            "../../../client/src/items/types/piano/denied-controls.fixture.json"
+        ))
+        .unwrap();
+        assert!(
+            rows(
+                &Screen::PianoCommands {
+                    item_id: "piano".into(),
+                    controls
+                },
+                &state
+            )
+            .is_empty()
         );
     }
 

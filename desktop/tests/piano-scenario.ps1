@@ -1,3 +1,16 @@
+function Assert-PianoPlaybackBlocked([int]$Key) {
+    $baseline=(Get-ItemHistory).Length
+    Send-ItemKey $gridHandle $Key
+    $deadline=[DateTime]::UtcNow.AddSeconds(10)
+    do {
+        $history=Get-ItemHistory
+        $fresh=$history.Substring([Math]::Min($baseline,$history.Length))
+        if ($fresh.Contains('Stop recording before playback.')) { return }
+        if ([DateTime]::UtcNow -ge $deadline) { throw "Piano key $Key did not report fresh recording denial. History: $history" }
+        Start-Sleep -Milliseconds 50
+    } while ($true)
+}
+
 Send-ItemKey $gridHandle 39
 Start-Sleep -Milliseconds 250
 Send-ItemKey $gridHandle 39
@@ -26,10 +39,12 @@ Wait-ItemHistory 'Recording started.'
 Start-Sleep -Milliseconds 100
 if ((Get-ItemHistory).Contains('Recording paused.')) { throw 'Holding record toggled it twice.' }
 [void][ChatGridTestDesktop]::PostMessage($gridHandle, 0x0101, [IntPtr]90, [IntPtr]::Zero)
-Send-ItemKey $gridHandle 13
-Wait-ItemHistory 'Stop recording before playback.'
+Assert-PianoPlaybackBlocked 13
+Assert-PianoPlaybackBlocked 88
 Send-ItemKey $gridHandle 90
 Wait-ItemHistory 'Recording paused.'
+Assert-PianoPlaybackBlocked 13
+Assert-PianoPlaybackBlocked 88
 Send-ItemKey $gridHandle 90
 Wait-ItemHistory 'Recording resumed.'
 Send-ItemKey $gridHandle 65 80
@@ -51,13 +66,16 @@ Send-ItemKey $gridHandle 67
 Wait-ItemHistory '2, 0, 40'
 [void][ChatGridTestDesktop]::PostMessage($gridHandle, 0x007B, $gridHandle, [IntPtr](-1))
 $actions = Find-NamedElement $window 'Menu' -ControlType ([Windows.Automation.ControlType]::List)
+# The pending list exists before its authoritative rows arrive. Wait for a real
+# rendered choice before sending typeahead, which an empty QuietList discards.
+Find-NamedElement $actions 'Edit nickname: N' | Out-Null
 # The global palette is virtualized; find the command through its normal type-to-find control.
 foreach ($character in 'Manage items'.ToCharArray()) {
     [void][ChatGridTestDesktop]::PostMessage([IntPtr]$actions.Current.NativeWindowHandle,0x0102,[IntPtr][int]$character,[IntPtr]::Zero)
 }
 Invoke-Element (Find-NamedElement $actions 'Manage items: Z')
 $actions = Find-NamedElement $window 'Menu' -ControlType ([Windows.Automation.ControlType]::List)
-Find-NamedElement $actions 'Edit' | Out-Null
-Find-NamedElement $actions 'Pick up' | Out-Null
+Find-NamedElement $actions 'Edit item' | Out-Null
+Find-NamedElement $actions 'Pick up item' | Out-Null
 
 Write-Output 'PASS: native piano entry, preset routing, live keys, repeat-safe recording/pause/resume, recording policy, playback, demo and exit.'

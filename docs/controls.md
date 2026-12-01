@@ -176,6 +176,7 @@ Applies to effect select, user/item list modes, item selection, item property li
 ## Command Palette
 
 Opening the normal grid command list requests current rows from the server. The grid supplies their ordering, labels, shortcuts and Space help using current permissions and world targets. Clients report their supported commands and local help/history availability. Escape can dismiss a pending menu, and a late response cannot reopen it. Actions continue to recheck their world rules when selected.
+The Windows command list stays open while its current server result is pending, including when other grid packets refresh the view before that result arrives.
 
 - Available in `normal` mode and `pianoUse` mode
 - With the grid focused, `Shift+K`, `Applications`, or `Shift+F10` opens the ChatGrid palette without showing the browser's context menu.
