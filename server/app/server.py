@@ -220,6 +220,12 @@ PACKET_LOGGER = logging.getLogger("chgrid.server.packet")
 CLIENT_PACKET_ADAPTER: TypeAdapter[ClientPacket] = TypeAdapter(ClientPacket)
 SYSTEM_RANDOM = random.SystemRandom()
 MAX_ACTIVE_PIANO_KEYS_PER_CLIENT = 12
+CHAT_DELIVERY_POLICY = {
+    "acknowledgementTimeoutMs": 10_000,
+    "acknowledgementTimeoutMessage": (
+        "The grid did not confirm delivery. Your draft was kept. Check chat history before retrying."
+    ),
+}
 PIANO_RECORDING_MAX_MS = 30_000
 PIANO_RECORDING_MAX_EVENTS = 4096
 MOVEMENT_TICK_MS = 200
@@ -1627,6 +1633,7 @@ class SignalingServer:
             worldConfig={
                 "gridSize": self.grid_size,
                 "textPolicy": TEXT_POLICY,
+                "chatDeliveryPolicy": CHAT_DELIVERY_POLICY,
                 "movementTickMs": self.movement_tick_ms,
                 "hearingRadius": self.hearing_radius,
                 "movementMaxStepsPerTick": self.movement_max_steps_per_tick,

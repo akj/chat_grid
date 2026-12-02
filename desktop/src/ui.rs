@@ -865,6 +865,8 @@ impl App {
                 }
             }
             "welcome" => {
+                self.chat_composer
+                    .set_policy(chatgrid::chat::delivery_policy(&self.state));
                 self.chat.set_max_length(chatgrid::chat::text_control_limit(
                     &self.state,
                     "composeMaxLength",

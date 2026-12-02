@@ -12,6 +12,7 @@ from app.models import (
     WelcomePacket,
 )
 from app.names import TEXT_POLICY, nickname_key, normalize_nickname
+from app.server import CHAT_DELIVERY_POLICY
 
 
 def test_names_preserve_printable_spelling_and_script_formatting():
@@ -84,5 +85,6 @@ async def test_saved_names_are_unique_and_persisted_before_welcome(
     packet = world.transport.last_packet_of_type(client, WelcomePacket)
     assert packet.player.nickname == expected
     assert packet.worldConfig["textPolicy"] == TEXT_POLICY
+    assert packet.worldConfig["chatDeliveryPolicy"] == CHAT_DELIVERY_POLICY
     assert auth.get_user_by_id(session.user.id).last_nickname == expected
     auth.close()

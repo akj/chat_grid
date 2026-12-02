@@ -1930,6 +1930,7 @@ async function onSignalingMessage(message: IncomingMessage, onWelcome?: () => vo
   let playSelfLoginSound = false;
   if (message.type === 'welcome') {
     itemPropertyEditor.reset();
+    chatSubmission.setPolicy(message.worldConfig?.chatDeliveryPolicy ?? null);
     applyGridName(message.serverInfo?.gridName);
     const uiAdminActions =
       (message.uiDefinitions as { adminMenu?: { actions?: Array<{ id: string; label: string }> } } | undefined)?.adminMenu?.actions ??
