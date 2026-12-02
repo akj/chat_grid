@@ -79,6 +79,11 @@ impl SoundPlayer {
         Ok(Self::with_engine(output::Output::new(preferred)?))
     }
 
+    /// Run the normal mix on a paced silent output for UI automation.
+    pub fn silent() -> Result<Self, String> {
+        Ok(Self::with_engine(output::Output::silent()?))
+    }
+
     pub fn play(&self, name: &str, gain: f32) -> Result<(), String> {
         if !self.output.borrow().available() {
             return Ok(());

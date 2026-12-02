@@ -79,6 +79,13 @@ impl Output {
     pub fn new(preferred: Option<&str>) -> Result<Self, String> {
         Ok(Self::from_candidate(OutputCandidate::prepare(preferred)?))
     }
+    pub fn silent() -> Result<Self, String> {
+        let mut output = Self::detached();
+        output.drain = Some(NullDrain::start(output.shared_source())?);
+        // This drain is the selected output. Device recovery has nothing to reopen.
+        output.lost.store(false, Ordering::Release);
+        Ok(output)
+    }
     pub fn from_candidate(candidate: OutputCandidate) -> Self {
         let mut output = Self::detached();
         output.apply(candidate);
@@ -117,13 +124,16 @@ impl Output {
         )
     }
     pub fn available(&self) -> bool {
-        self.sink.is_some() && !self.lost.load(Ordering::Acquire)
+        !self.lost.load(Ordering::Acquire)
     }
     pub fn set_mono(&self, mono: bool) {
         self.mono.store(mono, Ordering::Release);
     }
     pub fn matches(&self, preferred: Option<&str>) -> bool {
-        self.preferred.as_deref() == preferred && preferred.is_none_or(|id| id == self.effective_id)
+        // A deliberate silent sink stays selected across Settings changes.
+        (self.drain.is_some() && self.available())
+            || (self.preferred.as_deref() == preferred
+                && preferred.is_none_or(|id| id == self.effective_id))
     }
     pub fn recover(&mut self) {
         let now = Instant::now();
@@ -352,6 +362,20 @@ mod tests {
         drop(recovered);
         assert_eq!(output.consumers.load(Ordering::Acquire), 0);
     }
+    #[test]
+    fn silent_output_accepts_device_changes_without_reopening_hardware() {
+        let mut output = Output::silent().unwrap();
+        assert!(output.available());
+        assert!(output.matches(None));
+        assert!(output.matches(Some("another device")));
+        output.recover();
+        assert!(output.sink.is_none());
+        let consumers = output.consumers.clone();
+        assert_eq!(consumers.load(Ordering::Acquire), 1);
+        drop(output);
+        assert_eq!(consumers.load(Ordering::Acquire), 0);
+    }
+
     #[test]
     fn shutdown_joins_the_null_consumer_even_if_the_device_never_recovers() {
         let mut output = Output::detached();
