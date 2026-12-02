@@ -296,10 +296,7 @@ class SignalingServer:
         host_origin: str | None = None,
         base_path: str = "/",
         grid_name: str = "Chat Grid",
-        welcome_message: str = (
-            "Welcome to the Chat Grid, your immersive audio playground. "
-            "Configure your audio, then Log in or register to join the grid."
-        ),
+        welcome_message: str = "",
         livekit_url: str | None = None,
         livekit_api_key: str | None = None,
         livekit_api_secret: str | None = None,
@@ -443,10 +440,7 @@ class SignalingServer:
         self.base_path = self._normalize_base_path(base_path)
         self.grid_name = str(grid_name).strip() or "Chat Grid"
         self.world_store.source_grid = self.grid_name
-        self.welcome_message = (
-            str(welcome_message).strip()
-            or "Welcome to the Chat Grid, your immersive audio playground. Configure your audio, then Log in or register to join the grid."
-        )
+        self.welcome_message = welcome_message.strip()
         self.livekit_url = (livekit_url or "").strip()
         self.livekit_api_key = (livekit_api_key or "").strip()
         self.livekit_api_secret = (livekit_api_secret or "").strip()

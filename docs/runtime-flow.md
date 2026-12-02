@@ -40,7 +40,7 @@ Each travelator sets its own time per square, from 0.05 to 1.00 seconds in incre
 3. Client connects signaling websocket from the configured app origin.
 4. The server checks the grid's websocket path and browser origin. When the user submits credentials, the browser opens the socket with `?auth=credentials`. Other connections can resume using the grid's cookie if the account has no live connection.
 5. If resume does not authenticate, server sends `auth_required`.
-   - includes `gridName` and `welcomeMessage` for pre-login branding.
+   - includes `gridName` and the configured `server.welcome_message` for pre-login branding. The web page reads the greeting from the selected grid's published `client_branding.json`. Windows receives it when connecting. An omitted or blank setting leaves the greeting empty.
    - includes `serverVersion` and `expectedClientRevision` for stale-client detection before login.
    - includes `authPolicy` limits for username/password.
 6. Client sends `auth_login` or `auth_register` (or explicit `auth_resume` if provided by caller).

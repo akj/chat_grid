@@ -3,12 +3,25 @@ from pathlib import Path
 import pytest
 
 from app.config import load_config
+from app.models import AuthRequiredPacket
+
+
+@pytest.mark.parametrize("greeting", ["", "  ", "Welcome to Studio A."])
+async def test_prelogin_prompt_uses_the_configured_greeting(make_world, greeting):
+    world = make_world(welcome_message=greeting)
+    guest = world.connect("guest")
+    await world.server._send_auth_required(guest)
+    assert (
+        world.transport.last_packet_of_type(guest, AuthRequiredPacket).welcomeMessage
+        == greeting.strip()
+    )
 
 
 def test_load_config_defaults_when_path_none() -> None:
     cfg = load_config(None)
     assert cfg.server.bind_ip == "127.0.0.1"
     assert cfg.server.base_path == "/"
+    assert cfg.server.welcome_message == ""
     assert cfg.network.allow_insecure_ws is False
     assert cfg.storage.data_dir == "runtime"
     assert cfg.storage.state_file is None

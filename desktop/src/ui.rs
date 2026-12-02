@@ -741,7 +741,6 @@ impl App {
                         .as_str()
                         .map(str::trim)
                         .filter(|s| !s.is_empty())
-                        .or_else(|| packet["message"].as_str())
                 {
                     self.say(greeting, false);
                 }

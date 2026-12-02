@@ -98,6 +98,7 @@ import { createItemActionRequests } from './items/itemActionRequests';
 import { createWorldReadouts } from './input/worldReadouts';
 import { getUserActions } from './input/userActions';
 import { ChatSubmissionController } from './input/chatSubmission';
+import { loadGridBranding } from './session/gridBranding';
 import { createAuthController } from './session/authController';
 import { runConnectFlow, runDisconnectFlow, type ConnectFlowDeps } from './session/connectionFlow';
 import { RECONNECT_MAX_ATTEMPTS, runReconnectAttempts } from './session/reconnect';
@@ -304,8 +305,6 @@ dom.appVersion.textContent = APP_DISPLAY_VERSION
   ? `Another AI experiment with Jage. Version ${APP_DISPLAY_VERSION}`
   : 'Another AI experiment with Jage. Version unknown';
 const DEFAULT_GRID_NAME = 'Chat Grid';
-const DEFAULT_WELCOME_MESSAGE =
-  'Welcome to the Chat Grid, your immersive audio playground. Configure your audio, then Log in or register to join the grid.';
 const SYSTEM_SOUND_URLS = {
   logon: withBase('sounds/logon.ogg'),
   logout: withBase('sounds/logout.ogg'),
@@ -342,7 +341,6 @@ let lastAnnouncementAt = 0;
 let chatHistoryGeneration = 0;
 let outputMode = settings.loadOutputMode();
 let activeGridName = DEFAULT_GRID_NAME;
-let activeWelcomeMessage = DEFAULT_WELCOME_MESSAGE;
 const messageBuffer: string[] = [];
 let messageCursor = -1;
 let privateChatTarget: { id: string; nickname: string } | null = null;
@@ -616,36 +614,14 @@ loadMasterVolume();
 void loadHelp();
 void itemBehaviorRegistry.initialize();
 void loadChangelog();
-void loadClientBranding();
 
-function applyGridBranding(gridName: string | null | undefined, welcomeMessage: string | null | undefined): void {
+function applyGridName(gridName: string | null | undefined): void {
   const nextGridName = String(gridName ?? '').trim() || DEFAULT_GRID_NAME;
-  const nextWelcomeMessage = String(welcomeMessage ?? '').trim() || DEFAULT_WELCOME_MESSAGE;
   activeGridName = nextGridName;
-  activeWelcomeMessage = nextWelcomeMessage;
   document.title = nextGridName;
   dom.gridTitle.textContent = nextGridName;
   dom.focusGridButton.textContent = nextGridName;
   dom.canvas.setAttribute('aria-label', `${nextGridName}, press question mark for help.`);
-}
-
-async function loadClientBranding(): Promise<void> {
-  try {
-    const response = await fetch(withBase('client_branding.json'), { cache: 'no-store' });
-    if (!response.ok) {
-      return;
-    }
-    const data = (await response.json()) as { gridName?: unknown; welcomeMessage?: unknown };
-    applyGridBranding(
-      typeof data.gridName === 'string' ? data.gridName : null,
-      typeof data.welcomeMessage === 'string' ? data.welcomeMessage : null,
-    );
-    if (!state.running && !isVersionReloadedSession()) {
-      setConnectionStatus(activeWelcomeMessage);
-    }
-  } catch {
-    // Branding falls back to built-in defaults when deploy-time branding is unavailable.
-  }
 }
 
 /** Fetches a required DOM element and casts it to the requested element type. */
@@ -1610,7 +1586,7 @@ function sendAuthRequest(): void {
 
 /** Handles server auth-required prompts prior to world welcome. */
 function handleAuthRequired(message: Extract<IncomingMessage, { type: 'auth_required' }>): void {
-  applyGridBranding(message.gridName, message.welcomeMessage);
+  applyGridName(message.gridName);
   const expectedClientRevision = String(message.expectedClientRevision ?? '').trim();
   if (!reloadScheduledForVersionMismatch && expectedClientRevision && expectedClientRevision !== APP_CLIENT_REVISION) {
     reloadScheduledForVersionMismatch = true;
@@ -1955,7 +1931,7 @@ async function onSignalingMessage(message: IncomingMessage, onWelcome?: () => vo
   let playSelfLoginSound = false;
   if (message.type === 'welcome') {
     itemPropertyEditor.reset();
-    applyGridBranding(message.serverInfo?.gridName, message.serverInfo?.welcomeMessage);
+    applyGridName(message.serverInfo?.gridName);
     const uiAdminActions =
       (message.uiDefinitions as { adminMenu?: { actions?: Array<{ id: string; label: string }> } } | undefined)?.adminMenu?.actions ??
       message.auth?.adminMenuActions;
@@ -3260,11 +3236,8 @@ authController.setupUiHandlers({
 });
 authController.initializeUi();
 updateDeviceSummary();
-setConnectionStatus(
-  isVersionReloadedSession()
-    ? 'Client updated, please reconnect.'
-    : activeWelcomeMessage,
-);
+if (isVersionReloadedSession()) setConnectionStatus('Client updated, please reconnect.');
+void loadGridBranding(withBase('client_branding.json'), dom.connectionStatus, applyGridName);
 
 // Pointer item actions use the same command palette and confirmation controls as keyboard actions.
 function openPointerItemMenu(event: MouseEvent): void {
