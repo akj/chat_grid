@@ -741,7 +741,6 @@ impl App {
                         .as_str()
                         .map(str::trim)
                         .filter(|s| !s.is_empty())
-                        .or_else(|| packet["message"].as_str())
                 {
                     self.say(greeting, false);
                 }
@@ -849,22 +848,25 @@ impl App {
                 }
             }
             "auth_result" => {
-                if let (Some(session), Some(token)) =
-                    (&self.session, packet["sessionToken"].as_str())
-                    && packet["ok"] == true
-                {
-                    self.reconnect.remember(&session.server_url, token);
-                } else {
-                    if self.reconnect.attempts > 0 {
-                        self.status.set_label("Connected. Log in again.");
-                    }
-                    self.reconnect = Default::default();
+                let was_reconnecting = self.reconnect.attempts > 0;
+                let cleared_resume_hint = self.reconnect.auth_result(
+                    packet["ok"].as_bool().unwrap_or(false),
+                    self.session
+                        .as_ref()
+                        .map(|session| session.server_url.as_str()),
+                    packet["sessionToken"].as_str(),
+                    packet["clearResumeHint"].as_bool().unwrap_or(false),
+                );
+                if cleared_resume_hint && was_reconnecting {
+                    self.status.set_label("Connected. Log in again.");
                 }
                 if let Some(message) = packet["message"].as_str() {
                     self.say(message, true);
                 }
             }
             "welcome" => {
+                self.chat_composer
+                    .set_policy(chatgrid::chat::delivery_policy(&self.state));
                 self.chat.set_max_length(chatgrid::chat::text_control_limit(
                     &self.state,
                     "composeMaxLength",

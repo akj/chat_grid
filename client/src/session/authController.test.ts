@@ -3,9 +3,19 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createAuthController } from './authController';
 import { createInitialState } from '../state/gameState';
-import { runDisconnectFlow, type ConnectFlowDeps } from './connectionFlow';
-import { incomingMessageSchema } from '../network/protocol';
+import { runConnectFlow, runDisconnectFlow, type ConnectFlowDeps } from './connectionFlow';
+import { incomingMessageSchema, type IncomingMessage } from '../network/protocol';
 import { SettingsStore } from '../settings/settingsStore';
+
+function createAuthDom(): Parameters<typeof createAuthController>[0]['dom'] {
+  const elements = Object.fromEntries([
+    'loginView', 'registerView', 'authUsername', 'authPassword', 'registerUsername',
+    'registerPassword', 'registerPasswordConfirm', 'registerEmail', 'authPolicyHintRegister',
+    'authSessionView', 'authSessionText', 'authModeSeparator', 'showRegisterButton',
+    'connectButton', 'logoutButton',
+  ].map((key) => [key, document.createElement('input')]));
+  return elements as unknown as Parameters<typeof createAuthController>[0]['dom'];
+}
 
 describe('microphone permission reapplication', () => {
   it.each([
@@ -52,12 +62,7 @@ describe('microphone permission reapplication', () => {
 });
 
 it.each([false, true])('ends a replaced session once without clearing another tab cookie, connecting=%s', async (connecting) => {
-  const dom = Object.fromEntries([
-    'loginView', 'registerView', 'authUsername', 'authPassword', 'registerUsername',
-    'registerPassword', 'registerPasswordConfirm', 'registerEmail', 'authPolicyHintRegister',
-    'authSessionView', 'authSessionText', 'authModeSeparator', 'showRegisterButton',
-    'connectButton', 'logoutButton',
-  ].map((key) => [key, document.createElement('input')])) as unknown as Parameters<typeof createAuthController>[0]['dom'];
+  const dom = createAuthDom();
   document.body.replaceChildren(...Object.values(dom));
   const state = createInitialState();
   state.running = !connecting;
@@ -117,7 +122,7 @@ it.each([false, true])('ends a replaced session once without clearing another ta
     expect(document.activeElement).toBe(dom.authUsername);
     expect(saveAuthUsername).not.toHaveBeenCalled();
     expect(settings.loadAuthUsername()).toBe('winning-user');
-    expect(connectionStatus).toHaveBeenCalledExactlyOnceWith(message.message);
+    expect(disconnect).toHaveBeenCalledWith(message.message);
     expect(fetch).not.toHaveBeenCalled();
     auth.logOutAccount();
     expect(fetch).not.toHaveBeenCalled();
@@ -125,7 +130,7 @@ it.each([false, true])('ends a replaced session once without clearing another ta
     // A server auth prompt must not retransmit credentials left by the old session.
     auth.handleAuthRequired({ type: 'auth_required', message: 'Authentication required.' });
     expect(signalingSend).not.toHaveBeenCalled();
-    await auth.handleAuthResult({ type: 'auth_result', ok: false, message: 'Session expired.' });
+    await auth.handleAuthResult({ type: 'auth_result', ok: false, message: 'Session expired.', clearResumeHint: true });
     expect(fetch).not.toHaveBeenCalled();
     expect(settings.loadAuthUsername()).toBe('winning-user');
     dom.authUsername.value = 'user';
@@ -142,12 +147,7 @@ it.each([false, true])('ends a replaced session once without clearing another ta
 });
 
 it('reveals deliberate login after denied passive resume without changing the winning saved hint', () => {
-  const dom = Object.fromEntries([
-    'loginView', 'registerView', 'authUsername', 'authPassword', 'registerUsername',
-    'registerPassword', 'registerPasswordConfirm', 'registerEmail', 'authPolicyHintRegister',
-    'authSessionView', 'authSessionText', 'authModeSeparator', 'showRegisterButton',
-    'connectButton', 'logoutButton',
-  ].map((key) => [key, document.createElement('input')])) as unknown as Parameters<typeof createAuthController>[0]['dom'];
+  const dom = createAuthDom();
   const settings = new SettingsStore();
   settings.saveAuthUsername('winning-user');
   const signalingSend = vi.fn();
@@ -177,17 +177,69 @@ it('reveals deliberate login after denied passive resume without changing the wi
   expect(signalingSend).toHaveBeenCalledExactlyOnceWith({ type: 'auth_login', username: 'winning-user', password: 'password' });
 });
 
+it.each([false, true])('tears down a pending auth connection and announces its terminal reason once, clear hint=%s', async (clearResumeHint) => {
+  const dom = createAuthDom();
+  const state = createInitialState();
+  const statusUpdates: string[] = [];
+  const abort = new AbortController();
+  let onMessage: ((message: unknown) => Promise<void>) | undefined;
+  let onDisconnected: (() => void) | undefined;
+  let finishTransport!: () => void;
+  let auth: ReturnType<typeof createAuthController>;
+  const signalingDisconnect = vi.fn(() => onDisconnected?.());
+  const flowDeps: ConnectFlowDeps = {
+    state,
+    dom: { ...dom, disconnectButton: document.createElement('button'), focusGridButton: document.createElement('button'), canvas: document.createElement('canvas'), instructions: document.createElement('div'), audioInputSelect: document.createElement('select') },
+    updateStatus: (message) => { statusUpdates.push(message); },
+    updateConnectAvailability: () => auth.updateConnectAvailability(), mediaIsConnecting: () => false,
+    mediaSetConnecting: vi.fn(), mediaStopLocalMedia: vi.fn(),
+    signalingConnect: (handler, disconnected) => {
+      onMessage = handler;
+      onDisconnected = disconnected;
+      return new Promise<void>((resolve) => { finishTransport = resolve; });
+    },
+    signalingSendAuth: vi.fn(), signalingDisconnect,
+    onMessage: async (message) => auth.handleAuthResult(message as Extract<IncomingMessage, { type: 'auth_result' }>),
+    peerManagerCleanupAll: vi.fn(), radioCleanupAll: vi.fn(), emitCleanupAll: vi.fn(), playLogoutSound: vi.fn(),
+  };
+  const settings = new SettingsStore();
+  settings.saveAuthUsername('remembered-user');
+  auth = createAuthController({
+    dom, authPolicyStorageKey: 'test', authSessionCookieSetUrl: '/session/set',
+    authSessionCookieClearUrl: '/session/clear', authSessionCookieClientHeader: 'test',
+    initialAuthUsername: settings.loadAuthUsername(), isRunning: () => state.running,
+    isMuted: () => false, isConnecting: () => false, setConnecting: vi.fn(),
+    applyMuteToTrack: vi.fn(), signalingSend: vi.fn(), disconnect: (reason) => {
+      abort.abort();
+      runDisconnectFlow(flowDeps, reason);
+    },
+    saveAuthUsername: (username) => settings.saveAuthUsername(username),
+    setConnectionStatus: vi.fn(), updateStatus: vi.fn(),
+    pushChatMessage: vi.fn(), onServerAdminMenuActions: vi.fn(),
+  });
+  const connectPromise = runConnectFlow(flowDeps, abort.signal);
+  finishTransport();
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(onMessage).toBeDefined();
+  auth.initializeUi();
+  const message = { type: 'auth_result' as const, ok: false, message: 'Session service temporarily unavailable.', clearResumeHint };
+  await onMessage!(message);
+  await connectPromise;
+  onDisconnected!();
+  await onMessage!({ ...message, message: 'A response from the closed connection.' });
+  expect(settings.loadAuthUsername()).toBe('remembered-user');
+  expect(dom.authSessionView.classList.contains('hidden')).toBe(clearResumeHint);
+  expect(statusUpdates).toEqual([message.message]);
+  expect(signalingDisconnect).toHaveBeenCalled();
+});
+
 it.each([false, true])('logs out and cancels recovery while disconnected, connecting=%s', (connecting) => {
   const controller = new AbortController();
   const disconnect = vi.fn(() => controller.abort());
   const signalingSend = vi.fn();
   const clearChatHistory = vi.fn();
-  const dom = Object.fromEntries([
-    'loginView', 'registerView', 'authUsername', 'authPassword', 'registerUsername',
-    'registerPassword', 'registerPasswordConfirm', 'registerEmail', 'authPolicyHintRegister',
-    'authSessionView', 'authSessionText', 'authModeSeparator', 'showRegisterButton',
-    'connectButton', 'logoutButton',
-  ].map((key) => [key, document.createElement('input')])) as unknown as Parameters<typeof createAuthController>[0]['dom'];
+  const dom = createAuthDom();
   vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true })));
   try {
     const auth = createAuthController({
