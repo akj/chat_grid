@@ -29,7 +29,9 @@ uv run --project ../server --frozen --all-groups python scripts/test_session.py
 pwsh -File ./tests/ui-smoke.ps1 -Executable ./target/x86_64-pc-windows-msvc/debug/chatgrid.exe
 ```
 
-The session test starts the actual signaling service with a temporary database and two independent logins. UI Automation checks native accessible controls on an interactive Windows desktop. Use headphones and a screen reader for the listening and speech checks.
+The session test starts the signaling service with a temporary database and two independent logins. UI Automation checks keyboard controls, focus and the announcement transcript on a private Windows desktop. Both UI test commands (`scripts/test_ui.py` and `tests/ui-smoke.ps1`) launch the test client with Prism speech off and route its mixer to a silent output. Rebuild the executable first so it recognizes this mode. For listening checks, launch ChatGrid normally with headphones and your screen reader.
+
+The **Windows client** GitHub Actions workflow runs the installed application's UI scenarios on a hosted Windows machine. Use that check when working with an older executable or when you want to keep the entire GUI test off your computer.
 
 Press Shift+Z on the grid to open Users. The server supplies the actions your account can use. Administrators can manage roles and permissions, assign roles, ban or unban accounts, and confirm account deletion. To exercise these controls on a disposable grid, run `python scripts/test_ui.py --admin --executable <path-to-chatgrid.exe>`.
 

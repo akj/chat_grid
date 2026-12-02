@@ -117,6 +117,10 @@ struct App {
     update_install: Option<mpsc::Receiver<Result<(), String>>>,
 }
 
+fn silent_ui_test() -> bool {
+    std::env::var_os("CHGRID_SILENT_UI_TEST").as_deref() == Some(std::ffi::OsStr::new("1"))
+}
+
 fn epoch_millis() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -1092,9 +1096,14 @@ impl App {
 
 /// Runs the Windows message loop and native application window.
 pub fn run() {
-    let speech = prismer::Prism::new()
-        .and_then(|prism| Box::leak(Box::new(prism)).create_best())
-        .ok();
+    let silent = silent_ui_test();
+    let speech = if silent {
+        None
+    } else {
+        prismer::Prism::new()
+            .and_then(|prism| Box::leak(Box::new(prism)).create_best())
+            .ok()
+    };
     let _ = wxdragon::main(move |_| {
         let frame = Frame::builder()
             .with_title("ChatGrid")
@@ -1195,8 +1204,11 @@ pub fn run() {
         let preferences = Preferences::load();
         let input = crate::input_audio::InputAudio::new(preferences.microphone_gain);
         input.set_initial_device(preferences.input_device.clone());
-        let sounds =
-            crate::sound::SoundPlayer::with_output(preferences.output_device.as_deref()).ok();
+        let sounds = if silent {
+            Some(crate::sound::SoundPlayer::silent().expect("UI test requires a silent mixer"))
+        } else {
+            crate::sound::SoundPlayer::with_output(preferences.output_device.as_deref()).ok()
+        };
         if let Some(sounds) = &sounds {
             sounds.set_mono(preferences.mono);
         }
