@@ -1720,7 +1720,7 @@ function cancelReconnect(): void {
 }
 
 /** Tears down active session state, media, peers, and UI back to pre-connect mode. */
-function disconnect(): void {
+function disconnect(terminalReason?: string): void {
   chatSubmission.reset();
   itemActionRequests.reset();
   worldReadouts.reset();
@@ -1734,8 +1734,7 @@ function disconnect(): void {
   connectionAbort?.abort();
   connectionAbort = null;
   stopHeartbeat();
-  runDisconnectFlow(getConnectionFlowDeps());
-  setConnectionStatus('Disconnected.');
+  runDisconnectFlow(getConnectionFlowDeps(), terminalReason);
   pendingEscapeDisconnect = false;
   restoreLoopbackAfterMicGainEdit();
   subscriptionRefreshPending = false;

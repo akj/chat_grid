@@ -40,7 +40,7 @@ type AuthControllerDeps = {
   setConnecting: (value: boolean) => void;
   applyMuteToTrack: (muted: boolean) => void;
   signalingSend: (message: OutgoingMessage) => void;
-  disconnect: () => void;
+  disconnect: (terminalReason?: string) => void;
   saveAuthUsername: (username: string) => void;
   setConnectionStatus: (message: string) => void;
   updateStatus: (message: string) => void;
@@ -329,17 +329,14 @@ export function createAuthController(deps: AuthControllerDeps): {
       deps.dom.authPassword.value = '';
       deps.dom.registerPassword.value = '';
       deps.dom.registerPasswordConfirm.value = '';
-      if (message.message.toLowerCase().includes('session')) {
+      if (message.clearResumeHint) {
         resetLocalSessionHint();
         // Another tab may already own the shared cookie. Failed resume only
         // forgets this tab's hint; it must never erase that tab's newer login.
       }
       applyAuthPermissions('user', []);
       deps.onServerAdminMenuActions([]);
-      deps.setConnectionStatus(message.message);
-      deps.setConnecting(false);
-      updateConnectAvailability();
-      deps.disconnect();
+      deps.disconnect(message.message);
       return;
     }
 
@@ -391,10 +388,8 @@ export function createAuthController(deps: AuthControllerDeps): {
     deps.onServerAdminMenuActions([]);
     // The normal disconnect path aborts both connect and reconnect attempts,
     // closes signaling, stops local media and clears the world and remote voice.
-    deps.disconnect();
-    deps.setConnecting(false);
+    deps.disconnect(message.message);
     setAuthMode('login');
-    deps.setConnectionStatus(message.message);
     deps.dom.authUsername.focus();
   }
 

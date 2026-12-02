@@ -1862,7 +1862,8 @@ class SignalingServer:
                 not old.revoked and self._socket_open(old) for old in previous
             ):
                 raise AuthError(
-                    "This account is already signed in. Use password login to replace it."
+                    "This account is already signed in. Use password login to replace it.",
+                    clear_resume_hint=True,
                 )
             # No await between durable token replacement and refusing old requests.
             for old in previous:
@@ -2020,7 +2021,11 @@ class SignalingServer:
             if isinstance(packet, AuthLoginPacket):
                 response_message = AUTH_LOGIN_FAILURE_MESSAGE
             elif isinstance(packet, AuthResumePacket):
-                response_message = AUTH_RESUME_FAILURE_MESSAGE
+                response_message = (
+                    AUTH_RESUME_FAILURE_MESSAGE
+                    if exc.clear_resume_hint
+                    else "We couldn't restore your session. Please try connecting again."
+                )
             LOGGER.warning(
                 "auth failure id=%s ip=%s packet=%s reason=%s",
                 client.id,
@@ -2034,6 +2039,9 @@ class SignalingServer:
                     type="auth_result",
                     ok=False,
                     message=response_message,
+                    clearResumeHint=(
+                        isinstance(packet, AuthResumePacket) and exc.clear_resume_hint
+                    ),
                     authPolicy=self._auth_policy(),
                 ),
             )

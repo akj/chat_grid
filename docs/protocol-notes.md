@@ -93,7 +93,7 @@ This is a behavior guide for packet semantics beyond raw schemas.
 - Presence `update_position` includes `userId`, the stable account identifier behind the connection `id`. Welcome users carry the same identifier. Personal voice mute is local to the listener's browser and is keyed by grid endpoint, listener account, and speaker account. Incoming voice waits for signaling identity before audio attachment, including when LiveKit delivers a track before the presence packet. Anonymous speakers use connection-only mute preferences. Mute does not change per-speaker listen volume.
 - `auth_required`: authentication challenge after websocket connect.
   - includes `gridName`, `welcomeMessage`, `serverVersion`, and `expectedClientRevision`.
-- `auth_result`: auth success/failure and session/account metadata.
+- `auth_result` supplies the login outcome and its user-facing message. On a failed resume, `clearResumeHint: true` tells the client to forget that credential locally. Other denials preserve the resume hint. Browser tabs leave the shared login cookie intact on a failed resume.
 - `auth_permissions`: server-pushed live role/permission refresh for current session.
 - `admin_roles_list`: role list response payload.
 - `admin_users_list`: user list response payload, including `online` and the

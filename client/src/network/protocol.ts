@@ -353,6 +353,7 @@ export const authResultSchema = z.object({
   type: z.literal('auth_result'),
   ok: z.boolean(),
   message: z.string(),
+  clearResumeHint: z.boolean().optional(),
   sessionToken: z.string().optional(),
   username: z.string().optional(),
   role: z.string().optional(),
