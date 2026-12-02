@@ -222,6 +222,12 @@ PACKET_LOGGER = logging.getLogger("chgrid.server.packet")
 CLIENT_PACKET_ADAPTER: TypeAdapter[ClientPacket] = TypeAdapter(ClientPacket)
 SYSTEM_RANDOM = random.SystemRandom()
 MAX_ACTIVE_PIANO_KEYS_PER_CLIENT = 12
+CHAT_DELIVERY_POLICY = {
+    "acknowledgementTimeoutMs": 10_000,
+    "acknowledgementTimeoutMessage": (
+        "The grid did not confirm delivery. Your draft was kept. Check chat history before retrying."
+    ),
+}
 PIANO_RECORDING_MAX_MS = 30_000
 PIANO_RECORDING_MAX_EVENTS = 4096
 MOVEMENT_TICK_MS = 200
@@ -298,10 +304,7 @@ class SignalingServer:
         host_origin: str | None = None,
         base_path: str = "/",
         grid_name: str = "Chat Grid",
-        welcome_message: str = (
-            "Welcome to the Chat Grid, your immersive audio playground. "
-            "Configure your audio, then Log in or register to join the grid."
-        ),
+        welcome_message: str = "",
         livekit_url: str | None = None,
         livekit_api_key: str | None = None,
         livekit_api_secret: str | None = None,
@@ -445,10 +448,7 @@ class SignalingServer:
         self.base_path = self._normalize_base_path(base_path)
         self.grid_name = str(grid_name).strip() or "Chat Grid"
         self.world_store.source_grid = self.grid_name
-        self.welcome_message = (
-            str(welcome_message).strip()
-            or "Welcome to the Chat Grid, your immersive audio playground. Configure your audio, then Log in or register to join the grid."
-        )
+        self.welcome_message = welcome_message.strip()
         self.livekit_url = (livekit_url or "").strip()
         self.livekit_api_key = (livekit_api_key or "").strip()
         self.livekit_api_secret = (livekit_api_secret or "").strip()
@@ -1641,6 +1641,7 @@ class SignalingServer:
             worldConfig={
                 "gridSize": self.grid_size,
                 "textPolicy": TEXT_POLICY,
+                "chatDeliveryPolicy": CHAT_DELIVERY_POLICY,
                 "movementTickMs": self.movement_tick_ms,
                 "hearingRadius": self.hearing_radius,
                 "movementMaxStepsPerTick": self.movement_max_steps_per_tick,
@@ -1876,7 +1877,8 @@ class SignalingServer:
                 not old.revoked and self._socket_open(old) for old in previous
             ):
                 raise AuthError(
-                    "This account is already signed in. Use password login to replace it."
+                    "This account is already signed in. Use password login to replace it.",
+                    clear_resume_hint=True,
                 )
             # No await between durable token replacement and refusing old requests.
             for old in previous:
@@ -2034,7 +2036,11 @@ class SignalingServer:
             if isinstance(packet, AuthLoginPacket):
                 response_message = AUTH_LOGIN_FAILURE_MESSAGE
             elif isinstance(packet, AuthResumePacket):
-                response_message = AUTH_RESUME_FAILURE_MESSAGE
+                response_message = (
+                    AUTH_RESUME_FAILURE_MESSAGE
+                    if exc.clear_resume_hint
+                    else "We couldn't restore your session. Please try connecting again."
+                )
             LOGGER.warning(
                 "auth failure id=%s ip=%s packet=%s reason=%s",
                 client.id,
@@ -2048,6 +2054,9 @@ class SignalingServer:
                     type="auth_result",
                     ok=False,
                     message=response_message,
+                    clearResumeHint=(
+                        isinstance(packet, AuthResumePacket) and exc.clear_resume_hint
+                    ),
                     authPolicy=self._auth_policy(),
                 ),
             )

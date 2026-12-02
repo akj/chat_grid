@@ -131,6 +131,12 @@ async def test_same_winning_token_cannot_displace_live_socket_but_password_can(
         await packet(grid, passive, type="auth_resume", sessionToken=token)
         assert not passive.authenticated
         assert grid.transport.last_packet_of_type(passive, AuthResultPacket).ok is False
+        assert (
+            grid.transport.last_packet_of_type(
+                passive, AuthResultPacket
+            ).clearResumeHint
+            is True
+        )
         assert grid.transport.packets_of_type(passive, AuthRequiredPacket)
         assert not grid.transport.packets_of_type(winner, SessionReplacedPacket)
         assert service.resume(winner.session_token).user.id == winner.user_id
@@ -145,6 +151,22 @@ async def test_same_winning_token_cannot_displace_live_socket_but_password_can(
     neighbor = await login(grid, "neighbor")
     assert neighbor.authenticated and not passive.revoked
     assert neighbor.websocket.remote_address[0] == passive.websocket.remote_address[0]
+
+
+@pytest.mark.asyncio
+async def test_disabled_account_resume_clears_hint_to_allow_deliberate_login(
+    grid: World,
+):
+    service = grid.server.auth_service
+    session = service.register("disabled_resume", "password99")
+    service.set_user_status("disabled_resume", "disabled")
+    passive = grid.connect("visitor", websocket=cast(ServerConnection, Socket()))
+
+    await packet(grid, passive, type="auth_resume", sessionToken=session.token)
+
+    result = grid.transport.last_packet_of_type(passive, AuthResultPacket)
+    assert result.ok is False
+    assert result.clearResumeHint is True
 
 
 @pytest.mark.asyncio

@@ -85,7 +85,7 @@ export async function runConnectFlow(deps: ConnectFlowDeps, signal: AbortSignal)
 /**
  * Runs disconnect flow and resets client runtime state back to pre-connect UI.
  */
-export function runDisconnectFlow(deps: ConnectFlowDeps): void {
+export function runDisconnectFlow(deps: ConnectFlowDeps, terminalReason?: string): void {
   const wasRunning = deps.state.running;
 
   deps.signalingDisconnect();
@@ -124,7 +124,7 @@ export function runDisconnectFlow(deps: ConnectFlowDeps): void {
   deps.dom.instructions.classList.add('hidden');
   deps.updateConnectAvailability();
 
-  deps.updateStatus('Disconnected.');
+  deps.updateStatus(terminalReason || 'Disconnected.');
   if (wasRunning) {
     deps.playLogoutSound();
   }

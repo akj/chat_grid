@@ -22,6 +22,25 @@ impl Reconnect {
         self.login_requested = false;
     }
 
+    pub fn auth_result(
+        &mut self,
+        ok: bool,
+        grid_url: Option<&str>,
+        token: Option<&str>,
+        clear_resume_hint: bool,
+    ) -> bool {
+        if ok {
+            if let (Some(url), Some(token)) = (grid_url, token) {
+                self.remember(url, token);
+                return false;
+            }
+        } else if !clear_resume_hint {
+            return false;
+        }
+        *self = Self::default();
+        true
+    }
+
     /// A replacement may open a new visitor connection, but never resume its old identity.
     pub fn replaced(&mut self) {
         *self = Self {
@@ -106,5 +125,24 @@ mod tests {
         assert!(!state.schedule(now));
         state.joined();
         assert!(state.schedule(now));
+    }
+
+    #[test]
+    fn transient_auth_failure_keeps_resume_credentials_but_invalid_and_logout_clear_them() {
+        let mut state = Reconnect::default();
+        state.remember("https://example.invalid/grid/", "token");
+        assert!(state.schedule(Instant::now()));
+        let attempts = state.attempts;
+        assert!(!state.auth_result(false, None, None, false));
+        assert_eq!(state.token, "token");
+        assert_eq!(state.attempts, attempts);
+
+        assert!(state.auth_result(false, None, None, true));
+        assert!(state.token.is_empty());
+        assert_eq!(state.attempts, 0);
+
+        state.remember("https://example.invalid/grid/", "replacement");
+        assert!(state.auth_result(true, None, None, false));
+        assert!(state.token.is_empty());
     }
 }

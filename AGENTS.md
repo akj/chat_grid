@@ -35,6 +35,7 @@
 - For new settings, follow [the controls reference](docs/controls.md#property-editors) and reuse `listController.ts` and `propertyControls.ts` in `client/src/input/`. Verify what the new screen announces through navigation, adjustment, any server confirmation, and Space help.
 - In Windows editors, use the same server-provided fields, choices, permissions and help as the browser. Present rows through quiet-list. Map arrow and Page keys to relative server operations for live edits. Use `property_controls::adjust` for local form and device values. For numeric input, derive `NumericEntry` from the field metadata. Use the existing deferred dialog flow so incoming grid packets continue to be processed.
 - Test native controls from the keyboard. Check focus on entry and return, Space help, and that adjustments announce the value once, including when the server confirms it. The Windows UI Automation harness in `desktop/scripts/test_ui.py` exercises the packaged application against a disposable grid.
+- Prefer the hosted Windows client check for unattended GUI tests. For local UI automation, build the current executable and run the silent harness. Reserve audible speech and playback checks for an explicitly requested listening session.
 - Keep `main.ts` as orchestration glue. Move reusable feature logic to focused modules; ask before large/structural refactors.
 - Keep protocol changes synced in `client/src/network/protocol.ts` and `server/app/models.py`.
 

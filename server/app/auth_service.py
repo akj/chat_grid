@@ -172,6 +172,11 @@ class VerifiedLogin:
 class AuthError(ValueError):
     """Raised when authentication input or policy checks fail."""
 
+    def __init__(self, message: str, *, clear_resume_hint: bool = False) -> None:
+        """Mark whether a failed resume token should be forgotten by clients."""
+        super().__init__(message)
+        self.clear_resume_hint = clear_resume_hint
+
 
 class AuthService:
     """Manages account registration, roles/permissions, and rolling session validation."""
@@ -852,7 +857,7 @@ class AuthService:
 
         cleaned = token.strip()
         if not cleaned:
-            raise AuthError("Missing session token.")
+            raise AuthError("Missing session token.", clear_resume_hint=True)
         token_hash = self._hash_token(cleaned)
         row = self._db_fetchone(
             """
@@ -867,9 +872,9 @@ class AuthService:
             (token_hash,),
         )
         if row is None:
-            raise AuthError("Invalid session.")
+            raise AuthError("Invalid session.", clear_resume_hint=True)
         if row["revoked_at_ms"] is not None:
-            raise AuthError("Session has been revoked.")
+            raise AuthError("Session has been revoked.", clear_resume_hint=True)
         now_ms = self.now_ms()
         if int(row["expires_at_ms"]) <= now_ms:
             self._db_execute(
@@ -877,9 +882,9 @@ class AuthService:
                 (now_ms, row["session_id"]),
             )
             self._db_commit()
-            raise AuthError("Session has expired.")
+            raise AuthError("Session has expired.", clear_resume_hint=True)
         if row["status"] != "active":
-            raise AuthError("Account is disabled.")
+            raise AuthError("Account is disabled.", clear_resume_hint=True)
         new_expiry = now_ms + SESSION_TTL_MS
         updated = self._db_execute(
             "UPDATE sessions SET last_seen_at_ms = ?, expires_at_ms = ? WHERE id = ? AND revoked_at_ms IS NULL AND expires_at_ms > ?",
@@ -887,7 +892,9 @@ class AuthService:
         )
         self._db_commit()
         if updated.rowcount != 1:
-            raise AuthError("Session has been revoked or expired.")
+            raise AuthError(
+                "Session has been revoked or expired.", clear_resume_hint=True
+            )
         user = AuthUser(
             id=str(row["user_id"]),
             username=row["username"],

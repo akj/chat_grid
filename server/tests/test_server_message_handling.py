@@ -967,7 +967,7 @@ async def test_auth_resume_failure_message_is_generic(
     monkeypatch.setattr(server, "_sleep_auth_failure_jitter", lambda: asyncio.sleep(0))
 
     def fake_resume(_token: str):
-        raise AuthError("Session has expired.")
+        raise AuthError("Session has expired.", clear_resume_hint=True)
 
     monkeypatch.setattr(server.auth_service, "resume", fake_resume)
 
@@ -979,6 +979,31 @@ async def test_auth_resume_failure_message_is_generic(
     assert auth_results
     assert auth_results[-1].ok is False
     assert auth_results[-1].message == AUTH_RESUME_FAILURE_MESSAGE
+    assert auth_results[-1].clearResumeHint is True
+
+
+@pytest.mark.asyncio
+async def test_transient_resume_failure_does_not_clear_resume_hint(
+    world: World,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    server, transport = world.server, world.transport
+    client = world.connect("tester", client_id="u1")
+    monkeypatch.setattr(server, "_sleep_auth_failure_jitter", lambda: asyncio.sleep(0))
+
+    def transient_resume(_token: str):
+        raise AuthError("Database temporarily unavailable.")
+
+    monkeypatch.setattr(server.auth_service, "resume", transient_resume)
+    await server._handle_message(
+        client, json.dumps({"type": "auth_resume", "sessionToken": "valid-token"})
+    )
+    auth_results = transport.packets_of_type(client, AuthResultPacket)
+    assert auth_results[-1].clearResumeHint is False
+    assert (
+        auth_results[-1].message
+        == "We couldn't restore your session. Please try connecting again."
+    )
 
 
 @pytest.mark.asyncio

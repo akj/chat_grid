@@ -175,6 +175,12 @@ function omitUnknownItemControls(input: unknown): unknown {
   };
 }
 
+const chatDeliveryPolicySchema = z.object({
+  acknowledgementTimeoutMs: z.number().int().positive().max(2_147_483_647),
+  acknowledgementTimeoutMessage: z.string().min(1),
+});
+export type ChatDeliveryPolicy = z.infer<typeof chatDeliveryPolicySchema>;
+
 export const welcomeMessageSchema = z.object({
   type: z.literal('welcome'),
   doorActions: z.array(doorActionTargetSchema).optional(),
@@ -220,6 +226,7 @@ export const welcomeMessageSchema = z.object({
         composeMaxLength: z.number().int().positive(),
         lengthUnit: z.literal('unicodeCodePoints'),
       }).optional(),
+      chatDeliveryPolicy: chatDeliveryPolicySchema.optional(),
       movementTickMs: z.number().int().positive().optional(),
       movementMaxStepsPerTick: z.number().int().positive().optional(),
       floors: z.array(
@@ -360,6 +367,7 @@ export const authResultSchema = z.object({
   type: z.literal('auth_result'),
   ok: z.boolean(),
   message: z.string(),
+  clearResumeHint: z.boolean().optional(),
   sessionToken: z.string().optional(),
   username: z.string().optional(),
   role: z.string().optional(),

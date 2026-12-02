@@ -450,12 +450,14 @@ pub(super) fn text_input(
 }
 
 pub(super) fn confirm(parent: &Frame, title: &str, message: &str) -> bool {
+    // The native question icon can also play the Windows question sound.
+    let icon = if super::silent_ui_test() {
+        MessageDialogStyle::IconNone
+    } else {
+        MessageDialogStyle::IconQuestion
+    };
     let dialog = MessageDialog::builder(parent, message, title)
-        .with_style(
-            MessageDialogStyle::YesNo
-                | MessageDialogStyle::NoDefault
-                | MessageDialogStyle::IconQuestion,
-        )
+        .with_style(MessageDialogStyle::YesNo | MessageDialogStyle::NoDefault | icon)
         .build();
     let accepted = dialog.show_modal() == ID_YES;
     dialog.destroy();

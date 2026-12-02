@@ -117,6 +117,10 @@ struct App {
     update_install: Option<mpsc::Receiver<Result<(), String>>>,
 }
 
+fn silent_ui_test() -> bool {
+    std::env::var_os("CHGRID_SILENT_UI_TEST").as_deref() == Some(std::ffi::OsStr::new("1"))
+}
+
 fn epoch_millis() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -741,7 +745,6 @@ impl App {
                         .as_str()
                         .map(str::trim)
                         .filter(|s| !s.is_empty())
-                        .or_else(|| packet["message"].as_str())
                 {
                     self.say(greeting, false);
                 }
@@ -849,22 +852,25 @@ impl App {
                 }
             }
             "auth_result" => {
-                if let (Some(session), Some(token)) =
-                    (&self.session, packet["sessionToken"].as_str())
-                    && packet["ok"] == true
-                {
-                    self.reconnect.remember(&session.server_url, token);
-                } else {
-                    if self.reconnect.attempts > 0 {
-                        self.status.set_label("Connected. Log in again.");
-                    }
-                    self.reconnect = Default::default();
+                let was_reconnecting = self.reconnect.attempts > 0;
+                let cleared_resume_hint = self.reconnect.auth_result(
+                    packet["ok"].as_bool().unwrap_or(false),
+                    self.session
+                        .as_ref()
+                        .map(|session| session.server_url.as_str()),
+                    packet["sessionToken"].as_str(),
+                    packet["clearResumeHint"].as_bool().unwrap_or(false),
+                );
+                if cleared_resume_hint && was_reconnecting {
+                    self.status.set_label("Connected. Log in again.");
                 }
                 if let Some(message) = packet["message"].as_str() {
                     self.say(message, true);
                 }
             }
             "welcome" => {
+                self.chat_composer
+                    .set_policy(chatgrid::chat::delivery_policy(&self.state));
                 self.chat.set_max_length(chatgrid::chat::text_control_limit(
                     &self.state,
                     "composeMaxLength",
@@ -1092,9 +1098,14 @@ impl App {
 
 /// Runs the Windows message loop and native application window.
 pub fn run() {
-    let speech = prismer::Prism::new()
-        .and_then(|prism| Box::leak(Box::new(prism)).create_best())
-        .ok();
+    let silent = silent_ui_test();
+    let speech = if silent {
+        None
+    } else {
+        prismer::Prism::new()
+            .and_then(|prism| Box::leak(Box::new(prism)).create_best())
+            .ok()
+    };
     let _ = wxdragon::main(move |_| {
         let frame = Frame::builder()
             .with_title("ChatGrid")
@@ -1195,8 +1206,11 @@ pub fn run() {
         let preferences = Preferences::load();
         let input = crate::input_audio::InputAudio::new(preferences.microphone_gain);
         input.set_initial_device(preferences.input_device.clone());
-        let sounds =
-            crate::sound::SoundPlayer::with_output(preferences.output_device.as_deref()).ok();
+        let sounds = if silent {
+            Some(crate::sound::SoundPlayer::silent().expect("UI test requires a silent mixer"))
+        } else {
+            crate::sound::SoundPlayer::with_output(preferences.output_device.as_deref()).ok()
+        };
         if let Some(sounds) = &sounds {
             sounds.set_mono(preferences.mono);
         }

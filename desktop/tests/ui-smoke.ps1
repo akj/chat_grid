@@ -173,6 +173,7 @@ $start.FileName = $executablePath
 $start.WorkingDirectory = Split-Path -Parent $executablePath
 $start.UseShellExecute = $false
 $start.EnvironmentVariables['APPDATA'] = $profilePath
+$start.EnvironmentVariables['CHGRID_SILENT_UI_TEST'] = '1'
 $process = [Diagnostics.Process]::Start($start)
 
 function Find-MenuCommand([IntPtr]$Menu,[string]$Label) {

@@ -86,6 +86,10 @@ impl HttpContext {
                     state.token = token;
                 }
             }
+            Some("auth_result") if packet["clearResumeHint"] == true => {
+                state.token = None;
+                state.revision = state.revision.wrapping_add(1);
+            }
             _ => {}
         }
     }
@@ -133,6 +137,11 @@ mod tests {
         assert!(!format!("{context:?}").contains("private-token"));
         context.capture(&json!({"type":"auth_result","ok":false}));
         assert!(context.is_current(first.scope));
+        context.capture(&json!({"type":"auth_result","ok":false,"clearResumeHint":false}));
+        assert!(context.is_current(first.scope));
+        context.capture(&json!({"type":"auth_result","ok":false,"clearResumeHint":true}));
+        assert!(context.snapshot().is_none());
+        context.capture(&json!({"type":"auth_result","ok":true,"sessionToken":"private-token"}));
         context.capture(&json!({"type":"auth_result","ok":true,"sessionToken":"replacement"}));
         assert!(!context.is_current(first.scope));
         context.capture(&json!({"type":"auth_result","ok":true,"message":"Logged out."}));

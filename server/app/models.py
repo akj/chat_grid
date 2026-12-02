@@ -984,6 +984,7 @@ class AuthResultPacket(BasePacket):
     type: Literal["auth_result"]
     ok: bool
     message: str
+    clearResumeHint: bool | None = None
     sessionToken: str | None = None
     username: str | None = None
     role: str | None = None
