@@ -325,9 +325,6 @@ class ItemDuplicatePacket(BasePacket):
 class ItemDropPacket(BasePacket):
     type: Literal["item_drop"]
     itemId: str
-    x: int
-    y: int
-    z: int
 
 
 class ItemDeletePacket(BasePacket):

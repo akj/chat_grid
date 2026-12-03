@@ -794,7 +794,7 @@ class ItemRuntime:
                 drop_item.id,
             )
             return
-        if not self.host._is_in_bounds(packet.x, packet.y) or packet.z != client.z:
+        if not self.host._is_in_bounds(client.x, client.y):
             await self.send_result(
                 client,
                 False,
@@ -813,7 +813,7 @@ class ItemRuntime:
             )
             return
         placed = drop_item.model_copy(deep=True)
-        move_item(placed, packet.x, packet.y, packet.z)
+        move_item(placed, client.x, client.y, client.z)
         if not self._item_footprint_in_bounds(placed):
             await self.send_result(
                 client,
@@ -824,7 +824,7 @@ class ItemRuntime:
             )
             return
         drop_item.carrierId = None
-        move_item(drop_item, packet.x, packet.y, packet.z)
+        move_item(drop_item, client.x, client.y, client.z)
         self.item_service.resting_positions[drop_item.id] = (
             drop_item.x,
             drop_item.y,

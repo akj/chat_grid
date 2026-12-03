@@ -946,7 +946,7 @@ export type OutgoingMessage =
   | { type: 'item_add'; itemType: string }
   | { type: 'item_pickup'; itemId: string }
   | { type: 'item_actions'; requestId: string; itemId?: string; nearby?: boolean }
-  | { type: 'item_drop'; itemId: string; x: number; y: number; z: number }
+  | { type: 'item_drop'; itemId: string }
   | { type: 'item_delete'; itemId: string }
   | { type: 'item_duplicate'; itemId: string }
   | { type: 'item_transfer_targets'; itemId: string }

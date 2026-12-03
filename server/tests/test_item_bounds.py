@@ -160,9 +160,7 @@ async def test_carried_widget_preserves_size_and_disconnect_uses_fitting_positio
     actor.x, actor.y = 40, 40
     await world.server.item_runtime.sync_carried_items(actor)
     assert item_bounds(item) == (40, 40, 0, 42, 41, 2)
-    result = await action(
-        world, actor, {"type": "item_drop", "itemId": item.id, "x": 40, "y": 40, "z": 0}
-    )
+    result = await action(world, actor, {"type": "item_drop", "itemId": item.id})
     assert not result.ok
     restored = ItemService()
     restored.restore_state(service.dump_state())

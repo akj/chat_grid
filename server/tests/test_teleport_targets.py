@@ -125,6 +125,26 @@ async def test_item_must_remain_an_eligible_ground_target(world, change):
     )
 
 
+@pytest.mark.asyncio
+async def test_elevator_list_teleport_uses_stop_and_sparse_footprint(world):
+    actor = world.join("Actor", x=6, y=5, z=40)
+    car = world.server.item_service.default_item(actor, "elevator")
+    car.x, car.y = 5, 5
+    car.params["floorZs"] = [0, 40]
+    car.occupiedOffsets = [{"x": 0, "y": 0}, {"x": 2, "y": 0}]
+    world.server.item_service.add_item(car)
+    sleep = ControlledSleep()
+    world.server.item_runtime.teleport._sleep = sleep
+
+    result = await request(world, actor, "item", car.id)
+    assert result.ok
+    phase = world.transport.last_packet_of_type(actor, TeleportTransitionPacket)
+    assert (phase.x, phase.y, phase.z) == (5, 5, 40)
+    await sleep.wait_for_call(1)
+    sleep.release_next()
+    await _wait_for_transition_end(world.server, actor)
+
+
 def test_widget_landing_uses_nearest_permitted_intersection_without_scanning_cells(
     world,
 ):

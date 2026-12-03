@@ -1007,7 +1007,7 @@ async def test_transient_resume_failure_does_not_clear_resume_hint(
 
 
 @pytest.mark.asyncio
-async def test_item_drop_rejects_out_of_bounds(
+async def test_item_drop_uses_authoritative_actor_position(
     make_world,
 ) -> None:
     world = make_world(grid_size=41)
@@ -1026,10 +1026,10 @@ async def test_item_drop_rejects_out_of_bounds(
         ),
     )
 
-    assert item.carrierId == client.id
+    assert item.carrierId is None
+    assert (item.x, item.y, item.z) == (client.x, client.y, client.z)
     item_result = transport.last_packet_of_type(client, ItemActionResultPacket)
-    assert item_result.ok is False
-    assert "out of bounds" in item_result.message.lower()
+    assert item_result.ok is True
 
 
 @pytest.mark.asyncio
@@ -1068,9 +1068,7 @@ async def test_item_pickup_honors_configured_limit(make_world, limit: int) -> No
 
     await server._handle_message(
         client,
-        json.dumps(
-            {"type": "item_drop", "itemId": items[0].id, "x": 5, "y": 6, "z": 0}
-        ),
+        json.dumps({"type": "item_drop", "itemId": items[0].id}),
     )
     await server._handle_message(
         client, json.dumps({"type": "item_pickup", "itemId": items[-1].id})

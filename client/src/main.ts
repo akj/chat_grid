@@ -2239,7 +2239,7 @@ function handleLocate(result: Extract<IncomingMessage, { type: 'locate_result' }
 /** Sends pickup or drop intent for the selected item using its current server state. */
 function pickupDropItem(item: WorldItem): void {
   if (state.player.id && item.carrierId === state.player.id) {
-    signaling.send({ type: 'item_drop', itemId: item.id, x: state.player.x, y: state.player.y, z: state.player.z });
+    signaling.send({ type: 'item_drop', itemId: item.id });
   } else {
     signaling.send({ type: 'item_pickup', itemId: item.id });
   }

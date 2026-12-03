@@ -745,8 +745,7 @@ impl App {
             ItemPurpose::Manage=>self.open_screen(Screen::ItemActions{item_id:item_id.into()}),
             ItemPurpose::Pickup=>{
                 let packet=if browser::held(&self.state,item){
-                    let Some(player)=&self.state.player else{return};
-                    json!({"type":"item_drop","itemId":item_id,"x":player.x,"y":player.y,"z":player.z})
+                    json!({"type":"item_drop","itemId":item_id})
                 }else{json!({"type":"item_pickup","itemId":item_id})};
                 if self.send(packet){self.close_screen();}
             }
