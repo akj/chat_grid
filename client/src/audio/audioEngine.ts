@@ -1,4 +1,5 @@
 import { hearingRadius } from '../state/gameState';
+import VOICE_PRESENTATION from './voicePresentation.json';
 import {
   EFFECT_SEQUENCE,
   clampEffectLevel,
@@ -422,8 +423,8 @@ export class AudioEngine {
         dy: peer.y - playerPosition.y,
         dz: peer.z - playerPosition.z,
         range: hearingRadius,
-        nearFieldDistance: 1.5,
-        nearFieldGain: 1,
+        nearFieldDistance: VOICE_PRESENTATION.nearFieldDistance,
+        nearFieldGain: VOICE_PRESENTATION.nearFieldGain,
       }) : null;
       const listenGain = Number.isFinite(peer.listenGain) ? Math.max(0, peer.listenGain as number) : 1;
       const scaledMix = mix ? { ...mix, gain: peer.voiceMuted ? 0 : mix.gain * listenGain * acousticGain } : null;

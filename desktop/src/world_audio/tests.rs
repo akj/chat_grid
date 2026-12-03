@@ -43,6 +43,27 @@ fn personal_voice_controls_keep_the_same_users_world_sounds_audible() {
 }
 
 #[test]
+fn shared_voice_near_field_gain_applies_only_to_adjacent_voice() {
+    let mut scene = AudioScene::default();
+    scene.update(&world(), AudioSettings::default());
+    let adjacent = source(1.0, 0.0, 0.0, "floor:0");
+    let far = source(3.0, 0.0, 0.0, "floor:0");
+    let adjacent_voice = scene.mix(&adjacent, 10.0, 1.0, AudioLayer::Voice);
+    let far_voice = scene.mix(&far, 10.0, 1.0, AudioLayer::Voice);
+    let adjacent_world = scene.mix(&adjacent, 10.0, 1.0, AudioLayer::World);
+    let definition: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../client/src/audio/voicePresentation.json"
+    ))
+    .unwrap();
+    assert_eq!(
+        adjacent_voice.gain,
+        definition["nearFieldGain"].as_f64().unwrap() as f32
+    );
+    assert!(far_voice.gain < adjacent_voice.gain);
+    assert!(adjacent_world.gain < adjacent_voice.gain);
+}
+
+#[test]
 fn diagonal_vertical_and_horizontal_distance_have_the_same_falloff() {
     let mut scene = AudioScene::default();
     scene.update(&world(), AudioSettings::default());

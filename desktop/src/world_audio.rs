@@ -10,6 +10,7 @@ use emitters::{EmitterSpec, collect_emitters};
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::BTreeMap;
+use std::sync::LazyLock;
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 
@@ -25,6 +26,20 @@ pub fn grid_hearing_radius(state: &SessionState) -> f64 {
         .unwrap_or(DEFAULT_HEARING_RADIUS)
 }
 pub const FOOTSTEP_GAIN: f32 = 0.7;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct VoicePresentation {
+    near_field_distance: f64,
+    near_field_gain: f32,
+}
+
+static VOICE_PRESENTATION: LazyLock<VoicePresentation> = LazyLock::new(|| {
+    serde_json::from_str(include_str!(
+        "../../client/src/audio/voicePresentation.json"
+    ))
+    .expect("valid shared voice presentation definition")
+});
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -288,8 +303,14 @@ impl AudioScene {
         }
         let ratio = (1.0 - distance / range) as f32;
         let falloff = ratio * ratio * (3.0 - 2.0 * ratio);
+        let spatial_gain =
+            if layer == AudioLayer::Voice && distance < VOICE_PRESENTATION.near_field_distance {
+                VOICE_PRESENTATION.near_field_gain
+            } else {
+                falloff
+            };
         let pan = ((dx / range).clamp(-1.0, 1.0) * std::f64::consts::FRAC_PI_2).sin() as f32;
-        self.apply_acoustics(source, gain * falloff, pan, layer, now)
+        self.apply_acoustics(source, gain * spatial_gain, pan, layer, now)
     }
 
     fn layer_enabled(&self, layer: AudioLayer) -> bool {

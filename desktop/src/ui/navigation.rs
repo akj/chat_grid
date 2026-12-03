@@ -1065,11 +1065,36 @@ fn walking_delta(keys: &BTreeSet<i32>) -> (i32, i32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[derive(serde::Deserialize)]
+    struct MovementCase {
+        keys: Vec<String>,
+        dx: i32,
+        dy: i32,
+    }
+
     #[test]
-    fn walking_keys_combine_across_aliases_and_opposing_keys_cancel() {
-        assert_eq!(walking_delta(&BTreeSet::from([87, WXK_RIGHT])), (1, 1));
-        assert_eq!(walking_delta(&BTreeSet::from([WXK_UP, 87])), (0, 1));
-        assert_eq!(walking_delta(&BTreeSet::from([87, 83, 65, 68])), (0, 0));
-        assert_eq!(walking_delta(&BTreeSet::from([83, WXK_LEFT])), (-1, -1));
+    fn walking_keys_match_shared_movement_contract() {
+        let cases: Vec<MovementCase> = serde_json::from_str(include_str!(
+            "../../../client/src/input/movement.fixture.json"
+        ))
+        .unwrap();
+        for case in cases {
+            let keys = case
+                .keys
+                .iter()
+                .map(|key| match key.as_str() {
+                    "ArrowUp" => WXK_UP,
+                    "ArrowDown" => WXK_DOWN,
+                    "ArrowLeft" => WXK_LEFT,
+                    "ArrowRight" => WXK_RIGHT,
+                    "KeyW" => 87,
+                    "KeyA" => 65,
+                    "KeyS" => 83,
+                    "KeyD" => 68,
+                    _ => panic!("unknown fixture key: {key}"),
+                })
+                .collect();
+            assert_eq!(walking_delta(&keys), (case.dx, case.dy));
+        }
     }
 }

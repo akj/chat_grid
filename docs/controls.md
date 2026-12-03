@@ -30,7 +30,7 @@ For saved platforms and items, you can press adjustment keys again or move to an
 ## Normal Mode
 
 ### Movement
-- Use the arrow keys or WASD to walk. W, A, S and D act like Up, Left, Down and Right respectively, including for diagonals. Standard mode uses compass directions. In HRTF mode, movement is relative to your facing.
+- Use the arrow keys or WASD to walk. W, A, S and D act like Up, Left, Down and Right respectively, including for diagonals. Holding opposite directions cancels movement on that axis. Standard mode uses compass directions. In HRTF mode, movement is relative to your facing.
 - `Q` / `E`: Turn facing left/right by 45 degrees in standard or HRTF mode; confirmed turns announce the new compass direction
 - `Shift+K`, `Applications`, or `Shift+F10`: Open the command palette in supported modes
 - `?`: Open help viewer
