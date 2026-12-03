@@ -6,7 +6,6 @@ import pytest
 
 from app.item_catalog import get_item_definition
 from app.models import Platform
-from app.server import SignalingServer
 
 
 def test_platform_builder_catalog_matches_validation_and_installed_sounds(
@@ -45,8 +44,8 @@ def test_platform_builder_catalog_matches_validation_and_installed_sounds(
     ]
 
 
-def test_ui_definitions_are_complete_for_all_item_types() -> None:
-    server = SignalingServer("127.0.0.1", 8765, None, None)
+def test_ui_definitions_are_complete_for_all_item_types(world) -> None:
+    server = world.server
     definitions = server._build_ui_definitions()
 
     item_type_order = definitions.get("itemTypeOrder")
@@ -122,9 +121,10 @@ def test_ui_definitions_are_complete_for_all_item_types() -> None:
 
 @pytest.mark.asyncio
 async def test_state_save_requests_are_debounced(
+    world,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    server = SignalingServer("127.0.0.1", 8765, None, None)
+    server = world.server
     save_calls: list[str] = []
 
     def fake_save_state() -> None:

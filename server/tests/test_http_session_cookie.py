@@ -20,20 +20,16 @@ def _request(path: str, headers: dict[str, str] | None = None) -> Request:
     return Request(path=path, headers=values)
 
 
-def _server() -> SignalingServer:
-    return SignalingServer(
-        "127.0.0.1",
-        8765,
-        None,
-        None,
+@pytest.fixture
+def server(make_world) -> SignalingServer:
+    return make_world(
         host_origin="https://example.com",
         base_path="/chgrid/",
-    )
+    ).server
 
 
 @pytest.mark.asyncio
-async def test_session_cookie_set_endpoint_sets_httponly_cookie() -> None:
-    server = _server()
+async def test_session_cookie_set_endpoint_sets_httponly_cookie(server) -> None:
     username = f"user_{uuid.uuid4().hex[:8]}"
     session = server.auth_service.register(username, "password99")
     request = _request(
@@ -57,8 +53,7 @@ async def test_session_cookie_set_endpoint_sets_httponly_cookie() -> None:
 
 
 @pytest.mark.asyncio
-async def test_session_cookie_clear_endpoint_expires_cookie() -> None:
-    server = _server()
+async def test_session_cookie_clear_endpoint_expires_cookie(server) -> None:
     request = _request(
         server.auth_session_cookie_clear_path,
         headers={
@@ -78,8 +73,7 @@ async def test_session_cookie_clear_endpoint_expires_cookie() -> None:
 
 
 @pytest.mark.asyncio
-async def test_session_cookie_check_endpoint_accepts_valid_cookie() -> None:
-    server = _server()
+async def test_session_cookie_check_endpoint_accepts_valid_cookie(server) -> None:
     username = f"user_{uuid.uuid4().hex[:8]}"
     session = server.auth_service.register(username, "password99")
     request = _request(
@@ -98,8 +92,7 @@ async def test_session_cookie_check_endpoint_accepts_valid_cookie() -> None:
 
 
 @pytest.mark.asyncio
-async def test_session_cookie_check_endpoint_rejects_missing_cookie() -> None:
-    server = _server()
+async def test_session_cookie_check_endpoint_rejects_missing_cookie(server) -> None:
     request = _request(
         server.auth_session_cookie_check_path,
         headers={
@@ -115,8 +108,7 @@ async def test_session_cookie_check_endpoint_rejects_missing_cookie() -> None:
 
 
 @pytest.mark.asyncio
-async def test_session_cookie_helpers_reject_wrong_origin() -> None:
-    server = _server()
+async def test_session_cookie_helpers_reject_wrong_origin(server) -> None:
     request = _request(
         server.auth_session_cookie_clear_path,
         headers={
@@ -132,10 +124,9 @@ async def test_session_cookie_helpers_reject_wrong_origin() -> None:
 
 
 @pytest.mark.asyncio
-async def test_session_cookie_helpers_accept_same_origin_referer_without_origin() -> (
-    None
-):
-    server = _server()
+async def test_session_cookie_helpers_accept_same_origin_referer_without_origin(
+    server,
+) -> None:
     request = _request(
         server.auth_session_cookie_clear_path,
         headers={
@@ -150,8 +141,8 @@ async def test_session_cookie_helpers_accept_same_origin_referer_without_origin(
     assert response.status_code == 200
 
 
-def test_session_token_from_websocket_cookie_reads_named_cookie() -> None:
-    server = SignalingServer("127.0.0.1", 8765, None, None, base_path="/chgrid/")
+def test_session_token_from_websocket_cookie_reads_named_cookie(make_world) -> None:
+    server = make_world(base_path="/chgrid/").server
     websocket = SimpleNamespace(
         request=SimpleNamespace(
             headers=Headers(
@@ -167,9 +158,9 @@ def test_session_token_from_websocket_cookie_reads_named_cookie() -> None:
     assert token == "abc123"
 
 
-def test_session_cookie_name_scopes_to_base_path() -> None:
-    root_server = SignalingServer("127.0.0.1", 8765, None, None, base_path="/")
-    nested_server = SignalingServer("127.0.0.1", 8765, None, None, base_path="/ttgrid/")
+def test_session_cookie_name_scopes_to_base_path(make_world) -> None:
+    root_server = make_world(base_path="/").server
+    nested_server = make_world(base_path="/ttgrid/").server
 
     assert root_server.auth_session_cookie_name == "chgrid_session_token"
     assert nested_server.auth_session_cookie_name == "chgrid_session_ttgrid"
