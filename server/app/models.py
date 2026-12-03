@@ -18,6 +18,7 @@ TravelatorSecondsPerSquare: TypeAlias = Annotated[
     FiniteFloat, Field(strict=True, ge=0.05, le=1, multiple_of=0.01)
 ]
 
+RelativePropertyOperation: TypeAlias = Literal["previous", "next", "pageUp", "pageDown"]
 FacingDeg: TypeAlias = Literal[0, 45, 90, 135, 180, 225, 270, 315]
 
 
@@ -482,7 +483,7 @@ class ItemFieldEdit(BaseModel):
     """An absolute edit of a revision, or a relative edit of the current value."""
 
     field: str = Field(min_length=1, max_length=80)
-    operation: Literal["set", "previous", "next", "pageUp", "pageDown"]
+    operation: Literal["set"] | RelativePropertyOperation
     value: str | int | float | bool | None = None
     expectedVersion: int | None = Field(default=None, ge=0)
 
@@ -650,6 +651,7 @@ class RegionUpdatePacket(BasePacket):
     name: str | None = Field(default=None, max_length=100)
     field: str | None = Field(default=None, min_length=1, max_length=80)
     value: str | int | float | bool | None = None
+    operation: RelativePropertyOperation | None = None
     expectedRevision: str | None = Field(default=None, min_length=1, max_length=128)
 
 
@@ -692,6 +694,7 @@ class TravelatorAuthoringPacket(BasePacket):
     draft: dict[str, object] | None = None
     field: str | None = None
     value: str | int | float | bool | None = None
+    operation: RelativePropertyOperation | None = None
     expectedRevision: str | None = None
 
 
@@ -780,6 +783,7 @@ class PlatformUpdatePacket(BasePacket):
     teleportable: bool | None = None
     field: str | None = Field(default=None, min_length=1, max_length=80)
     value: str | int | float | bool | None = None
+    operation: RelativePropertyOperation | None = None
     expectedRevision: str | None = Field(default=None, min_length=1, max_length=128)
 
 
@@ -816,6 +820,7 @@ class BuilderAuthoringPacket(BasePacket):
     expectedRevision: str | None = Field(default=None, min_length=1, max_length=128)
     field: str | None = Field(default=None, min_length=1, max_length=80)
     value: str | int | float | bool | None = None
+    operation: RelativePropertyOperation | None = None
     pin: str | None = Field(default=None, max_length=PIN_LENGTH, repr=False)
 
 
@@ -828,6 +833,7 @@ class BuilderAuthoringResultPacket(BasePacket):
     action: Literal["inspect", "set", "create"]
     ok: bool
     message: str = ""
+    pinSetupRequired: bool = False
     targetId: str | None = None
     parentId: str | None = None
     entity: dict | None = None
@@ -1000,6 +1006,7 @@ class AuthPermissionsPacket(BasePacket):
     role: str
     permissions: list[str]
     builderMenu: list[dict[str, str]] | None = None
+    userActions: list[dict[str, str]] | None = None
     adminMenuActions: list[dict[str, str]] | None = None
 
 
@@ -1225,6 +1232,7 @@ class Platform(BaseModel):
     )
     teleportable: bool = True
     editor: BuilderProjection | None = None
+    sortKey: str | None = None
 
     def contains(self, x: int, y: int, z: int) -> bool:
         """Return whether the cell lies on this platform, including its edges."""
@@ -1278,6 +1286,7 @@ class WallStructure(BaseModel):
     preset: str = Field(default="solid", min_length=1, max_length=40)
     contactSound: str = "/sounds/wall.ogg"
     doors: list[WallDoor] = Field(default_factory=list)
+    sortKey: str | None = None
 
 
 class AmbianceRegion(BaseModel):
@@ -1293,6 +1302,7 @@ class AmbianceRegion(BaseModel):
     endY: WorldCoordinate
     volume: StrictInt = Field(default=25, ge=0, le=100)
     fadeDistance: FiniteFloat = Field(default=5.0, ge=0.0, le=100.0)
+    sortKey: str | None = None
 
 
 class NamedRegion(BaseModel):
@@ -1306,6 +1316,7 @@ class NamedRegion(BaseModel):
     endX: WorldCoordinate
     endY: WorldCoordinate
     editor: BuilderProjection | None = None
+    sortKey: str | None = None
 
 
 class Travelator(BaseModel):
@@ -1319,6 +1330,7 @@ class Travelator(BaseModel):
     endX: WorldCoordinate
     endY: WorldCoordinate
     secondsPerSquare: TravelatorSecondsPerSquare = DEFAULT_TRAVELATOR_SECONDS_PER_SQUARE
+    sortKey: str | None = None
 
     def contains(self, x: int, y: int, z: int) -> bool:
         """Return whether a world cell belongs to the inclusive belt."""
@@ -1553,12 +1565,35 @@ class ItemElevatorStatusPacket(BasePacket):
     message: str | None = None
 
 
+class AdminRoleDeleteAction(BaseModel):
+    """Visible Delete row with an optional reason this role is protected."""
+
+    label: str
+    tooltip: str
+    unavailableMessage: str | None = None
+
+
+class AdminRoleMenuAction(BaseModel):
+    """Label and help for one role-list action."""
+
+    label: str
+    tooltip: str
+
+
+class AdminRoleActions(BaseModel):
+    """Shared add and replacement actions for role menus."""
+
+    add: AdminRoleMenuAction
+    replacement: AdminRoleMenuAction
+
+
 class AdminRoleSummary(BaseModel):
     id: int
     name: str
     isSystem: bool
     userCount: int
     permissions: list[str]
+    deleteAction: AdminRoleDeleteAction
 
 
 class AdminRolesListResultPacket(BasePacket):
@@ -1566,6 +1601,7 @@ class AdminRolesListResultPacket(BasePacket):
     roles: list[AdminRoleSummary]
     permissionKeys: list[str]
     permissionTooltips: dict[str, str] | None = None
+    roleActions: AdminRoleActions
 
 
 class AdminUserSummary(BaseModel):

@@ -3,6 +3,19 @@ use super::entity_builder::{Kind, Target};
 
 use chatgrid::session::SessionState;
 use serde_json::{Value, json};
+use std::cmp::Ordering;
+
+/// Compare the server-generated ASCII builder key, falling back to stable IDs for older state.
+pub(super) fn compare_builder_sort_keys(left: &Value, right: &Value) -> Ordering {
+    left["sortKey"]
+        .as_str()
+        .unwrap_or_else(|| text(left, "id"))
+        .cmp(
+            right["sortKey"]
+                .as_str()
+                .unwrap_or_else(|| text(right, "id")),
+        )
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Screen {
@@ -132,6 +145,23 @@ pub(super) fn row(id: &str, label: impl Into<String>, tooltip: &str) -> Row {
 
 pub(super) fn text<'a>(value: &'a Value, key: &str) -> &'a str {
     value[key].as_str().unwrap_or_default()
+}
+
+/// Render the grid's user menu with the applicable device-local mute action.
+pub(super) fn user_action_rows(state: &SessionState, muted: bool) -> Vec<Row> {
+    let mute_action = if muted { "unmute" } else { "mute" };
+    state
+        .welcome
+        .as_ref()
+        .and_then(|welcome| welcome["uiDefinitions"]["userActions"].as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| {
+            let id = text(entry, "id");
+            (id == mute_action || matches!(id, "teleport" | "message"))
+                .then(|| row(id, text(entry, "label"), text(entry, "tooltip")))
+        })
+        .collect()
 }
 
 pub(super) fn server_supports(state: &SessionState, capability: &str) -> bool {
@@ -437,14 +467,7 @@ pub(super) fn rows(screen: &Screen, state: &SessionState) -> Vec<Row> {
             .map(|user| row(text(user, "id"), user_list_label(state,user,1.0,false),
                 "Enter teleports to this user. Left and Right adjust their voice volume. Applications opens their actions."))
             .collect(),
-        Screen::UserActions { .. } => vec![
-            row("teleport", "Teleport", "Travel to this user's location."),
-            row(
-                "message",
-                "Private message",
-                "Write a private message to this user.",
-            ),
-        ],
+        Screen::UserActions { .. } => vec![],
         Screen::Items => item_list_rows(state),
         Screen::SelectItem { .. } | Screen::MapItems { .. } => {
             let candidates: Vec<&Value> = if matches!(screen, Screen::SelectItem { .. }) {
@@ -706,6 +729,31 @@ pub(super) fn projected_doors(state: &SessionState, secondary: bool) -> Vec<Near
 #[cfg(test)]
 mod tests {
     use chatgrid::session::Player;
+
+    #[test]
+    fn builder_rows_compare_only_grid_generated_ascii_keys() {
+        use serde_json::json;
+
+        let accented = json!({"id":"a","sortKey":"1000001:c3a974616765!61"});
+        let latin = json!({"id":"b","sortKey":"1000001:7a756c75!62"});
+        let prefix = json!({"id":"a","sortKey":"1000001:617274!62"});
+        let longer = json!({"id":"b","sortKey":"1000001:617274697374!61"});
+        let same_name_a = json!({"id":"a","sortKey":"1000001:68616c6c!61"});
+        let same_name_b = json!({"id":"b","sortKey":"1000001:68616c6c!62"});
+        assert_eq!(
+            super::compare_builder_sort_keys(&accented, &latin),
+            std::cmp::Ordering::Greater
+        );
+        assert_eq!(
+            super::compare_builder_sort_keys(&prefix, &longer),
+            std::cmp::Ordering::Less
+        );
+        assert_eq!(
+            super::compare_builder_sort_keys(&same_name_a, &same_name_b),
+            std::cmp::Ordering::Less
+        );
+    }
+
     #[test]
     fn only_server_projected_keypad_doors_offer_secondary_use() {
         use serde_json::json;
@@ -864,6 +912,24 @@ mod tests {
             player,
             welcome,
             ..SessionState::default()
+        }
+    }
+
+    #[test]
+    fn user_actions_follow_grid_order_help_and_local_mute_state() {
+        let mut state = state();
+        state.welcome.as_mut().unwrap()["uiDefinitions"]["userActions"] = serde_json::from_str(
+            include_str!("../../../client/src/input/userActions.fixture.json"),
+        )
+        .unwrap();
+        for (muted, action) in [(false, "mute"), (true, "unmute")] {
+            let rows = user_action_rows(&state, muted);
+            assert_eq!(
+                rows.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
+                ["message", action, "teleport"]
+            );
+            assert_eq!(rows[2].label, "Visit");
+            assert_eq!(rows[2].tooltip, "Go to this person.");
         }
     }
 

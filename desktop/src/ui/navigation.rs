@@ -31,6 +31,16 @@ impl App {
     }
 
     fn rows_for(&self, screen: &Screen) -> Vec<browser::Row> {
+        if let Screen::UserActions { user_id } = screen {
+            let user = self.state.users.get(user_id);
+            let (grid, listener) = self.listen_scope();
+            return user.map_or_else(Vec::new, |user| {
+                browser::user_action_rows(
+                    &self.state,
+                    self.preferences.listen.muted(grid, listener, user),
+                )
+            });
+        }
         let mut rows = if *screen == Screen::GridCommands {
             self.grid_command_rows()
         } else {
@@ -48,25 +58,6 @@ impl App {
                     );
                 }
             }
-        }
-        if let Screen::UserActions { user_id } = screen {
-            let Some(user) = self.state.users.get(user_id) else {
-                return Vec::new();
-            };
-            let (grid, listener) = self.listen_scope();
-            let label = if self.preferences.listen.muted(grid, listener, user) {
-                "Unmute voice for me"
-            } else {
-                "Mute voice for me"
-            };
-            rows.insert(
-                0,
-                browser::row(
-                    "listen-mute",
-                    label,
-                    "Change whether you hear this person's voice.",
-                ),
-            );
         }
         rows
     }
@@ -642,8 +633,23 @@ impl App {
                     self.close_screen();
                 }
             }
+            Screen::UserActions { .. }
+                if !self.rows_for(&self.screen).iter().any(|row| row.id == id) =>
+            {
+                self.refresh_screen();
+                self.say("This user action is no longer available.", true);
+            }
             Screen::UserActions { user_id } => match id.as_str() {
-                "listen-mute" => self.change_listen(&user_id, None),
+                "mute" | "unmute" => {
+                    if let Some(user) = self.state.users.get(&user_id) {
+                        let (grid, listener) = self.listen_scope();
+                        if self.preferences.listen.muted(grid, listener, user) != (id == "mute") {
+                            self.change_listen(&user_id, None);
+                        } else {
+                            self.close_screen();
+                        }
+                    }
+                }
                 "teleport" => self.teleport_to("user", &user_id),
                 "message" => {
                     if let Some(user) = self.state.users.get(&user_id) {
@@ -862,7 +868,7 @@ impl App {
             self.queue_field_operation(
                 item_id,
                 key,
-                super::item_fields::operation(keypress),
+                keypress.operation(),
                 Value::Null,
                 None,
                 feedback,
@@ -970,6 +976,7 @@ impl App {
         let kind = browser::text(packet, "type");
         if kind == "auth_permissions" {
             match self.screen.clone() {
+                Screen::UserActions { .. } => self.refresh_screen(),
                 Screen::Properties {
                     item_id,
                     inspect: false,

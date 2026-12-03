@@ -95,7 +95,8 @@ This is a behavior guide for packet semantics beyond raw schemas.
   - includes `gridName`, `welcomeMessage`, `serverVersion`, and `expectedClientRevision`.
 - `auth_result` supplies the login outcome and its user-facing message. On a failed resume, `clearResumeHint: true` tells the client to forget that credential locally. Other denials preserve the resume hint. Browser tabs leave the shared login cookie intact on a failed resume.
 - `auth_permissions`: server-pushed live role/permission refresh for current session.
-- `admin_roles_list`: role list response payload.
+- `admin_roles_list` supplies the labels and help for Add role and replacement-role selection in `roleActions`. Each role includes its Delete action label, tooltip, and an `unavailableMessage` when protected. Both menus keep the row visible and read that reason on activation.
+- `welcome.uiDefinitions.userActions` and `auth_permissions.userActions` carry the ordered user Actions rows with stable IDs, labels and tooltips. The grid includes private messaging for listeners with chat permission. Both clients select the mute or unmute row from the listener's device preference and bind actions to the selected connection ID. Teleport uses the same grid operation as Enter in the user list.
 - `admin_users_list`: user list response payload, including `online` and the
   server-owned `lastSeenAt` Unix timestamp in milliseconds.
 - `admin_action_result`: structured result for user-list authorization and admin actions.
@@ -314,7 +315,8 @@ Deploy client and server together and reload cached browsers. Legacy inbound pos
 Servers advertise `travelator_authoring` explicitly. Clients send correlated
 `travelator_authoring` requests with `action` `new`, `inspect`, `set`, or `create`.
 `new` seeds a draft at the actor; `inspect` accepts `travelatorId`. `set` accepts
-`field` and a scalar `value`, plus either an actor-owned `draft` or an existing
+`field` and either a scalar `value` or relative `operation` (`previous`, `next`,
+`pageUp`, `pageDown`), plus either an actor-owned `draft` or an existing
 `travelatorId` and `expectedRevision`. `create` accepts a complete draft.
 
 `travelator_authoring_result` echoes `action` and `requestId` and returns `ok`,
@@ -324,6 +326,10 @@ Fields extend the welcome BuilderField contract with scalar `value` and optional
 `displayValue`. The server computes axis-specific limits, endpoint presentation,
 slide labels, direction changes and initial placement. Clients render and adjust
 these fields through shared property controls, serializing edits behind replies.
+The server resolves relative operations from the canonical live field value, so
+queued arrows and page keys cannot apply a client-computed stale value.
+At a range limit the server returns the current fields and its rejection reason.
+Clients announce the reason and play the cancel cue.
 
 Existing edits require the revision from the last projection. Concurrent changes
 reject stale edits and return refreshed projection/revision; clients retain typed
@@ -338,13 +344,13 @@ The `builder_action_ids` capability explicitly advertises correlated results for
 
 ### Shared wall, door and ambiance authoring projections
 
-The `builder_authoring` capability advertises revision-bound semantic edits. A client sends `builder_authoring` with `kind` (`wall`, `door`, or `ambiance`), `action` (`inspect` or `set`), a `requestId`, `targetId`, and `parentId` for an embedded door. `set` also supplies the opaque `expectedRevision`, `field` and scalar `value`. Replies echo the request and contain the current public `entity`, ordered `fields` with values, help and live limits, and its `revision`. Rejected concurrent edits return the refreshed projection when the caller still has permission. A successful public upsert precedes the private reply; its projection is refreshed after that awaited broadcast.
+The `builder_authoring` capability advertises revision-bound semantic edits. A client sends `builder_authoring` with `kind` (`wall`, `door`, or `ambiance`), `action` (`inspect` or `set`), a `requestId`, `targetId`, and `parentId` for an embedded door. `set` also supplies the opaque `expectedRevision`, `field`, and either a scalar `value` or a relative `operation` (`previous`, `next`, `pageUp`, or `pageDown`). Replies echo the request and contain the current public `entity`, ordered `fields` with values, help and live limits, and its `revision`. A door edit that requests keypad mode without a PIN returns `pinSetupRequired`; the client then collects and confirms a PIN, and that PIN write enables keypad mode. Rejected concurrent edits return the refreshed projection when the caller still has permission. A successful public upsert precedes the private reply; its projection is refreshed after that awaited broadcast.
 
 Wall endpoint and slide fields use absolute coordinates. The server owns the axis, endpoint limits, door offsets and rotation. Ambiance edges and slide origins also apply atomically through the same validation used by unit-arrow edits. Clients display server-provided `displayValue` where available, keeping scalar values for adjustment. These projections reuse `uiDefinitions.builderCatalog`; they do not define another platform or region catalog.
 
 A wall inspection also returns `placement`, sourced from the door catalog, describing the absolute coordinate for a new door along that wall. To add it, send `kind: "door"`, `action: "create"`, `parentId`, the wall's `expectedRevision`, and the chosen scalar position as `value`. The server resolves the offset and validates both walkable sides. If creation is rejected, inspect the wall again before retrying a retained typed position.
 
-Door fields hide keypad-only controls until keypad mode is enabled. `field: "pin"` carries the confirmed four-digit PIN in the dedicated private `pin` field, never in `value`; `field: "clearPin"` removes it. Projections expose only `hasPin`, never a PIN or verifier. PIN writes reuse the existing hashing, permission/revision recheck, keypad-session cleanup and lock defaults. Malformed builder packets receive secret-safe diagnostics. The browser door editor now reads labels, help, limits and option IDs from the same door catalog, preserving its existing private PIN confirmation controls.
+Door fields hide keypad-only controls until keypad mode is enabled. `field: "pin"` carries the confirmed PIN in the dedicated private `pin` field, never in `value`; `field: "clearPin"` removes it. Projections expose only `hasPin`, never a PIN or verifier. PIN writes reuse the existing policy, hashing, permission/revision recheck, keypad-session cleanup and lock defaults. Malformed builder packets receive secret-safe diagnostics. Both clients read labels, help, limits and option IDs from the same door catalog, and only open private PIN confirmation when the server requests it.
 
 Door names are trimmed and must remain nonblank in DoorRuntime for every editing route, matching the existing browser rule.
 
@@ -407,18 +413,28 @@ projections appear in welcome/restore snapshots and upserts and are excluded fro
 world persistence and checkpoints.
 
 The clients submit existing property edits as `platform_update` or
-`region_update` with a scalar `field`, `value`, and the projection's
-`expectedRevision`. Region edge coordinates and slide positions are absolute
-field values. The server validates and translates those fields through the live
+`region_update` with a `field`, the projection's `expectedRevision`, and either a
+typed `value` or a relative `operation` (`previous`, `next`, `pageUp`, or
+`pageDown`). Region edge coordinates and slide positions accept absolute
+coordinates for typed input. The server resolves adjustments using the current
+field definition and validates the result through the live
 geometry services. Platform support checks, player relocation, save scheduling
 and broadcasts use the existing mutation path. A stale or rejected mutation
 returns the current public snapshot before its correlated failure result so the
 editor can refresh without applying a local prediction. Delete confirmations
 also carry the revision they displayed.
 
-Clients discard rejected queued adjustments and evaluate subsequent arrow/Page
-adjustments from accepted server values. Typed values become canonical only
-after the server accepts them.
+After a platform field rejection, clients discard queued steps for that field
+and keep relative steps queued for other fields. Queued absolute typed values
+are discarded because they were entered against the rejected editor state.
+Queued work is sent only while the same platform editor remains open. After
+success, the next adjustment uses the accepted revision. A platform adjustment
+announces the accepted field value. If moving a corner swaps the endpoints of
+that axis, the server supplies the resulting range for the announcement.
+
+Public platform, region, wall, ambiance and travelator records include a
+server-generated `sortKey`. Both clients use it for builder lists, including live
+renames and elevation changes. It is excluded from saved world data and revisions.
 Platform creation begins with a correlated `platform_new` request. Its
 `platform_action_result` supplies the server-positioned `draft` and ordered
 `fields`. The clients edit that draft through the shared controls and submit

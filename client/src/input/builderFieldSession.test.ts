@@ -23,7 +23,7 @@ describe('server builder field sessions', () => {
     expect(status).not.toHaveBeenCalled();
   });
 
-  it('queues keys against accepted values and revisions and announces each value once', () => {
+  it('queues semantic operations against accepted revisions and announces server values once', () => {
     const send = vi.fn<(packet: BuilderAuthoring) => void>();
     const status = vi.fn();
     const cue = vi.fn();
@@ -41,13 +41,59 @@ describe('server builder field sessions', () => {
     session.adjust('slide', 'ArrowRight');
     session.adjust('slide', 'ArrowRight');
     expect(send).toHaveBeenCalledTimes(2);
-    expect(send.mock.lastCall![0]).toMatchObject({ expectedRevision: 'a', field: 'slide', value: 2 });
+    expect(send.mock.lastCall![0]).toMatchObject({ expectedRevision: 'a', field: 'slide', operation: 'next' });
     expect(status).not.toHaveBeenCalled();
     respond(2, 'b');
-    expect(send.mock.lastCall![0]).toMatchObject({ expectedRevision: 'b', value: 4 });
+    expect(send.mock.lastCall![0]).toMatchObject({ expectedRevision: 'b', operation: 'next' });
     respond(4, 'c');
     expect(status.mock.calls).toEqual([['2'], ['4']]);
     expect(cue.mock.calls).toEqual([[true], [true]]);
+  });
+
+  it('sends an endpoint operation and lets the server reject it', () => {
+    const send = vi.fn<(packet: BuilderAuthoring) => void>();
+    const status = vi.fn();
+    const cue = vi.fn();
+    const session = createBuilderFieldSession({ send, status, cue });
+    session.open('wall', 'wall', undefined, vi.fn());
+    session.result({
+      type: 'builder_authoring_result', requestId: send.mock.lastCall![0].requestId,
+      kind: 'wall', action: 'inspect', ok: true, message: '', revision: 'a',
+      fields: [{ id: 'slide', label: 'Slide', tooltip: '', valueType: 'number', value: 20,
+        range: { min: -2, max: 20, step: 2 } }],
+    });
+
+    session.adjust('slide', 'ArrowRight');
+    expect(send.mock.lastCall![0]).toMatchObject({ field: 'slide', operation: 'next', expectedRevision: 'a' });
+    const requestId = send.mock.lastCall![0].requestId;
+    session.result({
+      type: 'builder_authoring_result', requestId, kind: 'wall', action: 'set',
+      ok: false, message: 'End of range.', revision: 'a',
+      fields: [{ id: 'slide', label: 'Slide', tooltip: '', valueType: 'number', value: 20,
+        range: { min: -2, max: 20, step: 2 } }],
+    });
+    expect(status).toHaveBeenLastCalledWith('End of range.');
+    expect(cue).toHaveBeenLastCalledWith(false);
+    expect(send).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps a reversal pressed while a step away from the endpoint is pending', () => {
+    const send = vi.fn<(packet: BuilderAuthoring) => void>();
+    const session = createBuilderFieldSession({ send, status: vi.fn(), cue: vi.fn() });
+    session.open('wall', 'wall', undefined, vi.fn());
+    const respond = (value: number, revision: string) => session.result({
+      type: 'builder_authoring_result', requestId: send.mock.lastCall![0].requestId,
+      kind: 'wall', action: send.mock.lastCall![0].action, ok: true, message: '',
+      revision, fields: [{ id: 'slide', label: 'Slide', tooltip: '', valueType: 'number', value,
+        range: { min: -2, max: 20, step: 2 } }],
+    });
+    respond(20, 'a');
+    session.adjust('slide', 'ArrowLeft');
+    session.adjust('slide', 'ArrowRight');
+    expect(send.mock.lastCall![0]).toMatchObject({ field: 'slide', operation: 'previous', expectedRevision: 'a' });
+    respond(18, 'b');
+    expect(send.mock.lastCall![0]).toMatchObject({ field: 'slide', operation: 'next', expectedRevision: 'b' });
+    respond(20, 'c');
   });
 
   it('refreshes server visibility after rejection and drops old navigation replies', () => {

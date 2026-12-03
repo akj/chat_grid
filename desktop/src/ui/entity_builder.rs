@@ -122,6 +122,9 @@ fn object_screen(target: Target) -> Screen {
         properties: false,
     }
 }
+fn pin_setup_required(packet: &Value, key: &str) -> bool {
+    packet["pinSetupRequired"] == true && key == "unlockMode"
+}
 fn exists(app: &App, target: &Target) -> bool {
     match target.kind {
         Kind::Wall => app.state.structures.contains_key(&target.id),
@@ -167,23 +170,7 @@ pub(super) fn rows(app: &App, screen: &Screen) -> Option<Vec<Row>> {
                 Kind::Ambiance => app.state.ambiances.values().collect::<Vec<_>>(),
                 Kind::Door => vec![],
             };
-            objects.sort_by(|a, b| {
-                a["floorZ"]
-                    .as_i64()
-                    .cmp(&b["floorZ"].as_i64())
-                    .then_with(|| {
-                        browser::text(a, if *kind == Kind::Wall { "title" } else { "name" })
-                            .to_lowercase()
-                            .cmp(
-                                &browser::text(
-                                    b,
-                                    if *kind == Kind::Wall { "title" } else { "name" },
-                                )
-                                .to_lowercase(),
-                            )
-                    })
-                    .then_with(|| browser::text(a, "id").cmp(browser::text(b, "id")))
-            });
+            objects.sort_by(|a, b| browser::compare_builder_sort_keys(a, b));
             rows.extend(objects.into_iter().map(|entity| {
                 browser::row(
                     browser::text(entity, "id"),
@@ -504,7 +491,6 @@ impl App {
                 {
                     let value = option.get("id").unwrap_or(option).clone();
                     if let Some(target) = target {
-                        let no_pin = self.entity_builder.projection["entity"]["hasPin"] != true;
                         self.open_screen_key(
                             Screen::WorldObject {
                                 target: target.clone(),
@@ -512,15 +498,7 @@ impl App {
                             },
                             &field,
                         );
-                        if target.kind == Kind::Door
-                            && field == "unlockMode"
-                            && value == "keypad"
-                            && no_pin
-                        {
-                            self.start_builder_pin(target, properties);
-                        } else {
-                            self.queue_entity(Edit::Value(target, field, value, UiCue::Confirm));
-                        }
+                        self.queue_entity(Edit::Value(target, field, value, UiCue::Confirm));
                     } else {
                         self.entity_builder.wall_draft.insert(field.clone(), value);
                         self.open_screen_key(Screen::WallPlacement, &field);
@@ -649,38 +627,33 @@ impl App {
         if self.entity_builder.pending.is_some() {
             return;
         }
-        while let Some(edit) = self.entity_builder.edits.pop_front() {
-            let (target, key, value, feedback) = match edit {
-                Edit::Value(target, key, value, feedback) => (target, key, value, feedback),
-                Edit::Step(target, key, delta) => {
-                    let entry = field(self, &key);
-                    let Some(change) = browser::adjust(
-                        &entry["value"],
-                        &browser::control_metadata(entry.clone()),
-                        delta,
-                    ) else {
-                        continue;
-                    };
-                    if change.hit_boundary {
-                        self.ui_cue(UiCue::Cancel);
-                        continue;
-                    }
-                    (target, key, change.value, UiCue::Blip)
-                }
+        if let Some(edit) = self.entity_builder.edits.pop_front() {
+            let (target, key, value, operation, feedback) = match edit {
+                Edit::Value(target, key, value, feedback) => (target, key, value, None, feedback),
+                Edit::Step(target, key, delta) => (
+                    target,
+                    key,
+                    Value::Null,
+                    Some(delta.operation()),
+                    UiCue::Blip,
+                ),
             };
             if !matches!(&self.screen,Screen::WorldObject{target:selected,..} if *selected==target)
             {
                 self.entity_builder.edits.clear();
                 return;
             }
-            let packet = self.entity_field_packet(&target, &key, value);
+            let mut packet = self.entity_field_packet(&target, &key, value);
+            if let Some(operation) = operation {
+                packet["operation"] = json!(operation);
+                packet.as_object_mut().unwrap().remove("value");
+            }
             let raw = self
                 .entity_builder
                 .drafts
                 .get(&(target.clone(), key.clone()))
                 .cloned();
             self.send_entity(packet, Operation::Field(target, key), raw, feedback);
-            return;
         }
     }
     pub(super) fn send_entity_pin(&mut self, target: Target, pin: String) {
@@ -729,6 +702,13 @@ impl App {
         }
         let pending = self.entity_builder.pending.take().unwrap();
         let active = self.screen == pending.origin;
+        let properties = matches!(
+            &pending.origin,
+            Screen::WorldObject {
+                properties: true,
+                ..
+            }
+        );
         let ok = packet["ok"] == true;
         if !ok {
             self.entity_builder.edits.clear();
@@ -787,6 +767,8 @@ impl App {
                 }
                 if key == "pin" {
                     self.finish_builder_pin(ok);
+                } else if active && ok && pin_setup_required(packet, &key) {
+                    self.start_builder_pin(target, properties);
                 } else if active && !self.dialog_active && ok {
                     self.ui_cue(pending.feedback);
                     self.say(
@@ -853,5 +835,22 @@ impl App {
         self.next_entity_edit();
         self.refresh_screen();
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::pin_setup_required;
+    use serde_json::json;
+
+    #[test]
+    fn native_pin_prompt_follows_the_server_result_for_any_door_snapshot() {
+        let result = json!({"pinSetupRequired": true});
+        assert!(pin_setup_required(&result, "unlockMode"));
+        assert!(!pin_setup_required(&result, "keypadSides"));
+        assert!(!pin_setup_required(
+            &json!({"pinSetupRequired": false}),
+            "unlockMode"
+        ));
     }
 }

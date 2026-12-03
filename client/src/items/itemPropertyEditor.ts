@@ -2,7 +2,7 @@ import { handleMenuRowKey } from '../input/listController';
 import { getEditSessionAction } from '../input/editSession';
 import { type WorldItem } from '../state/gameState';
 import type { OptionSelectorRequest } from '../input/optionSelector';
-import { adjustPropertyValue, applyNumericPropertyKey, announcePropertyValue, formatPropertyRow, getPropertyOptions } from '../input/propertyControls';
+import { adjustPropertyValue, applyNumericPropertyKey, announcePropertyValue, formatPropertyRow, getPropertyOptions, propertyOperation } from '../input/propertyControls';
 import type { IncomingMessage } from '../network/protocol';
 
 /** A property edit shared by the editor and contextual item shortcuts. */
@@ -110,10 +110,10 @@ export function createItemPropertyEditor(deps: EditorDeps): {
         continue;
       }
       if (item.editorFields) {
-        const operations: Record<string, 'previous' | 'next' | 'pageUp' | 'pageDown'> = {
-          ArrowLeft: 'previous', ArrowRight: 'next', PageUp: 'pageUp', PageDown: 'pageDown',
-        };
-        const operation = change.code ? operations[change.code] : 'set';
+        const operation = change.code ? propertyOperation(change.code, {
+          ...deps.getItemPropertyMetadata(item.type, change.key),
+          options: deps.getItemPropertyOptionValues(item.type, change.key),
+        }) : 'set';
         if (!operation) continue;
         pending = { ...change, requestId: `item-property-${++requestSequence}`, previousStop: item.params.currentZ };
         deps.signalingSend({

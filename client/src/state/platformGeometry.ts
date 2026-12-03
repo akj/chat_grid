@@ -11,6 +11,7 @@ export type Platform = {
   footstepSet?: string;
   teleportable?: boolean;
   editor?: BuilderProjection;
+  sortKey?: string;
 };
 
 export type FootstepSet = { id: string; title: string; urls: string[] };

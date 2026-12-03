@@ -305,7 +305,7 @@ class PlatformService:
     def dump_state(self) -> list[dict]:
         """Encode the shared live and checkpoint dataset."""
         return [
-            platform.model_dump(exclude={"editor"})
+            platform.model_dump(exclude={"editor", "sortKey"})
             for platform in self.platforms.values()
         ]
 

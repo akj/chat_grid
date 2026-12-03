@@ -80,7 +80,7 @@ describe('wall field projections', () => {
     test.status.mockClear();
     test.controller.handleWallActions('ArrowRight', 'ArrowRight');
     expect(test.send.mock.lastCall![0]).toMatchObject({ type: 'builder_authoring', action: 'set',
-      kind: 'wall', targetId: 'wall', expectedRevision: '1', field: 'type', value: 'glass' });
+      kind: 'wall', targetId: 'wall', expectedRevision: '1', field: 'type', operation: 'next' });
     expect(test.state.structures.get('wall')!.preset).toBe('brick');
     expect(test.status).not.toHaveBeenCalled();
     test.state.structures.get('wall')!.preset = 'glass';
@@ -102,7 +102,7 @@ describe('wall field projections', () => {
     expect(test.send).toHaveBeenCalledTimes(1);
     test.state.structures.get('wall')!.soundTransmission = 0.05;
     test.reply();
-    expect(test.send.mock.lastCall![0]).toMatchObject({ field: 'soundTransmission', value: 0.1, expectedRevision: '2' });
+    expect(test.send.mock.lastCall![0]).toMatchObject({ field: 'soundTransmission', operation: 'next', expectedRevision: '2' });
     test.reply(false, 'Wall changed.');
     expect(test.status).toHaveBeenLastCalledWith('Wall changed.');
     expect(test.state.structures.get('wall')!.soundTransmission).toBe(0.05);

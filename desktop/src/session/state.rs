@@ -136,6 +136,11 @@ impl SessionState {
                 self.door_actions = packet["targets"].as_array().cloned().unwrap_or_default();
             }
             "auth_permissions" => {
+                if packet["userActions"].is_array()
+                    && let Some(welcome) = self.welcome.as_mut()
+                {
+                    welcome["uiDefinitions"]["userActions"] = packet["userActions"].clone();
+                }
                 if packet["builderMenu"].is_array()
                     && let Some(welcome) = self.welcome.as_mut()
                 {

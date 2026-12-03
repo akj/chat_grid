@@ -119,6 +119,147 @@ async def test_region_absolute_geometry_and_slide_use_the_projected_limits(world
     assert world.server.region_service.regions[region.id] == current
 
 
+@pytest.mark.asyncio
+async def test_relative_rectangle_steps_use_live_projected_bounds_and_revision(world):
+    actor = world.join("Builder", x=2, y=2)
+    region = world.server.region_service.add_region(actor)
+    current = world.server.region_service.regions[region.id]
+    editor = public_entity(world.server, current).editor
+    assert editor is not None
+    await world.server._handle_message(
+        actor,
+        json.dumps(
+            dict(
+                type="region_update",
+                regionId=region.id,
+                field="endX",
+                value=5,
+                expectedRevision=editor.revision,
+            )
+        ),
+    )
+    assert world.transport.last_packet_of_type(actor, RegionActionResultPacket).ok
+    changed = world.server.region_service.regions[region.id]
+    editor = public_entity(world.server, changed).editor
+    assert editor is not None
+    stale_revision = editor.revision
+
+    await world.server._handle_message(
+        actor,
+        json.dumps(
+            dict(
+                type="region_update",
+                regionId=region.id,
+                field="slideX",
+                operation="next",
+                expectedRevision=editor.revision,
+            )
+        ),
+    )
+    assert world.transport.last_packet_of_type(actor, RegionActionResultPacket).ok
+    moved = world.server.region_service.regions[region.id]
+    assert (moved.startX, moved.endX) == (3, 6)
+
+    # The first projected bound limited startX to endX=5. After the live end
+    # changed, an intent based on the old projection is rejected before resolve.
+    await world.server._handle_message(
+        actor,
+        json.dumps(
+            dict(
+                type="region_update",
+                regionId=region.id,
+                field="startX",
+                operation="next",
+                expectedRevision=stale_revision,
+            )
+        ),
+    )
+    assert not world.transport.last_packet_of_type(actor, RegionActionResultPacket).ok
+    assert world.server.region_service.regions[region.id] == moved
+
+
+@pytest.mark.asyncio
+async def test_platform_relative_boolean_step_uses_live_value_and_revision(world):
+    actor = world.join("Builder")
+    platform = next(iter(world.server.platform_service.platforms.values()))
+    editor = public_entity(world.server, platform).editor
+    assert editor is not None
+    await world.server._handle_message(
+        actor,
+        json.dumps(
+            dict(
+                type="platform_update",
+                platformId=platform.id,
+                field="teleportable",
+                operation="next",
+                expectedRevision=editor.revision,
+            )
+        ),
+    )
+    changed = world.server.platform_service.platforms[platform.id]
+    assert not changed.teleportable
+    editor = public_entity(world.server, changed).editor
+    assert editor is not None
+    await world.server._handle_message(
+        actor,
+        json.dumps(
+            dict(
+                type="platform_update",
+                platformId=platform.id,
+                field="teleportable",
+                operation="next",
+                expectedRevision="stale",
+            )
+        ),
+    )
+    assert not world.transport.last_packet_of_type(actor, PlatformActionResultPacket).ok
+    latest = world.transport.last_packet_of_type(actor, PlatformUpsertPacket).platform
+    assert latest.teleportable is False
+
+
+@pytest.mark.asyncio
+async def test_platform_update_returns_canonical_value_only_or_normalized_range(world):
+    actor = world.join("Builder")
+    platform = next(iter(world.server.platform_service.platforms.values()))
+    editor = public_entity(world.server, platform).editor
+    assert editor is not None
+    await world.server._handle_message(
+        actor,
+        json.dumps(
+            dict(
+                type="platform_update",
+                platformId=platform.id,
+                field="teleportable",
+                operation="next",
+                expectedRevision=editor.revision,
+            )
+        ),
+    )
+    result = world.transport.last_packet_of_type(actor, PlatformActionResultPacket)
+    assert result.ok and result.message == "off"
+
+    current = world.server.platform_service.platforms[platform.id]
+    editor = public_entity(world.server, current).editor
+    assert editor is not None
+    requested = current.endX + 1
+    await world.server._handle_message(
+        actor,
+        json.dumps(
+            dict(
+                type="platform_update",
+                platformId=platform.id,
+                field="startX",
+                value=requested,
+                expectedRevision=editor.revision,
+            )
+        ),
+    )
+    result = world.transport.last_packet_of_type(actor, PlatformActionResultPacket)
+    canonical = world.server.platform_service.platforms[platform.id]
+    assert result.ok and (canonical.startX, canonical.endX) == (current.endX, requested)
+    assert result.message == f"{canonical.startX} to {canonical.endX}"
+
+
 def test_public_controls_are_transient_and_shared_with_full_world_snapshots(world):
     actor = world.join("Builder")
     world.server.region_service.add_region(actor)

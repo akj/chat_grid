@@ -125,6 +125,15 @@ async def test_absolute_wall_edges_keep_embedded_door_position_and_dynamic_side_
     assert stale.entity["title"] == "Door"
 
 
+async def test_live_wall_step_uses_current_projected_value(authoring):
+    world, actor, wall_id, _ = authoring
+    wall = await request(world, actor, kind="wall", targetId=wall_id)
+    current = field(wall, "slide")["value"]
+    moved = await edit(world, actor, wall, "slide", operation="next")
+    assert moved.ok, moved.message
+    assert field(moved, "slide")["value"] == current + 1
+
+
 async def test_ambiance_edges_and_slide_share_existing_validation_and_stale_refresh(
     authoring,
 ):
@@ -142,6 +151,8 @@ async def test_ambiance_edges_and_slide_share_existing_validation_and_stale_refr
     assert not stale.ok and stale.revision == moved.revision
     volume = await edit(world, actor, moved, "volume", 45)
     assert volume.ok and volume.entity["volume"] == 45
+    stepped = await edit(world, actor, volume, "volume", operation="next")
+    assert stepped.ok and stepped.entity["volume"] == 50
 
 
 async def test_keypad_defaults_visibility_and_secrets_never_enter_projections(
@@ -163,6 +174,7 @@ async def test_keypad_defaults_visibility_and_secrets_never_enter_projections(
     keyed = await edit(world, actor, door, "pin", pin="0042")
     assert keyed.ok, keyed.message
     assert keyed.entity["hasPin"] and keyed.entity["isLocked"]
+    assert keyed.entity["unlockMode"] == "keypad"
     assert keyed.entity["unlockTimeoutSeconds"] == 10
     assert field(keyed, "pinRequiredFor")["value"] == "unlock"
     assert field(keyed, "pin")["displayValue"] == "Set"
@@ -198,6 +210,60 @@ async def test_keypad_defaults_visibility_and_secrets_never_enter_projections(
         and not cleared.entity["hasPin"]
         and cleared.entity["unlockMode"] == "none"
     )
+
+
+async def test_requesting_keypad_without_pin_returns_server_pin_setup_instruction(
+    authoring,
+):
+    world, actor, wall_id, _ = authoring
+    wall = await request(world, actor, kind="wall", targetId=wall_id)
+    door = await request(
+        world,
+        actor,
+        kind="door",
+        action="create",
+        parentId=wall_id,
+        expectedRevision=wall.revision,
+        value=4,
+    )
+    arrow_choice = await edit(world, actor, door, "unlockMode", operation="next")
+    assert arrow_choice.ok and arrow_choice.pinSetupRequired
+    assert not arrow_choice.entity["hasPin"]
+    assert arrow_choice.entity["unlockMode"] == "none"
+
+    enter_choice = await edit(world, actor, arrow_choice, "unlockMode", "keypad")
+    assert enter_choice.ok and enter_choice.pinSetupRequired
+    assert not enter_choice.entity["hasPin"]
+    assert enter_choice.entity["unlockMode"] == "none"
+
+    keyed = await edit(world, actor, enter_choice, "pin", pin="0042")
+    assert keyed.ok, keyed.message
+    assert keyed.entity["hasPin"] and keyed.entity["unlockMode"] == "keypad"
+
+
+async def test_live_door_page_step_clamps_then_rejects_at_boundary(authoring):
+    world, actor, wall_id, _ = authoring
+    wall = await request(world, actor, kind="wall", targetId=wall_id)
+    door = await request(
+        world,
+        actor,
+        kind="door",
+        action="create",
+        parentId=wall_id,
+        expectedRevision=wall.revision,
+        value=4,
+    )
+    keyed = await edit(world, actor, door, "pin", pin="0042")
+    timeout = await edit(world, actor, keyed, "unlockTimeoutSeconds", 299)
+    clamped = await edit(
+        world, actor, timeout, "unlockTimeoutSeconds", operation="pageUp"
+    )
+    assert clamped.ok and clamped.entity["unlockTimeoutSeconds"] == 300
+    boundary = await edit(
+        world, actor, clamped, "unlockTimeoutSeconds", operation="pageUp"
+    )
+    assert not boundary.ok and boundary.message == "End of range."
+    assert boundary.entity["unlockTimeoutSeconds"] == 300
 
 
 @pytest.mark.parametrize("kind", ["wall", "door", "ambiance"])

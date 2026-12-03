@@ -1,4 +1,5 @@
 import { createAuthoringRequests } from './authoringRequests';
+import { compareBuilderSortKeys } from './builderSort';
 import type { Travelator } from '../state/gameState';
 import { builderField } from './builderDefinitions';
 import type { BuilderField } from '../state/builderCatalog';
@@ -7,7 +8,7 @@ import { handleMenuRowKey } from './listController';
 import { getEditSessionAction } from './editSession';
 import type { IncomingMessage } from '../network/protocol';
 import type { MobileTextEntry } from './mobileController';
-import { adjustPropertyValue, applyNumericPropertyKey, describePropertyHelp, formatPropertyRow, formatPropertyValue, getPropertyOptions, validateNumericPropertyInput, type PropertyControlMetadata } from './propertyControls';
+import { applyNumericPropertyKey, describePropertyHelp, formatPropertyRow, formatPropertyValue, getPropertyOptions, propertyOperation, validateNumericPropertyInput, type PropertyControlMetadata } from './propertyControls';
 
 type Property = 'name' | 'setStart' | 'setEnd' | 'slide' | 'direction' | 'floorZ' | 'secondsPerSquare';
 type TravelatorDraft = NonNullable<Extract<IncomingMessage, { type: 'travelator_authoring_result' }>['draft']>;
@@ -40,8 +41,8 @@ export function createTravelatorBuilderController(deps: WorldBuilderDeps, back: 
     deps.setReplaceTextOnNextType(false);
   }
 
-  function beginRequest(kind: 'add' | 'update' | 'delete', property?: Property, value?: string | number): string {
-    return requests.begin(kind, selectedId, property, value);
+  function beginRequest(kind: 'add' | 'update' | 'delete', property?: Property): string {
+    return requests.begin(kind, selectedId, property);
   }
 
   function definition(id: string): BuilderField {
@@ -120,7 +121,7 @@ export function createTravelatorBuilderController(deps: WorldBuilderDeps, back: 
   function openList(): void {
     if (!allowed()) return;
     reset();
-    travelators = [...deps.state.travelators.values()].sort((a, b) => a.floorZ - b.floorZ || a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+    travelators = [...deps.state.travelators.values()].sort((a, b) => compareBuilderSortKeys(a.sortKey ?? a.id, b.sortKey ?? b.id));
     index = 0;
     deps.state.mode = 'worldBuilderTravelatorList';
     deps.announceMenuEntry('Travelators', listEntries()[0].label);
@@ -136,7 +137,7 @@ export function createTravelatorBuilderController(deps: WorldBuilderDeps, back: 
   function reconcileWorld(): void {
     if (deps.state.mode === 'worldBuilderTravelatorList') {
       const selectedRow = listEntries()[index]?.id;
-      travelators = [...deps.state.travelators.values()].sort((a, b) => a.floorZ - b.floorZ || a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+      travelators = [...deps.state.travelators.values()].sort((a, b) => compareBuilderSortKeys(a.sortKey ?? a.id, b.sortKey ?? b.id));
       const nextIndex = listEntries().findIndex((entry) => entry.id === selectedRow);
       index = nextIndex >= 0 ? nextIndex : Math.min(index, travelators.length);
     } else if ((deps.state.mode === 'worldBuilderTravelatorActions' || deps.state.mode === 'worldBuilderTravelatorEdit')
@@ -172,7 +173,7 @@ export function createTravelatorBuilderController(deps: WorldBuilderDeps, back: 
     const travelator = current();
     if (!travelator) return false;
     if (requests.pending) return false;
-    const requestId = beginRequest('update', property, value);
+    const requestId = beginRequest('update', property);
     deps.send({ type: 'travelator_authoring', action: 'set', requestId, field: property, value,
       ...(selectedId ? { travelatorId: selectedId, expectedRevision: revision } : { draft: travelator }) });
     return true;
@@ -183,13 +184,23 @@ export function createTravelatorBuilderController(deps: WorldBuilderDeps, back: 
       const { property, code } = requests.nextStep()!;
       const travelator = current();
       if (!travelator) return;
-      const adjustment = adjustPropertyValue(code, propertyValue(travelator, property), metadata(property));
-      if (!adjustment || adjustment.hitBoundary) {
+      if (!propertyOperation(code, metadata(property))) {
         if (propertyAtIndex() === property) deps.cancel();
         continue;
       }
-      if (setProperty(property, adjustment.value as string | number)) return;
+      if (setOperation(property, code)) return;
     }
+  }
+
+  function setOperation(property: Property, code: string): boolean {
+    const travelator = current();
+    if (!travelator || requests.pending) return false;
+    const operation = propertyOperation(code, metadata(property));
+    if (!operation) return false;
+    const requestId = beginRequest('update', property);
+    deps.send({ type: 'travelator_authoring', action: 'set', requestId, field: property, operation,
+      ...(selectedId ? { travelatorId: selectedId, expectedRevision: revision } : { draft: travelator }) });
+    return true;
   }
 
   function handleActions(code: string, key: string): void {
@@ -199,12 +210,11 @@ export function createTravelatorBuilderController(deps: WorldBuilderDeps, back: 
     const rows = entries();
     const property = propertyAtIndex();
     if (property) {
-      const adjustment = adjustPropertyValue(code, propertyValue(travelator, property), metadata(property));
-      if (adjustment) {
+      const operation = propertyOperation(code, metadata(property));
+      if (operation) {
         if (requests.pending) {
           if (requests.pending.kind === 'update') requests.queueStep(property, code);
-        } else if (adjustment.hitBoundary) deps.cancel();
-        else setProperty(property, adjustment.value as string | number);
+        } else setOperation(property, code);
         return;
       }
     }

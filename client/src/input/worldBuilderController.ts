@@ -1,4 +1,5 @@
 import { createAuthoringRequests } from './authoringRequests';
+import { compareBuilderSortKeys } from './builderSort';
 import { createBuilderFieldSession } from './builderFieldSession';
 import type { IncomingMessage } from '../network/protocol';
 import { builderField } from './builderDefinitions';
@@ -139,7 +140,7 @@ export function createWorldBuilderController(deps: WorldBuilderDeps) {
 
   function refreshWallRows(selectedId?: string, previousIndex = 0): void {
     const walls = [...deps.state.structures.values()].sort((a, b) =>
-      a.floorZ - b.floorZ || a.title.localeCompare(b.title) || a.id.localeCompare(b.id));
+      compareBuilderSortKeys(a.sortKey ?? a.id, b.sortKey ?? b.id));
     wallRows = [
       definition('add'),
       ...walls.map((wall) => ({

@@ -14,6 +14,8 @@ export const facingDegSchema = z.union([
   z.literal(315),
 ]);
 
+export type RelativePropertyOperation = 'previous' | 'next' | 'pageUp' | 'pageDown';
+
 export type FacingDeg = z.infer<typeof facingDegSchema>;
 
 const actionMetadataSchema = z.object({
@@ -75,6 +77,7 @@ export const ambianceRegionSchema = z.object({
   endY: z.number().int(),
   volume: z.number().int().min(0).max(100),
   fadeDistance: z.number().finite().nonnegative(),
+  sortKey: z.string().optional(),
 });
 
 export const namedRegionSchema = z.object({
@@ -86,6 +89,7 @@ export const namedRegionSchema = z.object({
   endX: z.number().int(),
   endY: z.number().int(),
   editor: builderProjectionSchema.optional(),
+  sortKey: z.string().optional(),
 });
 
 export const travelatorSchema = namedRegionSchema.extend({
@@ -100,6 +104,7 @@ export const platformSchema = z.object({
   footstepSet: z.string().min(1).optional(),
   teleportable: z.boolean().default(true),
   editor: builderProjectionSchema.optional(),
+  sortKey: z.string().optional(),
 });
 
 const doorOperation = z.enum(['add','update','remove','interact','open','close','lock','unlock','keypad_begin','keypad_digit','keypad_cancel']);
@@ -136,6 +141,7 @@ export const wallStructureSchema = z.object({
   height: z.number().int().nonnegative(),
   preset: z.string(),
   contactSound: z.string(),
+  sortKey: z.string().optional(),
 });
 
 const structurePresetSchema = z.object({
@@ -267,6 +273,7 @@ export const welcomeMessageSchema = z.object({
   uiDefinitions: z
     .object({
       itemTypeOrder: z.array(z.string().min(1)),
+      userActions: z.array(actionMetadataSchema).optional(),
       builderCatalog: z.record(z.string(), builderFieldsSchema).optional(),
       itemTypes: z.array(
         z.preprocess(omitUnknownItemControls, z.object({
@@ -626,6 +633,7 @@ export const authPermissionsSchema = z.object({
   role: z.string(),
   permissions: z.array(z.string()),
   builderMenu: builderFieldsSchema.nullish(),
+  userActions: z.array(actionMetadataSchema).optional(),
   adminMenuActions: z.array(actionMetadataSchema).optional(),
 });
 
@@ -635,6 +643,11 @@ const adminRoleSummarySchema = z.object({
   isSystem: z.boolean(),
   userCount: z.number().int().nonnegative(),
   permissions: z.array(z.string()),
+  deleteAction: z.object({
+    label: z.string(),
+    tooltip: z.string(),
+    unavailableMessage: z.string().optional(),
+  }),
 });
 
 export const adminRolesListSchema = z.object({
@@ -642,6 +655,10 @@ export const adminRolesListSchema = z.object({
   roles: z.array(adminRoleSummarySchema),
   permissionKeys: z.array(z.string()),
   permissionTooltips: z.record(z.string(), z.string()).optional(),
+  roleActions: z.object({
+    add: z.object({ label: z.string(), tooltip: z.string() }),
+    replacement: z.object({ label: z.string(), tooltip: z.string() }),
+  }),
 });
 
 export const adminUsersListSchema = z.object({
@@ -716,7 +733,7 @@ export const travelatorRemoveSchema = z.object({ type: z.literal('travelator_rem
 export const travelatorAuthoringResultSchema = z.object({
   type: z.literal('travelator_authoring_result'), action: z.enum(['new', 'inspect', 'set', 'create']),
   requestId: z.string(), ok: z.boolean(), message: z.string(), travelatorId: z.string().optional(),
-  draft: travelatorSchema.omit({ id: true }).optional(),
+  draft: travelatorSchema.omit({ id: true, sortKey: true }).optional(),
   fields: builderFieldsSchema.optional(),
   revision: z.string().optional(),
 });
@@ -733,7 +750,7 @@ export const platformUpsertSchema = z.object({ type: z.literal('platform_upsert'
 export const platformRemoveSchema = z.object({ type: z.literal('platform_remove'), platformId: z.string() });
 export const platformActionResultSchema = z.object({
   type: z.literal('platform_action_result'), ok: z.boolean(), message: z.string(), platformId: z.string().optional(), requestId: z.string().optional(),
-  draft: platformSchema.omit({ id: true, editor: true }).nullish(),
+  draft: platformSchema.omit({ id: true, editor: true, sortKey: true }).nullish(),
   fields: builderFieldsSchema.nullish(),
 });
 export const regionRemoveSchema = z.object({
@@ -806,7 +823,7 @@ export const itemSessionClosedSchema = z.object({
 export const builderAuthoringResultSchema = z.object({
   type: z.literal('builder_authoring_result'), requestId: z.string(),
   kind: z.enum(['wall', 'door', 'ambiance']), action: z.enum(['inspect', 'set', 'create']),
-  ok: z.boolean(), message: z.string(), targetId: z.string().nullish(), parentId: z.string().nullish(),
+  ok: z.boolean(), message: z.string(), pinSetupRequired: z.boolean().optional(), targetId: z.string().nullish(), parentId: z.string().nullish(),
   entity: z.record(z.string(), z.unknown()).nullish(), revision: z.string().nullish(),
   fields: builderFieldsSchema.nullish(),
   placement: builderFieldSchema.extend({ value: z.number(), displayValue: z.string() }).nullish(),
@@ -814,7 +831,7 @@ export const builderAuthoringResultSchema = z.object({
 export type BuilderAuthoring = {
   type: 'builder_authoring'; requestId: string; kind: 'wall' | 'door' | 'ambiance';
   action: 'inspect' | 'set' | 'create'; targetId?: string; parentId?: string;
-  expectedRevision?: string; field?: string; value?: string | number | boolean; pin?: string;
+  expectedRevision?: string; field?: string; value?: string | number | boolean; operation?: RelativePropertyOperation; pin?: string;
 };
 
 export const incomingMessageSchema = z.discriminatedUnion('type', [
@@ -938,16 +955,16 @@ export type OutgoingMessage =
   | { type: 'item_hand'; itemId: string; targetUserId: string }
   | { type: 'item_use'; itemId: string }
   | { type: 'item_secondary_use'; itemId: string }
-  | { type: 'travelator_authoring'; action: 'new' | 'inspect' | 'set' | 'create'; requestId: string; travelatorId?: string; draft?: Omit<z.infer<typeof travelatorSchema>, 'id'>; field?: string; value?: string | number | boolean; expectedRevision?: string }
+  | { type: 'travelator_authoring'; action: 'new' | 'inspect' | 'set' | 'create'; requestId: string; travelatorId?: string; draft?: Omit<z.infer<typeof travelatorSchema>, 'id'>; field?: string; value?: string | number | boolean; operation?: RelativePropertyOperation; expectedRevision?: string }
   | { type: 'travelator_add'; name: string; startX: number; startY: number; endX: number; endY: number; floorZ: number; secondsPerSquare?: number; requestId?: string }
   | { type: 'travelator_update'; travelatorId: string; name?: string; startX?: number; startY?: number; endX?: number; endY?: number; floorZ?: number; secondsPerSquare?: number; requestId?: string }
   | { type: 'travelator_delete'; travelatorId: string; requestId?: string }
   | { type: 'region_add'; requestId?: string }
   | { type: 'platform_new'; requestId: string }
   | { type: 'platform_add'; requestId?: string; name: string; startX: number; startY: number; endX: number; endY: number; z: number; footstepSet?: string; teleportable?: boolean }
-  | { type: 'platform_update'; platformId: string; field?: string; value?: string | number | boolean; expectedRevision?: string; requestId?: string; name?: string; startX?: number; startY?: number; endX?: number; endY?: number; z?: number; footstepSet?: string; teleportable?: boolean }
+  | { type: 'platform_update'; platformId: string; field?: string; value?: string | number | boolean; operation?: RelativePropertyOperation; expectedRevision?: string; requestId?: string; name?: string; startX?: number; startY?: number; endX?: number; endY?: number; z?: number; footstepSet?: string; teleportable?: boolean }
   | { type: 'platform_delete'; platformId: string; expectedRevision?: string; requestId?: string }
-  | { type: 'region_update'; regionId: string; field?: string; value?: string | number | boolean; expectedRevision?: string; name?: string; requestId?: string }
+  | { type: 'region_update'; regionId: string; field?: string; value?: string | number | boolean; operation?: RelativePropertyOperation; expectedRevision?: string; name?: string; requestId?: string }
   | { type: 'region_resize'; regionId: string; edge: 'west' | 'east' | 'south' | 'north'; delta: -1 | 1; requestId?: string }
   | { type: 'region_slide'; regionId: string; axis: 'x' | 'y'; delta: -1 | 1; requestId?: string }
   | { type: 'region_delete'; regionId: string; expectedRevision?: string; requestId?: string }
@@ -976,7 +993,7 @@ export type OutgoingMessage =
       type: 'item_update';
       itemId: string;
       requestId?: string;
-      fieldEdit?: {field: string; operation: 'set' | 'previous' | 'next' | 'pageUp' | 'pageDown'; value?: string | number | boolean; expectedVersion?: number};
+      fieldEdit?: {field: string; operation: 'set' | RelativePropertyOperation; value?: string | number | boolean; expectedVersion?: number};
       title?: string;
       params?: Record<string, unknown>;
     };

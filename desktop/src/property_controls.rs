@@ -31,6 +31,16 @@ impl PropertyKey {
         }
     }
 
+    /// Serialize this key as a server-owned relative property operation.
+    pub const fn operation(self) -> &'static str {
+        match self {
+            Self::Left => "previous",
+            Self::Right => "next",
+            Self::PageUp => "pageUp",
+            Self::PageDown => "pageDown",
+        }
+    }
+
     /// Numeric entry uses vertical arrows; horizontal arrows retain caret movement.
     pub fn from_numeric_wx(code: i32) -> Option<Self> {
         use wxdragon::prelude::{WXK_DOWN, WXK_PAGEDOWN, WXK_PAGEUP, WXK_UP};
@@ -48,6 +58,19 @@ impl PropertyKey {
 pub struct Adjustment {
     pub value: Value,
     pub hit_boundary: bool,
+}
+
+/// Whether a row supports arrow or page adjustments without computing a value.
+pub fn supports_adjustment(metadata: &Value) -> bool {
+    metadata["options"]
+        .as_array()
+        .is_some_and(|options| !options.is_empty())
+        || matches!(metadata["valueType"].as_str(), Some("boolean" | "number"))
+}
+
+/// Build a relative field intent without consulting a projected value or range.
+pub fn relative_edit_packet(field: &str, operation: &str) -> Value {
+    json!({"action":"set", "field": field, "operation": operation})
 }
 
 /// Apply standard row controls; callers cancel boundary attempts instead of persisting them.
@@ -207,6 +230,28 @@ fn number(value: &Value) -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn relative_operations_preserve_key_mapping_without_predicting_values() {
+        assert_eq!(PropertyKey::Left.operation(), "previous");
+        assert_eq!(PropertyKey::Right.operation(), "next");
+        assert_eq!(PropertyKey::PageUp.operation(), "pageUp");
+        assert_eq!(PropertyKey::PageDown.operation(), "pageDown");
+        assert!(supports_adjustment(&json!({"valueType":"number"})));
+        assert!(supports_adjustment(&json!({"options":["a","b"]})));
+        assert!(!supports_adjustment(&json!({"valueType":"text"})));
+    }
+
+    #[test]
+    fn relative_intent_is_still_sent_when_current_value_is_at_maximum() {
+        let projection = json!({"value":10,"range":{"min":0,"max":10}});
+        let intent = relative_edit_packet("setEnd", PropertyKey::Right.operation());
+        assert_eq!(projection["value"], projection["range"]["max"]);
+        assert_eq!(
+            intent,
+            json!({"action":"set","field":"setEnd","operation":"next"})
+        );
+    }
     #[test]
     fn numeric_page_keys_and_native_mapping_match_web() {
         let metadata = json!({"valueType":"number","range":{"min":-100,"max":100,"step":0.1}});

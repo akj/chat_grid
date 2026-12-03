@@ -41,6 +41,13 @@ describe('manual checkpoint controls', () => {
     expect(test.announceMenuEntry).not.toHaveBeenLastCalledWith('Checkpoints', expect.anything());
     test.result({ type: 'checkpoint_result', ok: true, action: 'list', message: '', checkpoints: [], page: 0 });
     expect(test.announceMenuEntry).toHaveBeenLastCalledWith('Checkpoints', 'No saved checkpoints.');
+    test.key('Space', ' ');
+    expect(test.updateStatus).toHaveBeenLastCalledWith('Escape returns to World checkpoints.');
+    const requestCount = test.send.mock.calls.length;
+    test.key('Enter');
+    expect(test.send).toHaveBeenCalledTimes(requestCount);
+    test.key('Escape');
+    expect(test.state.mode).toBe('checkpointMenu');
   });
   it('ignores pending results after a world reset while preserving restore completion feedback', () => {
     const test = setup();

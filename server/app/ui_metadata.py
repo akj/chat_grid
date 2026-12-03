@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import TypedDict
 
+from .models import AdminRoleActions, AdminRoleMenuAction
+
 
 class AdminMenuActionDefinition(TypedDict):
     """Server-authored metadata for one admin root action."""
@@ -22,6 +24,14 @@ class ItemManagementActionDefinition(TypedDict):
     tooltip: str
     anyPermission: str
     ownPermission: str
+
+
+ADMIN_ROLE_ACTIONS = AdminRoleActions(
+    add=AdminRoleMenuAction(label="Add role", tooltip="Create a new role."),
+    replacement=AdminRoleMenuAction(
+        label="Replacement role", tooltip="Reassign affected users to this role."
+    ),
+)
 
 
 ADMIN_MENU_ACTION_DEFINITIONS: tuple[AdminMenuActionDefinition, ...] = (
@@ -62,6 +72,35 @@ ADMIN_MENU_ACTION_DEFINITIONS: tuple[AdminMenuActionDefinition, ...] = (
         "permission": "account.delete.any",
     },
 )
+
+_USER_ACTIONS = (
+    {
+        "id": "mute",
+        "label": "Mute voice for me",
+        "tooltip": "Turn off this person's voice for you.",
+    },
+    {
+        "id": "unmute",
+        "label": "Unmute voice for me",
+        "tooltip": "Turn on this person's voice for you.",
+    },
+    {
+        "id": "teleport",
+        "label": "Teleport",
+        "tooltip": "Travel to this user's location.",
+    },
+    {
+        "id": "message",
+        "label": "Send private message",
+        "tooltip": "Send a message only to this person.",
+    },
+)
+
+
+def user_actions(can_chat: bool) -> list[dict[str, str]]:
+    """Describe user-list actions for the listener's current grants."""
+    return [row for row in _USER_ACTIONS if can_chat or row["id"] != "message"]
+
 
 ITEM_MANAGEMENT_ACTION_DEFINITIONS: tuple[ItemManagementActionDefinition, ...] = (
     {

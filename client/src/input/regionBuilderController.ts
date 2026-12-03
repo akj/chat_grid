@@ -1,11 +1,13 @@
 import { createAuthoringRequests } from './authoringRequests';
 import { handleMenuRowKey, restoreMenuRowIndex } from './listController';
 import { parseCoordinate } from './coordinateControls';
+import { compareBuilderSortKeys } from './builderSort';
 import { getEditSessionAction } from './editSession';
 import { builderField, builderRows } from './builderDefinitions';
 import type { BuilderField } from '../state/builderCatalog';
-import { adjustPropertyValue, applyNumericPropertyKey, describePropertyHelp, formatPropertyRow, formatPropertyValue } from './propertyControls';
+import { applyNumericPropertyKey, describePropertyHelp, formatPropertyRow, formatPropertyValue, propertyOperation } from './propertyControls';
 import type { NamedRegion } from '../state/gameState';
+import type { RelativePropertyOperation } from '../network/protocol';
 import type { WorldBuilderDeps } from './worldBuilderController';
 
 type Action = 'name' | 'startX' | 'startY' | 'endX' | 'endY' | 'slideX' | 'slideY' | 'delete';
@@ -38,18 +40,19 @@ export function createRegionBuilderController(deps: WorldBuilderDeps, onBack: ()
     return (selectedId ? deps.state.regions.get(selectedId)?.editor?.fields ?? [] : builderRows(deps.state.builderCatalog, 'region', 'existing')) as (BuilderField & { id: Action })[];
   }
 
-  function setField(field: Exclude<Action, 'delete'>, value: string | number | boolean, expectedRevision = selectedId ? deps.state.regions.get(selectedId)?.editor?.revision : undefined): void {
+  function setField(field: Exclude<Action, 'delete'>, value: string | number | boolean | undefined, expectedRevision = selectedId ? deps.state.regions.get(selectedId)?.editor?.revision : undefined, operation?: RelativePropertyOperation): void {
     if (!selectedId || regionRequests.pending) return;
-    const requestId = regionRequests.begin('update', selectedId, field, value);
-    deps.send({ type: 'region_update', regionId: selectedId, requestId, field, value, expectedRevision });
+    const requestId = regionRequests.begin('update', selectedId, field);
+    deps.send({ type: 'region_update', regionId: selectedId, requestId, field,
+      ...(operation ? { operation } : { value }), expectedRevision });
   }
 
   function sendQueuedStep(): void {
     while (!regionRequests.pending && regionRequests.hasSteps) {
       const step = regionRequests.nextStep()!;
       const row = definition(step.property);
-      const change = adjustPropertyValue(step.code, row?.value, row);
-      if (change && !change.hitBoundary) { setField(step.property, change.value as number); return; }
+      const operation = propertyOperation(step.code, row);
+      if (operation) { setField(step.property, undefined, undefined, operation); return; }
     }
   }
 
@@ -108,8 +111,7 @@ export function createRegionBuilderController(deps: WorldBuilderDeps, onBack: ()
   }
 
   function refreshList(focusId = regions[listIndex - 1]?.id): void {
-    regions = [...deps.state.regions.values()].sort((left, right) => left.floorZ - right.floorZ
-      || left.name.localeCompare(right.name) || left.id.localeCompare(right.id));
+    regions = [...deps.state.regions.values()].sort((left, right) => compareBuilderSortKeys(left.sortKey ?? left.id, right.sortKey ?? right.id));
     if (focusId !== undefined && regions.length > 0) {
       listIndex = restoreMenuRowIndex(regions, focusId, Math.max(0, listIndex - 1)) + 1;
     } else listIndex = 0;
@@ -192,11 +194,10 @@ export function createRegionBuilderController(deps: WorldBuilderDeps, onBack: ()
     const entries = actionEntries(region);
     const action: Action = entries[index].id;
     const row = entries[index];
-    const change = adjustPropertyValue(code, row.value, row);
-    if (change && action !== 'delete') {
+    const operation = propertyOperation(code, row);
+    if (operation && action !== 'delete') {
       if (regionRequests.pending) regionRequests.queueStep(action, code);
-      else if (change.hitBoundary) deps.cancel();
-      else setField(action, change.value as number);
+      else setField(action, undefined, undefined, operation);
       return;
     }
     handleMenu(code, key, entries, (entry) => {

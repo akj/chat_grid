@@ -1,5 +1,4 @@
 //! Presentation adapters for canonical item editor fields and semantic writes.
-use super::browser::PropertyKey;
 use serde_json::{Value, json};
 
 #[derive(Clone)]
@@ -18,15 +17,6 @@ pub(super) fn value(item: &Value, key: &str) -> Option<Value> {
         .iter()
         .find(|field| field["id"] == key)
         .map(|field| field["value"].clone())
-}
-
-pub(super) fn operation(key: PropertyKey) -> &'static str {
-    match key {
-        PropertyKey::Left => "previous",
-        PropertyKey::Right => "next",
-        PropertyKey::PageUp => "pageUp",
-        PropertyKey::PageDown => "pageDown",
-    }
 }
 
 pub(super) fn packet(
@@ -62,6 +52,7 @@ pub(super) fn feedback(packet: &Value, fallback: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::browser::PropertyKey;
     #[test]
     fn stepped_intents_have_no_predicted_value_or_stale_version() {
         for (key, expected) in [
@@ -74,7 +65,7 @@ mod tests {
                 "item",
                 "request",
                 "width",
-                operation(key),
+                key.operation(),
                 &json!(99),
                 Some(4),
             );

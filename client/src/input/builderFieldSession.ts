@@ -1,6 +1,6 @@
-import type { BuilderAuthoring, IncomingMessage } from '../network/protocol';
+import type { BuilderAuthoring, IncomingMessage, RelativePropertyOperation } from '../network/protocol';
 import type { BuilderField } from '../state/builderCatalog';
-import { adjustPropertyValue, formatPropertyValue } from './propertyControls';
+import { formatPropertyValue, propertyOperation } from './propertyControls';
 
 type Result = Extract<IncomingMessage, { type: 'builder_authoring_result' }>;
 export type ProjectedBuilderField = BuilderField & {
@@ -8,7 +8,7 @@ export type ProjectedBuilderField = BuilderField & {
   displayValue?: string;
 };
 type Value = string | number | boolean;
-type Change = { field: string; value?: Value; code?: string; pin?: string; announce: boolean };
+type Change = { field: string; value?: Value; operation?: RelativePropertyOperation; pin?: string; announce: boolean };
 let sequence = 0;
 
 /** Keep semantic field edits ordered against the grid's latest accepted revision. */
@@ -39,23 +39,13 @@ export function createBuilderFieldSession(deps: {
       deps.cue(false);
       return;
     }
-    let value = change.value;
-    if (change.code) {
-      const adjustment = adjustPropertyValue(change.code, row.value, row);
-      if (!adjustment || adjustment.value === row.value) {
-        deps.status(display(row));
-        deps.cue(false);
-        next();
-        return;
-      }
-      value = adjustment.value;
-    }
+    const operation = change.operation;
     const id = `builder-field-${++sequence}`;
     pending = { id, change };
     deps.send({
       type: 'builder_authoring', requestId: id, kind: target.kind, action: 'set',
       targetId: target.id, parentId: target.parentId, expectedRevision: projection.revision,
-      field: change.field, value, pin: change.pin,
+      field: change.field, ...(operation ? { operation } : { value: change.value }), pin: change.pin,
     });
   }
   function reset() {
@@ -85,24 +75,26 @@ export function createBuilderFieldSession(deps: {
     },
     adjust(key: string, code: string): boolean {
       const row = field(key);
-      if (!row || !['ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown'].includes(code)
-        || !['number', 'list', 'boolean'].includes(row.valueType ?? '')) return false;
-      queued.push({ field: key, code, announce: true }); next(); return true;
+      if (!row) return false;
+      const operation = propertyOperation(code, row);
+      if (!operation) return false;
+      queued.push({ field: key, operation, announce: true }); next(); return true;
     },
-    result(reply: Result): boolean {
+    result(reply: Result, onResult?: (reply: Result) => boolean): boolean {
       if (!pending || reply.requestId !== pending.id) return false;
-      const operation = pending;
+      const completed = pending;
       pending = null;
       projection = reply;
       if (!reply.ok) {
         queued = [];
         deps.status(reply.message); deps.cue(false); return true;
       }
-      if (operation.ready) operation.ready();
-      else if (operation.change) {
-        const row = field(operation.change.field);
-        if (operation.change.announce) {
-          if (row) deps.status(display(row));
+      if (onResult?.(reply)) { queued = []; return true; }
+      if (completed.ready) completed.ready();
+      else if (completed.change) {
+        const projected = field(completed.change.field);
+        if (completed.change.announce) {
+          if (projected) deps.status(display(projected));
           deps.cue(true);
         }
       }

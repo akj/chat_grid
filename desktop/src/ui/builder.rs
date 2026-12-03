@@ -25,9 +25,12 @@ struct Pending {
     request_id: String,
     operation: String,
     key: Option<String>,
-    value: Value,
-    before: Option<Value>,
+    platform_id: Option<String>,
     draft_text: Option<String>,
+}
+
+fn retain_steps_for_other_fields(edits: &mut VecDeque<Edit>, rejected_key: &str) {
+    edits.retain(|edit| matches!(edit, Edit::Step(key, _) if key != rejected_key));
 }
 
 pub(super) fn catalog_for<'a>(app: &'a App, kind: &str) -> &'a [Value] {
@@ -110,17 +113,7 @@ pub(super) fn rows(app: &App, screen: &Screen) -> Option<Vec<Row>> {
                 })
                 .collect::<Vec<_>>();
             let mut platforms = app.state.platforms.values().collect::<Vec<_>>();
-            platforms.sort_by(|a, b| {
-                a["z"]
-                    .as_i64()
-                    .cmp(&b["z"].as_i64())
-                    .then_with(|| {
-                        browser::text(a, "name")
-                            .to_lowercase()
-                            .cmp(&browser::text(b, "name").to_lowercase())
-                    })
-                    .then_with(|| browser::text(a, "id").cmp(browser::text(b, "id")))
-            });
+            platforms.sort_by(|a, b| browser::compare_builder_sort_keys(a, b));
             for platform in platforms {
                 rows.push(browser::row(
                     browser::text(platform, "id"),
@@ -258,7 +251,7 @@ impl App {
             Screen::BuilderPlatforms => {
                 self.builder = Builder::default();
                 if selected == "add" {
-                    self.send_builder(json!({"type":"platform_new"}), "new", None, Value::Null);
+                    self.send_builder(json!({"type":"platform_new"}), "new", None);
                 } else {
                     self.open_screen(Screen::BuilderPlatform {
                         id: Some(selected.into()),
@@ -279,7 +272,7 @@ impl App {
                             values.remove("editor");
                         }
                         packet["type"] = json!("platform_add");
-                        self.send_builder(packet, "add", None, Value::Null);
+                        self.send_builder(packet, "add", None);
                     }
                 } else if selected == "delete" {
                     if let Some(id) = id {
@@ -304,10 +297,14 @@ impl App {
                             options: options.clone(),
                         });
                     } else if entry["valueType"] == "boolean" {
-                        self.set_builder_property(
-                            selected,
-                            json!(!value.as_bool().unwrap_or_default()),
-                        );
+                        if self.builder.draft.is_some() {
+                            self.set_builder_property(
+                                selected,
+                                json!(!value.as_bool().unwrap_or_default()),
+                            );
+                        } else {
+                            self.set_builder_operation(selected, browser::PropertyKey::Right);
+                        }
                     } else if entry["valueType"].is_string() && entry["valueType"] != "action" {
                         self.request_dialog(dialogs::Request::Text {
                             title: browser::text(&entry, "label").into(),
@@ -351,22 +348,16 @@ impl App {
         true
     }
 
-    fn send_builder(
-        &mut self,
-        mut packet: Value,
-        operation: &str,
-        key: Option<String>,
-        value: Value,
-    ) {
+    fn send_builder(&mut self, mut packet: Value, operation: &str, key: Option<String>) {
         let request_id = self.next_request_id("builder");
         packet["requestId"] = json!(request_id);
+        let platform_id = packet["platformId"].as_str().map(str::to_owned);
         if self.send(packet) {
             self.builder.pending = Some(Pending {
                 request_id,
                 operation: operation.into(),
                 key: key.clone(),
-                value,
-                before: current(self).cloned(),
+                platform_id,
                 draft_text: key
                     .as_ref()
                     .and_then(|key| self.builder.drafts.get(key))
@@ -405,9 +396,28 @@ impl App {
                 json!({"type":"platform_update","platformId":id,"field":key,"value":value,"expectedRevision":revision}),
                 "update",
                 Some(key.into()),
-                value,
             );
         }
+    }
+
+    fn set_builder_operation(&mut self, key: &str, operation: browser::PropertyKey) {
+        if !browser::permitted(&self.state, "world.platform.edit") || self.builder.pending.is_some()
+        {
+            return;
+        }
+        let Screen::BuilderPlatform { id: Some(id) } = &self.screen else {
+            return;
+        };
+        let id = id.clone();
+        let revision = self.builder.entry_revision.take().unwrap_or_else(|| {
+            current(self)
+                .map(|value| value["editor"]["revision"].clone())
+                .unwrap_or_default()
+        });
+        self.send_builder(
+            json!({"type":"platform_update","platformId":id,"field":key,"operation":operation.operation(),"expectedRevision":revision}),
+            "update", Some(key.into()),
+        );
     }
 
     pub(super) fn adjust_builder(&mut self, delta: browser::PropertyKey) {
@@ -424,6 +434,13 @@ impl App {
     }
 
     fn step_builder(&mut self, key: &str, delta: browser::PropertyKey) {
+        if self.builder.draft.is_none() {
+            let entry = descriptor(self, key);
+            if chatgrid::property_controls::supports_adjustment(&browser::control_metadata(entry)) {
+                self.set_builder_operation(key, delta);
+            }
+            return;
+        }
         if let Some(platform) = current(self)
             && let Some(value) = browser::adjust(
                 &platform[key],
@@ -481,30 +498,43 @@ impl App {
                 {
                     self.builder.drafts.remove(&key);
                 }
-                let platform = packet["platformId"]
-                    .as_str()
-                    .and_then(|id| self.state.platforms.get(id));
-                let value = platform
-                    .map(|platform| platform[&key].clone())
-                    .unwrap_or(pending.value);
-                let mut spoken = display(&value, &descriptor(self, &key));
-                if matches!(key.as_str(), "startX" | "endX" | "startY" | "endY")
-                    && let (Some(before), Some(platform)) = (pending.before, platform)
+                let selected_platform = matches!(
+                    &self.screen,
+                    Screen::BuilderPlatform { id: Some(id) }
+                        if packet["platformId"].as_str() == Some(id.as_str())
+                );
+                if selected_platform
+                    && self.menu.selected().as_deref() == Some(key.as_str())
+                    && let Some(message) = packet["message"]
+                        .as_str()
+                        .filter(|message| !message.is_empty())
                 {
-                    let axis = key.chars().last().unwrap();
-                    let start = format!("start{axis}");
-                    let end = format!("end{axis}");
-                    if before[&start] != platform[&start] && before[&end] != platform[&end] {
-                        spoken = format!("{} to {}", platform[&start], platform[&end]);
-                    }
+                    self.say(message, true);
                 }
-                self.say(&spoken, true);
             }
         } else {
-            self.builder.edits.clear();
+            if let Some(key) = pending
+                .key
+                .as_deref()
+                .filter(|_| pending.operation == "update")
+            {
+                retain_steps_for_other_fields(&mut self.builder.edits, key);
+                self.ui_cue(crate::sound::UiCue::Cancel);
+            } else {
+                self.builder.edits.clear();
+            }
             if let Some(message) = packet["message"].as_str() {
                 self.say(message, true);
             }
+        }
+        let target_is_current = pending.operation == "update"
+            && matches!(
+                &self.screen,
+                Screen::BuilderPlatform { id: Some(id) }
+                    if Some(id.as_str()) == pending.platform_id.as_deref()
+            );
+        if !target_is_current {
+            self.builder.edits.clear();
         }
         while self.builder.pending.is_none() {
             let Some(edit) = self.builder.edits.pop_front() else {
@@ -517,5 +547,32 @@ impl App {
         }
         self.refresh_screen();
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::browser::PropertyKey;
+    use super::{Edit, retain_steps_for_other_fields};
+    use serde_json::json;
+    use std::collections::VecDeque;
+
+    #[test]
+    fn rejected_platform_field_keeps_only_relative_steps_for_other_fields() {
+        let mut edits = VecDeque::from([
+            Edit::Step("startX".into(), PropertyKey::Right),
+            Edit::Step("startY".into(), PropertyKey::Left),
+            Edit::Value("name".into(), json!("stale typed name")),
+            Edit::Step("startX".into(), PropertyKey::PageUp),
+            Edit::Step("endY".into(), PropertyKey::Right),
+        ]);
+
+        retain_steps_for_other_fields(&mut edits, "startX");
+
+        assert!(
+            matches!(edits.front(), Some(Edit::Step(key, PropertyKey::Left)) if key == "startY")
+        );
+        assert!(matches!(edits.back(), Some(Edit::Step(key, PropertyKey::Right)) if key == "endY"));
+        assert_eq!(edits.len(), 2);
     }
 }

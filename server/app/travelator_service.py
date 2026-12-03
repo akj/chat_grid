@@ -68,7 +68,10 @@ class TravelatorService:
 
     def dump_state(self) -> list[dict]:
         """Use one canonical representation for live saves and checkpoints."""
-        return [belt.model_dump(mode="json") for belt in self.travelators.values()]
+        return [
+            belt.model_dump(mode="json", exclude={"editor", "sortKey"})
+            for belt in self.travelators.values()
+        ]
 
     def restore_state(self, raw: object) -> None:
         """Validate a whole dataset before replacing the live belts."""

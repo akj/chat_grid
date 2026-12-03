@@ -701,6 +701,10 @@ try {
                 Invoke-Element (Find-NamedElement $editor $label)
             }
             Open-AdminAction 'Role management'
+            Invoke-Element (Find-AdminAccount $editor 'admin, ')
+            Invoke-Element (Find-NamedElement $editor 'Delete role admin')
+            Find-NamedElement $editor 'Delete role admin' | Out-Null
+            Open-AdminAction 'Role management'
             Invoke-Element (Find-NamedElement $editor 'Add role')
             $roleDialog = Find-NamedElement $root 'Add role' -ControlType ([Windows.Automation.ControlType]::Window)
             (Editable-Value (Find-NamedElement $roleDialog 'Role name' -ControlType ([Windows.Automation.ControlType]::Edit))).SetValue('soundtester')

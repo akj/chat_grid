@@ -23,7 +23,9 @@ from .models import (
     WallDoor,
     WallStructure,
 )
+from .property_controls import resolve_adjustment
 from .structure_service import StructureError
+from .builder_list import with_sort_key
 
 if TYPE_CHECKING:
     from .server import SignalingServer
@@ -33,9 +35,12 @@ Entity = WallStructure | WallDoor | AmbianceRegion
 
 def revision(entity: BaseModel, parent: WallStructure | None = None) -> str:
     """Bind a projection to its public values and any parent geometry it depends on."""
-    values = entity.model_dump(exclude={"editor"})
+    values = entity.model_dump(exclude={"editor", "sortKey"})
     if parent is not None:
-        values = {"door": values, "parent": parent.model_dump(exclude={"doors"})}
+        values = {
+            "door": values,
+            "parent": parent.model_dump(exclude={"doors", "sortKey"}),
+        }
     return hashlib.sha256(
         json.dumps(values, sort_keys=True, separators=(",", ":")).encode()
     ).hexdigest()
@@ -277,6 +282,7 @@ async def handle(
 ) -> None:
     """Validate a correlated intent and return a fresh projection without reflecting secrets."""
     ok, message = False, ""
+    pin_setup_required = False
     entity: Entity | None = None
     parent: WallStructure | None = None
 
@@ -355,57 +361,79 @@ async def handle(
                 )
                 if row is None:
                     raise StructureError("This property is not currently editable.")
-                _validate_value(row, packet.value)
-                if not server._consume_rate_limit(client, "item_updates"):
+                value = (
+                    resolve_adjustment(
+                        row.get("value"), row, packet.operation, clamp=True
+                    )
+                    if packet.operation is not None
+                    else packet.value
+                )
+                _validate_value(row, value)
+                pin_setup_required = (
+                    isinstance(entity, WallDoor)
+                    and packet.field == "unlockMode"
+                    and value == "keypad"
+                    and not entity.hasPin
+                )
+                if not pin_setup_required and not server._consume_rate_limit(
+                    client, "item_updates"
+                ):
                     raise StructureError(
                         "You are changing properties too quickly. Please wait."
                     )
-                if isinstance(entity, WallStructure):
-                    entity = _set_wall(
-                        server, entity, cast(str, packet.field), packet.value
-                    )
-                    await server._publish_door_wall(entity)
-                elif isinstance(entity, AmbianceRegion):
-                    entity = _set_ambiance(
-                        server, entity, cast(str, packet.field), packet.value
-                    )
-                    server._request_state_save()
-                    await server.delivery.broadcast(
-                        AmbianceUpsertPacket(type="ambiance_upsert", ambiance=entity)
-                    )
-                else:
-                    expected = packet.expectedRevision
+                # The confirmed PIN write enables keypad mode atomically.
+                if not pin_setup_required:
+                    if isinstance(entity, WallStructure):
+                        entity = _set_wall(
+                            server, entity, cast(str, packet.field), value
+                        )
+                        await server._publish_door_wall(entity)
+                    elif isinstance(entity, AmbianceRegion):
+                        entity = _set_ambiance(
+                            server, entity, cast(str, packet.field), value
+                        )
+                        server._request_state_save()
+                        await server.delivery.broadcast(
+                            AmbianceUpsertPacket(
+                                type="ambiance_upsert",
+                                ambiance=with_sort_key(entity),
+                            )
+                        )
+                    else:
+                        expected = packet.expectedRevision
 
-                    def can_edit() -> bool:
-                        if not permitted():
-                            return False
-                        try:
-                            current, wall = _lookup(server, packet)
-                            return revision(current, wall) == expected
-                        except StructureError:
-                            return False
+                        def can_edit() -> bool:
+                            if not permitted():
+                                return False
+                            try:
+                                current, wall = _lookup(server, packet)
+                                return revision(current, wall) == expected
+                            except StructureError:
+                                return False
 
-                    values = {packet.field: packet.value}
-                    if packet.field in {"pin", "clearPin"}:
-                        values = {"pin": packet.pin if packet.field == "pin" else ""}
-                        if packet.field == "pin" and (
-                            packet.pin is None or not valid_pin(packet.pin)
-                        ):
-                            raise StructureError(PIN_POLICY["invalidMessage"])
-                    await server.door_runtime.handle(
-                        client,
-                        DoorActionPacket.model_validate(
-                            {
-                                "type": "door_action",
-                                "action": "update",
-                                "structureId": packet.parentId,
-                                "doorId": packet.targetId,
-                                "revision": entity.revision,
-                                **values,
+                        values = {packet.field: value}
+                        if packet.field in {"pin", "clearPin"}:
+                            values = {
+                                "pin": packet.pin if packet.field == "pin" else ""
                             }
-                        ),
-                        can_edit=can_edit,
-                    )
+                            if packet.field == "pin" and (
+                                packet.pin is None or not valid_pin(packet.pin)
+                            ):
+                                raise StructureError(PIN_POLICY["invalidMessage"])
+                        await server.door_runtime.handle(
+                            client,
+                            DoorActionPacket.model_validate(
+                                {
+                                    "type": "door_action",
+                                    "action": "update",
+                                    "structureId": packet.parentId,
+                                    "doorId": packet.targetId,
+                                    "revision": entity.revision,
+                                    **values,
+                                }
+                            ),
+                            can_edit=can_edit,
+                        )
         ok = True
     except (ValueError, TypeError) as exc:
         message = (
@@ -427,6 +455,7 @@ async def handle(
             action=packet.action,
             ok=ok,
             message=message,
+            pinSetupRequired=pin_setup_required,
             targetId=packet.targetId,
             parentId=packet.parentId,
             entity=entity.model_dump() if entity else None,
