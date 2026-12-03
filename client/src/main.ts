@@ -1926,6 +1926,7 @@ async function onSignalingMessage(message: IncomingMessage, onWelcome?: () => vo
   let connectedAnnouncement: string | null = null;
   let playSelfLoginSound = false;
   if (message.type === 'welcome') {
+    adminController.resetPendingLists();
     itemPropertyEditor.reset();
     chatSubmission.setPolicy(message.worldConfig?.chatDeliveryPolicy ?? null);
     applyGridName(message.serverInfo?.gridName);
@@ -1959,6 +1960,7 @@ async function onSignalingMessage(message: IncomingMessage, onWelcome?: () => vo
     activeServerInstanceId = incomingInstanceId;
     startHeartbeat();
   }
+  if (message.type === 'world_restored') adminController.resetPendingLists();
   await onAppMessage(message);
   if (message.type === 'welcome') {
     onWelcome?.();

@@ -652,6 +652,7 @@ const adminRoleSummarySchema = z.object({
 
 export const adminRolesListSchema = z.object({
   type: z.literal('admin_roles_list'),
+  requestId: z.string().optional(),
   roles: z.array(adminRoleSummarySchema),
   permissionKeys: z.array(z.string()),
   permissionTooltips: z.record(z.string(), z.string()).optional(),
@@ -663,6 +664,7 @@ export const adminRolesListSchema = z.object({
 
 export const adminUsersListSchema = z.object({
   type: z.literal('admin_users_list'),
+  requestId: z.string().optional(),
   users: z.array(
     z.object({
       id: z.string(),
@@ -677,6 +679,7 @@ export const adminUsersListSchema = z.object({
 
 export const adminActionResultSchema = z.object({
   type: z.literal('admin_action_result'),
+  requestId: z.string().optional(),
   ok: z.boolean(),
   action: z.enum([
     'role_create',
@@ -921,11 +924,11 @@ export type OutgoingMessage =
   | { type: 'auth_logout' }
   | { type: 'welcome_ready' }
   | { type: 'livekit_token_request' }
-  | { type: 'admin_roles_list' }
+  | { type: 'admin_roles_list'; requestId?: string }
   | { type: 'admin_role_create'; name: string }
   | { type: 'admin_role_update_permissions'; role: string; permission: string; enabled: boolean }
   | { type: 'admin_role_delete'; role: string; replacementRole: string }
-  | { type: 'admin_users_list'; action?: 'set_role' | 'ban' | 'unban' | 'delete_account' }
+  | { type: 'admin_users_list'; action?: 'set_role' | 'ban' | 'unban' | 'delete_account'; requestId?: string }
   | { type: 'admin_user_set_role'; username: string; role: string }
   | { type: 'admin_user_ban'; username: string }
   | { type: 'admin_user_unban'; username: string }

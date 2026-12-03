@@ -87,8 +87,9 @@ async def test_delegation_choices_and_mutations_share_current_grants(world):
     async def send(packet):
         await world.server._handle_message(actor, json.dumps(packet))
 
-    await send({"type": "admin_roles_list"})
+    await send({"type": "admin_roles_list", "requestId": "roles-29"})
     choices = world.transport.last_packet_of_type(actor, AdminRolesListResultPacket)
+    assert choices.requestId == "roles-29"
     assert {role.name for role in choices.roles} == {"manager", "stage"}
     assert set(choices.permissionKeys) == set(account.permissions)
     assert choices.roleActions.model_dump() == {

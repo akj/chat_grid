@@ -7,6 +7,8 @@ The `command_menu` request contains `requestId`, `supportedIds` and `localFacts`
 
 Shortcut labels describe the existing client bindings. Changing a physical shortcut requires the corresponding client update alongside the server's displayed label. Supported semantic IDs let a server omit actions that an installed client cannot execute.
 
+Admin user and role list requests can carry a `requestId`. The grid echoes it on both a list reply and a denial so a client can discard replies to a menu the user left or reopened.
+
 ## Item action availability
 
 `item_actions` accepts a correlated `requestId`, an optional `itemId`, and `nearby` to select held items and items on the caller's square. The grid replies with `item_actions_result`, containing an `items` map from item ID to ordered action rows with stable `id`, `label` and `tooltip` values. A missing item produces an empty map. A present item with no applicable actions has an empty list.

@@ -2160,6 +2160,7 @@ class SignalingServer:
         action: AdminActionName,
         message: str,
         permission_value: RolePermissionValue | None = None,
+        request_id: str | None = None,
     ) -> None:
         """Send one structured admin action result packet to caller."""
 
@@ -2171,6 +2172,7 @@ class SignalingServer:
                 action=action,
                 message=message,
                 permissionValue=permission_value,
+                requestId=request_id,
             ),
         )
 
@@ -3293,7 +3295,11 @@ class SignalingServer:
 
         async def deny(action: AdminActionName, message: str) -> None:
             await self._send_admin_action_result(
-                client, ok=False, action=action, message=message
+                client,
+                ok=False,
+                action=action,
+                message=message,
+                request_id=getattr(packet, "requestId", None),
             )
 
         role_choices: dict[str, AdminRoleSummary] = {}
@@ -3329,6 +3335,7 @@ class SignalingServer:
                 client,
                 AdminRolesListResultPacket(
                     type="admin_roles_list",
+                    requestId=packet.requestId,
                     roles=list(role_choices.values()),
                     permissionKeys=self._sorted_permissions(
                         client.permissions or set()
@@ -3373,7 +3380,9 @@ class SignalingServer:
             await self.delivery.send(
                 client,
                 AdminUsersListResultPacket(
-                    type="admin_users_list", users=user_summaries
+                    type="admin_users_list",
+                    users=user_summaries,
+                    requestId=packet.requestId,
                 ),
             )
             return True

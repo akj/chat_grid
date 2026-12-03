@@ -7,6 +7,24 @@ pub(super) struct Draft {
     pub version: Option<u64>,
 }
 
+/// Rebase a retained text draft only when the reviewed item has a newer version.
+pub(super) fn rebase_draft(
+    draft: &mut Draft,
+    submitted_text: &str,
+    expected: Option<u64>,
+    current: Option<u64>,
+) -> bool {
+    if draft.text != submitted_text
+        || draft.version != expected
+        || current.is_none()
+        || current == expected
+    {
+        return false;
+    }
+    draft.version = current;
+    true
+}
+
 pub(super) fn managed(item: &Value) -> bool {
     item["editorFields"].is_array()
 }
@@ -53,6 +71,27 @@ pub(super) fn feedback(packet: &Value, fallback: &Value) -> String {
 mod tests {
     use super::*;
     use crate::ui::browser::PropertyKey;
+
+    #[test]
+    fn stale_rejection_rebases_version_without_consuming_draft_and_supports_repeated_rejections() {
+        let mut draft = Draft {
+            text: "my edit".into(),
+            version: Some(4),
+        };
+        assert!(rebase_draft(&mut draft, "my edit", Some(4), Some(5)));
+        assert_eq!(draft.text, "my edit");
+        assert_eq!(draft.version, Some(5));
+        assert!(rebase_draft(&mut draft, "my edit", Some(5), Some(6)));
+        assert_eq!(draft.text, "my edit");
+        assert_eq!(draft.version, Some(6));
+        assert!(!rebase_draft(&mut draft, "my edit", Some(6), Some(6)));
+        assert_eq!(draft.text, "my edit");
+        assert_eq!(draft.version, Some(6));
+        draft.text = "newer edit".into();
+        assert!(!rebase_draft(&mut draft, "my edit", Some(6), Some(7)));
+        assert_eq!(draft.text, "newer edit");
+        assert_eq!(draft.version, Some(6));
+    }
     #[test]
     fn stepped_intents_have_no_predicted_value_or_stale_version() {
         for (key, expected) in [

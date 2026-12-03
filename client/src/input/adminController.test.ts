@@ -19,6 +19,14 @@ function createDeps() {
   };
 }
 
+function receiveRoles(controller: ReturnType<typeof createAdminController>, deps: ReturnType<typeof createDeps>, roles: Parameters<typeof controller.handleAdminRolesList>[0]): void {
+  controller.setServerAdminMenuActions([{ id: 'manage_roles', label: 'Manage roles' }]);
+  controller.openAdminMenu();
+  controller.handleAdminMenuModeInput('Enter', 'Enter');
+  const request = deps.signalingSend.mock.calls.at(-1)?.[0] as { requestId?: string };
+  controller.handleAdminRolesList({ ...roles, requestId: request.requestId });
+}
+
 describe('admin controller registered-user list', () => {
   it('opens the read-only list from the server-authored Shift+Z action', () => {
     const deps = createDeps();
@@ -38,10 +46,12 @@ describe('admin controller registered-user list', () => {
     expect(deps.signalingSend).not.toHaveBeenCalled();
 
     controller.handleAdminMenuModeInput('Enter', 'Enter');
-    expect(deps.signalingSend).toHaveBeenCalledWith({ type: 'admin_users_list' });
+    expect(deps.signalingSend).toHaveBeenCalledWith(expect.objectContaining({ type: 'admin_users_list', requestId: expect.any(String) }));
+    const listRequest = deps.signalingSend.mock.calls.at(-1)?.[0] as { requestId?: string };
 
     controller.handleAdminUsersList({
       type: 'admin_users_list',
+      requestId: listRequest.requestId,
       users: [
         {
           id: 'user-1',
@@ -58,6 +68,25 @@ describe('admin controller registered-user list', () => {
 
     controller.handleAdminUserListModeInput('Enter', 'Enter');
     expect(deps.signalingSend).toHaveBeenCalledTimes(1);
+  });
+
+  it('ignores a cancelled late list response and only accepts the matching replacement request', () => {
+    const deps = createDeps();
+    const controller = createAdminController(deps);
+    controller.setServerAdminMenuActions([{ id: 'list_users', label: 'List users' }]);
+    controller.openAdminMenu();
+    controller.handleAdminMenuModeInput('Enter', 'Enter');
+    const oldRequest = deps.signalingSend.mock.calls.at(-1)?.[0] as { requestId?: string };
+    controller.handleAdminMenuModeInput('Escape', 'Escape');
+    controller.handleAdminUsersList({ type: 'admin_users_list', requestId: oldRequest.requestId, users: [] });
+    expect(deps.state.mode).toBe('normal');
+    controller.openAdminMenu();
+    controller.handleAdminMenuModeInput('Enter', 'Enter');
+    const currentRequest = deps.signalingSend.mock.calls.at(-1)?.[0] as { requestId?: string };
+    controller.handleAdminUsersList({ type: 'admin_users_list', requestId: oldRequest.requestId, users: [] });
+    expect(deps.state.mode).toBe('adminMenu');
+    controller.handleAdminUsersList({ type: 'admin_users_list', requestId: currentRequest.requestId, users: [] });
+    expect(deps.state.mode).toBe('normal');
   });
 });
 
@@ -78,7 +107,7 @@ describe('admin controller role mutations', () => {
         replacement: { label: 'Choose successor', tooltip: 'Server replacement guidance.' },
       },
     };
-    controller.handleAdminRolesList(catalog);
+    receiveRoles(controller, deps, catalog);
 
     controller.handleAdminRoleListModeInput('ArrowDown', 'ArrowDown');
     controller.handleAdminRoleListModeInput('ArrowDown', 'ArrowDown');
@@ -86,7 +115,7 @@ describe('admin controller role mutations', () => {
     controller.handleAdminRoleListModeInput('Space', ' ');
     expect(deps.updateStatus).toHaveBeenLastCalledWith('Server create-role guidance.');
 
-    controller.handleAdminRolesList(catalog);
+    receiveRoles(controller, deps, catalog);
     controller.handleAdminRoleListModeInput('Enter', 'Enter');
     controller.handleAdminRolePermissionListModeInput('Enter', 'Enter');
     expect(deps.updateStatus).toHaveBeenLastCalledWith('Choose successor: target.');
@@ -97,7 +126,7 @@ describe('admin controller role mutations', () => {
   it('uses projected delete availability and help without checking role names', () => {
     const deps = createDeps();
     const controller = createAdminController(deps);
-    controller.handleAdminRolesList({
+    receiveRoles(controller, deps, {
       type: 'admin_roles_list',
       roles: [{ id: 1, name: 'custom-locked', isSystem: false, userCount: 1, permissions: [], deleteAction: {
         label: 'Delete role custom-locked', tooltip: 'Delete the current role and reassign affected users.',
@@ -109,6 +138,7 @@ describe('admin controller role mutations', () => {
         replacement: { label: 'Replacement role', tooltip: 'Reassign affected users to this role.' },
       },
     });
+    deps.signalingSend.mockClear();
     controller.handleAdminRoleListModeInput('Enter', 'Enter');
     controller.handleAdminRolePermissionListModeInput('Space', ' ');
     expect(deps.updateStatus).toHaveBeenLastCalledWith('Delete the current role and reassign affected users.');
@@ -121,7 +151,7 @@ describe('admin controller role mutations', () => {
   it('announces the permission while navigating and only its value when toggling', () => {
     const deps = createDeps();
     const controller = createAdminController(deps);
-    controller.handleAdminRolesList({
+    receiveRoles(controller, deps, {
       type: 'admin_roles_list',
       roles: [{ id: 1, name: 'builder', isSystem: false, userCount: 0, permissions: ['build'], deleteAction: { label: 'Delete role builder', tooltip: 'Delete the current role and reassign affected users.' } }],
       permissionKeys: ['build', 'chat'],
@@ -131,6 +161,7 @@ describe('admin controller role mutations', () => {
         replacement: { label: 'Replacement role', tooltip: 'Reassign affected users to this role.' },
       },
     });
+    deps.signalingSend.mockClear();
     controller.handleAdminRoleListModeInput('Enter', 'Enter');
     deps.sfxUiBlip.mockClear();
     controller.handleAdminRolePermissionListModeInput('Space', ' ');
@@ -179,7 +210,7 @@ describe('admin controller role mutations', () => {
       message: 'Deleted role moderator; reassigned 0 users to user.',
     });
 
-    expect(deps.signalingSend).toHaveBeenNthCalledWith(1, { type: 'admin_roles_list' });
-    expect(deps.signalingSend).toHaveBeenNthCalledWith(2, { type: 'admin_roles_list' });
+    expect(deps.signalingSend).toHaveBeenNthCalledWith(1, expect.objectContaining({ type: 'admin_roles_list', requestId: expect.any(String) }));
+    expect(deps.signalingSend).toHaveBeenNthCalledWith(2, expect.objectContaining({ type: 'admin_roles_list', requestId: expect.any(String) }));
   });
 });

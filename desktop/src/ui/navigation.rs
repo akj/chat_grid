@@ -11,6 +11,7 @@ pub(super) struct PropertyRequest {
     pub value: Value,
     pub request_id: String,
     pub draft_text: Option<String>,
+    pub expected_version: Option<u64>,
     pub feedback: crate::sound::UiCue,
 }
 
@@ -836,6 +837,7 @@ impl App {
                         .property_drafts
                         .get(&(item_id.into(), key.into()))
                         .map(|draft| draft.text.clone()),
+                    expected_version: version,
                 },
             );
         }
@@ -953,8 +955,22 @@ impl App {
                 browser::value_label(&current)
             }
         });
+        let title = draft.map_or_else(
+            || label.clone(),
+            |draft| {
+                let current_text = if current.is_null() {
+                    String::new()
+                } else {
+                    browser::value_label(&current)
+                };
+                format!(
+                    "{label}. Current value: {current_text}. Draft value: {}.",
+                    draft.text
+                )
+            },
+        );
         self.request_dialog(dialogs::Request::Text {
-            title: label.clone(),
+            title,
             label,
             initial,
             maximum,
@@ -1015,7 +1031,25 @@ impl App {
                     self.say(&super::item_fields::feedback(packet, &request.value), true);
                     self.ui_cue(request.feedback);
                 } else if let Some(message) = packet["message"].as_str() {
+                    let current = self.state.items.get(&request.item_id);
+                    let current_version = current.and_then(|item| item["version"].as_u64());
+                    let draft_key = (request.item_id.clone(), request.key.clone());
                     self.say(message, true);
+                    if let (Some(text), Some(draft)) = (
+                        request.draft_text.as_deref(),
+                        self.property_drafts.get_mut(&draft_key),
+                    ) && super::item_fields::rebase_draft(
+                        draft,
+                        text,
+                        request.expected_version,
+                        current_version,
+                    ) && matches!(&self.screen, Screen::Properties { item_id, inspect: false } if item_id == &request.item_id)
+                        && self.menu.selected().is_some_and(|key| key == request.key)
+                        && !self.dialog_active
+                    {
+                        // The reopened dialog presents the confirmed value alongside the retained draft.
+                        self.edit_property(&request.item_id, &request.key);
+                    }
                     self.ui_cue(crate::sound::UiCue::Cancel);
                 }
             }

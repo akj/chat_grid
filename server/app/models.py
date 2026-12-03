@@ -157,6 +157,7 @@ class LiveKitTokenRequestPacket(BasePacket):
 
 class AdminRolesListPacket(BasePacket):
     type: Literal["admin_roles_list"]
+    requestId: str | None = None
 
 
 class AdminRoleCreatePacket(BasePacket):
@@ -180,6 +181,7 @@ class AdminRoleDeletePacket(BasePacket):
 class AdminUsersListPacket(BasePacket):
     type: Literal["admin_users_list"]
     action: Literal["set_role", "ban", "unban", "delete_account"] | None = None
+    requestId: str | None = None
 
 
 class AdminUserSetRolePacket(BasePacket):
@@ -1595,6 +1597,7 @@ class AdminRoleSummary(BaseModel):
 
 class AdminRolesListResultPacket(BasePacket):
     type: Literal["admin_roles_list"]
+    requestId: str | None = None
     roles: list[AdminRoleSummary]
     permissionKeys: list[str]
     permissionTooltips: dict[str, str] | None = None
@@ -1612,6 +1615,7 @@ class AdminUserSummary(BaseModel):
 
 class AdminUsersListResultPacket(BasePacket):
     type: Literal["admin_users_list"]
+    requestId: str | None = None
     users: list[AdminUserSummary]
 
 
@@ -1625,6 +1629,7 @@ class RolePermissionValue(BaseModel):
 
 class AdminActionResultPacket(BasePacket):
     type: Literal["admin_action_result"]
+    requestId: str | None = None
     ok: bool
     action: Literal[
         "role_create",

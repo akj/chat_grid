@@ -229,7 +229,7 @@ Piano keyboard and command bindings are shared by browser and Windows clients.
 Shift+K, Applications, Shift+F10 or right-click opens the piano command list.
 The grid supplies the available actions, their labels and help. Opening the list refreshes recording ownership, saved recording and edit permissions. Keyboard shortcuts use the same accepted actions. Live note presses and releases remain responsive while the grid processes commands.
 
-Windows property editors open after the grid confirms the edit action and render the server's projected fields. A live permission change refreshes that action from the grid and closes an editor that has lost access. Rejected writes retain their draft and announce the server's reason. Numeric piano previews operate within the active piano or selected editor.
+Windows property editors open after the grid confirms the edit action and render the server's projected fields. A live permission change refreshes that action from the grid and closes an editor that has lost access. Rejected writes retain their draft and announce the server's reason. If someone changes the item while you are editing text, review the current value alongside your draft before submitting again. Numeric piano previews operate within the active piano or selected editor.
 Enter requests the server's demo; X requests the saved recording. Neither starts
 while recording or paused. Z starts, pauses or resumes recording; C stops playback
 and recording. Session commands act once per held key, while Minus and Equals can

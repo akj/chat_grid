@@ -1967,11 +1967,14 @@ async def test_user_list_permission_allows_read_only_registered_user_list(
         ],
     )
 
-    await server._handle_message(client, json.dumps({"type": "admin_users_list"}))
+    await server._handle_message(
+        client, json.dumps({"type": "admin_users_list", "requestId": "users-17"})
+    )
 
     result = transport.last_packet_of_type(client, AdminUsersListResultPacket)
     assert result.users[0].username == "tester"
     assert result.users[0].online is True
+    assert result.requestId == "users-17"
 
 
 @pytest.mark.asyncio
@@ -1989,12 +1992,15 @@ async def test_user_list_permission_does_not_allow_admin_target_lists(
 
     await server._handle_message(
         client,
-        json.dumps({"type": "admin_users_list", "action": "ban"}),
+        json.dumps(
+            {"type": "admin_users_list", "action": "ban", "requestId": "denied-18"}
+        ),
     )
 
     result = transport.last_packet_of_type(client, AdminActionResultPacket)
     assert result.ok is False
     assert result.action == "user_ban"
+    assert result.requestId == "denied-18"
 
 
 @pytest.mark.asyncio
