@@ -256,7 +256,8 @@ def run_mount(mount, build):
             request(origin + mount + "media_proxy.php", expected=401, Origin=origin)
 
             with login(origin, mount, "admin") as (admin, auth, welcome):
-                assert "world.platform.edit" in welcome["auth"]["permissions"]
+                categories = welcome["uiDefinitions"]["builderCatalog"]["root"]
+                assert any(category["id"] == "platform" for category in categories)
                 footstep_sets = {
                     entry["id"]: entry
                     for entry in welcome["worldConfig"]["footstepSets"]
