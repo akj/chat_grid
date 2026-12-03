@@ -78,19 +78,9 @@ pub(super) fn rows(app: &App, screen: &Screen) -> Option<Vec<Row>> {
             let mut regions = app.state.regions.values().collect::<Vec<_>>();
             regions.sort_by(|a, b| browser::compare_builder_sort_keys(a, b));
             rows.extend(regions.into_iter().map(|region| {
-                browser::row(
-                    &format!("region:{}", browser::text(region, "id")),
-                    format!(
-                        "{}, {}, {} to {}, {}, elevation {}",
-                        browser::text(region, "name"),
-                        region["startX"],
-                        region["startY"],
-                        region["endX"],
-                        region["endY"],
-                        region["floorZ"]
-                    ),
-                    "Enter edits this region.",
-                )
+                let mut row = browser::builder_list_row(region);
+                row.id = format!("region:{}", browser::text(region, "id"));
+                row
             }));
             Some(rows)
         }
@@ -142,7 +132,12 @@ impl App {
                         .get(&id)
                         .and_then(|value| value["editor"].get("revision"))
                         .cloned();
-                    self.request_dialog(dialogs::Request::ConfirmRegionDelete { id });
+                    let entry = descriptor(self, selected);
+                    self.request_dialog(dialogs::Request::ConfirmRegionDelete {
+                        id,
+                        label: browser::text(&entry, "label").into(),
+                        confirmation: browser::text(&entry, "confirmation").into(),
+                    });
                 } else {
                     let entry = descriptor(self, selected);
                     let Some(region) = self.state.regions.get(&id) else {

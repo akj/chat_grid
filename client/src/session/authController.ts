@@ -63,7 +63,6 @@ export function createAuthController(deps: AuthControllerDeps): {
   initializeUi: () => void;
   setupUiHandlers: (uiDeps: AuthUiDeps) => void;
   updateConnectAvailability: () => void;
-  hasPermission: (key: string) => boolean;
   getVoiceSendAllowed: () => boolean;
   applyVoiceSendPermission: () => void;
   getAuthUserId: () => string;
@@ -85,8 +84,7 @@ export function createAuthController(deps: AuthControllerDeps): {
   let authUserId = '';
   let historyOwnerId = '';
   let authPolicy: AuthPolicy | null = null;
-  let authPermissions = new Set<string>();
-  let voiceSendAllowed = true;
+  let voiceSendAllowed = false;
   let pendingAuthRequest = false;
   let sessionReplaced = false;
   let credentialsAllowed = false;
@@ -102,7 +100,6 @@ export function createAuthController(deps: AuthControllerDeps): {
 
   /** Reapply current authorization and user mute state after microphone replacement. */
   function applyVoiceSendPermission(): void {
-    voiceSendAllowed = authPermissions.has('voice.send');
     if (voiceSendAllowed) {
       deps.applyMuteToTrack(deps.isMuted());
       return;
@@ -110,9 +107,8 @@ export function createAuthController(deps: AuthControllerDeps): {
     deps.applyMuteToTrack(true);
   }
 
-  function applyAuthPermissions(role: string | null | undefined, permissions: string[] | null | undefined): void {
-    void role;
-    authPermissions = new Set((permissions || []).map((value) => String(value).trim()).filter((value) => value.length > 0));
+  function applyVoiceGrant(allowed: boolean | undefined): void {
+    voiceSendAllowed = allowed === true;
     applyVoiceSendPermission();
   }
 
@@ -262,7 +258,7 @@ export function createAuthController(deps: AuthControllerDeps): {
     pendingAuthRequest = false;
     authUserId = '';
     applyAuthPolicy(message.authPolicy);
-    applyAuthPermissions('user', []);
+    applyVoiceGrant(false);
     deps.onServerAdminMenuActions([]);
     deps.setConnectionStatus('Authentication required.');
     deps.updateStatus(message.message);
@@ -337,7 +333,7 @@ export function createAuthController(deps: AuthControllerDeps): {
         // Another tab may already own the shared cookie. Failed resume only
         // forgets this tab's hint; it must never erase that tab's newer login.
       }
-      applyAuthPermissions('user', []);
+      applyVoiceGrant(false);
       deps.onServerAdminMenuActions([]);
       deps.disconnect(message.message);
       return;
@@ -352,7 +348,7 @@ export function createAuthController(deps: AuthControllerDeps): {
       deps.dom.authUsername.value = message.username;
       deps.dom.registerUsername.value = message.username;
     }
-    applyAuthPermissions(message.role, message.permissions);
+    applyVoiceGrant(message.voiceSendAllowed);
     deps.onServerAdminMenuActions(message.adminMenuActions);
     deps.dom.authPassword.value = '';
     deps.dom.registerPassword.value = '';
@@ -362,7 +358,7 @@ export function createAuthController(deps: AuthControllerDeps): {
 
   function handleAuthPermissions(message: Extract<IncomingMessage, { type: 'auth_permissions' }>): void {
     const hadVoiceSend = voiceSendAllowed;
-    applyAuthPermissions(message.role, message.permissions);
+    applyVoiceGrant(message.voiceSendAllowed);
     deps.onServerAdminMenuActions(message.adminMenuActions);
     if (hadVoiceSend !== voiceSendAllowed && deps.isRunning() && deps.isVoiceConfigured?.() !== false) {
       deps.signalingSend({ type: 'livekit_token_request' });
@@ -387,7 +383,7 @@ export function createAuthController(deps: AuthControllerDeps): {
     deps.dom.registerPasswordConfirm.value = '';
     deps.clearChatHistory?.();
     historyOwnerId = '';
-    applyAuthPermissions('user', []);
+    applyVoiceGrant(false);
     deps.onServerAdminMenuActions([]);
     // The normal disconnect path aborts both connect and reconnect attempts,
     // closes signaling, stops local media and clears the world and remote voice.
@@ -404,7 +400,7 @@ export function createAuthController(deps: AuthControllerDeps): {
     if (historyOwnerId !== authUserId) deps.clearChatHistory?.();
     historyOwnerId = authUserId;
     applyAuthPolicy(auth?.policy);
-    applyAuthPermissions(auth?.role, auth?.permissions);
+    applyVoiceGrant(auth?.voiceSendAllowed);
     deps.onServerAdminMenuActions(adminMenuActions);
   }
 
@@ -417,7 +413,7 @@ export function createAuthController(deps: AuthControllerDeps): {
     authUsername = '';
     void clearHttpOnlySessionCookie();
     deps.saveAuthUsername('');
-    applyAuthPermissions('user', []);
+    applyVoiceGrant(false);
     deps.onServerAdminMenuActions([]);
     if (deps.isRunning()) {
       deps.signalingSend({ type: 'auth_logout' });
@@ -486,7 +482,6 @@ export function createAuthController(deps: AuthControllerDeps): {
     initializeUi,
     setupUiHandlers,
     updateConnectAvailability,
-    hasPermission: (key: string) => authPermissions.has(key),
     getVoiceSendAllowed: () => voiceSendAllowed,
     applyVoiceSendPermission,
     getAuthUserId: () => authUserId,

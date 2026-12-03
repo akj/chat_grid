@@ -130,7 +130,7 @@ fn epoch_millis() -> u64 {
 
 impl App {
     fn can_send_voice(&self) -> bool {
-        self.state.permitted("voice.send")
+        self.state.voice_send_allowed
     }
 
     fn start_calibration(&mut self) {
@@ -572,8 +572,9 @@ impl App {
                         && let Some(player) = &self.state.player
                         && packet["id"] == player.id
                         && previous_facing != Some(player.facing_deg)
+                        && let Some(label) = self.state.facing_label()
                     {
-                        self.say(player.facing_direction(), true);
+                        self.say(label, true);
                     }
                     if packet["type"] == "auth_permissions"
                         && could_send_voice != self.can_send_voice()
@@ -1483,15 +1484,8 @@ pub fn run() {
                 && floor == player.z
                 && let Some((x, y)) = viewport.cell_at(point.x, point.y)
             {
-                let screen = Screen::MapItems { x, y, z: player.z };
-                let rows = app.navigation_rows(&screen);
-                match rows.as_slice() {
-                    [] => app.grid.set_focus(),
-                    [row] => app.open_screen(Screen::ItemActions {
-                        item_id: row.id.clone(),
-                    }),
-                    _ => app.open_screen(screen),
-                }
+                let z = player.z;
+                app.request_map_items(x, y, z);
             }
         });
         dialogs::register(&app);

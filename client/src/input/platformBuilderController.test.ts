@@ -29,7 +29,7 @@ function setup() {
   const openOptionSelector = vi.fn();
   const cancel = vi.fn();
   const controller = createPlatformBuilderController({
-    state, hasPermission: () => true, send, updateStatus, announceMenuEntry: vi.fn(),
+    state, send, updateStatus, announceMenuEntry: vi.fn(),
     blip: vi.fn(), confirm: vi.fn(), cancel, applyTextInputEdit: vi.fn(),
     setReplaceTextOnNextType: vi.fn(), openOptionSelector, openConfirmation,
   }, back);

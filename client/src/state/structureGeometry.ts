@@ -1,23 +1,9 @@
-import type { WallDoor, WallStructure } from './gameState';
+import type { WallStructure } from './gameState';
 
 export type WallEdgeIndex = ReadonlyMap<string, WallStructure>;
 export type WallAcousticMix = { gain: number; lowpassHz: number };
 export const OPEN_AIR_LOWPASS_HZ = 20_000;
 const ENDPOINT_GRAZE_STRENGTH = 0.5;
-
-/** Return the first or last occupied unit-edge anchor used by wall editing. */
-export function wallEdgeAnchor(
-  wall: WallStructure,
-  endpoint: 'start' | 'end',
-): [number, number, number] {
-  if (endpoint === 'start') return [wall.startX, wall.startY, wall.floorZ];
-  const endOffset = wall.length - 1;
-  return [
-    wall.startX + (wall.orientation === 'horizontal' ? endOffset : 0),
-    wall.startY + (wall.orientation === 'vertical' ? endOffset : 0),
-    wall.floorZ,
-  ];
-}
 
 function edgeKey(
   floorZ: number,
@@ -161,55 +147,4 @@ export function wallTransmissionBetween(
   existingIndex?: WallEdgeIndex,
 ): number {
   return wallAcousticMixBetween(structures, listener, source, existingIndex).gain;
-}
-
-export type NearbyDoor = { wall: WallStructure; door: WallDoor; direction: string };
-
-export function adjacentDoors(structures: Iterable<WallStructure>, x: number, y: number, z: number): NearbyDoor[] {
-  const result: NearbyDoor[] = [];
-  for (const wall of structures) {
-    if (wall.floorZ !== z || !wall.doors?.length) continue;
-    const horizontal = wall.orientation === 'horizontal';
-    const offset = horizontal ? x - wall.startX : y - wall.startY;
-    const across = horizontal ? y - wall.startY : x - wall.startX;
-    if (across !== 0 && across !== -1) continue;
-    const door = wall.doors.find((entry) => entry.offset === offset);
-    if (!door) continue;
-    const positive = across === 0;
-    const direction = horizontal ? (positive ? 'south' : 'north') : (positive ? 'west' : 'east');
-    result.push({ wall, door, direction });
-  }
-  return result;
-}
-
-/** Name the doors a player can reach from a landing square, using compass directions. */
-export function landingDoorLabels(structures: Iterable<WallStructure>, x: number, y: number, z: number): string[] {
-  return adjacentDoors(structures, x, y, z).map(({ door, direction }) => {
-    const label = `Door ${direction}`;
-    return door.title.trim().toLowerCase() === 'door' ? label : `${label} (${door.title})`;
-  });
-}
-
-/** Describe structures on the four edges surrounding one cell. */
-export function adjacentWallDescriptions(
-  structures: Iterable<WallStructure>,
-  x: number,
-  y: number,
-  floorZ: number,
-): string[] {
-  const walls = Array.from(structures).filter((wall) => wall.floorZ === floorZ);
-  const edges: Array<[string, WallStructure['orientation'], number, number]> = [
-    ['north', 'horizontal', x, y + 1],
-    ['south', 'horizontal', x, y],
-    ['east', 'vertical', x + 1, y],
-    ['west', 'vertical', x, y],
-  ];
-  const doors = adjacentDoors(walls, x, y, floorZ);
-  return edges.flatMap(([direction, orientation, lineX, lineY]) => {
-    const nearby = doors.find((entry) => entry.direction === direction);
-    if (nearby) return [[nearby.door.title, direction, nearby.door.isOpen ? 'open' : 'closed',
-      nearby.door.isLocked ? 'locked' : 'unlocked'].join(', ')];
-    const wall = walls.find((candidate) => wallContainsEdge(candidate, orientation, lineX, lineY));
-    return wall ? [`${wall.title} ${direction}`] : [];
-  });
 }

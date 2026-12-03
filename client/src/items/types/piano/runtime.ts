@@ -121,7 +121,7 @@ export class PianoController {
   /** Starts local piano key mode for one used piano item. */
   async startUseMode(itemId: string, sessionId?: string | null): Promise<void> {
     const item = this.deps.state.items.get(itemId);
-    if (!item || item.type !== 'piano') return;
+    if (!sessionId || !item || item.type !== 'piano') return;
     const session = ++this.useSession;
     this.activePianoItemId = itemId;
     this.activePianoSessionId = sessionId ?? null;
@@ -140,7 +140,7 @@ export class PianoController {
   /** Exits local piano key mode and releases any held notes. */
   stopUseMode(announce = true, notify = true): void {
     if (!this.activePianoItemId) return;
-    this.stopDemo(notify && !this.activePianoSessionId);
+    this.activePianoDemoItemId = null;
     this.releaseHeldNotes(notify);
     if (notify && this.activePianoSessionId) this.deps.signalingSend({ type: 'item_session_exit', itemId: this.activePianoItemId, sessionId: this.activePianoSessionId });
     this.activePianoSessionId = null;
@@ -157,7 +157,7 @@ export class PianoController {
   /** Returns palette-visible commands while piano item mode is active. */
   refreshControls(): void {
     if (this.activePianoItemId) {
-      this.deps.signalingSend({ type: 'item_piano_recording', itemId: this.activePianoItemId, action: 'controls' });
+      this.deps.signalingSend({ type: 'item_piano_recording', sessionId: this.activePianoSessionId!, itemId: this.activePianoItemId, action: 'controls' });
     }
   }
 
@@ -213,9 +213,8 @@ export class PianoController {
     if (midi === null) return;
     if (this.activePianoKeys.has(input.code)) return;
     const config = this.getPianoParams(item);
-    const playedMidi = Math.max(0, Math.min(127, midi + config.octave * 12));
     this.activePianoKeys.add(input.code);
-    this.activePianoKeyMidi.set(input.code, playedMidi);
+    this.activePianoKeyMidi.set(input.code, midi);
     this.activePianoHeldOrder.push(input.code);
     if (config.voiceMode === 'mono') {
       const previousCode = this.activePianoMonophonicKey;
@@ -223,12 +222,12 @@ export class PianoController {
         const previousMidi = this.activePianoKeyMidi.get(previousCode);
         this.pianoSynth.noteOff(previousCode);
         if (typeof previousMidi === 'number' && Number.isFinite(previousMidi)) {
-          this.deps.signalingSend({ type: 'item_piano_note', itemId, keyId: previousCode, midi: previousMidi, on: false });
+          this.deps.signalingSend({ type: 'item_piano_note', sessionId: this.activePianoSessionId!, itemId, keyId: previousCode, midi: previousMidi, on: false });
         }
       }
       this.activePianoMonophonicKey = input.code;
     }
-    this.playLocalNote(item, itemId, input.code, playedMidi, config);
+    this.playLocalNote(item, itemId, input.code, midi, config);
   }
 
   /** Sends note-off for every held piano key and clears held-key state. */
@@ -239,7 +238,7 @@ export class PianoController {
     for (const code of Array.from(this.activePianoKeys)) {
       const midi = this.activePianoKeyMidi.get(code);
       if (typeof midi !== 'number' || !Number.isFinite(midi)) continue;
-      if (notify) this.deps.signalingSend({ type: 'item_piano_note', itemId, keyId: code, midi, on: false });
+      if (notify) this.deps.signalingSend({ type: 'item_piano_note', sessionId: this.activePianoSessionId!, itemId, keyId: code, midi, on: false });
       this.pianoSynth.noteOff(code);
     }
     this.activePianoKeys.clear();
@@ -278,14 +277,14 @@ export class PianoController {
     const config = this.getPianoParams(item);
     if (config.voiceMode !== 'mono') {
       this.pianoSynth.noteOff(code);
-      this.deps.signalingSend({ type: 'item_piano_note', itemId, keyId: code, midi, on: false });
+      this.deps.signalingSend({ type: 'item_piano_note', sessionId: this.activePianoSessionId!, itemId, keyId: code, midi, on: false });
       return;
     }
     if (this.activePianoMonophonicKey !== code) {
       return;
     }
     this.pianoSynth.noteOff(code);
-    this.deps.signalingSend({ type: 'item_piano_note', itemId, keyId: code, midi, on: false });
+    this.deps.signalingSend({ type: 'item_piano_note', sessionId: this.activePianoSessionId!, itemId, keyId: code, midi, on: false });
     const fallbackCode = this.activePianoHeldOrder[this.activePianoHeldOrder.length - 1] ?? null;
     if (!fallbackCode) {
       this.activePianoMonophonicKey = null;
@@ -468,7 +467,7 @@ export class PianoController {
     if (message.event === 'use_mode_entered') {
       void this.startUseMode(message.itemId, message.sessionId);
     }
-    if (!this.activePianoItemId || message.itemId !== this.activePianoItemId) {
+    if (!this.activePianoItemId || message.itemId !== this.activePianoItemId || message.sessionId !== this.activePianoSessionId) {
       return;
     }
     if (message.event === 'playback_stopped' && this.activePianoDemoItemId === message.itemId) this.activePianoDemoItemId = null;
@@ -645,7 +644,7 @@ export class PianoController {
     if (control.recordingActions) {
       if (control.recordingActions.includes('demo')) this.activePianoDemoItemId = itemId;
       for (const action of control.recordingActions) {
-        this.deps.signalingSend({ type: 'item_piano_recording', itemId, action });
+        this.deps.signalingSend({ type: 'item_piano_recording', sessionId: this.activePianoSessionId!, itemId, action });
       }
       return true;
     }
@@ -682,14 +681,17 @@ export class PianoController {
     config: ReturnType<PianoController['getPianoParams']>,
     sourceGroupId?: string,
   ): void {
+    this.deps.signalingSend({ type: 'item_piano_note', sessionId: this.activePianoSessionId!, itemId, keyId, midi, on: true });
     const ctx = this.deps.audio.context;
     const destination = this.deps.audio.getOutputDestinationNode();
     if (!ctx || !destination) return;
+    const pitch = item.pianoPitchMap?.[midi];
+    if (pitch === undefined) return;
     const listener = this.getListenerPosition();
     this.pianoSynth.noteOn(
       keyId,
       sourceGroupId ?? `local:${itemId}`,
-      midi,
+      pitch,
       config.instrument,
       config.voiceMode,
       config.attack,
@@ -699,14 +701,6 @@ export class PianoController {
       { audioCtx: ctx, destination },
       this.getLocalSpatialSource(item, config.emitRange, listener),
     );
-    this.deps.signalingSend({ type: 'item_piano_note', itemId, keyId, midi, on: true });
-  }
-
-  private stopDemo(sendStop = true): boolean {
-    const itemId = this.activePianoDemoItemId;
-    this.activePianoDemoItemId = null;
-    if (itemId && sendStop) this.deps.signalingSend({ type: 'item_piano_recording', itemId, action: 'stop_demo' });
-    return itemId !== null;
   }
 
   private async previewSettingChange(

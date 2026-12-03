@@ -4,7 +4,14 @@ from __future__ import annotations
 
 from typing import TypedDict
 
-from .models import AdminRoleActions, AdminRoleMenuAction
+from .models import (
+    AccountDeletionChoice,
+    AccountDeletionConfirmation,
+    AdminRoleActions,
+    AdminRoleMenuAction,
+    AdminRoleNameField,
+)
+from .names import ROLE_NAME_MAX_LENGTH
 
 
 class AdminMenuActionDefinition(TypedDict):
@@ -27,7 +34,12 @@ class ItemManagementActionDefinition(TypedDict):
 
 
 ADMIN_ROLE_ACTIONS = AdminRoleActions(
-    add=AdminRoleMenuAction(label="Add role", tooltip="Create a new role."),
+    add=AdminRoleNameField(
+        label="Add role",
+        tooltip="Create a new role.",
+        fieldLabel="Role name",
+        maxLength=ROLE_NAME_MAX_LENGTH,
+    ),
     replacement=AdminRoleMenuAction(
         label="Replacement role", tooltip="Reassign affected users to this role."
     ),
@@ -132,3 +144,36 @@ ITEM_MANAGEMENT_ACTION_DEFINITIONS: tuple[ItemManagementActionDefinition, ...] =
         "ownPermission": "item.delete.own",
     },
 )
+
+
+def presence_label(online: bool, last_seen_ms: int, now_ms: int) -> str:
+    """Describe presence at the instant the grid produces a user roster."""
+    if online:
+        return "last seen now"
+    if last_seen_ms <= 0:
+        return "last seen unknown"
+    minutes = max(0, now_ms - last_seen_ms) // 60_000
+    if minutes == 0:
+        return "last seen just now"
+    if minutes >= 1440:
+        value, unit = minutes // 1440, "day"
+    elif minutes >= 60:
+        value, unit = minutes // 60, "hour"
+    else:
+        value, unit = minutes, "minute"
+    return f"last seen {value} {unit}{'s' if value != 1 else ''} ago"
+
+
+def account_deletion(username: str) -> AccountDeletionConfirmation:
+    """Return the ordered confirmation for the currently selected account."""
+    return AccountDeletionConfirmation(
+        title=f"Delete account {username}?",
+        choices=[
+            AccountDeletionChoice(id="no", label="No", tooltip="Keep this account."),
+            AccountDeletionChoice(
+                id="yes",
+                label=f"Yes, delete {username}",
+                tooltip="Permanently delete this account.",
+            ),
+        ],
+    )

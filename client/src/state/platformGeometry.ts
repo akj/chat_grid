@@ -12,6 +12,7 @@ export type Platform = {
   teleportable?: boolean;
   editor?: BuilderProjection;
   sortKey?: string;
+  listEntry?: import('./builderCatalog').BuilderListEntry | null;
 };
 
 export type FootstepSet = { id: string; title: string; urls: string[] };

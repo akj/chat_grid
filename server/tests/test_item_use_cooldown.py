@@ -97,7 +97,12 @@ async def test_radio_media_fields_update_validate(
             {
                 "type": "item_update",
                 "itemId": item.id,
-                "params": {"mediaChannel": "left"},
+                "fieldEdit": {
+                    "field": "mediaChannel",
+                    "operation": "set",
+                    "value": "left",
+                    "expectedVersion": item.version,
+                },
             }
         ),
     )
@@ -110,18 +115,32 @@ async def test_radio_media_fields_update_validate(
             {
                 "type": "item_update",
                 "itemId": item.id,
-                "params": {"mediaChannel": "invalid"},
+                "fieldEdit": {
+                    "field": "mediaChannel",
+                    "operation": "set",
+                    "value": "invalid",
+                    "expectedVersion": item.version,
+                },
             }
         ),
     )
     item_result = transport.last_packet_of_type(client, ItemActionResultPacket)
     assert item_result.ok is False
-    assert "mediachannel must be one of" in item_result.message.lower()
+    assert item_result.message == "Invalid item field value."
 
     await server._handle_message(
         client,
         json.dumps(
-            {"type": "item_update", "itemId": item.id, "params": {"facing": 270}}
+            {
+                "type": "item_update",
+                "itemId": item.id,
+                "fieldEdit": {
+                    "field": "facing",
+                    "operation": "set",
+                    "value": 270,
+                    "expectedVersion": item.version,
+                },
+            }
         ),
     )
     assert transport.last_packet_of_type(client, ItemActionResultPacket).ok is True
@@ -130,17 +149,35 @@ async def test_radio_media_fields_update_validate(
     await server._handle_message(
         client,
         json.dumps(
-            {"type": "item_update", "itemId": item.id, "params": {"facing": 361}}
+            {
+                "type": "item_update",
+                "itemId": item.id,
+                "fieldEdit": {
+                    "field": "facing",
+                    "operation": "set",
+                    "value": 361,
+                    "expectedVersion": item.version,
+                },
+            }
         ),
     )
     item_result = transport.last_packet_of_type(client, ItemActionResultPacket)
     assert item_result.ok is False
-    assert "facing must be between 0 and 360" in item_result.message.lower()
+    assert item_result.message == "Value is outside the field range."
 
     await server._handle_message(
         client,
         json.dumps(
-            {"type": "item_update", "itemId": item.id, "params": {"mediaVolume": 12}}
+            {
+                "type": "item_update",
+                "itemId": item.id,
+                "fieldEdit": {
+                    "field": "mediaVolume",
+                    "operation": "set",
+                    "value": 12,
+                    "expectedVersion": item.version,
+                },
+            }
         ),
     )
     assert transport.last_packet_of_type(client, ItemActionResultPacket).ok is True
@@ -152,7 +189,12 @@ async def test_radio_media_fields_update_validate(
             {
                 "type": "item_update",
                 "itemId": item.id,
-                "params": {"mediaEffect": "echo"},
+                "fieldEdit": {
+                    "field": "mediaEffect",
+                    "operation": "set",
+                    "value": "echo",
+                    "expectedVersion": item.version,
+                },
             }
         ),
     )
@@ -162,7 +204,16 @@ async def test_radio_media_fields_update_validate(
     await server._handle_message(
         client,
         json.dumps(
-            {"type": "item_update", "itemId": item.id, "params": {"emitRange": 12}}
+            {
+                "type": "item_update",
+                "itemId": item.id,
+                "fieldEdit": {
+                    "field": "emitRange",
+                    "operation": "set",
+                    "value": 12,
+                    "expectedVersion": item.version,
+                },
+            }
         ),
     )
     assert transport.last_packet_of_type(client, ItemActionResultPacket).ok is True
@@ -171,38 +222,33 @@ async def test_radio_media_fields_update_validate(
     await server._handle_message(
         client,
         json.dumps(
-            {"type": "item_update", "itemId": item.id, "params": {"emitRange": 4}}
+            {
+                "type": "item_update",
+                "itemId": item.id,
+                "fieldEdit": {
+                    "field": "emitRange",
+                    "operation": "set",
+                    "value": 4,
+                    "expectedVersion": item.version,
+                },
+            }
         ),
     )
     item_result = transport.last_packet_of_type(client, ItemActionResultPacket)
     assert item_result.ok is False
-    assert "emitrange must be between 5 and 20" in item_result.message.lower()
+    assert item_result.message == "Value is outside the field range."
 
 
-@pytest.mark.asyncio
-async def test_item_update_strips_unknown_params(
-    world: World,
-) -> None:
-    server, transport = world.server, world.transport
-    client = world.join(
-        "tester", x=5, y=6, permissions={"item.edit.own"}, client_id="u1"
+def test_item_validator_strips_unknown_params(world: World) -> None:
+    from app.item_type_handlers import get_item_type_handler
+
+    actor = world.join("tester")
+    item = world.server.item_service.default_item(actor, "radio_station")
+    updated = get_item_type_handler(item.type).validate_update(
+        item, {**item.params, "mediaVolume": 25, "hackedFlag": True}
     )
-    item = server.item_service.default_item(client, "radio_station")
-    server.item_service.add_item(item)
-
-    await server._handle_message(
-        client,
-        json.dumps(
-            {
-                "type": "item_update",
-                "itemId": item.id,
-                "params": {"mediaVolume": 25, "hackedFlag": True},
-            }
-        ),
-    )
-    assert transport.last_packet_of_type(client, ItemActionResultPacket).ok is True
-    assert item.params.get("mediaVolume") == 25
-    assert "hackedFlag" not in item.params
+    assert updated["mediaVolume"] == 25
+    assert "hackedFlag" not in updated
 
 
 @pytest.mark.asyncio
@@ -268,7 +314,12 @@ async def test_clock_timezone_update_validates(
             {
                 "type": "item_update",
                 "itemId": item.id,
-                "params": {"timeZone": "Europe/Berlin"},
+                "fieldEdit": {
+                    "field": "timeZone",
+                    "operation": "set",
+                    "value": "Europe/Berlin",
+                    "expectedVersion": item.version,
+                },
             }
         ),
     )
@@ -281,23 +332,18 @@ async def test_clock_timezone_update_validates(
             {
                 "type": "item_update",
                 "itemId": item.id,
-                "params": {"timeZone": "Invalid/Zone"},
+                "fieldEdit": {
+                    "field": "timeZone",
+                    "operation": "set",
+                    "value": "Invalid/Zone",
+                    "expectedVersion": item.version,
+                },
             }
         ),
     )
     item_result = transport.last_packet_of_type(client, ItemActionResultPacket)
     assert item_result.ok is False
-    assert "timezone must be one of" in item_result.message.lower()
-
-    await server._handle_message(
-        client,
-        json.dumps(
-            {"type": "item_update", "itemId": item.id, "params": {"alarmEnabled": True}}
-        ),
-    )
-    assert transport.last_packet_of_type(client, ItemActionResultPacket).ok is True
-    assert item.params.get("alarmEnabled") is True
-    assert item.params.get("alarmTime") == "12:00 AM"
+    assert item_result.message == "Invalid item field value."
 
     await server._handle_message(
         client,
@@ -305,10 +351,36 @@ async def test_clock_timezone_update_validates(
             {
                 "type": "item_update",
                 "itemId": item.id,
-                "params": {"alarmTime": "3:15 PM", "alarmEnabled": True},
+                "fieldEdit": {
+                    "field": "alarmEnabled",
+                    "operation": "set",
+                    "value": True,
+                    "expectedVersion": item.version,
+                },
             }
         ),
     )
+    assert transport.last_packet_of_type(client, ItemActionResultPacket).ok is True
+    assert item.params.get("alarmEnabled") is True
+    assert item.params.get("alarmTime") == "12:00 AM"
+
+    for field, value in [("alarmTime", "3:15 PM"), ("alarmEnabled", True)]:
+        await server._handle_message(
+            client,
+            json.dumps(
+                {
+                    "type": "item_update",
+                    "itemId": item.id,
+                    "fieldEdit": {
+                        "field": field,
+                        "operation": "set",
+                        "value": value,
+                        "expectedVersion": item.version,
+                    },
+                }
+            ),
+        )
+        assert world.transport.last_packet_of_type(client, ItemActionResultPacket).ok
     assert transport.last_packet_of_type(client, ItemActionResultPacket).ok is True
     assert item.params.get("alarmEnabled") is True
     assert item.params.get("alarmTime") == "3:15 PM"
@@ -316,7 +388,16 @@ async def test_clock_timezone_update_validates(
     await server._handle_message(
         client,
         json.dumps(
-            {"type": "item_update", "itemId": item.id, "params": {"use24Hour": True}}
+            {
+                "type": "item_update",
+                "itemId": item.id,
+                "fieldEdit": {
+                    "field": "use24Hour",
+                    "operation": "set",
+                    "value": True,
+                    "expectedVersion": item.version,
+                },
+            }
         ),
     )
     assert transport.last_packet_of_type(client, ItemActionResultPacket).ok is True
@@ -369,27 +450,34 @@ async def test_widget_update_and_use(
 
     monkeypatch.setattr(server.item_service, "now_ms", lambda: now_ms)
 
-    await server._handle_message(
-        client,
-        json.dumps(
-            {
-                "type": "item_update",
-                "itemId": item.id,
-                "params": {
-                    "directional": True,
-                    "facing": 123.4,
-                    "emitRange": 7,
-                    "emitVolume": 42,
-                    "emitSoundSpeed": 25,
-                    "emitSoundTempo": 60,
-                    "emitEffect": "reverb",
-                    "emitEffectValue": 63.2,
-                    "useSound": "ping.ogg",
-                    "emitSound": "https://example.com/ambient.ogg",
-                },
-            }
-        ),
-    )
+    for field, value in [
+        ("emitSound", "https://example.com/ambient.ogg"),
+        ("directional", True),
+        ("facing", 123.4),
+        ("emitRange", 7),
+        ("emitVolume", 42),
+        ("emitSoundSpeed", 25),
+        ("emitSoundTempo", 60),
+        ("emitEffect", "reverb"),
+        ("emitEffectValue", 63.2),
+        ("useSound", "ping.ogg"),
+    ]:
+        await server._handle_message(
+            client,
+            json.dumps(
+                {
+                    "type": "item_update",
+                    "itemId": item.id,
+                    "fieldEdit": {
+                        "field": field,
+                        "operation": "set",
+                        "value": value,
+                        "expectedVersion": item.version,
+                    },
+                }
+            ),
+        )
+        assert world.transport.last_packet_of_type(client, ItemActionResultPacket).ok
     assert transport.last_packet_of_type(client, ItemActionResultPacket).ok is True
     assert item.params.get("directional") is True
     assert item.params.get("facing") == 123
@@ -412,12 +500,21 @@ async def test_widget_update_and_use(
     await server._handle_message(
         client,
         json.dumps(
-            {"type": "item_update", "itemId": item.id, "params": {"emitRange": 21}}
+            {
+                "type": "item_update",
+                "itemId": item.id,
+                "fieldEdit": {
+                    "field": "emitRange",
+                    "operation": "set",
+                    "value": 21,
+                    "expectedVersion": item.version,
+                },
+            }
         ),
     )
     item_result = transport.last_packet_of_type(client, ItemActionResultPacket)
     assert item_result.ok is False
-    assert "emitrange must be between 1 and 20" in item_result.message.lower()
+    assert item_result.message == "Value is outside the field range."
 
     await server._handle_message(
         client,
@@ -425,13 +522,18 @@ async def test_widget_update_and_use(
             {
                 "type": "item_update",
                 "itemId": item.id,
-                "params": {"emitSoundSpeed": 101},
+                "fieldEdit": {
+                    "field": "emitSoundSpeed",
+                    "operation": "set",
+                    "value": 101,
+                    "expectedVersion": item.version,
+                },
             }
         ),
     )
     item_result = transport.last_packet_of_type(client, ItemActionResultPacket)
     assert item_result.ok is False
-    assert "emitsoundspeed must be between 0 and 100" in item_result.message.lower()
+    assert item_result.message == "Value is outside the field range."
 
     await server._handle_message(
         client,
@@ -439,13 +541,18 @@ async def test_widget_update_and_use(
             {
                 "type": "item_update",
                 "itemId": item.id,
-                "params": {"emitSoundTempo": 101},
+                "fieldEdit": {
+                    "field": "emitSoundTempo",
+                    "operation": "set",
+                    "value": 101,
+                    "expectedVersion": item.version,
+                },
             }
         ),
     )
     item_result = transport.last_packet_of_type(client, ItemActionResultPacket)
     assert item_result.ok is False
-    assert "emitsoundtempo must be between 0 and 100" in item_result.message.lower()
+    assert item_result.message == "Value is outside the field range."
 
 
 @pytest.mark.asyncio
@@ -496,19 +603,23 @@ async def test_piano_update_and_use(
     item = server.item_service.default_item(client, "piano")
     server.item_service.add_item(item)
 
-    await server._handle_message(
-        client,
-        json.dumps(
-            {
-                "type": "item_update",
-                "itemId": item.id,
-                "params": {
-                    "instrument": "drum_kit",
-                    "emitRange": 12,
-                },
-            }
-        ),
-    )
+    for field, value in [("instrument", "drum_kit"), ("emitRange", 12)]:
+        await server._handle_message(
+            client,
+            json.dumps(
+                {
+                    "type": "item_update",
+                    "itemId": item.id,
+                    "fieldEdit": {
+                        "field": field,
+                        "operation": "set",
+                        "value": value,
+                        "expectedVersion": item.version,
+                    },
+                }
+            ),
+        )
+        assert world.transport.last_packet_of_type(client, ItemActionResultPacket).ok
     assert transport.last_packet_of_type(client, ItemActionResultPacket).ok is True
     assert item.params.get("instrument") == "drum_kit"
     assert item.params.get("voiceMode") == "poly"
@@ -525,7 +636,12 @@ async def test_piano_update_and_use(
             {
                 "type": "item_update",
                 "itemId": item.id,
-                "params": {"instrument": "nintendo"},
+                "fieldEdit": {
+                    "field": "instrument",
+                    "operation": "set",
+                    "value": "nintendo",
+                    "expectedVersion": item.version,
+                },
             }
         ),
     )
@@ -552,13 +668,39 @@ async def test_piano_update_and_use(
             {
                 "type": "item_update",
                 "itemId": item.id,
-                "params": {"instrument": "banjo"},
+                "fieldEdit": {
+                    "field": "instrument",
+                    "operation": "set",
+                    "value": "banjo",
+                    "expectedVersion": item.version,
+                },
             }
         ),
     )
     item_result = transport.last_packet_of_type(client, ItemActionResultPacket)
     assert item_result.ok is False
-    assert "instrument must be one of" in item_result.message.lower()
+    assert item_result.message == "Invalid item field value."
+
+    for field, value in [("voiceMode", "mono"), ("octave", -2)]:
+        await server._handle_message(
+            client,
+            json.dumps(
+                {
+                    "type": "item_update",
+                    "itemId": item.id,
+                    "fieldEdit": {
+                        "field": field,
+                        "operation": "set",
+                        "value": value,
+                        "expectedVersion": item.version,
+                    },
+                }
+            ),
+        )
+        assert world.transport.last_packet_of_type(client, ItemActionResultPacket).ok
+    assert transport.last_packet_of_type(client, ItemActionResultPacket).ok is True
+    assert item.params.get("voiceMode") == "mono"
+    assert item.params.get("octave") == -2
 
     await server._handle_message(
         client,
@@ -566,21 +708,18 @@ async def test_piano_update_and_use(
             {
                 "type": "item_update",
                 "itemId": item.id,
-                "params": {"voiceMode": "mono", "octave": -2},
+                "fieldEdit": {
+                    "field": "octave",
+                    "operation": "set",
+                    "value": 3,
+                    "expectedVersion": item.version,
+                },
             }
         ),
     )
-    assert transport.last_packet_of_type(client, ItemActionResultPacket).ok is True
-    assert item.params.get("voiceMode") == "mono"
-    assert item.params.get("octave") == -2
-
-    await server._handle_message(
-        client,
-        json.dumps({"type": "item_update", "itemId": item.id, "params": {"octave": 3}}),
-    )
     item_result = transport.last_packet_of_type(client, ItemActionResultPacket)
     assert item_result.ok is False
-    assert "octave must be between -2 and 2" in item_result.message.lower()
+    assert item_result.message == "Value is outside the field range."
 
 
 @pytest.mark.asyncio
@@ -597,12 +736,18 @@ async def test_piano_note_packet_broadcasts(
     item.params["decay"] = 60
     item.params["emitRange"] = 12
     server.item_service.add_item(item)
+    await server._handle_message(
+        sender, json.dumps({"type": "item_use", "itemId": item.id})
+    )
+    assert sender.item_session is not None
+    transport.clear()
 
     await server._handle_message(
         sender,
         json.dumps(
             {
                 "type": "item_piano_note",
+                "sessionId": sender.item_session.id,
                 "itemId": item.id,
                 "keyId": "KeyA",
                 "midi": 60,
@@ -635,6 +780,11 @@ async def test_piano_note_key_cap(
     sender = world.join("tester", x=5, y=6, permissions={"item.use"}, client_id="u1")
     item = server.item_service.default_item(sender, "piano")
     server.item_service.add_item(item)
+    await server._handle_message(
+        sender, json.dumps({"type": "item_use", "itemId": item.id})
+    )
+    assert sender.item_session is not None
+    transport.clear()
 
     for index in range(12):
         await server._handle_message(
@@ -642,6 +792,7 @@ async def test_piano_note_key_cap(
             json.dumps(
                 {
                     "type": "item_piano_note",
+                    "sessionId": sender.item_session.id,
                     "itemId": item.id,
                     "keyId": f"Key{index}",
                     "midi": 60,
@@ -658,6 +809,7 @@ async def test_piano_note_key_cap(
         json.dumps(
             {
                 "type": "item_piano_note",
+                "sessionId": sender.item_session.id,
                 "itemId": item.id,
                 "keyId": "KeyOverflow",
                 "midi": 60,
@@ -677,12 +829,18 @@ async def test_piano_recording_toggle_and_save(
     client = world.join("tester", x=5, y=6, permissions={"item.use"}, client_id="u1")
     item = server.item_service.default_item(client, "piano")
     server.item_service.add_item(item)
+    await server._handle_message(
+        client, json.dumps({"type": "item_use", "itemId": item.id})
+    )
+    assert client.item_session is not None
+    transport.clear()
 
     await server._handle_message(
         client,
         json.dumps(
             {
                 "type": "item_piano_recording",
+                "sessionId": client.item_session.id,
                 "itemId": item.id,
                 "action": "toggle_record",
             }
@@ -700,6 +858,7 @@ async def test_piano_recording_toggle_and_save(
         json.dumps(
             {
                 "type": "item_piano_note",
+                "sessionId": client.item_session.id,
                 "itemId": item.id,
                 "keyId": "KeyA",
                 "midi": 60,
@@ -712,6 +871,7 @@ async def test_piano_recording_toggle_and_save(
         json.dumps(
             {
                 "type": "item_piano_note",
+                "sessionId": client.item_session.id,
                 "itemId": item.id,
                 "keyId": "KeyA",
                 "midi": 60,
@@ -724,6 +884,7 @@ async def test_piano_recording_toggle_and_save(
         json.dumps(
             {
                 "type": "item_piano_recording",
+                "sessionId": client.item_session.id,
                 "itemId": item.id,
                 "action": "toggle_record",
             }
@@ -741,7 +902,12 @@ async def test_piano_recording_toggle_and_save(
     await server._handle_message(
         client,
         json.dumps(
-            {"type": "item_piano_recording", "itemId": item.id, "action": "stop_record"}
+            {
+                "type": "item_piano_recording",
+                "sessionId": client.item_session.id,
+                "itemId": item.id,
+                "action": "stop_record",
+            }
         ),
     )
     assert (
@@ -787,10 +953,17 @@ async def test_piano_playback_starts_task(
         "events": [[0, 0, 60, 1, 0]],
     }
     server.item_service.add_item(item)
+    await server._handle_message(
+        client, json.dumps({"type": "item_use", "itemId": item.id})
+    )
+    assert client.item_session is not None
+    transport.clear()
 
     playback_started: list[str] = []
 
-    async def fake_start_playback(current_item, *, payload=None, owner_id=None) -> None:
+    async def fake_start_playback(
+        current_item, *, payload=None, owner_id=None, owner_session_id=None
+    ) -> None:
         playback_started.append(current_item.id)
 
     monkeypatch.setattr(
@@ -800,7 +973,12 @@ async def test_piano_playback_starts_task(
     await server._handle_message(
         client,
         json.dumps(
-            {"type": "item_piano_recording", "itemId": item.id, "action": "playback"}
+            {
+                "type": "item_piano_recording",
+                "sessionId": client.item_session.id,
+                "itemId": item.id,
+                "action": "playback",
+            }
         ),
     )
     assert (

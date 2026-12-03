@@ -2,7 +2,7 @@ import { handleMenuRowKey } from '../input/listController';
 import { getEditSessionAction } from '../input/editSession';
 import { type WorldItem } from '../state/gameState';
 import type { OptionSelectorRequest } from '../input/optionSelector';
-import { adjustPropertyValue, applyNumericPropertyKey, announcePropertyValue, formatPropertyRow, getPropertyOptions, propertyOperation } from '../input/propertyControls';
+import { applyNumericPropertyKey, announcePropertyValue, formatPropertyRow, getPropertyOptions, propertyOperation } from '../input/propertyControls';
 import type { IncomingMessage } from '../network/protocol';
 
 /** A property edit shared by the editor and contextual item shortcuts. */
@@ -38,6 +38,8 @@ type EditorDeps = {
   isItemPropertyEditable: (item: WorldItem, key: string) => boolean;
   getItemPropertyOptionValues: (itemType: WorldItem['type'], key: string) => string[] | undefined;
   openOptionSelector: (request: OptionSelectorRequest) => void;
+  closeOptionSelector?: (request: OptionSelectorRequest) => boolean;
+  isOptionSelectorActive?: (request: OptionSelectorRequest) => boolean;
   describeItemPropertyHelp: (item: WorldItem, key: string) => string;
   getItemPropertyMetadata: (
     itemType: WorldItem['type'],
@@ -71,6 +73,7 @@ export function createItemPropertyEditor(deps: EditorDeps): {
   requestPropertyChange: (change: ItemPropertyChange) => void;
   shouldAnnounceEcho: (itemId: string) => boolean;
   handleActionResult: (message: Extract<IncomingMessage, { type: 'item_action_result' }>) => boolean;
+  ownsCurrentScreen: () => boolean;
 } {
   type Change = ItemPropertyChange;
   type LocalChange = Change & { draftText?: string };
@@ -80,8 +83,11 @@ export function createItemPropertyEditor(deps: EditorDeps): {
   let requestSequence = 0;
   let session = 0;
   let draftVersion: number | undefined;
+  let activeChoice: OptionSelectorRequest | null = null;
 
   function reset(): void {
+    if (activeChoice) deps.closeOptionSelector?.(activeChoice);
+    activeChoice = null;
     session += 1;
     queued.length = 0;
     pending = null;
@@ -91,7 +97,12 @@ export function createItemPropertyEditor(deps: EditorDeps): {
 
   function isEditing(itemId: string): boolean {
     return deps.state.selectedItemId === itemId
-      && ['itemProperties', 'itemPropertyEdit', 'optionSelect'].includes(deps.state.mode);
+      && ownsCurrentScreen();
+  }
+
+  function ownsCurrentScreen(): boolean {
+    if (deps.state.mode === 'optionSelect') return Boolean(activeChoice && deps.isOptionSelectorActive?.(activeChoice));
+    return deps.state.mode === 'itemProperties' || deps.state.mode === 'itemPropertyEdit';
   }
 
   function isCurrent(change: Change): boolean {
@@ -109,39 +120,16 @@ export function createItemPropertyEditor(deps: EditorDeps): {
         deps.sfxUiCancel();
         continue;
       }
-      if (item.editorFields) {
-        const operation = change.code ? propertyOperation(change.code, {
-          ...deps.getItemPropertyMetadata(item.type, change.key),
-          options: deps.getItemPropertyOptionValues(item.type, change.key),
-        }) : 'set';
-        if (!operation) continue;
-        pending = { ...change, requestId: `item-property-${++requestSequence}`, previousStop: item.params.currentZ };
-        deps.signalingSend({
-          type: 'item_update', itemId: item.id, requestId: pending.requestId,
-          fieldEdit: { field: change.key, operation, ...(operation === 'set'
-            ? { value: change.value, expectedVersion: change.expectedVersion ?? item.version } : {}) },
-        });
-        return;
-      }
-      let value = change.value;
-      if (change.code) {
-        const metadata = {
-          ...deps.getItemPropertyMetadata(item.type, change.key),
-          options: deps.getItemPropertyOptionValues(item.type, change.key),
-        };
-        const current = item.params[change.key] ?? deps.getItemPropertyValue(item, change.key);
-        const adjustment = adjustPropertyValue(change.code, current, metadata);
-        if (!adjustment || adjustment.hitBoundary) {
-          deps.sfxUiCancel();
-          continue;
-        }
-        value = adjustment.value;
-      }
-      if (value === undefined) continue;
+      const operation = change.code ? propertyOperation(change.code, {
+        ...deps.getItemPropertyMetadata(item.type, change.key),
+        options: deps.getItemPropertyOptionValues(item.type, change.key),
+      }) : 'set';
+      if (!operation) continue;
       pending = { ...change, requestId: `item-property-${++requestSequence}`, previousStop: item.params.currentZ };
       deps.signalingSend({
-        type: 'item_update', itemId: change.itemId, requestId: pending.requestId,
-        ...(change.key === 'title' ? { title: value } : { params: { [change.key]: value } }),
+        type: 'item_update', itemId: item.id, requestId: pending.requestId,
+        fieldEdit: { field: change.key, operation, ...(operation === 'set'
+          ? { value: change.value, expectedVersion: change.expectedVersion ?? item.version } : {}) },
       });
       return;
     }
@@ -256,25 +244,29 @@ export function createItemPropertyEditor(deps: EditorDeps): {
       });
       if (options.length > 0) {
         const selectorSession = session;
+        const expectedVersion = item.version;
         deps.state.editingPropertyKey = selectedKey;
-        deps.openOptionSelector({
+        activeChoice = {
           title: `Select ${deps.itemPropertyLabel(selectedKey)}`,
           options,
           selectedId: deps.getItemPropertyValue(item, selectedKey),
           propertyHelp: () => deps.describeItemPropertyHelp(item, selectedKey),
           onSelect: (selectedValue) => {
             if (selectorSession !== session || deps.state.selectedItemId !== itemId || !deps.state.items.has(itemId)) return;
+            activeChoice = null;
             deps.state.mode = 'itemProperties';
             deps.state.editingPropertyKey = null;
-            enqueue({ itemId, key: selectedKey, value: selectedValue, expectedVersion: item.version });
+            enqueue({ itemId, key: selectedKey, value: selectedValue, expectedVersion });
           },
           onCancel: () => {
             if (selectorSession !== session) return;
+            activeChoice = null;
             deps.state.mode = 'itemProperties';
             deps.state.editingPropertyKey = null;
             deps.updateStatus('Cancelled.');
           },
-        });
+        };
+        deps.openOptionSelector(activeChoice);
         return;
       }
       deps.state.mode = 'itemPropertyEdit';
@@ -437,5 +429,6 @@ export function createItemPropertyEditor(deps: EditorDeps): {
     requestPropertyChange: enqueue,
     shouldAnnounceEcho: (itemId) => pending?.itemId !== itemId,
     handleActionResult,
+    ownsCurrentScreen,
   };
 }

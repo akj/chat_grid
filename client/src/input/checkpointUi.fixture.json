@@ -1,0 +1,169 @@
+{
+  "all": {
+    "pages": {
+      "home": [
+        {
+          "id": "save",
+          "label": "Save checkpoint",
+          "tooltip": "Save the current world layout, items and recorded songs together."
+        },
+        {
+          "id": "browse",
+          "label": "Browse checkpoints",
+          "tooltip": "Browse saved checkpoints and preview their changes before restoring."
+        }
+      ],
+      "list": [
+        {
+          "id": "previous",
+          "label": "Previous page",
+          "tooltip": "Show the previous 25 checkpoints."
+        },
+        {
+          "id": "next",
+          "label": "Next page",
+          "tooltip": "Show the next 25 checkpoints."
+        },
+        {
+          "id": "empty",
+          "label": "No saved checkpoints.",
+          "tooltip": "Escape returns to World checkpoints."
+        }
+      ],
+      "preview": [
+        {
+          "id": "summary",
+          "label": "Preview changes",
+          "tooltip": "Read the reviewed world changes."
+        },
+        {
+          "id": "restore",
+          "label": "Restore this checkpoint",
+          "tooltip": "Replace the authored world for everyone. A recovery checkpoint is saved before restore."
+        }
+      ],
+      "confirm": [
+        {
+          "id": "no",
+          "label": "No",
+          "tooltip": "Keep the current world."
+        },
+        {
+          "id": "yes",
+          "label": "Yes, restore for everyone",
+          "tooltip": "Restore the reviewed checkpoint."
+        }
+      ]
+    },
+    "titles": {
+      "home": "World checkpoints",
+      "list": "Checkpoints",
+      "preview": "Checkpoint preview",
+      "confirm": "Confirm world restore"
+    },
+    "labelField": {
+      "id": "label",
+      "label": "Checkpoint label",
+      "tooltip": "Checkpoint label. Enter saves.",
+      "valueType": "text",
+      "maxLength": 100
+    }
+  },
+  "viewOnly": {
+    "pages": {
+      "home": [
+        {
+          "id": "browse",
+          "label": "Browse checkpoints",
+          "tooltip": "Browse saved checkpoints and preview their changes before restoring."
+        }
+      ],
+      "list": [
+        {
+          "id": "previous",
+          "label": "Previous page",
+          "tooltip": "Show the previous 25 checkpoints."
+        },
+        {
+          "id": "next",
+          "label": "Next page",
+          "tooltip": "Show the next 25 checkpoints."
+        },
+        {
+          "id": "empty",
+          "label": "No saved checkpoints.",
+          "tooltip": "Escape returns to World checkpoints."
+        }
+      ],
+      "preview": [
+        {
+          "id": "summary",
+          "label": "Preview changes",
+          "tooltip": "Read the reviewed world changes."
+        }
+      ],
+      "confirm": []
+    },
+    "titles": {
+      "home": "World checkpoints",
+      "list": "Checkpoints",
+      "preview": "Checkpoint preview",
+      "confirm": "Confirm world restore"
+    },
+    "labelField": {
+      "id": "label",
+      "label": "Checkpoint label",
+      "tooltip": "Checkpoint label. Enter saves.",
+      "valueType": "text",
+      "maxLength": 100
+    }
+  },
+  "captureOnly": {
+    "pages": {
+      "home": [
+        {
+          "id": "save",
+          "label": "Save checkpoint",
+          "tooltip": "Save the current world layout, items and recorded songs together."
+        }
+      ],
+      "list": [],
+      "preview": [],
+      "confirm": []
+    },
+    "titles": {
+      "home": "World checkpoints",
+      "list": "Checkpoints",
+      "preview": "Checkpoint preview",
+      "confirm": "Confirm world restore"
+    },
+    "labelField": {
+      "id": "label",
+      "label": "Checkpoint label",
+      "tooltip": "Checkpoint label. Enter saves.",
+      "valueType": "text",
+      "maxLength": 100
+    }
+  },
+  "none": {
+    "pages": {
+      "home": [],
+      "list": [],
+      "preview": [],
+      "confirm": []
+    },
+    "titles": {
+      "home": "World checkpoints",
+      "list": "Checkpoints",
+      "preview": "Checkpoint preview",
+      "confirm": "Confirm world restore"
+    },
+    "labelField": {
+      "id": "label",
+      "label": "Checkpoint label",
+      "tooltip": "Checkpoint label. Enter saves.",
+      "valueType": "text",
+      "maxLength": 100
+    }
+  }
+}

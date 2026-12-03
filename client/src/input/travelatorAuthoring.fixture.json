@@ -11,6 +11,7 @@
   "fields": [
     {
       "id": "name",
+      "minLength": 1,
       "label": "Name",
       "tooltip": "Name this travelator.",
       "valueType": "text",
@@ -118,6 +119,7 @@
     },
     {
       "id": "delete",
+      "confirmation": "Delete Belt?",
       "label": "Delete travelator",
       "tooltip": "Delete this travelator after confirmation. People keep their current positions.",
       "context": "existing"

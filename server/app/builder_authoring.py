@@ -25,7 +25,7 @@ from .models import (
 )
 from .property_controls import resolve_adjustment
 from .structure_service import StructureError
-from .builder_list import with_sort_key
+from .builder_list import public_wall, with_sort_key
 
 if TYPE_CHECKING:
     from .server import SignalingServer
@@ -35,11 +35,21 @@ Entity = WallStructure | WallDoor | AmbianceRegion
 
 def revision(entity: BaseModel, parent: WallStructure | None = None) -> str:
     """Bind a projection to its public values and any parent geometry it depends on."""
-    values = entity.model_dump(exclude={"editor", "sortKey"})
+    values = entity.model_dump(
+        exclude={
+            "editor": True,
+            "sortKey": True,
+            "listEntry": True,
+            "doorActions": True,
+            "doors": {"__all__": {"listEntry"}},
+        }
+    )
     if parent is not None:
         values = {
             "door": values,
-            "parent": parent.model_dump(exclude={"doors", "sortKey"}),
+            "parent": parent.model_dump(
+                exclude={"doors", "sortKey", "listEntry", "doorActions"}
+            ),
         }
     return hashlib.sha256(
         json.dumps(values, sort_keys=True, separators=(",", ":")).encode()
@@ -125,6 +135,19 @@ def project(
                 row["displayValue"] = "Set" if entity.hasPin else "Unset"
         if key in values:
             row["value"] = values[key]
+        if key == "delete":
+            name = (
+                entity.title
+                if isinstance(entity, (WallStructure, WallDoor))
+                else entity.name
+            )
+            row["confirmation"] = f"Delete {name}?"
+            if isinstance(entity, WallStructure) and entity.doors:
+                row["confirmation"] = (
+                    f"Delete {name} and its {len(entity.doors)} attached doors?"
+                )
+        elif key == "clearPin":
+            row["confirmation"] = "Clear this door's PIN?"
         if isinstance(entity, WallStructure):
             if key in {"setStart", "setEnd"}:
                 coordinate = server.structure_service.wall_edge_anchor(
@@ -216,7 +239,11 @@ def _validate_value(row: dict, value: object) -> None:
         if not isinstance(value, bool):
             raise StructureError("Choose Yes or No for this property.")
     elif kind in {"text", "sound"}:
-        if not isinstance(value, str) or len(value) > row.get("maxLength", 1000):
+        if (
+            not isinstance(value, str)
+            or len(value) > row.get("maxLength", 1000)
+            or len(value.strip()) < row.get("minLength", 0)
+        ):
             raise StructureError("Enter text within the property length limit.")
     elif kind == "list":
         if not any(
@@ -458,7 +485,11 @@ async def handle(
             pinSetupRequired=pin_setup_required,
             targetId=packet.targetId,
             parentId=packet.parentId,
-            entity=entity.model_dump() if entity else None,
+            entity=public_wall(server.structure_service, entity).model_dump()
+            if isinstance(entity, WallStructure)
+            else entity.model_dump()
+            if entity
+            else None,
             fields=project(server, entity, parent) if entity else None,
             revision=revision(entity, parent) if entity else None,
             placement=placement(server, entity, client)

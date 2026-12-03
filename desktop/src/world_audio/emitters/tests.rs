@@ -378,7 +378,7 @@ fn canonical_riders_have_moving_shared_world_sources_and_stop_on_departure() {
     let mut scene = scene(&state);
     assert_eq!(
         scene.mix_emitter("rider:self").gain,
-        super::super::FOOTSTEP_GAIN
+        super::MOTION_AUDIO["gain"].as_f64().unwrap() as f32
     );
     assert_eq!(scene.mix_emitter("rider:self").pan, 0.0);
     assert!(scene.mix_emitter("rider:peer").gain > 0.0);

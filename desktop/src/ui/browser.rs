@@ -143,6 +143,16 @@ pub(super) fn row(id: &str, label: impl Into<String>, tooltip: &str) -> Row {
     }
 }
 
+/// Render the grid's complete builder list description with the entity identity.
+pub(super) fn builder_list_row(entity: &Value) -> Row {
+    let entry = &entity["listEntry"];
+    row(
+        text(entity, "id"),
+        text(entry, "label"),
+        text(entry, "tooltip"),
+    )
+}
+
 pub(super) fn text<'a>(value: &'a Value, key: &str) -> &'a str {
     value[key].as_str().unwrap_or_default()
 }
@@ -172,17 +182,6 @@ pub(super) fn server_supports(state: &SessionState, capability: &str) -> bool {
         .is_some_and(|capabilities| capabilities.iter().any(|value| value == capability))
 }
 
-pub(super) fn permitted(state: &SessionState, permission: &str) -> bool {
-    !permission.is_empty() && state.permissions.iter().any(|value| value == permission)
-}
-
-pub(super) fn held(state: &SessionState, item: &Value) -> bool {
-    state
-        .player
-        .as_ref()
-        .is_some_and(|player| item["carrierId"] == player.id)
-}
-
 fn within_item_axis(item: &Value, start: &str, end: &str, pos: i32) -> bool {
     item[start]
         .as_i64()
@@ -195,28 +194,6 @@ pub(super) fn item_on_floor(item: &Value, z: i32) -> bool {
             Some(stops) => stops.iter().any(|stop| stop.as_i64() == Some(i64::from(z))),
             None => within_item_axis(item, "z", "endZ", z),
         }
-}
-
-pub(super) fn item_at(item: &Value, x: i32, y: i32, z: i32) -> bool {
-    if !item_on_floor(item, z) {
-        return false;
-    }
-    if ["endX", "endY", "endZ"]
-        .iter()
-        .all(|key| item[*key].is_null())
-        && let Some(offsets) = item["occupiedOffsets"].as_array()
-    {
-        let dx = item["x"]
-            .as_i64()
-            .and_then(|start| i64::from(x).checked_sub(start));
-        let dy = item["y"]
-            .as_i64()
-            .and_then(|start| i64::from(y).checked_sub(start));
-        return offsets.iter().any(|offset| {
-            dx.is_some() && dy.is_some() && dx == offset["x"].as_i64() && dy == offset["y"].as_i64()
-        });
-    }
-    within_item_axis(item, "x", "endX", x) && within_item_axis(item, "y", "endY", y)
 }
 
 pub(super) fn item_type<'a>(state: &'a SessionState, item: &Value) -> Option<&'a Value> {
@@ -236,56 +213,26 @@ pub(super) fn properties(state: &SessionState, item: &Value, inspect: bool) -> V
     let Some(definition) = item_type(state, item) else {
         return vec![];
     };
-    let mut keys: Vec<String> = if let Some(fields) = item["editorFields"].as_array() {
-        fields
-            .iter()
-            .filter_map(|field| field["id"].as_str())
-            .map(str::to_owned)
-            .collect()
+    let mut keys: Vec<String> = item[if inspect {
+        "inspectFields"
     } else {
-        definition["editableProperties"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-            .map(str::to_owned)
-            .filter(|key| property_visible(item, &definition["propertyMetadata"][key]))
-            .collect()
-    };
+        "editorFields"
+    }]
+    .as_array()
+    .into_iter()
+    .flatten()
+    .filter_map(|field| field["id"].as_str())
+    .map(str::to_owned)
+    .collect();
     keys.retain(|key| {
-        matches!(
-            definition["propertyMetadata"][key]["valueType"].as_str(),
-            None | Some("boolean" | "text" | "number" | "list" | "sound")
-        )
+        inspect || {
+            matches!(
+                definition["propertyMetadata"][key]["valueType"].as_str(),
+                None | Some("boolean" | "text" | "number" | "list" | "sound")
+            )
+        }
     });
-    if inspect && let Some(display) = item["display"].as_object() {
-        keys.extend(
-            display
-                .keys()
-                .filter(|key| !keys.contains(key))
-                .cloned()
-                .collect::<Vec<_>>(),
-        );
-    }
     keys
-}
-
-fn property_visible(item: &Value, metadata: &Value) -> bool {
-    metadata["visibleWhen"]
-        .as_object()
-        .is_none_or(|conditions| {
-            conditions.iter().all(|(key, value)| {
-                let current = property_value(item, key);
-                if let Some(expected) = value.as_str().and_then(|value| value.strip_prefix('!')) {
-                    current.as_str().is_some_and(|current| {
-                        current.trim() != expected
-                            && !(key == "emitSound" && expected.is_empty() && current == "none")
-                    })
-                } else {
-                    current == *value
-                }
-            })
-        })
 }
 
 pub(super) fn property_value(item: &Value, key: &str) -> Value {
@@ -305,6 +252,21 @@ pub(super) fn property_value(item: &Value, key: &str) -> Value {
         return value.clone();
     }
     item.get(key).cloned().unwrap_or(Value::Null)
+}
+
+fn property_display(item: &Value, key: &str, inspect: bool) -> String {
+    item[if inspect {
+        "inspectFields"
+    } else {
+        "editorFields"
+    }]
+    .as_array()
+    .into_iter()
+    .flatten()
+    .find(|field| field["id"] == key)
+    .and_then(|field| field["displayValue"].as_str())
+    .map(str::to_owned)
+    .unwrap_or_default()
 }
 
 pub(super) fn number_value(value: f64) -> Value {
@@ -470,21 +432,11 @@ pub(super) fn rows(screen: &Screen, state: &SessionState) -> Vec<Row> {
         Screen::UserActions { .. } => vec![],
         Screen::Items => item_list_rows(state),
         Screen::SelectItem { .. } | Screen::MapItems { .. } => {
-            let candidates: Vec<&Value> = if matches!(screen, Screen::SelectItem { .. }) {
-                state.item_action_order.iter().filter_map(|id| state.items.get(id)).collect()
-            } else {
-                state.items.values().collect()
-            };
+            let candidates: Vec<&Value> = state.item_action_order.iter().filter_map(|id| state.items.get(id)).collect();
             let mut rows: Vec<Row> = candidates.into_iter()
                 .filter(|item| {
-                    if let Screen::MapItems { x, y, z } = screen {
-                        item_at(item, *x, *y, *z)
-                    } else if let Screen::SelectItem { purpose } = screen {
-                        if *purpose == ItemPurpose::Inspect {
-                            true
-                        } else {
-                            super::item_actions::permits(state, item, *purpose)
-                        }
+                    if let Screen::SelectItem { purpose } = screen {
+                        super::item_actions::permits(state, item, *purpose)
                     } else {
                         true
                     }
@@ -527,16 +479,16 @@ pub(super) fn rows(screen: &Screen, state: &SessionState) -> Vec<Row> {
                     }
                 }
             }
-            if matches!(screen, Screen::MapItems { .. }) {
-                sort(&mut rows);
-            }
             rows
         }
         Screen::AddItems => {
             if state.command_denial("addItem").is_some() {
                 return vec![];
             }
-            let mut rows: Vec<Row> = catalog(state)
+            let rows: Vec<Row> = state.welcome.as_ref()
+                .and_then(|welcome| welcome["uiDefinitions"]["itemTypeOrder"].as_array())
+                .into_iter().flatten()
+                .filter_map(|id| catalog(state).find(|definition| definition["type"] == *id))
                 .map(|definition| {
                     row(
                         text(definition, "type"),
@@ -547,14 +499,13 @@ pub(super) fn rows(screen: &Screen, state: &SessionState) -> Vec<Row> {
                     )
                 })
                 .collect();
-            sort(&mut rows);
             rows
         }
         Screen::ItemActions { item_id } => {
             if !state.items.contains_key(item_id) {
                 return vec![];
             }
-            let mut rows: Vec<Row> = state
+            let rows: Vec<Row> = state
                 .item_actions
                 .get(item_id)
                 .into_iter()
@@ -567,7 +518,6 @@ pub(super) fn rows(screen: &Screen, state: &SessionState) -> Vec<Row> {
                     )
                 })
                 .collect();
-            rows.push(row("inspect", "Inspect", "Read all item properties."));
             rows
         }
         Screen::PropertyOptions { options, .. } => options
@@ -597,7 +547,7 @@ pub(super) fn rows(screen: &Screen, state: &SessionState) -> Vec<Row> {
                         format!(
                             "{}: {}",
                             property_label(&key, metadata),
-                            value_label(&property_value(item, &key))
+                            property_display(item, &key, *inspect)
                         ),
                         &property_help(metadata, !inspect),
                     )
@@ -629,10 +579,6 @@ pub(super) fn rows(screen: &Screen, state: &SessionState) -> Vec<Row> {
     }
 }
 
-fn sort(rows: &mut [Row]) {
-    rows.sort_by_key(|row| (row.label.to_lowercase(), row.id.clone()));
-}
-
 pub(super) fn user_list_label(
     state: &SessionState,
     user: &Value,
@@ -643,13 +589,19 @@ pub(super) fn user_list_label(
         .readouts
         .get("users")
         .and_then(|rows| rows.iter().find(|row| row["id"] == user["id"]));
+    let presence = entry.map_or("", |row| text(row, "presence"));
     let location = entry.map_or("", |row| text(row, "location"));
     let direction = entry.map_or("", |row| text(row, "direction"));
     let carrying = entry.map_or("", |row| text(row, "carrying"));
     format!(
-        "{}{}, last seen now, volume {gain}, {direction}, {location}{carrying}",
+        "{}{}{}, volume {gain}, {direction}, {location}{carrying}",
         entry.map_or(text(user, "nickname"), |row| text(row, "label")),
         if muted { ", voice muted for you" } else { "" },
+        if presence.is_empty() {
+            String::new()
+        } else {
+            format!(", {presence}")
+        },
     )
 }
 
@@ -728,6 +680,26 @@ pub(super) fn projected_doors(state: &SessionState, secondary: bool) -> Vec<Near
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn shared_builder_descriptions_are_rendered_without_geometry_rules() {
+        let examples: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../client/src/input/builderPresentation.fixture.json"
+        ))
+        .unwrap();
+        for example in examples.as_array().unwrap() {
+            let mut entity = example["entity"].clone();
+            entity["listEntry"] = example["listEntry"].clone();
+            let row = super::builder_list_row(&entity);
+            assert_eq!(row.id, example["listEntry"]["id"].as_str().unwrap());
+            assert_eq!(row.label, example["listEntry"]["label"].as_str().unwrap());
+            assert_eq!(
+                row.tooltip,
+                example["listEntry"]["tooltip"].as_str().unwrap()
+            );
+            entity["listEntry"]["label"] = serde_json::json!("Grid description");
+            assert_eq!(super::builder_list_row(&entity).label, "Grid description");
+        }
+    }
     use chatgrid::session::Player;
 
     #[test]
@@ -788,20 +760,6 @@ mod tests {
             .apply(&json!({"type":"door_actions","targets":[]}))
             .unwrap();
         assert!(super::projected_doors(&state, false).is_empty());
-    }
-    #[test]
-    fn map_hit_testing_respects_volume_stops_and_carried_items() {
-        use super::item_at;
-        use serde_json::json;
-        let widget = json!({"x":4,"y":5,"z":6,"endX":6,"endY":8,"endZ":10});
-        assert!(item_at(&widget, 6, 8, 10));
-        assert!(!item_at(&widget, 6, 8, 11));
-        let mut lift = json!({"x":4,"y":5,"z":0,"params":{"floorZs":[0,40]},"occupiedOffsets":[{"x":0,"y":0},{"x":1,"y":1}]});
-        assert!(item_at(&lift, 5, 6, 40));
-        assert!(!item_at(&lift, 5, 5, 40));
-        assert!(!item_at(&lift, 5, 6, 20));
-        lift["carrierId"] = json!("peer");
-        assert!(!item_at(&lift, 5, 6, 40));
     }
     #[test]
     fn rider_floor_choices_render_the_server_projection() {
@@ -880,8 +838,8 @@ mod tests {
     #[test]
     fn an_authorized_editor_renders_projected_fields_without_rebuilding_grant_rules() {
         let mut state = state();
-        state.permissions.clear();
-        let item = json!({"id":"remote","type":"widget","createdBy":"another-owner","capabilities":[],"x":100,"y":100,"z":40,"params":{},"editorFields":[{"id":"title","value":"Projected"}]});
+        state.voice_send_allowed = false;
+        let item = json!({"id":"remote","type":"widget","createdBy":"another-owner","capabilities":[],"x":100,"y":100,"z":40,"params":{},"editorFields":[{"id":"title","value":"Projected","displayValue":"Projected"}]});
         state.items.insert("remote".into(), item.clone());
         state
             .item_actions
@@ -955,7 +913,11 @@ mod tests {
         definition["editableProperties"] = json!(["title", "future"]);
         definition["propertyMetadata"]["future"] = json!({"valueType":"gradient"});
         assert_eq!(
-            properties(&state, &json!({"type":"widget"}), false),
+            properties(
+                &state,
+                &json!({"type":"widget","editorFields":[{"id":"title","value":"Title"},{"id":"future","value":0}]}),
+                false
+            ),
             vec!["title"]
         );
     }
@@ -981,7 +943,7 @@ mod tests {
     }
 
     #[test]
-    fn item_actions_use_the_server_projection_and_preserve_local_inspection() {
+    fn item_actions_use_only_the_current_server_projection() {
         let mut state = state();
         state
             .items
@@ -994,7 +956,7 @@ mod tests {
                 .iter()
                 .map(|row| row.id.as_str())
                 .collect::<Vec<_>>(),
-            vec!["inspect"]
+            Vec::<&str>::new()
         );
         state.item_actions.insert(
             "item".into(),
@@ -1009,44 +971,45 @@ mod tests {
                 .iter()
                 .map(|row| row.id.as_str())
                 .collect::<Vec<_>>(),
-            vec!["duplicate", "edit", "inspect"]
+            vec!["duplicate", "edit"]
         );
         assert_eq!(projected[0].label, "Copy here");
         assert_eq!(projected[0].tooltip, "Grid copy help");
         state.item_actions.insert("item".into(), vec![]);
-        assert_eq!(rows(&screen, &state).len(), 1);
+        assert!(rows(&screen, &state).is_empty());
     }
 
     #[test]
-    fn multisquare_occupancy_includes_every_cell_but_excludes_carried_items() {
+    fn map_choices_reuse_the_grids_order_without_recomputing_geometry_or_sorting() {
         let mut state = state();
-        let player = state.player.as_mut().unwrap();
-        let mut item = json!({"x":1,"y":1,"z":0,"endX":3,"endY":2,"endZ":1,"carrierId":null});
-        assert!(item_at(&item, player.x, player.y, player.z));
-        player.x = 3;
-        player.z = 1;
-        assert!(item_at(&item, player.x, player.y, player.z));
-        player.x = 4;
-        assert!(!item_at(&item, player.x, player.y, player.z));
-        player.x = 2;
-        item["carrierId"] = json!("other");
-        assert!(!item_at(&item, player.x, player.y, player.z));
-    }
-
-    #[test]
-    fn discovery_uses_authoritative_stops_and_occupied_offsets() {
-        let mut state = state();
-        let player = state.player.as_mut().unwrap();
-        let item = json!({"x":1,"y":1,"z":0,"params":{"floorZs":[-5,40]},"occupiedOffsets":[{"x":1,"y":0}]});
-        player.x = 2;
-        player.y = 1;
-        player.z = 40;
-        assert!(item_at(&item, player.x, player.y, player.z));
-        player.z = 0;
-        assert!(!item_at(&item, player.x, player.y, player.z));
-        player.z = -5;
-        player.x = 1;
-        assert!(!item_at(&item, player.x, player.y, player.z));
+        let case: Value = serde_json::from_str(include_str!(
+            "../../../client/src/items/fixtures/map-items.json"
+        ))
+        .unwrap();
+        state.item_action_order = case["itemOrder"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|id| id.as_str().unwrap().to_owned())
+            .collect();
+        state.items.insert(
+            "lift".into(),
+            json!({"id":"lift","title":"Zed","x":99,"y":99,"z":0}),
+        );
+        state.items.insert(
+            "broad".into(),
+            json!({"id":"broad","title":"Alpha","x":-99,"y":-99,"z":0}),
+        );
+        let screen = Screen::MapItems { x: 2, y: 1, z: 40 };
+        assert_eq!(
+            rows(&screen, &state)
+                .iter()
+                .map(|row| row.id.as_str())
+                .collect::<Vec<_>>(),
+            ["lift", "broad"]
+        );
+        state.item_action_order.clear();
+        assert!(rows(&screen, &state).is_empty());
     }
 
     #[test]
@@ -1068,12 +1031,32 @@ mod tests {
     }
 
     #[test]
-    fn property_visibility_and_adjustment_follow_catalog_descriptors() {
+    fn shared_inspect_projection_owns_order_and_values_even_when_params_disagree() {
+        let state = state();
+        let projection: Value = serde_json::from_str(include_str!(
+            "../../../client/src/items/fixtures/item-fields.json"
+        ))
+        .unwrap();
+        let mut item = json!({"id":"item","type":"widget","title":"Old","params":{"width":99,"unprojected":"private"}});
+        item["editorFields"] = projection["editorFields"].clone();
+        item["inspectFields"] = projection["inspectFields"].clone();
+        assert_eq!(
+            properties(&state, &item, true),
+            vec!["width", "title", "type"]
+        );
+        assert_eq!(property_display(&item, "width", true), "3");
+        assert_eq!(property_display(&item, "title", false), "Canonical");
+        item["inspectFields"] = json!([]);
+        assert!(properties(&state, &item, true).is_empty());
+    }
+
+    #[test]
+    fn missing_projection_stays_empty_and_local_numeric_forms_use_catalog_descriptors() {
         let state = state();
         let mut item = json!({"type":"widget","params":{"emitSound":""}});
         assert!(!properties(&state, &item, false).contains(&"emitRange".into()));
         item["params"]["emitSound"] = json!("beacon.ogg");
-        assert!(properties(&state, &item, false).contains(&"emitRange".into()));
+        assert!(!properties(&state, &item, false).contains(&"emitRange".into()));
         let metadata = json!({"valueType":"number","range":{"min":0.05,"max":1,"step":0.01}});
         assert_eq!(
             adjust(&json!(0.1), &metadata, PropertyKey::Right).map(|change| change.value),
@@ -1144,6 +1127,10 @@ mod tests {
     fn nearby_selector_keeps_the_server_order_despite_local_geometry_or_map_order() {
         let mut state = state();
         for id in ["a", "z"] {
+            state.item_actions.insert(
+                id.into(),
+                vec![json!({"id":"inspect","label":"Inspect","tooltip":"Read all properties."})],
+            );
             state.items.insert(
                 id.into(),
                 json!({"id":id,"title":id,"x":100,"y":100,"z":40}),

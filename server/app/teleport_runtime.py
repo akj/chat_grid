@@ -16,7 +16,9 @@ from .models import (
     BroadcastTeleportCompletePacket,
     FacingDeg,
     TeleportTransitionPacket,
+    WorldSoundPacket,
 )
+from .motion_audio import MOTION_AUDIO
 
 LOGGER = logging.getLogger("chgrid.server.teleport")
 
@@ -24,6 +26,12 @@ TELEPORT_DURATION_MS = 2000
 TeleportDestination: TypeAlias = tuple[int, int, int]
 TeleportPhase: TypeAlias = Literal["start", "arrive", "complete", "cancel"]
 TeleportSleep: TypeAlias = Callable[[float], Awaitable[None]]
+
+
+async def _silent_landing(
+    client: ClientConnection, origin: TeleportDestination
+) -> None:
+    pass
 
 
 @dataclass(frozen=True)
@@ -38,6 +46,9 @@ class TeleportRuntimeCallbacks:
     sync_carried_items: Callable[[ClientConnection], Awaitable[None]]
     now_ms: Callable[[], int]
     is_client_connected: Callable[[ClientConnection], bool] = lambda _client: True
+    landing_audio: Callable[
+        [ClientConnection, TeleportDestination], Awaitable[None]
+    ] = _silent_landing
 
 
 @dataclass
@@ -196,6 +207,7 @@ class TeleportRuntime:
             client.last_position_update_ms = self.callbacks.now_ms()
             self.callbacks.persist_client_position(client)
             await self.delivery.broadcast(client_position_packet(client))
+            await self.callbacks.landing_audio(client, state.origin)
             await self.callbacks.sync_carried_items(client)
             await self.delivery.send(
                 client,
@@ -221,6 +233,19 @@ class TeleportRuntime:
                     acousticZoneId=client_position_packet(client).acousticZoneId,
                 ),
                 exclude=client,
+            )
+            await self.delivery.broadcast(
+                WorldSoundPacket(
+                    type="world_sound",
+                    sound="/sounds/teleport.ogg",
+                    x=client.x,
+                    y=client.y,
+                    z=client.z,
+                    acousticZoneId=client_position_packet(client).acousticZoneId,
+                    actorId=client.id,
+                    localFeedback=True,
+                    gain=MOTION_AUDIO["gain"],
+                )
             )
         except asyncio.CancelledError:
             raise

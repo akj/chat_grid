@@ -2,7 +2,7 @@
 
 use super::*;
 use chatgrid::teleport::TeleportAction;
-use chatgrid::world_audio::{AudioPosition, FOOTSTEP_GAIN, WorldSoundCue, grid_hearing_radius};
+use chatgrid::world_audio::{AudioPosition, MOTION_AUDIO};
 
 impl App {
     pub(super) fn reset_teleport(&mut self) {
@@ -22,10 +22,14 @@ impl App {
             TeleportAction::Started { fade } => {
                 self.release_piano_keys();
                 self.walking_keys.clear();
-                self.teleport_loop = self
-                    .sounds
-                    .as_ref()
-                    .and_then(|sounds| sounds.loop_ui("teleport_start.ogg", 0.1).ok());
+                self.teleport_loop = self.sounds.as_ref().and_then(|sounds| {
+                    sounds
+                        .loop_ui(
+                            MOTION_AUDIO["teleportStart"].as_str().unwrap(),
+                            MOTION_AUDIO["teleportStartGain"].as_f64().unwrap() as f32,
+                        )
+                        .ok()
+                });
                 if let Some(sounds) = &self.sounds {
                     let scene = sounds.scene();
                     if let Ok(mut scene) = scene.write() {
@@ -51,19 +55,6 @@ impl App {
             }
             TeleportAction::Completed { message } => {
                 self.reset_teleport();
-                if self.preferences.sounds_enabled
-                    && let Some(sounds) = &self.sounds
-                {
-                    let _ = sounds.play_world(&WorldSoundCue {
-                        item_id: None,
-                        sound: "/sounds/teleport.ogg".into(),
-                        source: None,
-                        gain: FOOTSTEP_GAIN,
-                        range: grid_hearing_radius(&self.state),
-                        layer: AudioLayer::Feedback,
-                        preserve_stereo_at_source: true,
-                    });
-                }
                 if let Some(message) = message {
                     self.say(&message, false);
                 }

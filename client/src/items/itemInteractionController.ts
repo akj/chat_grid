@@ -73,6 +73,7 @@ export function createItemInteractionController(deps: ItemControllerDeps): {
   beginItemManagement: (item: WorldItem) => void;
   beginItemProperties: (item: WorldItem, showAll?: boolean) => void;
   recomputeActiveItemPropertyKeys: (itemId: string) => void;
+  reconcileAccess: () => void;
   getManagementOptions: (item: WorldItem) => ItemManagementOption[];
   runManagementAction: (itemId: string, action: ItemManagementAction) => void;
   handleItemTransferTargets: (message: Extract<IncomingMessage, { type: 'item_transfer_targets' }>) => void;
@@ -288,6 +289,22 @@ export function createItemInteractionController(deps: ItemControllerDeps): {
     deps.state.itemPropertyIndex = Math.max(0, Math.min(deps.state.itemPropertyIndex, nextKeys.length - 1));
   }
 
+  function reconcileAccess(): void {
+    const itemId = deps.state.selectedItemId;
+    if (!itemId || !['itemProperties', 'itemPropertyEdit', 'optionSelect'].includes(deps.state.mode)) return;
+    const action = itemPropertiesShowAll ? 'inspect' : 'edit';
+    deps.requestActions(itemId, () => {
+      if (deps.state.selectedItemId !== itemId || deps.getActions(itemId).some(row => row.id === action)) return;
+      deps.onBeginProperties?.();
+      deps.state.selectedItemId = null;
+      deps.state.editingPropertyKey = null;
+      deps.state.itemPropertyKeys = [];
+      deps.state.mode = 'normal';
+      deps.updateStatus('This item action is no longer available.');
+      deps.sfxUiCancel();
+    });
+  }
+
   function handleItemTargets(action: ItemManagementTargetAction, message: ItemTargetResponse): void {
     if (
       deps.state.mode !== 'itemManageOptions' ||
@@ -300,10 +317,7 @@ export function createItemInteractionController(deps: ItemControllerDeps): {
       closeItemManagement(itemManagementReturnMode ?? 'normal');
       return;
     }
-    const targets = action === 'hand' ? message.targets.filter((target) => target.online) : message.targets;
-    itemManagementTransferTargets = [...targets].sort((a, b) =>
-      a.username.localeCompare(b.username, undefined, { sensitivity: 'base' }),
-    );
+    itemManagementTransferTargets = [...message.targets];
     if (itemManagementTransferTargets.length === 0) {
       returnFromManagementAction(action === 'hand' ? 'No nearby users available to hand item to.' : 'No users available to transfer ownership to.');
       deps.sfxUiCancel();
@@ -517,6 +531,7 @@ export function createItemInteractionController(deps: ItemControllerDeps): {
     beginItemManagement,
     beginItemProperties,
     recomputeActiveItemPropertyKeys,
+    reconcileAccess,
     getManagementOptions,
     runManagementAction,
     handleItemTransferTargets,

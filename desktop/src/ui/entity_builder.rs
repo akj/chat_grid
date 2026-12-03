@@ -48,12 +48,14 @@ enum Inspect {
     Edit,
     Parent,
     Placement,
+    Doors,
 }
 #[derive(Default)]
 pub(super) struct Editor {
     target: Option<Target>,
     projection: Value,
     pending: Option<Pending>,
+    entry_revision: Option<Value>,
     edits: VecDeque<Edit>,
     drafts: BTreeMap<(Target, String), String>,
     placements: BTreeMap<String, String>,
@@ -186,55 +188,25 @@ pub(super) fn rows(app: &App, screen: &Screen) -> Option<Vec<Row>> {
                 Kind::Door => vec![],
             };
             objects.sort_by(|a, b| browser::compare_builder_sort_keys(a, b));
-            rows.extend(objects.into_iter().map(|entity| {
-                browser::row(
-                    browser::text(entity, "id"),
-                    if *kind == Kind::Wall {
-                        format!(
-                            "{}, {} at {}, {}, elevation {}, {} edges",
-                            browser::text(entity, "title"),
-                            browser::text(entity, "orientation"),
-                            entity["startX"],
-                            entity["startY"],
-                            entity["floorZ"],
-                            entity["length"]
-                        )
-                    } else {
-                        format!(
-                            "{}, {}, {} to {}, {}, elevation {}",
-                            browser::text(entity, "name"),
-                            entity["startX"],
-                            entity["startY"],
-                            entity["endX"],
-                            entity["endY"],
-                            entity["floorZ"]
-                        )
-                    },
-                    "Enter edits this object.",
-                )
-            }));
+            rows.extend(objects.into_iter().map(browser::builder_list_row));
             rows
         }
         Screen::WallDoors { wall_id } => {
             let Some(wall) = app.state.structures.get(wall_id) else {
                 return Some(vec![]);
             };
-            let add = descriptor(app, Kind::Door, "add");
-            let mut rows = vec![browser::row(
-                "add",
-                browser::text(&add, "label"),
-                browser::text(&add, "tooltip"),
-            )];
-            let mut doors = wall["doors"].as_array().cloned().unwrap_or_default();
-            doors.sort_by_key(|door| door["offset"].as_i64());
-            rows.extend(doors.iter().map(|door| {
-                browser::row(
-                    browser::text(door, "id"),
-                    format!("{}, edge {}", browser::text(door, "title"), door["offset"]),
-                    "Enter edits this door.",
-                )
-            }));
-            rows
+            wall["doorActions"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|entry| {
+                    browser::row(
+                        browser::text(entry, "id"),
+                        browser::text(entry, "label"),
+                        browser::text(entry, "tooltip"),
+                    )
+                })
+                .collect()
         }
         Screen::WallPlacement => ["type", "direction", "add"]
             .into_iter()
@@ -276,10 +248,7 @@ pub(super) fn rows(app: &App, screen: &Screen) -> Option<Vec<Row>> {
                     fields
                         .iter()
                         .filter(|row| {
-                            let property = matches!(
-                                browser::text(row, "id"),
-                                "soundTransmission" | "occlusionLowpassHz" | "contactSound"
-                            );
+                            let property = row["section"] == "properties";
                             target.kind != Kind::Wall || property == *properties
                         })
                         .map(|entry| {
@@ -312,7 +281,9 @@ pub(super) fn rows(app: &App, screen: &Screen) -> Option<Vec<Row>> {
                         .as_str()
                         .map(str::to_owned)
                         .unwrap_or_else(|| browser::value_label(option)),
-                    "Enter selects this value.",
+                    option["tooltip"]
+                        .as_str()
+                        .unwrap_or("Enter selects this value."),
                 )
             })
             .collect(),
@@ -408,19 +379,21 @@ impl App {
             }
             Screen::WorldObject { target, properties } => {
                 let entry = field(self, key);
+                self.entity_builder.entry_revision =
+                    self.entity_builder.projection.get("revision").cloned();
                 match key {
                     "properties" => self.open_screen(Screen::WorldObject {
                         target,
                         properties: true,
                     }),
-                    "doors" => self.open_screen(Screen::WallDoors { wall_id: target.id }),
+                    "doors" => self.inspect_entity(target, Inspect::Doors),
                     "delete" => {
                         let packet = match target.kind {
                             Kind::Wall => {
-                                json!({"type":"structure_delete","structureId":target.id})
+                                json!({"type":"structure_delete","structureId":target.id,"expectedRevision":self.entity_builder.projection["revision"]})
                             }
                             Kind::Ambiance => {
-                                json!({"type":"ambiance_delete","ambianceId":target.id})
+                                json!({"type":"ambiance_delete","ambianceId":target.id,"expectedRevision":self.entity_builder.projection["revision"]})
                             }
                             Kind::Door => {
                                 json!({"type":"door_action","action":"remove","structureId":target.parent,"doorId":target.id,"revision":self.entity_builder.projection["entity"]["revision"]})
@@ -428,7 +401,7 @@ impl App {
                         };
                         self.request_dialog(dialogs::Request::EntityConfirmation {
                             title: browser::text(&entry, "label").into(),
-                            message: "Delete this object?".into(),
+                            message: browser::text(&entry, "confirmation").into(),
                             packet,
                             operation: Confirmation::Delete(target),
                         });
@@ -438,7 +411,7 @@ impl App {
                         let packet = self.entity_field_packet(&target, key, Value::Null);
                         self.request_dialog(dialogs::Request::EntityConfirmation {
                             title: "Clear PIN?".into(),
-                            message: "Remove this PIN and disable the keypad?".into(),
+                            message: browser::text(&entry, "confirmation").into(),
                             packet,
                             operation: Confirmation::ClearPin(target),
                         });
@@ -600,6 +573,7 @@ impl App {
         }
     }
     pub(super) fn adjust_entity(&mut self, delta: browser::PropertyKey) {
+        self.entity_builder.entry_revision = None;
         let Some(key) = self.menu.selected() else {
             return;
         };
@@ -659,6 +633,9 @@ impl App {
                 return;
             }
             let mut packet = self.entity_field_packet(&target, &key, value);
+            if let Some(revision) = self.entity_builder.entry_revision.take() {
+                packet["expectedRevision"] = revision;
+            }
             if let Some(operation) = operation {
                 packet["operation"] = json!(operation);
                 packet.as_object_mut().unwrap().remove("value");
@@ -673,6 +650,9 @@ impl App {
     }
     pub(super) fn send_entity_pin(&mut self, target: Target, pin: String) {
         let mut packet = self.entity_field_packet(&target, "pin", Value::Null);
+        if let Some(revision) = self.entity_builder.entry_revision.take() {
+            packet["expectedRevision"] = revision;
+        }
         packet["pin"] = json!(pin);
         self.send_entity(
             packet,
@@ -739,6 +719,8 @@ impl App {
                         self.open_screen(object_screen(target));
                     } else if matches!(purpose, Inspect::Parent) {
                         self.open_screen_key(object_screen(target), "doors");
+                    } else if matches!(purpose, Inspect::Doors) {
+                        self.open_screen(Screen::WallDoors { wall_id: target.id });
                     } else {
                         let placement = &packet["placement"];
                         if placement["options"].as_array().is_none_or(Vec::is_empty) {

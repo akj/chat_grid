@@ -1,9 +1,9 @@
 import type { BuilderField } from '../state/builderCatalog';
 import type { BuilderAuthoring, DoorAction, IncomingMessage } from '../network/protocol';
+import { wallStructureSchema } from '../network/protocol';
 import type { WallStructure } from '../state/gameState';
 import type { OptionSelectorRequest } from './optionSelector';
 import type { ConfirmationRequest } from './confirmationController';
-import type { NearbyDoor } from '../state/structureGeometry';
 import { createDoorSettingsController } from './doorSettingsController';
 import type { GameMode } from '../state/gameState';
 import type { MobileTextEntry } from './mobileController';
@@ -22,6 +22,7 @@ type Deps = {
   applyTextInputEdit: (code: string, key: string, maxLength: number, ctrlKey?: boolean, allowReplaceOnNextType?: boolean) => void;
   setReplaceTextOnNextType: (value: boolean) => void;
   choose: (request: OptionSelectorRequest) => void;
+  closeChoice?: (request: OptionSelectorRequest) => boolean;
   confirm: (request: ConfirmationRequest) => void;
   status: (text: string) => void;
   normal: () => void;
@@ -38,6 +39,8 @@ export function createDoorControls(deps: Deps) {
   let pending: { structureId: string; doorId: string; requestId: string } | null = null;
   let requestSequence = 0;
   let placementRequest: { id: string; mode: GameMode; wallId: string; back: () => void } | null = null;
+  let doorListRequest: { id: string; mode: GameMode; wallId: string; back: () => void } | null = null;
+  let doorMenu: { request: OptionSelectorRequest; wallId: string; signature: string; back: () => void } | null = null;
 
   function sendInteraction(packet: Omit<DoorAction, 'type' | 'requestId'>) {
     const requestId = `door-${++requestSequence}`;
@@ -53,6 +56,8 @@ export function createDoorControls(deps: Deps) {
 
   function close(keepResultAudio = false) {
     placementRequest = null;
+    doorListRequest = null;
+    doorMenu = null;
     settings.close();
     if (!keepResultAudio) audioSession++;
     digitSounds = Promise.resolve();
@@ -72,7 +77,7 @@ export function createDoorControls(deps: Deps) {
     const target = keypad ?? pending;
     if (target) sendInteraction({
       action: 'keypad_cancel', structureId: target.structureId, doorId: target.doorId,
-      ...(keypad ? { keypadSessionId: keypad.keypadSessionId } : {}),
+      ...(keypad ? { keypadSessionId: keypad.keypadSessionId } : { interactionRequestId: pending?.requestId }),
     });
     close();
   }
@@ -105,6 +110,19 @@ export function createDoorControls(deps: Deps) {
   }
 
   function handleAuthoringResult(reply: Extract<IncomingMessage, { type: 'builder_authoring_result' }>): boolean {
+    if (doorListRequest?.id === reply.requestId) {
+      const current = doorListRequest;
+      doorListRequest = null;
+      if (deps.getMode() !== current.mode || !deps.getWall(current.wallId)) return true;
+      const wall = wallStructureSchema.safeParse(reply.entity);
+      if (reply.ok && wall.success) showDoors(wall.data, current.back);
+      else {
+        current.back();
+        deps.status(reply.message);
+        deps.cue(false);
+      }
+      return true;
+    }
     const pending = placementRequest;
     if (!pending || pending.id !== reply.requestId) return settings.handleAuthoringResult(reply);
     placementRequest = null;
@@ -144,15 +162,25 @@ export function createDoorControls(deps: Deps) {
   }
 
   function edit(wall: WallStructure, back: () => void) {
+    const id = `door-list-${++requestSequence}`;
+    doorListRequest = { id, wallId: wall.id, mode: deps.getMode(), back };
+    deps.sendBuilder({ type: 'builder_authoring', requestId: id, kind: 'wall', targetId: wall.id, action: 'inspect' });
+  }
+
+  function showDoors(wall: WallStructure, back: () => void) {
     const doors = wall.doors ?? [];
-    deps.choose({
+    const options = wall.doorActions ?? [];
+    if (!options.length) {
+      back();
+      deps.status('No available entries.');
+      return;
+    }
+    const request: OptionSelectorRequest = {
       title: wall.title + ' doors',
-      options: [
-        { id: 'add', label: 'Add door', tooltip: 'Choose an available edge on this wall for the door.' },
-        ...doors.map((d) => ({ id: d.id, label: d.title + ', edge ' + (d.offset + 1), tooltip: 'Edit or remove this door.' })),
-      ],
-      onCancel: back,
+      options,
+      onCancel: () => { doorMenu = null; back(); },
       onSelect(id) {
+        doorMenu = null;
         if (id === 'add') {
           inspectPlacement(wall.id, back);
           return;
@@ -162,42 +190,28 @@ export function createDoorControls(deps: Deps) {
           back();
           return;
         }
-        deps.choose({
-          title: door.title,
-          options: [
-            { id: 'settings', label: 'Door settings', tooltip: 'Edit the door name and lock settings.' },
-            { id: 'remove', label: 'Remove door', tooltip: 'Remove this door and restore the wall edge after confirmation.' },
-          ],
-          onCancel: back,
-          onSelect(action) {
-            if (action === 'settings') {
-              settings.open(wall, door, () => edit(deps.getWall(wall.id) ?? wall, back));
-              return;
-            }
-            deps.confirm({
-              prompt: 'Remove ' + door.title + ' and restore the wall edge?',
-              onCancel: back,
-              onConfirm() {
-                back();
-                deps.send({
-                  type: 'door_action',
-                  action: 'remove',
-                  structureId: wall.id,
-                  doorId: id,
-                  revision: door.revision,
-                });
-              },
-            });
-          },
-        });
+        settings.open(wall, door, () => edit(deps.getWall(wall.id) ?? wall, back));
       },
-    });
+    };
+    doorMenu = { request, wallId: wall.id, signature: JSON.stringify(options), back };
+    deps.choose(request);
   }
 
-  function use(target: NearbyDoor | DoorActionTarget, manualLock: boolean) {
-    const structureId = 'structureId' in target ? target.structureId : target.wall.id;
-    const doorId = 'doorId' in target ? target.doorId : target.door.id;
-    const revision = 'revision' in target ? target.revision : target.door.revision;
+  function reconcileWorld() {
+    settings.reconcileWorld();
+    if (!doorMenu) return;
+    const active = doorMenu;
+    const wall = deps.getWall(active.wallId);
+    if (wall && JSON.stringify(wall.doorActions ?? []) === active.signature) return;
+    doorMenu = null;
+    if (!deps.closeChoice?.(active.request)) return;
+    if (wall) showDoors(wall, active.back);
+    else active.back();
+  }
+
+  function use(target: DoorActionTarget, manualLock: boolean) {
+    if (pending || keypad) cancelKeypad();
+    const { structureId, doorId, revision } = target;
     deps.normal();
     const requestId = sendInteraction({
       action: 'interact', structureId, doorId, revision, manualLock,
@@ -258,6 +272,8 @@ export function createDoorControls(deps: Deps) {
     edit, use, result, close, handleKeypadInput, setKeypadText,
     closeBuilderSettings: () => {
       placementRequest = null;
+      doorListRequest = null;
+      doorMenu = null;
       settings.close();
     },
     getKeypadTextEntry: (): MobileTextEntry | null => keypad && keypadPolicy ? {
@@ -270,7 +286,7 @@ export function createDoorControls(deps: Deps) {
     } : null,
     handleSettingsInput: settings.handleInput,
     handleAuthoringResult,
-    reconcileWorld: settings.reconcileWorld,
+    reconcileWorld,
     getSettingsTextEntry: settings.getTextEntry,
     setSettingsText: settings.setText,
     isSecretSettingsEdit: settings.isSecretEdit,

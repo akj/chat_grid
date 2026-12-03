@@ -13,7 +13,6 @@ function setup() {
   state.mode = 'normal';
   const controller = createWorldBuilderController({
     state,
-    hasPermission: () => false,
     send: vi.fn(),
     updateStatus: vi.fn(),
     announceMenuEntry: vi.fn(),

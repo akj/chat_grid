@@ -17,7 +17,7 @@ function setup() {
   const openConfirmation = vi.fn();
   const announceMenuEntry = vi.fn();
   const controller = createWorldBuilderController({
-    state, send, hasPermission: () => true, openConfirmation,
+    state, send, openConfirmation,
     updateStatus, announceMenuEntry, blip: vi.fn(), confirm: vi.fn(), cancel: vi.fn(),
     applyTextInputEdit: vi.fn(), setReplaceTextOnNextType: vi.fn(), openOptionSelector: vi.fn(),
   });

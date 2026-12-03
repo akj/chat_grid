@@ -1,7 +1,7 @@
 //! Checkpoint browsing and revision-bound restore using the server's comparison.
 use super::{
     App,
-    browser::{Row, Screen, permitted, row, text},
+    browser::{Row, Screen, row, text},
     dialogs::{Request, TextAction},
 };
 use chatgrid::session::SessionState;
@@ -31,24 +31,36 @@ pub(super) struct Pending {
     generation: u64,
 }
 
-fn dataset(key: &str) -> &str {
-    match key {
-        "structures" => "walls",
-        "piano_songs" => "recorded songs",
-        other => other,
-    }
+fn ui(state: &SessionState) -> &Value {
+    state.welcome.as_ref().map_or(
+        &Value::Null,
+        |welcome| &welcome["uiDefinitions"]["checkpointUi"],
+    )
+}
+
+fn projected_rows(state: &SessionState, page: &str) -> Vec<Row> {
+    ui(state)["pages"][page]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|entry| {
+            row(
+                text(entry, "id"),
+                text(entry, "label"),
+                text(entry, "tooltip"),
+            )
+        })
+        .collect()
+}
+
+fn offered(state: &SessionState, page: &str, id: &str) -> bool {
+    projected_rows(state, page)
+        .iter()
+        .any(|entry| entry.id == id)
 }
 
 fn label(entry: &Value) -> String {
-    let name = text(entry, "label");
-    let mut parts = vec![
-        if name.is_empty() {
-            "Unnamed checkpoint"
-        } else {
-            name
-        }
-        .to_owned(),
-    ];
+    let mut parts = vec![text(entry, "displayLabel").to_owned()];
     if let Some(time) = entry["createdAt"]
         .as_i64()
         .and_then(DateTime::from_timestamp_millis)
@@ -59,130 +71,75 @@ fn label(entry: &Value) -> String {
                 .to_string(),
         );
     }
-    if let Some(counts) = entry["counts"].as_object() {
-        parts.extend(
-            counts
-                .iter()
-                .map(|(key, count)| format!("{count} {}", dataset(key))),
-        );
-    }
     parts.join(", ")
 }
 
 fn summary(preview: &Value) -> String {
-    let mut sentences = vec![label(&preview["checkpoint"])];
-    if let Some(changes) = preview["changes"]
-        .as_object()
-        .filter(|changes| !changes.is_empty())
-    {
-        sentences.extend(changes.iter().map(|(key, change)| {
-            format!(
-                "{}: {} added, {} removed, {} modified",
-                dataset(key),
-                change["added"],
-                change["removed"],
-                change["modified"]
-            )
-        }));
-    } else {
-        sentences.push("No changes".into());
-    }
-    if let Some(warnings) = preview["warnings"].as_array() {
-        sentences.extend(warnings.iter().filter_map(Value::as_str).map(str::to_owned));
-    }
-    sentences.join(". ")
+    text(preview, "summary").to_owned()
 }
 
 impl Page {
-    pub(super) fn title(&self) -> &'static str {
+    fn key(&self) -> &'static str {
         match self {
-            Self::Home => "World checkpoints",
-            Self::List { .. } => "Checkpoints",
-            Self::Preview { .. } => "Checkpoint preview",
-            Self::Confirm { .. } => "Confirm world restore",
+            Self::Home => "home",
+            Self::List { .. } => "list",
+            Self::Preview { .. } => "preview",
+            Self::Confirm { .. } => "confirm",
         }
     }
-
+    pub(super) fn title<'a>(&self, state: &'a SessionState) -> &'a str {
+        ui(state)["titles"][self.key()].as_str().unwrap_or_default()
+    }
     pub(super) fn rows(&self, state: &SessionState) -> Vec<Row> {
-        let mut rows = Vec::new();
         match self {
-            Self::Home => {
-                if permitted(state, "world.checkpoint.capture") {
-                    rows.push(row(
-                        "save",
-                        "Save checkpoint",
-                        "Save the current world layout, items and recorded songs together.",
-                    ));
-                }
-                if permitted(state, "world.checkpoint.view") {
-                    rows.push(row(
-                        "browse",
-                        "Browse checkpoints",
-                        "Browse saved checkpoints and preview their changes before restoring.",
-                    ));
-                }
-            }
+            Self::Home | Self::Confirm { .. } => projected_rows(state, self.key()),
             Self::List {
                 page,
                 entries,
                 more,
-            } if permitted(state, "world.checkpoint.view") => {
-                for entry in entries {
-                    rows.push(row(
-                        text(entry, "id"),
-                        label(entry),
-                        &format!(
-                            "Saved by {}. Press Enter to preview changes.",
-                            text(entry, "createdBy")
-                        ),
-                    ));
+            } if offered(state, "preview", "summary") => {
+                let mut rows = entries
+                    .iter()
+                    .map(|entry| row(text(entry, "id"), label(entry), text(entry, "tooltip")))
+                    .collect::<Vec<_>>();
+                for entry in projected_rows(state, "list") {
+                    if (entry.id == "previous" && *page > 0)
+                        || (entry.id == "next" && *more)
+                        || (entry.id == "empty" && rows.is_empty())
+                    {
+                        rows.push(entry);
+                    }
                 }
-                if *page > 0 {
-                    rows.push(row(
-                        "previous",
-                        "Previous page",
-                        "Show the previous 25 checkpoints.",
-                    ));
-                }
-                if *more {
-                    rows.push(row("next", "Next page", "Show the next 25 checkpoints."));
-                }
-                if rows.is_empty() {
-                    rows.push(row(
-                        "empty",
-                        "No saved checkpoints.",
-                        "Escape returns to World checkpoints.",
-                    ));
-                }
+                rows
             }
-            Self::Preview { preview, .. } if permitted(state, "world.checkpoint.view") => {
-                rows.push(row("summary", "Preview changes", &summary(preview)));
-                if permitted(state, "world.checkpoint.restore") {
-                    rows.push(row(
-                        "restore",
-                        "Restore this checkpoint",
-                        "Replace the world for everyone. A recovery checkpoint is saved first.",
-                    ));
-                }
-            }
-            Self::Confirm { .. }
-                if permitted(state, "world.checkpoint.restore")
-                    && permitted(state, "world.checkpoint.view") =>
-            {
-                rows.push(row("no", "No", "Keep the current world."));
-                rows.push(row(
-                    "yes",
-                    "Yes, restore for everyone",
-                    "Restore the reviewed checkpoint.",
-                ));
-            }
-            _ => {}
+            Self::Preview { preview, .. } => projected_rows(state, "preview")
+                .into_iter()
+                .map(|mut entry| {
+                    if entry.id == "summary" {
+                        entry.tooltip = summary(preview);
+                    }
+                    entry
+                })
+                .collect(),
+            _ => Vec::new(),
         }
-        rows
     }
 }
 
 impl App {
+    pub(super) fn reconcile_checkpoint_access(&mut self) {
+        if self
+            .checkpoint_request
+            .as_ref()
+            .is_some_and(|request| match request.action {
+                "capture" => !offered(&self.state, "home", "save"),
+                "restore" => !offered(&self.state, "preview", "restore"),
+                _ => !offered(&self.state, "preview", "summary"),
+            })
+        {
+            self.checkpoint_request = None;
+        }
+    }
     pub(super) fn checkpoint_world_restored(&mut self) {
         if self
             .checkpoint_request
@@ -197,6 +154,14 @@ impl App {
     }
 
     fn checkpoint_request(&mut self, action: &'static str, mut packet: Value) {
+        let allowed = match action {
+            "capture" => offered(&self.state, "home", "save"),
+            "restore" => offered(&self.state, "preview", "restore"),
+            _ => offered(&self.state, "preview", "summary"),
+        };
+        if !allowed {
+            return;
+        }
         let id = self.next_request_id("checkpoint");
         packet["type"] = json!("checkpoint_action");
         packet["action"] = json!(action);
@@ -212,7 +177,7 @@ impl App {
 
     pub(super) fn capture_checkpoint(&mut self, name: String) {
         if matches!(self.screen, Screen::Checkpoints(Page::Home))
-            && permitted(&self.state, "world.checkpoint.capture")
+            && offered(&self.state, "home", "save")
         {
             self.checkpoint_request("capture", json!({"label":name.trim()}));
         }
@@ -228,14 +193,24 @@ impl App {
             return;
         }
         match (page, id) {
-            (Page::Home, "save") => self.request_dialog(Request::Text {
-                title: "Save checkpoint".into(),
-                label: "Checkpoint label".into(),
-                initial: String::new(),
-                maximum: 100,
-                controls: None,
-                action: TextAction::CheckpointLabel,
-            }),
+            (Page::Home, "save") => {
+                let field = &ui(&self.state)["labelField"];
+                let Some(maximum) = field["maxLength"].as_u64() else {
+                    return;
+                };
+                self.request_dialog(Request::Text {
+                    title: projected_rows(&self.state, "home")
+                        .into_iter()
+                        .find(|row| row.id == "save")
+                        .map(|row| row.label)
+                        .unwrap_or_default(),
+                    label: text(field, "label").into(),
+                    initial: String::new(),
+                    maximum: maximum as usize,
+                    controls: None,
+                    action: TextAction::CheckpointLabel,
+                });
+            }
             (Page::Home, "browse") => self.checkpoint_request("list", json!({"page":0})),
             (Page::List { page, .. }, "previous") => {
                 self.checkpoint_request("list", json!({"page":page.saturating_sub(1)}))
@@ -249,10 +224,7 @@ impl App {
             }
             (Page::Preview { preview, .. }, "summary") => self.say(&summary(&preview), true),
             (Page::Preview { list, preview }, "restore") => {
-                let prompt = format!(
-                    "Restore this checkpoint for everyone? {}",
-                    summary(&preview)
-                );
+                let prompt = text(&preview, "confirmationPrompt").to_owned();
                 self.open_screen(Screen::Checkpoints(Page::Confirm {
                     parent: Box::new(Page::Preview { list, preview }),
                 }));
@@ -309,6 +281,9 @@ impl App {
         };
         if page.rows(&self.state).is_empty() {
             self.close_screen();
+            if packet["ok"] != true {
+                self.say(text(packet, "message"), true);
+            }
             return true;
         }
         if let Some(preview) = packet.get("preview").filter(|p| p.is_object()) {
@@ -346,23 +321,46 @@ mod tests {
     use super::*;
 
     #[test]
-    fn checkpoint_rows_follow_permissions_and_confirm_defaults_to_keep() {
+    fn checkpoint_rows_follow_grid_projection_through_revocation_and_regrant() {
+        let cases: Value = serde_json::from_str(include_str!(
+            "../../../client/src/input/checkpointUi.fixture.json"
+        ))
+        .unwrap();
         let mut state = SessionState::default();
         assert!(Page::Home.rows(&state).is_empty());
-        state.permissions.push("world.checkpoint.view".into());
+        state.apply(&json!({"type":"welcome", "player":{"id":"me","x":0,"y":0,"z":0,"facingDeg":0,"acousticZoneId":"floor:0"}, "auth":{"permissions":[]}, "uiDefinitions":{"checkpointUi":cases["all"]}})).unwrap();
+        assert_eq!(
+            Page::Home
+                .rows(&state)
+                .iter()
+                .map(|row| row.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["save", "browse"]
+        );
         let preview = Page::Preview {
             list: Box::new(Page::Home),
-            preview: json!({"checkpoint":{"label":"Island"},"changes":{},"warnings":["Guests may move."]}),
+            preview: json!({"summary":"The grid comparison. Guests may move."}),
         };
-        let rows = preview.rows(&state);
-        assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].id, "summary");
-        assert!(rows[0].tooltip.contains("Guests may move."));
+        assert_eq!(
+            preview.rows(&state)[0].tooltip,
+            "The grid comparison. Guests may move."
+        );
         let confirm = Page::Confirm {
-            parent: Box::new(preview),
+            parent: Box::new(preview.clone()),
         };
-        assert!(confirm.rows(&state).is_empty());
-        state.permissions.push("world.checkpoint.restore".into());
         assert_eq!(confirm.rows(&state)[0].id, "no");
+        state.apply(&json!({"type":"auth_permissions","permissions":["world.checkpoint.restore"],"checkpointUi":cases["viewOnly"]})).unwrap();
+        assert_eq!(preview.rows(&state).len(), 1);
+        assert!(confirm.rows(&state).is_empty());
+        state
+            .apply(
+                &json!({"type":"auth_permissions","permissions":[],"checkpointUi":cases["none"]}),
+            )
+            .unwrap();
+        assert!(Page::Home.rows(&state).is_empty());
+        state
+            .apply(&json!({"type":"auth_permissions","permissions":[],"checkpointUi":cases["all"]}))
+            .unwrap();
+        assert_eq!(confirm.rows(&state)[1].label, "Yes, restore for everyone");
     }
 }

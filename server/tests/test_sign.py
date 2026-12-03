@@ -22,7 +22,16 @@ async def test_sign_reads_only_to_user_and_preserves_long_text_on_reload(
     await world.server._handle_message(
         owner,
         json.dumps(
-            {"type": "item_update", "itemId": item.id, "params": {"text": text}}
+            {
+                "type": "item_update",
+                "itemId": item.id,
+                "fieldEdit": {
+                    "field": "text",
+                    "operation": "set",
+                    "value": text,
+                    "expectedVersion": item.version,
+                },
+            }
         ),
     )
     assert world.transport.last_packet_of_type(owner, ItemActionResultPacket).ok
@@ -54,7 +63,16 @@ async def test_sign_changes_require_owner_or_edit_any_and_reject_invalid_text(wo
     await world.server._handle_message(
         visitor,
         json.dumps(
-            {"type": "item_update", "itemId": item.id, "params": {"text": "changed"}}
+            {
+                "type": "item_update",
+                "itemId": item.id,
+                "fieldEdit": {
+                    "field": "text",
+                    "operation": "set",
+                    "value": "changed",
+                    "expectedVersion": item.version,
+                },
+            }
         ),
     )
     assert not world.transport.last_packet_of_type(visitor, ItemActionResultPacket).ok
@@ -62,7 +80,16 @@ async def test_sign_changes_require_owner_or_edit_any_and_reject_invalid_text(wo
     await world.server._handle_message(
         admin,
         json.dumps(
-            {"type": "item_update", "itemId": item.id, "params": {"text": "By admin"}}
+            {
+                "type": "item_update",
+                "itemId": item.id,
+                "fieldEdit": {
+                    "field": "text",
+                    "operation": "set",
+                    "value": "By admin",
+                    "expectedVersion": item.version,
+                },
+            }
         ),
     )
     assert world.transport.last_packet_of_type(admin, ItemActionResultPacket).ok
@@ -71,7 +98,16 @@ async def test_sign_changes_require_owner_or_edit_any_and_reject_invalid_text(wo
         await world.server._handle_message(
             owner,
             json.dumps(
-                {"type": "item_update", "itemId": item.id, "params": {"text": invalid}}
+                {
+                    "type": "item_update",
+                    "itemId": item.id,
+                    "fieldEdit": {
+                        "field": "text",
+                        "operation": "set",
+                        "value": invalid,
+                        "expectedVersion": item.version,
+                    },
+                }
             ),
         )
         assert not world.transport.last_packet_of_type(owner, ItemActionResultPacket).ok

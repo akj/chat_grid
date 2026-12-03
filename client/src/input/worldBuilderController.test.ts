@@ -6,6 +6,7 @@ import { createWorldBuilderController } from './worldBuilderController';
 import { createOptionSelector } from './optionSelector';
 import type { ProjectedBuilderField } from './builderFieldSession';
 import access from './builderAccess.fixture.json';
+import presentation from './builderPresentation.fixture.json';
 
 const brick: StructurePreset = { id: 'brick', title: 'Brick', movementBlocked: true,
   soundTransmission: 0, occlusionLowpassHz: 800, height: 40, contactSound: '/sounds/wall.ogg' };
@@ -17,14 +18,15 @@ function setup() {
   state.builderCatalog.wall = JSON.parse(readFileSync(new URL('../../../server/app/builder_fields/wall.json', import.meta.url), 'utf8'));
   state.builderCatalog.wall.find((row) => row.id === 'type')!.options = [{ id: 'brick', label: 'Brick' }, { id: 'glass', label: 'Glass' }];
   state.structures.set('wall', { ...brick, id: 'wall', preset: 'brick', floorZ: 40,
-    startX: 4, startY: 5, length: 2, orientation: 'horizontal' });
+    startX: 4, startY: 5, length: 2, orientation: 'horizontal',
+    listEntry: presentation.find((entry) => entry.kind === 'wall')!.listEntry });
   const send = vi.fn<(packet: OutgoingMessage) => void>();
   const status = vi.fn();
   const announce = vi.fn();
   const selector = createOptionSelector({ state, announceMenuEntry: announce, updateStatus: status, blip: vi.fn(), cancel: vi.fn() });
   const choose = vi.fn(selector.open);
   const confirm = vi.fn();
-  const controller = createWorldBuilderController({ state, send, hasPermission: () => true,
+  const controller = createWorldBuilderController({ state, send,
     updateStatus: status, announceMenuEntry: announce, blip: vi.fn(), confirm: vi.fn(), cancel: vi.fn(),
     applyTextInputEdit: vi.fn(), setReplaceTextOnNextType: vi.fn(), openOptionSelector: choose, closeOptionSelector: selector.close, openConfirmation: confirm });
   controller.setPresets([brick]);
@@ -56,6 +58,28 @@ function setup() {
 }
 
 describe('wall field projections', () => {
+  it('keeps a type choice bound to the revision shown before a refresh', () => {
+    const test = setup();
+    test.controller.handleWallActions('Enter', 'Enter');
+    const choice = test.choose.mock.lastCall![0];
+    test.controller.reconcileWalls();
+    test.reply();
+    choice.onSelect('glass');
+    expect(test.send.mock.lastCall![0]).toMatchObject({ field: 'type', value: 'glass', expectedRevision: '1' });
+  });
+
+  it('keeps typed property entry bound to the revision shown before a refresh', () => {
+    const test = setup();
+    for (let index = 0; index < 5; index++) test.controller.handleWallActions('ArrowDown', 'ArrowDown');
+    test.controller.handleWallActions('Enter', 'Enter');
+    test.controller.handlePropertyList('Enter', 'Enter');
+    test.state.nicknameInput = '0.35';
+    test.controller.reconcileWalls();
+    test.reply();
+    test.controller.handlePropertyEdit('Enter', 'Enter');
+    expect(test.send.mock.lastCall![0]).toMatchObject({ field: 'soundTransmission', value: 0.35, expectedRevision: '1' });
+  });
+
   it('withdraws the open wall choice when the grid removes the category', () => {
     const test = setup();
     test.controller.handleWallActions('Enter', 'Enter');

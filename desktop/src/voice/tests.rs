@@ -314,15 +314,15 @@ fn revoking_voice_send_closes_the_existing_capture_gate() {
     };
     let mut state = chatgrid::session::SessionState::default();
     state
-        .apply(&serde_json::json!({"type":"auth_result","ok":true,"permissions":["voice.send"]}))
+        .apply(&serde_json::json!({"type":"auth_result","ok":true,"voiceSendAllowed":true}))
         .unwrap();
-    assert!(state.permitted("voice.send"));
+    assert!(state.voice_send_allowed);
     voice.toggle_microphone();
     assert!(*rx.borrow());
     state
         .apply(&serde_json::json!({"type":"auth_permissions","permissions":["item.use"]}))
         .unwrap();
-    assert!(!state.permitted("voice.send"));
+    assert!(!state.voice_send_allowed);
     voice.mute();
     assert!(!*rx.borrow());
 }

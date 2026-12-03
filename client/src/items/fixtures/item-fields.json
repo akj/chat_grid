@@ -1,0 +1,11 @@
+{
+  "editorFields": [
+    {"id": "width", "value": 3, "displayValue": "3"},
+    {"id": "title", "value": "Canonical", "displayValue": "Canonical"}
+  ],
+  "inspectFields": [
+    {"id": "width", "displayValue": "3"},
+    {"id": "title", "displayValue": "Canonical"},
+    {"id": "type", "displayValue": "widget"}
+  ]
+}

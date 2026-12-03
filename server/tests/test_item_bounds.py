@@ -4,6 +4,7 @@ import json
 
 import pytest
 
+from app.builder_authoring import revision
 from app.item_geometry import item_bounds, move_item
 from app.item_service import ItemService
 from app.models import ItemActionResultPacket
@@ -12,6 +13,23 @@ from app.models import ItemActionResultPacket
 async def action(world, actor, packet):
     await world.server._handle_message(actor, json.dumps(packet))
     return world.transport.packets_of_type(actor, ItemActionResultPacket)[-1]
+
+
+async def edit(world, actor, item, field, value):
+    return await action(
+        world,
+        actor,
+        {
+            "type": "item_update",
+            "itemId": item.id,
+            "fieldEdit": {
+                "field": field,
+                "operation": "set",
+                "value": value,
+                "expectedVersion": item.version,
+            },
+        },
+    )
 
 
 @pytest.mark.asyncio
@@ -27,16 +45,8 @@ async def test_widget_size_edits_use_current_anchor_and_derived_display(world):
         "depth": "1",
         "height": "1",
     }
-    result = await action(
-        world,
-        actor,
-        {
-            "type": "item_update",
-            "itemId": widget.id,
-            "params": {"width": 3, "depth": 2, "height": 5},
-        },
-    )
-    assert result.ok
+    for field, value in [("width", 3), ("depth", 2), ("height", 5)]:
+        assert (await edit(world, actor, widget, field, value)).ok
     assert item_bounds(widget) == (10, 12, 40, 12, 13, 44)
     assert not {"width", "depth", "height"} & widget.params.keys()
     display = runtime.outbound_item(widget).display
@@ -47,16 +57,8 @@ async def test_widget_size_edits_use_current_anchor_and_derived_display(world):
     }
     move_item(widget, 15, 18, 40)
     actor.x, actor.y = 15, 18
-    result = await action(
-        world,
-        actor,
-        {
-            "type": "item_update",
-            "itemId": widget.id,
-            "params": {"width": 1, "depth": 1, "height": 1},
-        },
-    )
-    assert result.ok
+    for field in ["width", "depth", "height"]:
+        assert (await edit(world, actor, widget, field, 1)).ok
     assert item_bounds(widget) == (15, 18, 40, 15, 18, 40)
 
 
@@ -70,7 +72,6 @@ async def test_widget_size_edits_use_current_anchor_and_derived_display(world):
         {"width": True},
         {"width": 2.5},
         {"height": "3"},
-        {"width": 2, "endX": 40},
         {"width": 3},
     ],
 )
@@ -78,16 +79,8 @@ async def test_size_validation_keeps_rejected_edits_atomic(world, params):
     actor = world.join("owner", x=39, y=39)
     item = world.server.item_service.default_item(actor, "widget")
     world.server.item_service.add_item(item)
-    result = await action(
-        world,
-        actor,
-        {
-            "type": "item_update",
-            "itemId": item.id,
-            "title": "Changed",
-            "params": params,
-        },
-    )
+    field, value = next(iter(params.items()))
+    result = await edit(world, actor, item, field, value)
     assert not result.ok
     assert item.title == "widget"
     assert item_bounds(item) == (39, 39, 0, 39, 39, 0)
@@ -99,16 +92,8 @@ async def test_widget_resize_interaction_duplicate_and_restore(world):
     service = world.server.item_service
     item = service.default_item(actor, "widget")
     service.add_item(item)
-    result = await action(
-        world,
-        actor,
-        {
-            "type": "item_update",
-            "itemId": item.id,
-            "params": {"endX": 12, "endY": 11, "endZ": 40},
-        },
-    )
-    assert result.ok
+    for field, value in [("width", 3), ("depth", 2), ("height", 41)]:
+        assert (await edit(world, actor, item, field, value)).ok
     assert service.item_occupies_position(item, x=12, y=11, z=40)
     assert not service.item_occupies_position(item, x=13, y=11, z=40)
     actor.x, actor.y = 20, 21
@@ -130,17 +115,8 @@ async def test_resize_rejection_is_atomic_and_whole_base_must_fit(world):
     actor = world.join("owner", x=39, y=39)
     item = world.server.item_service.default_item(actor, "widget")
     world.server.item_service.add_item(item)
-    for params in ({"endX": 41}, {"endX": 38}, {"endY": True}, {"endZ": 1001}):
-        result = await action(
-            world,
-            actor,
-            {
-                "type": "item_update",
-                "itemId": item.id,
-                "title": "Changed",
-                "params": params,
-            },
-        )
+    for field, value in [("width", 3), ("width", 0), ("depth", True), ("height", 1001)]:
+        result = await edit(world, actor, item, field, value)
         assert not result.ok
         assert item.title == "widget"
         assert item.endX is None
@@ -189,16 +165,19 @@ async def test_carried_widget_resize_refreshes_resting_support(world):
     assert (await action(world, actor, {"type": "item_pickup", "itemId": item.id})).ok
     actor.x, actor.y = 10, 10
     await server.item_runtime.sync_carried_items(actor)
-    assert (
-        await action(
-            world,
-            actor,
-            {"type": "item_update", "itemId": item.id, "params": {"endX": 12}},
-        )
-    ).ok
+    assert (await edit(world, actor, item, "width", 3)).ok
     assert service.resting_positions[item.id] == (10, 10, 0)
     await server._handle_message(
-        actor, json.dumps({"type": "platform_delete", "platformId": "second-floor"})
+        actor,
+        json.dumps(
+            dict(
+                type="platform_delete",
+                platformId="second-floor",
+                expectedRevision=revision(
+                    server.platform_service.platforms["second-floor"]
+                ),
+            )
+        ),
     )
     assert "second-floor" not in server.platform_service.platforms
 
@@ -216,7 +195,16 @@ async def test_carried_widget_can_edit_settings_when_base_overhangs(world):
     result = await action(
         world,
         actor,
-        {"type": "item_update", "itemId": item.id, "params": {"enabled": False}},
+        {
+            "type": "item_update",
+            "itemId": item.id,
+            "fieldEdit": {
+                "field": "enabled",
+                "operation": "set",
+                "value": False,
+                "expectedVersion": item.version,
+            },
+        },
     )
     assert result.ok
     assert item.params["enabled"] is False
@@ -233,14 +221,34 @@ async def test_bounds_keep_ownership_and_fixed_type_validation(world):
     result = await action(
         world,
         visitor,
-        {"type": "item_update", "itemId": widget.id, "params": {"width": 3}},
+        {
+            "type": "item_update",
+            "itemId": widget.id,
+            "fieldEdit": {
+                "field": "width",
+                "operation": "set",
+                "value": 3,
+                "expectedVersion": widget.version,
+            },
+        },
     )
     assert not result.ok
     assert widget.endX is None
     dice = service.default_item(owner, "dice")
     service.add_item(dice)
     result = await action(
-        world, owner, {"type": "item_update", "itemId": dice.id, "params": {"width": 3}}
+        world,
+        owner,
+        {
+            "type": "item_update",
+            "itemId": dice.id,
+            "fieldEdit": {
+                "field": "width",
+                "operation": "set",
+                "value": 3,
+                "expectedVersion": dice.version,
+            },
+        },
     )
     assert not result.ok
     assert dice.endX is None

@@ -207,71 +207,13 @@ export function itemPropertyLabel(key: string): string {
 
 /** Returns editable properties for one item instance/type. */
 export function getEditableItemPropertyKeys(item: WorldItem): string[] {
-  if (item.editorFields) {
-    const known = itemTypeEditableProperties[item.type] ?? [];
-    return item.editorFields.map(row => row.id).filter(key => known.includes(key));
-  }
-  const rawKeys = itemTypeEditableProperties[item.type];
-  if (!rawKeys || rawKeys.length === 0) {
-    return [];
-  }
-  return rawKeys.filter((key) => isItemPropertyVisible(item, key));
+  const supported = itemTypeEditableProperties[item.type] ?? [];
+  return (item.editorFields ?? []).map(row => row.id).filter(key => supported.includes(key));
 }
 
 /** Returns inspect-mode property key list (editable first, then system/global extras). */
 export function getInspectItemPropertyKeys(item: WorldItem): string[] {
-  const editableKeys = getEditableItemPropertyKeys(item);
-  const seen = new Set(editableKeys);
-  const allKeys: string[] = [...editableKeys];
-
-  const baseKeys = [
-    'type',
-    'x',
-    'y',
-    'z',
-    'carrierId',
-    'version',
-    'createdBy',
-    'updatedBy',
-    'createdAt',
-    'updatedAt',
-    'capabilities',
-    'useSound',
-    'emitSound',
-  ];
-  for (const key of baseKeys) {
-    if (seen.has(key)) continue;
-    seen.add(key);
-    allKeys.push(key);
-  }
-
-  // Keep derived radio metadata in a stable, user-friendly order.
-  if (item.type === 'radio_station') {
-    for (const key of ['stationName', 'nowPlaying']) {
-      if (!isItemPropertyVisible(item, key)) continue;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      allKeys.push(key);
-    }
-  }
-
-  const paramKeys = Object.keys(item.params).sort((a, b) => a.localeCompare(b));
-  for (const key of paramKeys) {
-    if (!isItemPropertyVisible(item, key)) continue;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    allKeys.push(key);
-  }
-
-  const globalKeys = Object.keys(itemTypeGlobalProperties[item.type] ?? {}).sort((a, b) => a.localeCompare(b));
-  for (const key of globalKeys) {
-    if (!isItemPropertyVisible(item, key)) continue;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    allKeys.push(key);
-  }
-
-  return allKeys;
+  return (item.inspectFields ?? []).map(row => row.id);
 }
 
 /** Applies server-supplied UI/catalog definitions for item types, properties, and options. */
@@ -396,34 +338,6 @@ export function applyServerItemUiDefinitions(uiDefinitions: UiDefinitionsPayload
 }
 
 /** Returns whether a property is currently visible for an item based on metadata visibility rules. */
-export function isItemPropertyVisible(item: WorldItem, key: string): boolean {
-  const metadata = getItemPropertyMetadata(item.type, key);
-  const visibilityRule = (metadata as Record<string, unknown> | undefined)?.visibleWhen;
-  if (!visibilityRule || typeof visibilityRule !== 'object') {
-    return true;
-  }
-  const conditions = visibilityRule as Record<string, string | number | boolean>;
-  for (const [conditionKey, expected] of Object.entries(conditions)) {
-    const actual =
-      item.params[conditionKey] ??
-      getItemTypeGlobalProperties(item.type)[conditionKey];
-    if (typeof expected === 'string' && expected.startsWith('!')) {
-      const normalizedSound = String(actual ?? '').trim().toLowerCase();
-      const isNormalizedEmptySound = normalizedSound === '' || normalizedSound === 'none' || normalizedSound === 'off';
-      if (conditionKey === 'emitSound' && expected === '!' && isNormalizedEmptySound) {
-        return false;
-      }
-      if (String(actual) === expected.slice(1)) {
-        return false;
-      }
-      continue;
-    }
-    if (actual !== expected) {
-      return false;
-    }
-  }
-  return true;
-}
 
 /** Interaction limits come from the same server catalog as property controls. */
 export function getItemInteractionMetadata(itemType: ItemType): ItemInteractionMetadata {

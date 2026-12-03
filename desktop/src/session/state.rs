@@ -19,22 +19,6 @@ pub struct Player {
     pub riding_travelator_id: Option<String>,
 }
 
-impl Player {
-    pub fn facing_direction(&self) -> &'static str {
-        match self.facing_deg {
-            0 => "north",
-            45 => "northeast",
-            90 => "east",
-            135 => "southeast",
-            180 => "south",
-            225 => "southwest",
-            270 => "west",
-            315 => "northwest",
-            _ => "unknown",
-        }
-    }
-}
-
 #[derive(Clone, Copy, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AuthPolicy {
@@ -62,11 +46,17 @@ pub struct SessionState {
     pub travelators: BTreeMap<String, Value>,
     pub welcome: Option<Value>,
     pub authenticated: bool,
-    pub permissions: Vec<String>,
+    pub voice_send_allowed: bool,
     pub admin_actions: Vec<Value>,
 }
 
 impl SessionState {
+    /// Spoken compass name supplied by this grid for the confirmed numeric bearing.
+    pub fn facing_label(&self) -> Option<&str> {
+        let heading = self.player.as_ref()?.facing_deg.to_string();
+        self.welcome.as_ref()?["uiDefinitions"]["facingLabels"][heading].as_str()
+    }
+
     /// A missing command or grant cannot open a server-backed session control.
     pub fn command_denial(&self, id: &str) -> Option<&str> {
         // The disconnected window still exposes its local playback settings and help.
@@ -103,11 +93,6 @@ impl SessionState {
             Some(Value::String(reason)) => Some(reason),
             _ => Some("This command is unavailable on this grid."),
         }
-    }
-
-    /// Use the current server-issued grants, including changes during a session.
-    pub fn permitted(&self, permission: &str) -> bool {
-        self.authenticated && self.permissions.iter().any(|grant| grant == permission)
     }
 
     /// Return whether the current server projection offers a builder category.
@@ -158,7 +143,8 @@ impl SessionState {
                         .cloned()
                         .unwrap_or_default();
                     self.authenticated = packet["auth"]["authenticated"].as_bool().unwrap_or(true);
-                    self.permissions = permissions(&packet["auth"]);
+                    self.voice_send_allowed =
+                        self.authenticated && packet["auth"]["voiceSendAllowed"] == true;
                     self.welcome = Some(packet.clone());
                 }
             }
@@ -168,7 +154,7 @@ impl SessionState {
             }
             "auth_result" => {
                 self.authenticated = packet["ok"].as_bool().unwrap_or(false);
-                self.permissions = permissions(packet);
+                self.voice_send_allowed = self.authenticated && packet["voiceSendAllowed"] == true;
                 self.admin_actions = if self.authenticated {
                     packet["adminMenuActions"]
                         .as_array()
@@ -184,6 +170,7 @@ impl SessionState {
             "auth_permissions" => {
                 if let Some(welcome) = self.welcome.as_mut() {
                     welcome["uiDefinitions"]["commandAccess"] = packet["commandAccess"].clone();
+                    welcome["uiDefinitions"]["checkpointUi"] = packet["checkpointUi"].clone();
                 }
                 if packet["userActions"].is_array()
                     && let Some(welcome) = self.welcome.as_mut()
@@ -196,7 +183,7 @@ impl SessionState {
                     welcome["uiDefinitions"]["builderCatalog"]["root"] =
                         packet["builderMenu"].clone();
                 }
-                self.permissions = permissions(packet);
+                self.voice_send_allowed = self.authenticated && packet["voiceSendAllowed"] == true;
                 self.admin_actions = if self.authenticated {
                     packet["adminMenuActions"]
                         .as_array()
@@ -209,6 +196,13 @@ impl SessionState {
             "command_access" => {
                 if let Some(welcome) = self.welcome.as_mut() {
                     welcome["uiDefinitions"]["commandAccess"] = packet["commandAccess"].clone();
+                }
+            }
+            "checkpoint_result" => {
+                if packet["checkpointUi"].is_object()
+                    && let Some(welcome) = self.welcome.as_mut()
+                {
+                    welcome["uiDefinitions"]["checkpointUi"] = packet["checkpointUi"].clone();
                 }
             }
             "update_position" | "teleport_complete" => {
@@ -276,16 +270,6 @@ impl SessionState {
     }
 }
 
-fn permissions(packet: &Value) -> Vec<String> {
-    packet["permissions"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .map(str::to_owned)
-        .collect()
-}
-
 fn upsert(map: &mut BTreeMap<String, Value>, value: &Value) -> Result<(), String> {
     let id = value["id"].as_str().ok_or("Server entity has no ID.")?;
     map.insert(id.to_owned(), value.clone());
@@ -302,6 +286,15 @@ fn remove(map: &mut BTreeMap<String, Value>, packet: &Value, field: &str) {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn heading_uses_the_label_for_the_confirmed_bearing() {
+        let mut state = SessionState::default();
+        state.apply(&json!({"type":"welcome","player":{"id":"self","x":0,"y":0,"z":0,"facingDeg":90,"acousticZoneId":"floor:0"},"uiDefinitions":{"facingLabels":{"90":"sunrise"}}})).unwrap();
+        assert_eq!(state.facing_label(), Some("sunrise"));
+        state.apply(&json!({"type":"update_position","id":"self","x":0,"y":0,"z":0,"facingDeg":135,"acousticZoneId":"floor:0"})).unwrap();
+        assert_eq!(state.facing_label(), None);
+    }
 
     #[test]
     fn command_grants_follow_welcome_quota_and_permission_updates() {
@@ -390,13 +383,13 @@ mod tests {
     #[test]
     fn replacement_clears_identity_permissions_and_every_world_projection() {
         let mut state = SessionState::default();
-        state.apply(&json!({"type":"welcome","player":{"id":"self","x":0,"y":0,"z":0,"facingDeg":0,"acousticZoneId":"floor:0"},"auth":{"authenticated":true,"permissions":["voice.send"]},"users":[{"id":"peer"}],"items":[{"id":"item"}],"platforms":[{"id":"platform"}],"structures":[{"id":"wall"}],"ambiances":[{"id":"ambiance"}],"regions":[{"id":"region"}],"travelators":[{"id":"belt"}]})).unwrap();
+        state.apply(&json!({"type":"welcome","player":{"id":"self","x":0,"y":0,"z":0,"facingDeg":0,"acousticZoneId":"floor:0"},"auth":{"authenticated":true,"voiceSendAllowed":true},"users":[{"id":"peer"}],"items":[{"id":"item"}],"platforms":[{"id":"platform"}],"structures":[{"id":"wall"}],"ambiances":[{"id":"ambiance"}],"regions":[{"id":"region"}],"travelators":[{"id":"belt"}]})).unwrap();
         state
             .apply(&json!({"type":"session_replaced","message":"Signed out."}))
             .unwrap();
         assert!(!state.authenticated);
         assert!(state.player.is_none());
-        assert!(state.permissions.is_empty());
+        assert!(!state.voice_send_allowed);
         assert!(state.admin_actions.is_empty());
         assert!(state.welcome.is_none());
         for map in [

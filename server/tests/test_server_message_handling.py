@@ -17,6 +17,7 @@ from app.models import (
     WelcomePacket,
     ItemUpsertPacket,
     BroadcastChatMessagePacket,
+    ChatSubmitResultPacket,
     BroadcastNicknamePacket,
     BroadcastPositionPacket,
     BroadcastTeleportCompletePacket,
@@ -200,25 +201,26 @@ window.CHGRID_CLIENT_REVISION = "R350";
 
 
 @pytest.mark.asyncio
-async def test_update_position_rejects_out_of_bounds(
+async def test_move_rejects_out_of_bounds(
     make_world,
 ) -> None:
     world = make_world(grid_size=41)
     server, transport = world.server, world.transport
     observer = world.join("observer", x=40, y=40)
-    client = world.join("tester", x=5, y=6, client_id="u1")
+    client = world.join("tester", x=0, y=6, client_id="u1")
 
     await server._handle_message(
-        client, json.dumps({"type": "update_position", "x": 200, "y": -5, "z": 0})
+        client, json.dumps({"type": "move", "dx": -1, "dy": 0})
     )
 
-    assert client.x == 5
+    assert client.x == 0
     assert client.y == 6
-    assert transport.packets_to(observer) == []
+    assert transport.packets_of_type(observer, BroadcastPositionPacket) == []
+    assert transport.last_packet_of_type(client, BroadcastPositionPacket).x == 0
 
 
 @pytest.mark.asyncio
-async def test_update_position_cannot_change_floor(
+async def test_move_cannot_change_floor(
     make_world,
 ) -> None:
     """Horizontal movement packets must preserve the server-owned floor."""
@@ -228,12 +230,12 @@ async def test_update_position_cannot_change_floor(
     client = world.join("tester", x=5, y=6, z=0, client_id="u1")
 
     await server._handle_message(
-        client, json.dumps({"type": "update_position", "x": 6, "y": 6, "z": 40})
+        client, json.dumps({"type": "move", "dx": 1, "dy": 0, "z": 40})
     )
 
-    assert (client.x, client.y, client.z) == (5, 6, 0)
+    assert (client.x, client.y, client.z) == (6, 6, 0)
     correction = transport.last_packet_of_type(client, BroadcastPositionPacket)
-    assert (correction.x, correction.y, correction.z) == (5, 6, 0)
+    assert (correction.x, correction.y, correction.z) == (6, 6, 0)
 
 
 @pytest.mark.asyncio
@@ -243,9 +245,7 @@ async def test_successful_movement_preserves_facing(make_world) -> None:
     observer = world.join("observer", x=40, y=40)
     client = world.join("tester", x=5, y=5, client_id="u1", facing_deg=225)
 
-    await server._handle_message(
-        client, json.dumps({"type": "update_position", "x": 6, "y": 6, "z": 0})
-    )
+    await server._handle_message(client, json.dumps({"type": "move", "dx": 1, "dy": 1}))
 
     assert client.facing_deg == 225
     position = transport.last_packet_of_type(observer, BroadcastPositionPacket)
@@ -269,9 +269,7 @@ async def test_blocked_movement_does_not_update_facing(make_world) -> None:
     client = world.join("tester", x=5, y=5, client_id="u1", facing_deg=270)
     server.structure_service.add_wall(client, preset_id="solid", direction="east")
 
-    await server._handle_message(
-        client, json.dumps({"type": "update_position", "x": 6, "y": 5, "z": 0})
-    )
+    await server._handle_message(client, json.dumps({"type": "move", "dx": 1, "dy": 0}))
 
     assert (client.x, client.y, client.facing_deg) == (5, 5, 270)
     correction = transport.last_packet_of_type(client, BroadcastPositionPacket)
@@ -279,7 +277,7 @@ async def test_blocked_movement_does_not_update_facing(make_world) -> None:
 
 
 @pytest.mark.asyncio
-async def test_update_facing_broadcasts_canonical_position(make_world) -> None:
+async def test_client_cannot_publish_an_absolute_heading(make_world) -> None:
     world = make_world(grid_size=41)
     server, transport = world.server, world.transport
     observer = world.join("observer", x=40, y=40)
@@ -289,11 +287,8 @@ async def test_update_facing_broadcasts_canonical_position(make_world) -> None:
         client, json.dumps({"type": "update_facing", "facingDeg": 135})
     )
 
-    assert client.facing_deg == 135
-    self_packet = transport.last_packet_of_type(client, BroadcastPositionPacket)
-    observer_packet = transport.last_packet_of_type(observer, BroadcastPositionPacket)
-    assert self_packet.facingDeg == 135
-    assert observer_packet.facingDeg == 135
+    assert client.facing_deg == 0
+    assert transport.packets_of_type(observer, BroadcastPositionPacket) == []
 
 
 @pytest.mark.asyncio
@@ -316,19 +311,13 @@ async def test_turn_applies_each_relative_request_and_wraps(make_world) -> None:
 
 
 @pytest.mark.asyncio
-async def test_update_facing_requires_authenticated_ready_client(make_world) -> None:
+async def test_turn_requires_authenticated_ready_client(make_world) -> None:
     world = make_world(grid_size=41)
     server, transport = world.server, world.transport
     unauthenticated = world.connect("unauthenticated", client_id="u1")
     pre_ready = world.connect("pre-ready", client_id="u2")
     pre_ready.authenticated = True
 
-    await server._handle_message(
-        unauthenticated, json.dumps({"type": "update_facing", "facingDeg": 90})
-    )
-    await server._handle_message(
-        pre_ready, json.dumps({"type": "update_facing", "facingDeg": 180})
-    )
     await server._handle_message(
         unauthenticated, json.dumps({"type": "turn", "direction": "right"})
     )
@@ -344,7 +333,7 @@ async def test_update_facing_requires_authenticated_ready_client(make_world) -> 
 
 
 @pytest.mark.asyncio
-async def test_update_facing_does_not_sync_carried_items(
+async def test_turn_does_not_sync_carried_items(
     make_world,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -363,15 +352,6 @@ async def test_update_facing_does_not_sync_carried_items(
     monkeypatch.setattr(server.item_runtime, "sync_carried_items", record_sync)
     transport.clear()
 
-    await server._handle_message(
-        client, json.dumps({"type": "update_facing", "facingDeg": 90})
-    )
-
-    assert sync_calls == []
-    assert (item.x, item.y, item.z) == (5, 5, 0)
-    assert transport.packets_of_type(observer, ItemUpsertPacket) == []
-
-    transport.clear()
     await server._handle_message(
         client, json.dumps({"type": "turn", "direction": "right"})
     )
@@ -1115,9 +1095,7 @@ async def test_all_carried_items_follow_movement_and_teleport(
         item.carrierId = client.id
         server.item_service.add_item(item)
 
-    await server._handle_message(
-        client, json.dumps({"type": "update_position", "x": 6, "y": 7, "z": 0})
-    )
+    await server._handle_message(client, json.dumps({"type": "move", "dx": 1, "dy": 1}))
     assert [(item.x, item.y, item.z) for item in items] == [(6, 7, 0), (6, 7, 0)]
 
     await _teleport_to_test_target(world, client, 10, 11, 0)
@@ -1953,7 +1931,7 @@ async def test_admin_user_delete_requires_permission(
     )
 
     await server._handle_message(
-        client, json.dumps({"type": "admin_user_delete", "username": "alpha"})
+        client, json.dumps({"type": "admin_user_delete", "userId": "2"})
     )
 
     assert transport.packets_to(client)
@@ -2044,7 +2022,9 @@ async def test_admin_user_delete_calls_auth_service(
     calls: list[tuple[str, str | None]] = []
 
     monkeypatch.setattr(
-        server.auth_service, "get_user_id_by_username", lambda _username: None
+        server.auth_service,
+        "get_user_by_id",
+        lambda _id: SimpleNamespace(username="alpha"),
     )
 
     def fake_delete_user(username: str, *, actor_user_id: str | None = None) -> str:
@@ -2054,7 +2034,7 @@ async def test_admin_user_delete_calls_auth_service(
     monkeypatch.setattr(server.auth_service, "delete_user", fake_delete_user)
 
     await server._handle_message(
-        client, json.dumps({"type": "admin_user_delete", "username": "alpha"})
+        client, json.dumps({"type": "admin_user_delete", "userId": "2"})
     )
 
     assert calls == [("alpha", "1")]
@@ -2133,9 +2113,7 @@ async def test_wall_contact_broadcasts_world_sound(
     client = world.join("tester", x=5, y=5, client_id="u1")
     server.structure_service.add_wall(client, preset_id=preset_id, direction="east")
 
-    await server._handle_message(
-        client, json.dumps({"type": "update_position", "x": 6, "y": 5, "z": 0})
-    )
+    await server._handle_message(client, json.dumps({"type": "move", "dx": 1, "dy": 0}))
 
     assert client.x == expected_x
     sound = transport.last_packet_of_type(observer, WorldSoundPacket)
@@ -2145,7 +2123,7 @@ async def test_wall_contact_broadcasts_world_sound(
 
 
 @pytest.mark.asyncio
-async def test_update_position_enforces_cumulative_budget_per_tick(
+async def test_move_enforces_cumulative_budget_per_tick(
     make_world,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -2160,21 +2138,15 @@ async def test_update_position_enforces_cumulative_budget_per_tick(
     monkeypatch.setattr(server.item_service, "now_ms", lambda: fixed_now)
 
     # First 1-step move in this tick: allowed.
-    await server._handle_message(
-        client, json.dumps({"type": "update_position", "x": 6, "y": 5, "z": 0})
-    )
+    await server._handle_message(client, json.dumps({"type": "move", "dx": 1, "dy": 0}))
     # Second 1-step move in the same tick: allowed (budget now exhausted at 2).
-    await server._handle_message(
-        client, json.dumps({"type": "update_position", "x": 7, "y": 5, "z": 0})
-    )
+    await server._handle_message(client, json.dumps({"type": "move", "dx": 1, "dy": 0}))
     # Third 1-step move in the same tick: must be rejected.
-    await server._handle_message(
-        client, json.dumps({"type": "update_position", "x": 8, "y": 5, "z": 0})
-    )
+    await server._handle_message(client, json.dumps({"type": "move", "dx": 1, "dy": 0}))
 
     assert client.x == 7
     assert client.y == 5
-    assert len(transport.packets_to(observer)) == 2
+    assert len(transport.packets_of_type(observer, BroadcastPositionPacket)) == 2
 
 
 @pytest.mark.asyncio
@@ -2244,7 +2216,7 @@ async def test_teleport_preserves_facing(make_world) -> None:
 
 
 @pytest.mark.asyncio
-async def test_update_position_rate_reject_sends_self_correction(
+async def test_move_rate_reject_sends_self_correction(
     make_world,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -2257,17 +2229,16 @@ async def test_update_position_rate_reject_sends_self_correction(
     fixed_now = 10_000
     monkeypatch.setattr(server.item_service, "now_ms", lambda: fixed_now)
 
-    # 2-tile move exceeds per-window budget and should be rejected with correction.
-    await server._handle_message(
-        client, json.dumps({"type": "update_position", "x": 7, "y": 5, "z": 0})
-    )
+    await server._handle_message(client, json.dumps({"type": "move", "dx": 1, "dy": 0}))
+    transport.clear()
+    await server._handle_message(client, json.dumps({"type": "move", "dx": 1, "dy": 0}))
 
-    assert client.x == 5
+    assert client.x == 6
     assert client.y == 5
     assert transport.packets_to(client)
     correction = transport.last_packet_of_type(client, BroadcastPositionPacket)
     assert correction.id == "u1"
-    assert correction.x == 5
+    assert correction.x == 6
     assert correction.y == 5
 
 
@@ -2280,12 +2251,20 @@ async def test_chat_me_command_broadcasts_action(
     client = world.join("Tester", permissions={"chat.send"}, client_id="u1")
 
     await server._handle_message(
-        client, json.dumps({"type": "chat_message", "message": "/Me waves hello"})
+        client,
+        json.dumps(
+            {
+                "type": "chat_submit",
+                "requestId": "test-chat",
+                "message": "/Me waves hello",
+            }
+        ),
     )
 
     assert len(transport.packets_to(observer)) == 1
     packet = transport.last_packet_of_type(observer, BroadcastChatMessagePacket)
-    assert transport.packets_to(client) == [packet]
+    assert transport.packets_of_type(client, BroadcastChatMessagePacket) == [packet]
+    assert transport.last_packet_of_type(client, ChatSubmitResultPacket).ok
     assert packet.action is True
     assert packet.system is False
     assert packet.message == "Tester waves hello"
@@ -2303,11 +2282,13 @@ async def test_chat_up_command_sends_sender_only(
     monkeypatch.setattr(server, "_format_uptime", lambda: "1h 2m 3s")
 
     await server._handle_message(
-        client, json.dumps({"type": "chat_message", "message": "/UP"})
+        client,
+        json.dumps({"type": "chat_submit", "requestId": "test-chat", "message": "/UP"}),
     )
 
     assert transport.packets_to(observer) == []
-    assert len(transport.packets_to(client)) == 1
+    assert len(transport.packets_of_type(client, BroadcastChatMessagePacket)) == 1
+    assert transport.last_packet_of_type(client, ChatSubmitResultPacket).ok
     packet = transport.last_packet_of_type(client, BroadcastChatMessagePacket)
     assert packet.system is True
     assert packet.message == "Server uptime: 1h 2m 3s"
@@ -2322,7 +2303,10 @@ async def test_chat_command_requires_leading_slash(
     client = world.join("Tester", permissions={"chat.send"}, client_id="u1")
 
     await server._handle_message(
-        client, json.dumps({"type": "chat_message", "message": " /up"})
+        client,
+        json.dumps(
+            {"type": "chat_submit", "requestId": "test-chat", "message": " /up"}
+        ),
     )
 
     assert len(transport.packets_to(observer)) == 1
@@ -2342,11 +2326,15 @@ async def test_chat_version_command_is_sender_only(
     server.server_version = "2026.02.27 R293"
 
     await server._handle_message(
-        client, json.dumps({"type": "chat_message", "message": "/version"})
+        client,
+        json.dumps(
+            {"type": "chat_submit", "requestId": "test-chat", "message": "/version"}
+        ),
     )
 
     assert transport.packets_to(observer) == []
-    assert len(transport.packets_to(client)) == 1
+    assert len(transport.packets_of_type(client, BroadcastChatMessagePacket)) == 1
+    assert transport.last_packet_of_type(client, ChatSubmitResultPacket).ok
     packet = transport.last_packet_of_type(client, BroadcastChatMessagePacket)
     assert packet.system is True
     assert packet.message == "Server version: 2026.02.27 R293"
@@ -2366,7 +2354,14 @@ async def test_chat_reboot_requires_permission(
     )
 
     await server._handle_message(
-        client, json.dumps({"type": "chat_message", "message": "/reboot patching"})
+        client,
+        json.dumps(
+            {
+                "type": "chat_submit",
+                "requestId": "test-chat",
+                "message": "/reboot patching",
+            }
+        ),
     )
 
     assert transport.packets_to(client)
@@ -2399,7 +2394,14 @@ async def test_chat_reboot_schedules_and_broadcasts_message(
     )
 
     await server._handle_message(
-        client, json.dumps({"type": "chat_message", "message": "/reboot maintenance"})
+        client,
+        json.dumps(
+            {
+                "type": "chat_submit",
+                "requestId": "test-chat",
+                "message": "/reboot maintenance",
+            }
+        ),
     )
 
     assert len(transport.packets_to(observer)) == 1
@@ -2428,11 +2430,19 @@ async def test_chat_reboot_already_in_progress_sends_sender_only_notice(
     )
 
     await server._handle_message(
-        client, json.dumps({"type": "chat_message", "message": "/reboot maintenance"})
+        client,
+        json.dumps(
+            {
+                "type": "chat_submit",
+                "requestId": "test-chat",
+                "message": "/reboot maintenance",
+            }
+        ),
     )
 
     assert transport.packets_to(observer) == []
-    assert len(transport.packets_to(client)) == 1
+    assert len(transport.packets_of_type(client, BroadcastChatMessagePacket)) == 1
+    assert transport.last_packet_of_type(client, ChatSubmitResultPacket).ok
     packet = transport.last_packet_of_type(client, BroadcastChatMessagePacket)
     assert packet.system is True
     assert packet.message == "Server reboot already in progress."
@@ -2487,9 +2497,7 @@ async def test_rapid_move_intents_accumulate_and_correct_at_budget(
     positions = world.transport.packets_of_type(client, BroadcastPositionPacket)
     assert [(p.x, p.y) for p in positions] == [(6, 5), (7, 5), (7, 5)]
     assert len(world.transport.packets_of_type(observer, BroadcastPositionPacket)) == 2
-    await server._handle_message(
-        client, json.dumps({"type": "update_position", "x": 8, "y": 5, "z": 0})
-    )
+    await server._handle_message(client, json.dumps({"type": "move", "dx": 1, "dy": 0}))
     assert client.x == 7
 
 
@@ -2544,11 +2552,10 @@ async def test_move_intent_preserves_existing_collision_guards(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("blocking", [False, True])
-@pytest.mark.parametrize("intent", [False, True])
-async def test_move_contact_sound_reaches_only_non_predicting_mover(
-    make_world, blocking, intent
+async def test_move_contact_sound_reaches_actor_and_observer(
+    make_world, blocking
 ) -> None:
-    """Intent clients hear canonical wall sounds; legacy clients retain local cues."""
+    """Every listener receives the same server-selected contact sound."""
     world = make_world(
         structure_presets={
             "wall": {
@@ -2563,12 +2570,24 @@ async def test_move_contact_sound_reaches_only_non_predicting_mover(
     client = world.join("walker", x=5, y=5)
     observer = world.join("observer")
     world.server.structure_service.add_wall(client, preset_id="wall", direction="east")
-    packet = (
-        {"type": "move", "dx": 1, "dy": 0}
-        if intent
-        else {"type": "update_position", "x": 6, "y": 5, "z": 0}
-    )
+    packet = {"type": "move", "dx": 1, "dy": 0}
     await world.server._handle_message(client, json.dumps(packet))
-    assert len(world.transport.packets_of_type(client, WorldSoundPacket)) == int(intent)
-    assert len(world.transport.packets_of_type(observer, WorldSoundPacket)) == 1
+    assert [
+        p.sound for p in world.transport.packets_of_type(client, WorldSoundPacket)
+    ].count("/sounds/wall.ogg") == 1
+    assert [
+        p.sound for p in world.transport.packets_of_type(observer, WorldSoundPacket)
+    ].count("/sounds/wall.ogg") == 1
     assert len(world.transport.packets_of_type(client, BroadcastPositionPacket)) == 1
+
+
+@pytest.mark.asyncio
+async def test_zero_step_publishes_no_movement_or_landing(world):
+    actor = world.join("Walker")
+    observer = world.join("Listener")
+    for relative in [False, True]:
+        await world.server._handle_message(
+            actor, json.dumps(dict(type="move", dx=0, dy=0, relativeToFacing=relative))
+        )
+    assert not world.transport.packets_to(actor)
+    assert not world.transport.packets_to(observer)

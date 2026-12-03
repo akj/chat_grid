@@ -25,10 +25,6 @@ pub(super) fn rebase_draft(
     true
 }
 
-pub(super) fn managed(item: &Value) -> bool {
-    item["editorFields"].is_array()
-}
-
 pub(super) fn value(item: &Value, key: &str) -> Option<Value> {
     item["editorFields"]
         .as_array()?

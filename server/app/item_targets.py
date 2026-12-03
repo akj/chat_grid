@@ -7,6 +7,18 @@ from .item_geometry import nearest_item_cell
 from .models import WorldItem
 
 
+def items_at_position(
+    items: Iterable[WorldItem], position: tuple[int, int, int]
+) -> list[WorldItem]:
+    """Return placed items at a map cell in canonical world insertion order."""
+    x, y, z = position
+    return [
+        item
+        for item in items
+        if item.carrierId is None and nearest_item_cell(item, x, y, z) == (x, y)
+    ]
+
+
 def nearby_items(
     items: Iterable[WorldItem], actor: ClientConnection
 ) -> list[WorldItem]:

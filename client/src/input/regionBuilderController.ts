@@ -3,9 +3,9 @@ import { handleMenuRowKey, restoreMenuRowIndex } from './listController';
 import { parseCoordinate } from './coordinateControls';
 import { compareBuilderSortKeys } from './builderSort';
 import { getEditSessionAction } from './editSession';
-import { builderCategoryPresent, builderField, builderRows } from './builderDefinitions';
+import { builderCategoryPresent, builderField, builderRows, builderListEntry } from './builderDefinitions';
 import type { BuilderField } from '../state/builderCatalog';
-import { applyNumericPropertyKey, describePropertyHelp, formatPropertyRow, formatPropertyValue, propertyOperation } from './propertyControls';
+import { applyNumericPropertyKey, describePropertyHelp, formatPropertyRow, formatPropertyValue, propertyOperation, validateTextPropertyInput } from './propertyControls';
 import type { NamedRegion } from '../state/gameState';
 import type { RelativePropertyOperation } from '../network/protocol';
 import type { WorldBuilderDeps } from './worldBuilderController';
@@ -41,7 +41,7 @@ export function createRegionBuilderController(deps: WorldBuilderDeps, onBack: ()
   }
 
   function setField(field: Exclude<Action, 'delete'>, value: string | number | boolean | undefined, expectedRevision = selectedId ? deps.state.regions.get(selectedId)?.editor?.revision : undefined, operation?: RelativePropertyOperation): void {
-    if (!selectedId || regionRequests.pending) return;
+    if (!selectedId || !expectedRevision || regionRequests.pending) return;
     const requestId = regionRequests.begin('update', selectedId, field);
     deps.send({ type: 'region_update', regionId: selectedId, requestId, field,
       ...(operation ? { operation } : { value }), expectedRevision });
@@ -106,10 +106,6 @@ export function createRegionBuilderController(deps: WorldBuilderDeps, onBack: ()
     deps.announceMenuEntry(region.name, actionEntries(region)[0].label);
   }
 
-  function label(region: NamedRegion): string {
-    return `${region.name}, ${region.startX}, ${region.startY} to ${region.endX}, ${region.endY}, elevation ${region.floorZ}`;
-  }
-
   function refreshList(focusId = regions[listIndex - 1]?.id): void {
     regions = [...deps.state.regions.values()].sort((left, right) => compareBuilderSortKeys(left.sortKey ?? left.id, right.sortKey ?? right.id));
     if (focusId !== undefined && regions.length > 0) {
@@ -120,7 +116,7 @@ export function createRegionBuilderController(deps: WorldBuilderDeps, onBack: ()
   function listEntries() {
     return [
       definition('add'),
-      ...regions.map((region) => ({ label: label(region), tooltip: 'Press Enter to edit this region.' })),
+      ...regions.map(builderListEntry),
     ];
   }
 
@@ -211,14 +207,16 @@ export function createRegionBuilderController(deps: WorldBuilderDeps, onBack: ()
         deps.state.mode = 'worldBuilderRegionEdit';
         deps.updateStatus(`Edit ${definition(entry.id).label.toLowerCase()}: ${deps.state.nicknameInput}`);
       } else if (entry.id === 'delete') {
+        const expectedRevision = region.editor?.revision;
+        if (!expectedRevision) return;
         deps.openConfirmation({
-          prompt: `Delete ${region.name}?`,
+          prompt: definition('delete').confirmation ?? definition('delete').label,
           onConfirm: () => {
             if (editorSession !== regionRequests.session) return;
             if (!allowed() || !current()) return;
             deleting = true;
             deps.state.mode = 'worldBuilderRegionActions';
-            sendRegion({ type: 'region_delete', regionId: region.id, expectedRevision: region.editor?.revision });
+            sendRegion({ type: 'region_delete', regionId: region.id, expectedRevision });
           },
           onCancel: () => {
             if (editorSession !== regionRequests.session) return;
@@ -250,8 +248,7 @@ export function createRegionBuilderController(deps: WorldBuilderDeps, onBack: ()
       const raw = deps.state.nicknameInput.trim();
       const row = definition(editing);
       const parsed = row.valueType === 'number' ? parseCoordinate(row.label, raw, row)
-        : raw.length > 0 && raw.length <= maxLength() ? { ok: true as const, value: raw }
-          : { ok: false as const, message: `${row.label} must contain 1 to ${maxLength()} characters.` };
+        : validateTextPropertyInput(row.label, raw, row);
       if (!parsed.ok) { deps.updateStatus(parsed.message); deps.cancel(); return; }
       setField(editing, parsed.value, editingRevision);
       deps.setReplaceTextOnNextType(false);

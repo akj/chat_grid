@@ -115,19 +115,7 @@ pub(super) fn rows(app: &App, screen: &Screen) -> Option<Vec<Row>> {
             let mut platforms = app.state.platforms.values().collect::<Vec<_>>();
             platforms.sort_by(|a, b| browser::compare_builder_sort_keys(a, b));
             for platform in platforms {
-                rows.push(browser::row(
-                    browser::text(platform, "id"),
-                    format!(
-                        "{}, {}, {} to {}, {}, elevation {}",
-                        browser::text(platform, "name"),
-                        platform["startX"],
-                        platform["startY"],
-                        platform["endX"],
-                        platform["endY"],
-                        platform["z"]
-                    ),
-                    "Enter edits this platform.",
-                ));
+                rows.push(browser::builder_list_row(platform));
             }
             Some(rows)
         }
@@ -288,8 +276,8 @@ impl App {
                 } else if selected == "delete" {
                     if let Some(id) = id {
                         self.request_dialog(dialogs::Request::Confirm {
-                            title: "Delete platform?".into(),
-                            message: "Delete this platform?".into(),
+                            title: browser::text(&descriptor(self, selected), "label").into(),
+                            message: browser::text(&descriptor(self, selected), "confirmation").into(),
                             packet: json!({"type":"platform_delete","platformId":id,"expectedRevision":current(self).map(|p| p["editor"]["revision"].clone())}),
                             close: true,
                         });

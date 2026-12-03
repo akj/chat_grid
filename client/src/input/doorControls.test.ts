@@ -8,12 +8,10 @@ sharedDoorFields.find(row => row.id === 'pin')!.pinPolicy = sharedPinPolicy;
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createDoorControls } from './doorControls';
 import {
-  adjacentDoors,
-  adjacentWallDescriptions,
-  landingDoorLabels,
   wallAcousticMixBetween,
 } from '../state/structureGeometry';
 import type { WallStructure } from '../state/gameState';
+import type { DoorActionTarget } from '../state/doorActions';
 import type { OptionSelectorRequest } from './optionSelector';
 
 const wall: WallStructure = {
@@ -47,6 +45,12 @@ const wall: WallStructure = {
   ],
 };
 
+const doorTarget: DoorActionTarget = {
+  structureId: 'w', doorId: 'd', revision: 4, direction: 'north',
+  label: 'Studio, north', discoveryLabel: 'Door north (Studio)',
+  secondaryLabel: 'Unlock Studio, north',
+};
+
 afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
@@ -65,6 +69,11 @@ describe('door controls', () => {
       focusGrid: vi.fn(), cue: vi.fn(), keypadSound: vi.fn().mockResolvedValue(undefined),
     });
     controls.edit(wall, vi.fn());
+    controls.handleAuthoringResult({
+      type: 'builder_authoring_result', requestId: sendBuilder.mock.lastCall![0].requestId,
+      kind: 'wall', action: 'inspect', ok: true, message: '',
+      entity: { ...wall, doorActions: [{ id: 'add', label: 'Grid add door', tooltip: 'Grid creation help' }] },
+    });
     choose.mock.lastCall![0].onSelect('add');
     expect(sendBuilder.mock.lastCall![0]).toMatchObject({ kind: 'wall', action: 'inspect', targetId: wall.id });
     controls.handleAuthoringResult({
@@ -93,7 +102,7 @@ describe('door controls', () => {
       getWall: () => wall, choose: vi.fn(), confirm: vi.fn(), status, normal: vi.fn(),
       focusGrid: vi.fn(), cue: vi.fn(), keypadSound: vi.fn().mockResolvedValue(undefined),
     });
-    controls.use(adjacentDoors([wall], 1, 1, 0)[0], true);
+    controls.use(doorTarget, true);
     const result = {
       type: 'door_action_result', action: 'unlock', ok: true, message: 'Enter grid PIN.',
       structureId: wall.id, doorId: 'd', requestId: send.mock.lastCall![0].requestId,
@@ -136,25 +145,11 @@ describe('door controls', () => {
     expect(status).toHaveBeenLastCalledWith('The door changed. Try again.');
   });
 
-  it('names doors on each reachable edge from the landing square', () => {
-    const crossing: WallStructure = { ...wall, orientation: 'vertical', startX: 2, startY: 0,
-      doors: [{ ...wall.doors![0], title: 'Door', isOpen: true }] };
-    expect(landingDoorLabels([wall, crossing], 1, 1, 0)).toEqual(['Door north (Studio)', 'Door east']);
-    expect(landingDoorLabels([wall, crossing], 2, 1, 0)).toEqual(['Door west']);
-    expect(landingDoorLabels([wall, crossing], 1, 2, 0)).toEqual(['Door south (Studio)']);
-    expect(landingDoorLabels([wall, crossing], 1, 1, 40)).toEqual([]);
-  });
-
-  it('uses the approach side and acoustics of the selected edge', () => {
-    const [protectedSide] = adjacentDoors([wall], 1, 1, 0);
-    expect(protectedSide).toMatchObject({ direction: 'north' });
-    expect(adjacentDoors([wall], 1, 2, 0)[0]).toMatchObject({ direction: 'south' });
-    expect(adjacentDoors([wall], 1, 2, 40)).toEqual([]);
-    expect(adjacentWallDescriptions([wall], 1, 1, 0)).toEqual(['Studio, north, closed, locked']);
+  it('interpolates acoustics from the published door state', () => {
     const listener = { x: 1, y: 1, z: 0 };
     const source = { x: 1, y: 2, z: 0 };
     expect(wallAcousticMixBetween([wall], listener, source).gain).toBe(wall.soundTransmission);
-    const opened = { ...wall, doors: [{ ...protectedSide.door, isOpen: true }] };
+    const opened = { ...wall, doors: [{ ...wall.doors![0], isOpen: true }] };
     expect(wallAcousticMixBetween([opened], listener, source).gain).toBe(1);
   });
 
@@ -181,7 +176,7 @@ describe('door controls', () => {
       cue: vi.fn(),
       keypadSound,
     });
-    const [target] = adjacentDoors([wall], 1, 1, 0);
+    const target = doorTarget;
     controls.use(target, false);
     expect(send.mock.lastCall?.[0]).toMatchObject({ action: 'interact', manualLock: false });
     const result = {
@@ -212,7 +207,7 @@ describe('door controls', () => {
     await vi.advanceTimersByTimeAsync(1);
     expect(keypadSound.mock.lastCall).toEqual([ok ? 'keypad_good' : 'keypad_bad']);
     if (!ok) return;
-    controls.use({ ...target, door: { ...target.door, isLocked: false } }, false);
+    controls.use({ ...target, revision: target.revision + 1 }, false);
     expect(send.mock.lastCall?.[0]).toMatchObject({ action: 'interact', manualLock: false });
   });
 });
@@ -230,7 +225,7 @@ function interactionSetup() {
     getWall: () => wall, choose: vi.fn(), confirm: vi.fn(), normal: () => { mode = 'normal'; },
     focusGrid: vi.fn(),  cue: vi.fn(), keypadSound: vi.fn().mockResolvedValue(undefined),
   });
-  const [target] = adjacentDoors([wall], 1, 1, 0);
+  const target = doorTarget;
   const begin = (requestId: string, keypadSessionId: string) => controls.result({
     type: 'door_action_result', action: 'open', ok: true, message: 'Enter PIN.',
     structureId: 'w', doorId: 'd', requestId, keypadSessionId, keypadActive: true, keypadPolicy: sharedPinPolicy, keypadAction: 'unlock',
@@ -239,12 +234,22 @@ function interactionSetup() {
 }
 
 describe('authoritative door intent', () => {
+  it('binds Escape before the opening reply to that exact interaction request', () => {
+    const { controls, target, send } = interactionSetup();
+    controls.use(target, false);
+    const opening = send.mock.lastCall![0].requestId;
+    controls.handleKeypadInput('Escape', 'Escape');
+    expect(send.mock.lastCall![0]).toMatchObject({ action: 'keypad_cancel', interactionRequestId: opening });
+  });
+
   it.each([true, false])('sends manualLock=%s without resolving door state locally', (manualLock) => {
     const { controls, target, send } = interactionSetup();
     for (const isOpen of [true, false]) for (const isLocked of [true, false]) {
-      controls.use({ ...target, door: { ...target.door, isOpen, isLocked } }, manualLock);
+      Object.assign(wall.doors![0], { isOpen, isLocked });
+      controls.use(target, manualLock);
       expect(send.mock.lastCall?.[0]).toMatchObject({ action: 'interact', manualLock, revision: 4 });
     }
+    Object.assign(wall.doors![0], { isOpen: false, isLocked: true });
     controls.close();
   });
 

@@ -17,7 +17,7 @@ import time
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
 
-from .names import normalize_nickname, normalize_username
+from .names import ROLE_NAME_MAX_LENGTH, normalize_nickname, normalize_username
 
 
 SESSION_TTL_MS = 14 * 24 * 60 * 60 * 1000
@@ -319,6 +319,7 @@ class AuthService:
                 "name": str(row["name"]),
                 "isSystem": bool(int(row["is_system"])),
                 "deleteAction": self.role_delete_action(str(row["name"])),
+                "permissionEditDenial": self.permission_edit_denial(str(row["name"])),
                 "userCount": int(row["user_count"]),
                 "permissions": sorted(
                     list(permissions_by_role.get(int(row["id"]), set()))
@@ -326,6 +327,11 @@ class AuthService:
             }
             for row in rows
         ]
+
+    @staticmethod
+    def permission_edit_denial(role_name: str) -> str | None:
+        """Explain why the selected role's permission values are read-only."""
+        return "Admin role permissions are locked on." if role_name == "admin" else None
 
     def role_delete_action(self, role_name: str) -> dict[str, str]:
         """Return the shared presentation and availability for deleting a role."""
@@ -381,8 +387,8 @@ class AuthService:
         """Set one assignment idempotently without replacing concurrent edits."""
 
         normalized_role = self._normalize_role_name(role_name)
-        if normalized_role == "admin":
-            raise AuthError("Admin role permissions are locked on.")
+        if denial := self.permission_edit_denial(normalized_role):
+            raise AuthError(denial)
         role_row = self._db_fetchone(
             "SELECT id, name FROM roles WHERE name = ?", (normalized_role,)
         )
@@ -496,20 +502,10 @@ class AuthService:
         if user_row is None:
             raise AuthError("User not found.")
 
-        current_role = str(user_row["role_name"])
-        if (
-            current_role == "admin"
-            and normalized_role != "admin"
-            and self._active_admin_count() <= 1
+        if normalized_role != "admin" and self.is_last_active_admin(
+            str(user_row["role_name"]), str(user_row["status"])
         ):
             raise AuthError("Cannot change role for the last active admin.")
-        if actor_user_id is not None and str(user_row["id"]) == str(actor_user_id):
-            if (
-                current_role == "admin"
-                and normalized_role != "admin"
-                and self._active_admin_count() <= 1
-            ):
-                raise AuthError("Cannot self-demote the last active admin.")
 
         self._db_execute(
             "UPDATE users SET role_id = ?, updated_at_ms = ? WHERE id = ?",
@@ -536,13 +532,8 @@ class AuthService:
         )
         if user_row is None:
             raise AuthError("User not found.")
-        current_status = str(user_row["status"])
-        current_role = str(user_row["role_name"])
-        if (
-            current_role == "admin"
-            and current_status == "active"
-            and normalized_status != "active"
-            and self._active_admin_count() <= 1
+        if normalized_status != "active" and self.is_last_active_admin(
+            str(user_row["role_name"]), str(user_row["status"])
         ):
             raise AuthError("Cannot disable the last active admin.")
         self._db_execute(
@@ -570,23 +561,10 @@ class AuthService:
         if user_row is None:
             raise AuthError("User not found.")
         user_id = int(user_row["id"])
-        current_status = str(user_row["status"])
-        current_role = str(user_row["role_name"])
-        if (
-            current_role == "admin"
-            and current_status == "active"
-            and self._active_admin_count() <= 1
+        if self.is_last_active_admin(
+            str(user_row["role_name"]), str(user_row["status"])
         ):
             raise AuthError("Cannot delete the last active admin.")
-        if actor_user_id is not None and str(user_id) == str(actor_user_id):
-            if (
-                current_role == "admin"
-                and current_status == "active"
-                and self._active_admin_count() <= 1
-            ):
-                raise AuthError(
-                    "Cannot delete your own account while you are the last active admin."
-                )
         self._db_execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
         self._db_execute("DELETE FROM user_state WHERE user_id = ?", (user_id,))
         self._db_execute("DELETE FROM users WHERE id = ?", (user_id,))
@@ -1272,6 +1250,12 @@ class AuthService:
             )
         return permissions_by_role
 
+    def is_last_active_admin(self, role: str, status: str) -> bool:
+        """Use the same last-admin protection for target offers and writes."""
+        return (
+            role == "admin" and status == "active" and self._active_admin_count() <= 1
+        )
+
     def _active_admin_count(self) -> int:
         """Return count of active users currently assigned admin role."""
 
@@ -1418,8 +1402,10 @@ class AuthService:
 
         if not role_name:
             raise AuthError("Role name is required.")
-        if len(role_name) > 32:
-            raise AuthError("Role name must be 32 characters or fewer.")
+        if len(role_name) > ROLE_NAME_MAX_LENGTH:
+            raise AuthError(
+                f"Role name must be {ROLE_NAME_MAX_LENGTH} characters or fewer."
+            )
         if ROLE_NAME_PATTERN.fullmatch(role_name) is None:
             raise AuthError(
                 "Role name may include lowercase letters, numbers, underscores, and dashes only."

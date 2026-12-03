@@ -10,8 +10,56 @@ import pytest
 
 import app.server as server_module
 from app.models import CheckpointResultPacket, WorldRestoredPacket
+from app.checkpoint_ui import checkpoint_ui
 
 from .conftest import World
+
+
+def test_shared_checkpoint_catalog_owns_order_choices_and_label_constraints():
+    cases = json.loads(
+        (
+            Path(__file__).parents[2] / "client/src/input/checkpointUi.fixture.json"
+        ).read_text()
+    )
+    for name, grants in [
+        ("all", {"capture", "view", "restore"}),
+        ("viewOnly", {"view"}),
+        ("captureOnly", {"capture"}),
+        ("none", set()),
+    ]:
+        assert (
+            checkpoint_ui({f"world.checkpoint.{grant}" for grant in grants})
+            == cases[name]
+        )
+
+
+async def test_restore_rechecks_permission_after_preview_and_returns_current_choices(
+    make_world, tmp_path
+):
+    world = make_world(state_file=tmp_path / "items.json")
+    actor = world.join("Builder")
+    saved = await request(world, actor, "capture", label="Safe point")
+    assert saved.ok and saved.checkpoints
+    checkpoint = saved.checkpoints[0]
+    assert checkpoint.displayLabel.startswith("Safe point")
+    preview = await request(world, actor, "preview", checkpointId=checkpoint.id)
+    assert preview.ok and preview.preview
+    assert preview.preview.confirmationPrompt.startswith(
+        "Restore Safe point for everyone?"
+    )
+    actor.permissions.discard("world.checkpoint.restore")
+    denied = await request(
+        world,
+        actor,
+        "restore",
+        checkpointId=checkpoint.id,
+        worldRevision=preview.preview.worldRevision,
+    )
+    assert not denied.ok
+    assert denied.checkpointUi is not None
+    assert not denied.checkpointUi["pages"]["confirm"]
+    assert [row["id"] for row in denied.checkpointUi["pages"]["preview"]] == ["summary"]
+    assert not world.transport.packets_of_type(actor, WorldRestoredPacket)
 
 
 async def request(

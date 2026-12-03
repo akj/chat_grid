@@ -16,27 +16,16 @@ def test_teleport_intent_accepts_targets_and_rejects_absolute_completion() -> No
         )
 
 
-def test_update_position_validates() -> None:
-    adapter: TypeAdapter[ClientPacket] = TypeAdapter(ClientPacket)
-    packet = adapter.validate_python(
-        {"type": "update_position", "x": 10, "y": 12, "z": 0}
-    )
-    assert packet.type == "update_position"
-
-
-def test_update_facing_accepts_only_canonical_headings() -> None:
-    adapter: TypeAdapter[ClientPacket] = TypeAdapter(ClientPacket)
-
-    packet = adapter.validate_python({"type": "update_facing", "facingDeg": 315})
-
-    assert packet.type == "update_facing"
-    assert packet.facingDeg == 315
-    for value in (-1, 1, 90.5, 360):
-        try:
-            adapter.validate_python({"type": "update_facing", "facingDeg": value})
-        except ValidationError:
-            continue
-        assert False, f"heading {value!r} should fail validation"
+@pytest.mark.parametrize(
+    "packet",
+    [
+        {"type": "update_position", "x": 1, "y": 1, "z": 0},
+        {"type": "update_facing", "facingDeg": 315},
+    ],
+)
+def test_clients_cannot_publish_absolute_pose(packet) -> None:
+    with pytest.raises(ValidationError):
+        TypeAdapter(ClientPacket).validate_python(packet)
 
 
 def test_turn_validates_relative_direction() -> None:
@@ -68,11 +57,21 @@ def test_item_add_accepts_piano_type() -> None:
 def test_item_piano_recording_packet_validates() -> None:
     adapter: TypeAdapter[ClientPacket] = TypeAdapter(ClientPacket)
     packet = adapter.validate_python(
-        {"type": "item_piano_recording", "itemId": "p1", "action": "toggle_record"}
+        {
+            "type": "item_piano_recording",
+            "itemId": "p1",
+            "sessionId": "opening",
+            "action": "toggle_record",
+        }
     )
     assert packet.type == "item_piano_recording"
     stop_packet = adapter.validate_python(
-        {"type": "item_piano_recording", "itemId": "p1", "action": "stop_record"}
+        {
+            "type": "item_piano_recording",
+            "itemId": "p1",
+            "sessionId": "opening",
+            "action": "stop_record",
+        }
     )
     assert stop_packet.type == "item_piano_recording"
 
@@ -99,7 +98,7 @@ def test_item_hand_packets_validate() -> None:
 
 def test_admin_user_delete_packet_validates() -> None:
     adapter: TypeAdapter[ClientPacket] = TypeAdapter(ClientPacket)
-    packet = adapter.validate_python({"type": "admin_user_delete", "username": "alpha"})
+    packet = adapter.validate_python({"type": "admin_user_delete", "userId": "2"})
     assert packet.type == "admin_user_delete"
 
 

@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from app.builder_authoring import revision
 from app.models import RegionActionResultPacket, RegionUpsertPacket
 from app.region_service import RegionError, RegionService
 
@@ -62,10 +63,27 @@ async def test_region_packets_enforce_permission_and_broadcast(world) -> None:
     )
     await world.server._handle_message(
         builder,
-        json.dumps({"type": "region_update", "regionId": region.id, "name": "Studio"}),
+        json.dumps(
+            dict(
+                type="region_update",
+                regionId=region.id,
+                field="name",
+                value="Studio",
+                expectedRevision=revision(region),
+            )
+        ),
     )
     assert world.server.region_service.regions[region.id].name == "Studio"
     await world.server._handle_message(
-        builder, json.dumps({"type": "region_delete", "regionId": region.id})
+        builder,
+        json.dumps(
+            dict(
+                type="region_delete",
+                regionId=region.id,
+                expectedRevision=revision(
+                    world.server.region_service.regions[region.id]
+                ),
+            )
+        ),
     )
     assert world.server.region_service.regions == {}

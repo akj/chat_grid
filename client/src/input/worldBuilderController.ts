@@ -2,7 +2,7 @@ import { createAuthoringRequests } from './authoringRequests';
 import { compareBuilderSortKeys } from './builderSort';
 import { createBuilderFieldSession } from './builderFieldSession';
 import type { IncomingMessage } from '../network/protocol';
-import { builderCategoryPresent, builderField } from './builderDefinitions';
+import { builderCategoryPresent, builderField, builderListEntry } from './builderDefinitions';
 import type { BuilderField } from '../state/builderCatalog';
 import { handleMenuRowKey, restoreMenuRowIndex } from './listController';
 import type { GameState, StructurePreset, WallStructure } from '../state/gameState';
@@ -31,7 +31,6 @@ type MenuEntry<T extends string = string> = { id: T; label: string; tooltip?: st
 export type WorldBuilderDeps = {
   editDoors?: (wall: WallStructure, back: () => void) => void;
   state: GameState;
-  hasPermission: (key: string) => boolean;
   send: (message: OutgoingMessage) => void;
   updateStatus: (message: string) => void;
   announceMenuEntry: (menu: string, option: string) => void;
@@ -50,29 +49,27 @@ export type WorldBuilderDeps = {
 const supportedRoots = new Set(['wall', 'ambiance', 'region', 'checkpoints', 'travelator', 'platform']);
 type WallAction = 'type' | 'orientation' | 'setStart' | 'setEnd' | 'slide' | 'properties' | 'doors' | 'delete';
 type PropertyId = 'soundTransmission' | 'occlusionLowpassHz' | 'contactSound';
-const WALL_ACTION_IDS = ['type', 'orientation', 'setStart', 'setEnd', 'slide', 'properties', 'doors', 'delete'];
-const PROPERTY_IDS = ['soundTransmission', 'occlusionLowpassHz', 'contactSound'];
 
 /** Create the accessible menu controller for live wall editing. */
 export function createWorldBuilderController(deps: WorldBuilderDeps) {
   function definition(id: string): BuilderField { return fields.field(id) ?? builderField(deps.state.builderCatalog, 'wall', id)!; }
   function wallActions(): (BuilderField & { id: WallAction })[] {
-    return fields.fields().filter((row) => WALL_ACTION_IDS.includes(row.id)) as (BuilderField & { id: WallAction })[];
+    return fields.fields().filter((row) => row.section !== 'properties') as (BuilderField & { id: WallAction })[];
   }
   function propertyRows(): (BuilderField & { id: PropertyId })[] {
-    return fields.fields().filter((row) => PROPERTY_IDS.includes(row.id)) as (BuilderField & { id: PropertyId })[];
+    return fields.fields().filter((row) => row.section === 'properties') as (BuilderField & { id: PropertyId })[];
   }
   function directions(): MenuEntry<'north' | 'south' | 'east' | 'west'>[] { return getPropertyOptions(definition('direction')).map((option) => ({ ...option, id: option.id as 'north' | 'south' | 'east' | 'west', tooltip: definition('direction').tooltip })); }
   function typeMetadata(): PropertyControlMetadata { return definition('type'); }
   function orientationMetadata(): PropertyControlMetadata { return definition('orientation'); }
   function propertyMetadata(property: PropertyId): PropertyControlMetadata { return definition(property); }
 
-  let presets: StructurePreset[] = [];
   let index = 0;
   let selectedPreset: { id: string; label: string } | null = null;
   let wallRows: MenuEntry[] = [];
   let selectedWallId: string | null = null;
   let editingProperty: PropertyId | null = null;
+  let editingRevision: string | undefined;
   const wallRequests = createAuthoringRequests('wall', { concurrent: true });
   function sendWall(packet: Extract<OutgoingMessage, { type: 'structure_add_wall' | 'structure_delete' }>): void {
     const kind = packet.type === 'structure_add_wall' ? 'add' : 'delete';
@@ -92,8 +89,8 @@ export function createWorldBuilderController(deps: WorldBuilderDeps) {
     closeOwnedPrompt = () => deps.closeConfirmation?.(request) ?? false;
   }
   const childDeps = { ...deps, openOptionSelector, openConfirmation };
-  function sendSetting(_wall: WallStructure, property: PropertyId | 'preset' | 'orientation', value: string | number): void {
-    fields.set(property === 'preset' ? 'type' : property, value);
+  function sendSetting(_wall: WallStructure, property: PropertyId | 'preset' | 'orientation', value: string | number, expectedRevision: string | undefined): void {
+    fields.set(property === 'preset' ? 'type' : property, value, undefined, true, expectedRevision);
   }
   const checkpointController = createCheckpointController(childDeps, open);
   const regionBuilderController = createRegionBuilderController(childDeps, open);
@@ -107,10 +104,6 @@ export function createWorldBuilderController(deps: WorldBuilderDeps) {
   function selectedWall(): WallStructure | null {
     if (!selectedWallId || !deps.state.structures.has(selectedWallId)) return null;
     return fields.entity() as WallStructure | null;
-  }
-
-  function wallLabel(wall: WallStructure): string {
-    return `${wall.title}, ${wall.length} squares, ${wall.orientation}, start ${wall.startX}, ${wall.startY}, elevation ${wall.floorZ}`;
   }
 
   function wallActionEntries(_wall: WallStructure | null): MenuEntry<WallAction>[] {
@@ -131,7 +124,10 @@ export function createWorldBuilderController(deps: WorldBuilderDeps) {
   /** Close an editor immediately when a pushed builder projection revokes its category. */
   function reconcileAccess(): void {
     const mode = deps.state.mode;
-    if (activeCategory && builderCategoryPresent(deps.state.builderCatalog, activeCategory)) return;
+    if (activeCategory && builderCategoryPresent(deps.state.builderCatalog, activeCategory)) {
+      if (activeCategory === 'checkpoints') checkpointController.reconcileAccess();
+      return;
+    }
     if (!activeCategory && (mode !== 'worldBuilder' || rootActions().length)) return;
     const closedPrompt = closeOwnedPrompt?.();
     closeOwnedPrompt = undefined;
@@ -186,10 +182,7 @@ export function createWorldBuilderController(deps: WorldBuilderDeps) {
       compareBuilderSortKeys(a.sortKey ?? a.id, b.sortKey ?? b.id));
     wallRows = [
       definition('add'),
-      ...walls.map((wall) => ({
-        id: wall.id, label: wallLabel(wall),
-        tooltip: `${wallLabel(wall)}. ${Math.round(wall.soundTransmission * 100)} percent sound transmission, ${wall.occlusionLowpassHz} hertz low-pass.`,
-      })),
+      ...walls.map(builderListEntry),
     ];
     index = restoreMenuRowIndex(wallRows, selectedId, previousIndex);
   }
@@ -257,10 +250,7 @@ export function createWorldBuilderController(deps: WorldBuilderDeps) {
   }
 
   function handlePreset(code: string, key: string): void {
-    const entries = getPropertyOptions(typeMetadata()).map((option) => {
-      const preset = presets.find((entry) => entry.id === option.id);
-      return { ...option, tooltip: preset ? `${option.label}: ${preset.movementBlocked ? 'blocks movement' : 'can be passed through'}, ${Math.round(preset.soundTransmission * 100)} percent sound transmission, ${preset.occlusionLowpassHz} hertz low-pass.` : definition('type').tooltip };
-    });
+    const entries = getPropertyOptions(typeMetadata()).map((option) => ({ ...option, tooltip: option.tooltip ?? definition('type').tooltip }));
     handleList(code, key, entries, (_entry) => {
       selectedPreset = entries[index];
       index = 0;
@@ -285,7 +275,7 @@ export function createWorldBuilderController(deps: WorldBuilderDeps) {
   function handleWallList(code: string, key: string): void {
     handleList(code, key, wallRows, (id) => {
       if (id === 'add') {
-        if (!presets.length) { deps.updateStatus('No wall presets are configured.'); deps.cancel(); return; }
+        if (!getPropertyOptions(typeMetadata()).length) { deps.updateStatus('No wall presets are configured.'); deps.cancel(); return; }
         index = 0;
         deps.state.mode = 'worldBuilderPreset';
         deps.announceMenuEntry('Wall presets', getPropertyOptions(typeMetadata())[0].label);
@@ -298,6 +288,7 @@ export function createWorldBuilderController(deps: WorldBuilderDeps) {
   }
 
   function handleWallActions(code: string, key: string): void {
+    const expectedRevision = fields.revision();
     const editorSession = wallRequests.session;
     const wall = selectedWall();
     const entries = wallActionEntries(wall);
@@ -326,7 +317,7 @@ export function createWorldBuilderController(deps: WorldBuilderDeps) {
         return;
       }
       if (action === 'type') {
-        if (presets.length === 0) {
+        if (getPropertyOptions(typeMetadata()).length === 0) {
           deps.updateStatus('No wall presets are configured.');
           deps.cancel();
           return;
@@ -338,7 +329,7 @@ export function createWorldBuilderController(deps: WorldBuilderDeps) {
           propertyHelp: () => describePropertyHelp(definition('type').label, typeMetadata(), true),
           onSelect: (preset) => {
             if (editorSession !== wallRequests.session) return;
-            sendSetting(wall, 'preset', preset);
+            sendSetting(wall, 'preset', preset, expectedRevision);
             deps.state.mode = 'worldBuilderWallActions';
           },
           onCancel: () => {
@@ -349,11 +340,13 @@ export function createWorldBuilderController(deps: WorldBuilderDeps) {
         return;
       }
       if (action === 'delete') {
+        const expectedRevision = fields.revision();
+        if (!expectedRevision) return;
         openConfirmation({
-          prompt: `Delete ${wall.title}${wall.doors?.length ? " and its " + wall.doors.length + " attached doors" : ""}?`,
+          prompt: definition('delete').confirmation ?? definition('delete').label,
           onConfirm: () => {
             if (editorSession !== wallRequests.session) return;
-            sendWall({ type: 'structure_delete', structureId: wall.id });
+            sendWall({ type: 'structure_delete', structureId: wall.id, expectedRevision });
             openWallList(wall.id, true);
           },
           onCancel: () => {
@@ -372,7 +365,7 @@ export function createWorldBuilderController(deps: WorldBuilderDeps) {
           propertyHelp: () => describePropertyHelp(definition('orientation').label, orientationMetadata(), true),
           onSelect: (orientation) => {
             if (editorSession !== wallRequests.session) return;
-            sendSetting(wall, 'orientation', orientation);
+            sendSetting(wall, 'orientation', orientation, expectedRevision);
             deps.state.mode = 'worldBuilderWallActions';
           },
           onCancel: () => {
@@ -397,7 +390,8 @@ export function createWorldBuilderController(deps: WorldBuilderDeps) {
       const wall = selectedWall();
       if (!wall) return;
       editingProperty = property;
-      deps.state.nicknameInput = String(wall[property]);
+      editingRevision = fields.revision();
+      deps.state.nicknameInput = String(fields.field(property)?.value ?? '');
       deps.state.cursorPos = deps.state.nicknameInput.length;
       deps.setReplaceTextOnNextType(true);
       deps.state.mode = 'worldBuilderPropertyEdit';
@@ -417,7 +411,7 @@ export function createWorldBuilderController(deps: WorldBuilderDeps) {
         setReplaceTextOnNextType: deps.setReplaceTextOnNextType,
         updateStatus: deps.updateStatus,
         cue: (success) => success ? deps.blip() : deps.cancel(),
-      }, wall[editingProperty])) return;
+      }, fields.field(editingProperty)?.value)) return;
     }
     const action = getEditSessionAction(code);
     if (action === 'cancel') {
@@ -432,13 +426,13 @@ export function createWorldBuilderController(deps: WorldBuilderDeps) {
       if (!wall || !editingProperty) return;
       const raw = deps.state.nicknameInput.trim();
       let value: number | string = raw;
-      if (editingProperty === 'soundTransmission' || editingProperty === 'occlusionLowpassHz') {
+      if (propertyMetadata(editingProperty).valueType === 'number') {
         const label = propertyRows().find((entry) => entry.id === editingProperty)?.label ?? editingProperty;
         const parsed = validateNumericPropertyInput(
           label,
           raw,
           propertyMetadata(editingProperty),
-          editingProperty === 'occlusionLowpassHz',
+          (propertyMetadata(editingProperty).range?.step ?? 1) >= 1,
         );
         if (!parsed.ok) {
           deps.updateStatus(parsed.message);
@@ -447,7 +441,7 @@ export function createWorldBuilderController(deps: WorldBuilderDeps) {
         }
         value = parsed.value;
       }
-      sendSetting(wall, editingProperty, value);
+      sendSetting(wall, editingProperty, value, editingRevision);
       deps.state.mode = 'worldBuilderPropertyList';
       return;
     }
@@ -455,12 +449,11 @@ export function createWorldBuilderController(deps: WorldBuilderDeps) {
   }
 
   return {
-    setPresets(next: StructurePreset[]) {
+    setPresets(_next: StructurePreset[]) {
       activeCategory = null;
       closeOwnedPrompt = undefined;
       platformBuilderController.reset();
       checkpointController.reset();
-      presets = [...next];
       fields.reset();
       wallRequests.reset();
     },

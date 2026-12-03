@@ -37,7 +37,17 @@ def builder_catalog(
             {"id": entry.id, "label": entry.title} for entry in footsteps
         ],
         ("wall", "type"): [
-            {"id": entry["id"], "label": entry["title"]} for entry in wall_presets
+            {
+                "id": entry["id"],
+                "label": entry["title"],
+                "tooltip": (
+                    f"{entry['title']}: "
+                    f"{'blocks movement' if entry.get('movementBlocked', True) else 'can be passed through'}, "
+                    f"{round(entry.get('soundTransmission', 0) * 100)} percent sound transmission, "
+                    f"{entry.get('occlusionLowpassHz', 800)} hertz low-pass."
+                ),
+            }
+            for entry in wall_presets
         ],
         ("ambiance", "type"): [
             {"id": entry["id"], "label": entry["title"]} for entry in ambiance_types

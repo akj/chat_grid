@@ -1,6 +1,6 @@
 //! Server catalog defaults and geometry for generic item and ambiance emitters.
 
-use super::{AudioLayer, AudioPosition, AudioScene, SpatialMix, grid_hearing_radius};
+use super::{AudioLayer, AudioPosition, AudioScene, MOTION_AUDIO, SpatialMix, grid_hearing_radius};
 use crate::{effects::Effect, emit_rates::EmitRates, session::SessionState};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -226,31 +226,17 @@ pub(super) fn collect_emitters(state: &SessionState) -> BTreeMap<String, Emitter
             },
         );
     }
-    let local = state.player.as_ref().and_then(|player| {
-        player.riding_travelator_id.as_deref().map(|belt| {
-            (
-                player.id.clone(),
-                belt.to_owned(),
-                player.acoustic_zone_id.clone(),
-            )
-        })
-    });
-    let peers = state.users.iter().filter_map(|(id, user)| {
-        user["ridingTravelatorId"].as_str().map(|belt| {
-            (
-                id.clone(),
-                belt.to_owned(),
-                user["acousticZoneId"]
-                    .as_str()
-                    .unwrap_or_default()
-                    .to_owned(),
-            )
-        })
-    });
-    for (id, belt, zone) in local.into_iter().chain(peers) {
-        if !state.travelators.contains_key(&belt) || zone.starts_with("elevator:") {
-            continue;
-        }
+    let local = state
+        .player
+        .as_ref()
+        .filter(|player| player.riding_travelator_id.is_some())
+        .map(|player| player.id.clone());
+    let peers = state
+        .users
+        .iter()
+        .filter(|(_, user)| user["ridingTravelatorId"].is_string())
+        .map(|(id, _)| id.clone());
+    for id in local.into_iter().chain(peers) {
         emitters.insert(
             format!("rider:{id}"),
             EmitterSpec {
@@ -258,7 +244,7 @@ pub(super) fn collect_emitters(state: &SessionState) -> BTreeMap<String, Emitter
                 rates: EmitRates::default(),
                 stream: false,
                 channel: "stereo".into(),
-                sound: "/sounds/travelator_slide.ogg".into(),
+                sound: MOTION_AUDIO["travelatorLoop"].as_str().unwrap().into(),
                 layer: AudioLayer::World,
                 initial_delay: Duration::ZERO,
                 loop_delay: Duration::ZERO,
@@ -268,7 +254,7 @@ pub(super) fn collect_emitters(state: &SessionState) -> BTreeMap<String, Emitter
                     carrier: Some(id),
                     floors: Vec::new(),
                 },
-                volume: super::FOOTSTEP_GAIN,
+                volume: MOTION_AUDIO["gain"].as_f64().unwrap() as f32,
                 range: grid_hearing_radius(state),
                 directional: false,
                 facing: 0.0,

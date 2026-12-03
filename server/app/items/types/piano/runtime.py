@@ -60,6 +60,7 @@ class PianoRecordingSession(TypedDict, total=False):
     """Mutable state for one active piano recording session."""
 
     ownerClientId: str
+    ownerSessionId: str
     elapsedMs: int
     paused: bool
     lastResumeMonotonic: float
@@ -118,10 +119,10 @@ class PianoRuntime:
 
         self.host = host
         self.delivery = host.delivery
-        self.active_keys_by_client: dict[str, set[tuple[str, str]]] = {}
+        self.active_keys_by_client: dict[str, dict[tuple[str, str, str], int]] = {}
         self.recording_state_by_item: dict[str, PianoRecordingSession] = {}
         self.playback_tasks_by_item: dict[str, asyncio.Task[None]] = {}
-        self.demo_owner_by_item: dict[str, str] = {}
+        self.demo_owner_by_item: dict[str, tuple[str, str]] = {}
 
     def controls(self, client: ClientConnection, item: WorldItem) -> list[dict]:
         """Project current recording ownership, saved-song availability and editable actions."""
@@ -149,7 +150,10 @@ class PianoRuntime:
         )
         session = self.recording_state_by_item.get(item.id)
         own_recording = (
-            session is not None and session.get("ownerClientId") == client.id
+            session is not None
+            and session.get("ownerClientId") == client.id
+            and client.item_session is not None
+            and session.get("ownerSessionId") == client.item_session.id
         )
         if usable:
             for command, label, shortcut, tooltip, action in _PLAYBACK_CONTROLS:
@@ -252,19 +256,39 @@ class PianoRuntime:
 
         return self.host.item_service
 
+    @staticmethod
+    def pitch_map(item: WorldItem) -> list[int]:
+        """Project live MIDI pitches from the piano's canonical octave."""
+        octave = int(item.params.get("octave", 0))
+        return [max(0, min(127, base + octave * 12)) for base in range(128)]
+
     async def handle_note(
-        self, client: ClientConnection, packet: ItemPianoNotePacket
+        self,
+        client: ClientConnection,
+        packet: ItemPianoNotePacket,
+        *,
+        cleanup: bool = False,
     ) -> None:
         """Validate, optionally record, and broadcast one live piano note."""
-        active_keys = self.active_keys_by_client.setdefault(client.id, set())
-        key = (packet.itemId, packet.keyId)
+        session = client.item_session
+        if not cleanup and (
+            session is None
+            or session.kind != "piano"
+            or session.item_id != packet.itemId
+            or session.id != packet.sessionId
+        ):
+            return
+        active_keys = self.active_keys_by_client.setdefault(client.id, {})
+        key = (packet.itemId, packet.sessionId, packet.keyId)
+        if packet.on and key in active_keys:
+            return
         releasing = not packet.on and key in active_keys
         if not packet.on and not releasing:
             return
         piano_item = self.items.get(packet.itemId)
         if not piano_item or piano_item.type != "piano":
             if releasing:
-                active_keys.discard(key)
+                active_keys.pop(key, None)
             return
         if not releasing:
             if not self.host.client_has_permission(client, "item.use"):
@@ -282,15 +306,17 @@ class PianoRuntime:
                 return
             if not self.host.consume_rate_limit(client, "piano"):
                 return
-            active_keys.add(key)
+            midi = self.pitch_map(piano_item)[packet.midi]
+            active_keys[key] = midi
         else:
             # Only this actor's previously accepted source/key can be released.
             # Cleanup must survive movement, permission changes and rate limits.
-            active_keys.discard(key)
+            midi = active_keys.pop(key)
         recording_state = self.recording_state_by_item.get(piano_item.id)
         if (
             recording_state
             and recording_state.get("ownerClientId") == client.id
+            and recording_state.get("ownerSessionId") == packet.sessionId
             and recording_state.get("paused") is not True
         ):
             elapsed_ms = max(
@@ -339,7 +365,7 @@ class PianoRuntime:
                     {
                         "t": elapsed_ms,
                         "keyId": packet.keyId[:32],
-                        "midi": packet.midi,
+                        "midi": midi,
                         "on": packet.on,
                         "instrument": instrument,
                         "voiceMode": voice_mode,
@@ -356,7 +382,7 @@ class PianoRuntime:
             piano_item,
             sender_id=client.id,
             key_id=packet.keyId,
-            midi=packet.midi,
+            midi=midi,
             on=packet.on,
             exclude=client,
         )
@@ -366,12 +392,23 @@ class PianoRuntime:
         self, client: ClientConnection, packet: ItemPianoRecordingPacket
     ) -> None:
         """Apply one recording or playback control action."""
+        session = client.item_session
+        if (
+            session is None
+            or session.kind != "piano"
+            or session.item_id != packet.itemId
+            or session.id != packet.sessionId
+        ):
+            return
         if packet.action == "controls":
             if self.host.consume_rate_limit(client, "piano"):
                 await self.send_status(client, item_id=packet.itemId, event="controls")
             return
         if packet.action == "stop_demo":
-            if self.demo_owner_by_item.get(packet.itemId) == client.id:
+            if self.demo_owner_by_item.get(packet.itemId) == (
+                client.id,
+                packet.sessionId,
+            ):
                 self._cancel_piano_playback(packet.itemId)
                 await self.send_status(
                     client,
@@ -409,7 +446,10 @@ class PianoRuntime:
 
         if packet.action == "toggle_record":
             existing = self.recording_state_by_item.get(recording_item.id)
-            if existing and existing.get("ownerClientId") != client.id:
+            if existing and (
+                existing.get("ownerClientId"),
+                existing.get("ownerSessionId"),
+            ) != (client.id, packet.sessionId):
                 await self.host.send_result(
                     client,
                     False,
@@ -418,7 +458,10 @@ class PianoRuntime:
                     recording_item.id,
                 )
                 return
-            if existing and existing.get("ownerClientId") == client.id:
+            if existing and (
+                existing.get("ownerClientId"),
+                existing.get("ownerSessionId"),
+            ) == (client.id, packet.sessionId):
                 if existing.get("paused") is True:
                     existing["paused"] = False
                     existing["lastResumeMonotonic"] = time.monotonic()
@@ -457,6 +500,7 @@ class PianoRuntime:
             self._cancel_piano_playback(recording_item.id)
             new_recording_state: PianoRecordingSession = {
                 "ownerClientId": client.id,
+                "ownerSessionId": packet.sessionId,
                 "elapsedMs": 0,
                 "paused": False,
                 "lastResumeMonotonic": time.monotonic(),
@@ -480,7 +524,10 @@ class PianoRuntime:
 
         if packet.action == "stop_record":
             existing = self.recording_state_by_item.get(recording_item.id)
-            if existing and existing.get("ownerClientId") != client.id:
+            if existing and (
+                existing.get("ownerClientId"),
+                existing.get("ownerSessionId"),
+            ) != (client.id, packet.sessionId):
                 await self.host.send_result(
                     client,
                     False,
@@ -489,7 +536,10 @@ class PianoRuntime:
                     recording_item.id,
                 )
                 return
-            if existing and existing.get("ownerClientId") == client.id:
+            if existing and (
+                existing.get("ownerClientId"),
+                existing.get("ownerSessionId"),
+            ) == (client.id, packet.sessionId):
                 await self._finalize_piano_recording(
                     recording_item.id, notify_owner=True
                 )
@@ -544,10 +594,16 @@ class PianoRuntime:
                 return
             self._cancel_piano_playback(recording_item.id)
             if packet.action == "demo":
-                self.demo_owner_by_item[recording_item.id] = client.id
+                self.demo_owner_by_item[recording_item.id] = (
+                    client.id,
+                    packet.sessionId,
+                )
             playback_task = asyncio.create_task(
                 self._start_piano_playback(
-                    recording_item, payload=payload, owner_id=client.id
+                    recording_item,
+                    payload=payload,
+                    owner_id=client.id,
+                    owner_session_id=packet.sessionId,
                 )
             )
             self.playback_tasks_by_item[recording_item.id] = playback_task
@@ -855,7 +911,12 @@ class PianoRuntime:
         item.version += 1
         self.host.request_state_save()
         await self.host.broadcast_item(item)
-        if owner and notify_owner:
+        if (
+            owner
+            and notify_owner
+            and owner.item_session is not None
+            and owner.item_session.id == session.get("ownerSessionId")
+        ):
             await self.send_status(
                 owner,
                 item_id=item.id,
@@ -887,6 +948,7 @@ class PianoRuntime:
         *,
         payload: dict | None = None,
         owner_id: str | None = None,
+        owner_session_id: str | None = None,
     ) -> None:
         """Run one piano recording playback task and broadcast note events."""
 
@@ -1049,7 +1111,7 @@ class PianoRuntime:
                     )
         events.sort(key=lambda entry: int(entry["t"]))
         if not events:
-            await self._finish_playback(item.id, owner_id)
+            await self._finish_playback(item.id, owner_id, owner_session_id)
             return
 
         active_keys: dict[str, int] = {}
@@ -1112,16 +1174,22 @@ class PianoRuntime:
                         midi=midi,
                         on=False,
                     )
-            await self._finish_playback(item.id, owner_id)
+            await self._finish_playback(item.id, owner_id, owner_session_id)
 
-    async def _finish_playback(self, item_id: str, owner_id: str | None) -> None:
+    async def _finish_playback(
+        self, item_id: str, owner_id: str | None, owner_session_id: str | None
+    ) -> None:
         """Retire only the current run and acknowledge natural completion to its actor."""
         if self.playback_tasks_by_item.get(item_id) is not asyncio.current_task():
             return
         self.playback_tasks_by_item.pop(item_id, None)
         self.demo_owner_by_item.pop(item_id, None)
         owner = self.host.get_client_by_id(owner_id) if owner_id else None
-        if owner is not None:
+        if (
+            owner is not None
+            and owner.item_session is not None
+            and owner.item_session.id == owner_session_id
+        ):
             await self.send_status(
                 owner, item_id=item_id, event="playback_stopped", recording_state="idle"
             )
@@ -1203,7 +1271,9 @@ class PianoRuntime:
 
         self._cancel_piano_playback(item.id)
         for keys in self.active_keys_by_client.values():
-            keys.difference_update(key for key in list(keys) if key[0] == item.id)
+            for key in list(keys):
+                if key[0] == item.id:
+                    keys.pop(key)
         recording_state = self.recording_state_by_item.pop(item.id, None)
         if recording_state is not None:
             auto_stop_task = recording_state.get("autoStopTask")
@@ -1218,32 +1288,39 @@ class PianoRuntime:
         """Release active keys and finalize recordings owned by a client."""
 
         self.active_keys_by_client.pop(client.id, None)
-        for item_id, owner_id in list(self.demo_owner_by_item.items()):
-            if owner_id == client.id:
+        for item_id, owner in list(self.demo_owner_by_item.items()):
+            if owner[0] == client.id:
                 self._cancel_piano_playback(item_id)
         for item_id, session in list(self.recording_state_by_item.items()):
             if session.get("ownerClientId") == client.id:
                 await self._finalize_piano_recording(item_id)
 
-    async def release_client_item(self, client: ClientConnection, item_id: str) -> None:
+    async def release_client_item(
+        self, client: ClientConnection, item_id: str, session_id: str
+    ) -> None:
         """Release only this session's notes and owned runtime before its UI closes."""
         keys = list(self.active_keys_by_client.get(client.id, ()))
-        for active_item, key_id in keys:
-            if active_item == item_id:
+        for active_item, active_session, key_id in keys:
+            if active_item == item_id and active_session == session_id:
                 await self.handle_note(
                     client,
                     ItemPianoNotePacket(
                         type="item_piano_note",
                         itemId=item_id,
+                        sessionId=session_id,
                         keyId=key_id,
                         midi=0,
                         on=False,
                     ),
+                    cleanup=True,
                 )
-        if self.demo_owner_by_item.get(item_id) == client.id:
+        if self.demo_owner_by_item.get(item_id) == (client.id, session_id):
             self._cancel_piano_playback(item_id)
         session = self.recording_state_by_item.get(item_id)
-        if session is not None and session.get("ownerClientId") == client.id:
+        if session is not None and (
+            session.get("ownerClientId"),
+            session.get("ownerSessionId"),
+        ) == (client.id, session_id):
             await self._finalize_piano_recording(item_id)
 
     def shutdown(self) -> Awaitable[None]:

@@ -8,6 +8,7 @@
   },
   {
     "id": "name",
+    "minLength": 1,
     "label": "Name",
     "tooltip": "Name this platform.",
     "valueType": "text",

@@ -5,6 +5,7 @@ import uuid
 
 import pytest
 
+from app.builder_authoring import revision
 from app.platform_service import PlatformError, PlatformService
 from app.models import (
     BroadcastPositionPacket,
@@ -137,7 +138,15 @@ async def test_delete_relocates_occupants_and_persists_and_broadcasts_positions(
 
     await server._handle_message(
         builder,
-        json.dumps(dict(type="platform_delete", platformId="removed")),
+        json.dumps(
+            dict(
+                type="platform_delete",
+                platformId="removed",
+                expectedRevision=revision(
+                    world.server.platform_service.platforms["removed"]
+                ),
+            )
+        ),
     )
 
     assert world.transport.last_packet_of_type(builder, PlatformActionResultPacket).ok
@@ -164,7 +173,17 @@ async def test_shrink_moves_only_users_who_lose_support(world, floor, expected):
     platform_id = "ground" if floor == 0 else "second-floor"
     await world.server._handle_message(
         builder,
-        json.dumps(dict(type="platform_update", platformId=platform_id, startX=5)),
+        json.dumps(
+            dict(
+                type="platform_update",
+                platformId=platform_id,
+                field="startX",
+                value=5,
+                expectedRevision=revision(
+                    world.server.platform_service.platforms[platform_id]
+                ),
+            )
+        ),
     )
     assert world.transport.last_packet_of_type(builder, PlatformActionResultPacket).ok
     assert (builder.x, builder.y, builder.z) == (5, 4, floor)
@@ -195,7 +214,17 @@ async def test_resize_resynchronizes_retained_player_after_list_travel_is_cancel
     traveller = world.join("Traveller", x=10, y=4)
     await world.server._handle_message(
         builder,
-        json.dumps(dict(type="platform_update", platformId="ground", startX=5)),
+        json.dumps(
+            dict(
+                type="platform_update",
+                platformId="ground",
+                field="startX",
+                value=5,
+                expectedRevision=revision(
+                    world.server.platform_service.platforms["ground"]
+                ),
+            )
+        ),
     )
     # The traveller's original animation started at x=1, which no longer exists.
     # Its browser cancels at a fractional x while its server cell remains valid.
@@ -209,7 +238,7 @@ async def test_resize_resynchronizes_retained_player_after_list_travel_is_cancel
     assert (position.x, position.y, position.z) == (10, 4, 0)
     await world.server._handle_message(
         traveller,
-        json.dumps(dict(type="update_position", x=11, y=4, z=0)),
+        json.dumps(dict(type="move", dx=1, dy=0)),
     )
     assert (traveller.x, traveller.y, traveller.z) == (11, 4, 0)
 
@@ -220,7 +249,18 @@ async def test_item_in_trimmed_area_blocks_resize_and_relocation(world):
     server = world.server
     server.item_service.add_item(server.item_service.default_item(builder, "widget"))
     await server._handle_message(
-        builder, json.dumps(dict(type="platform_update", platformId="ground", startX=5))
+        builder,
+        json.dumps(
+            dict(
+                type="platform_update",
+                platformId="ground",
+                field="startX",
+                value=5,
+                expectedRevision=revision(
+                    world.server.platform_service.platforms["ground"]
+                ),
+            )
+        ),
     )
     result = world.transport.last_packet_of_type(builder, PlatformActionResultPacket)
     assert not result.ok and "support" in result.message
@@ -239,7 +279,16 @@ async def test_platform_deleted_between_welcome_and_activation(world):
         "Joining", authenticated=True, user_id=account.user.id, x=10, y=10, z=40
     )
     await world.server._handle_message(
-        builder, json.dumps(dict(type="platform_delete", platformId="second-floor"))
+        builder,
+        json.dumps(
+            dict(
+                type="platform_delete",
+                platformId="second-floor",
+                expectedRevision=revision(
+                    world.server.platform_service.platforms["second-floor"]
+                ),
+            )
+        ),
     )
     await world.server._handle_message(joining, json.dumps(dict(type="welcome_ready")))
     assert (joining.x, joining.y, joining.z) == (0, 0, 0)
@@ -262,7 +311,16 @@ async def test_delete_rejected_by_item_does_not_relocate_occupants(world):
     item = world.server.item_service.default_item(builder, "widget")
     world.server.item_service.add_item(item)
     await world.server._handle_message(
-        builder, json.dumps(dict(type="platform_delete", platformId=island.id))
+        builder,
+        json.dumps(
+            dict(
+                type="platform_delete",
+                platformId=island.id,
+                expectedRevision=revision(
+                    world.server.platform_service.platforms[island.id]
+                ),
+            )
+        ),
     )
     result = world.transport.last_packet_of_type(builder, PlatformActionResultPacket)
     assert not result.ok and "support" in result.message
@@ -276,7 +334,16 @@ async def test_delete_final_platform_is_rejected_without_moving_player(world):
     world.server.platform_service.restore_state([rectangle("last", 5, 6, 7, 8)])
     builder = world.join("Builder", x=6, y=7)
     await world.server._handle_message(
-        builder, json.dumps(dict(type="platform_delete", platformId="last"))
+        builder,
+        json.dumps(
+            dict(
+                type="platform_delete",
+                platformId="last",
+                expectedRevision=revision(
+                    world.server.platform_service.platforms["last"]
+                ),
+            )
+        ),
     )
     assert not world.transport.last_packet_of_type(
         builder, PlatformActionResultPacket
@@ -324,7 +391,12 @@ async def test_platform_packets_validate_permissions_dependencies_and_request_id
         builder,
         json.dumps(
             dict(
-                type="platform_delete", platformId=result.platformId, requestId="delete"
+                type="platform_delete",
+                platformId=result.platformId,
+                expectedRevision=revision(
+                    world.server.platform_service.platforms[result.platformId]
+                ),
+                requestId="delete",
             )
         ),
     )

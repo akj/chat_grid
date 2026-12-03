@@ -2,6 +2,18 @@
 
 from __future__ import annotations
 
+COMPASS_NAMES = (
+    "north",
+    "northeast",
+    "east",
+    "southeast",
+    "south",
+    "southwest",
+    "west",
+    "northwest",
+)
+FACING_LABELS = {str(index * 45): name for index, name in enumerate(COMPASS_NAMES)}
+
 COMPASS_STEPS = (
     (0, 1),
     (1, 1),

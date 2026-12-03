@@ -1,5 +1,5 @@
 import markers from './itemMarkers.json';
-import { GRID_SIZE, hasItemBounds, itemBounds, isItemOnFloor, itemOccupiesPosition, type GameState, type PeerState, type WorldItem } from '../state/gameState';
+import { GRID_SIZE, hasItemBounds, itemBounds, isItemOnFloor, type GameState, type PeerState, type WorldItem } from '../state/gameState';
 
 const itemMarkers = new Map(Object.entries(markers));
 
@@ -129,13 +129,14 @@ export class CanvasRenderer {
     }
   }
 
-  /** Resolve all items under a pointer using the viewport last drawn on the canvas. */
-  itemsAtPointer(state: GameState, clientX: number, clientY: number): WorldItem[] {
+  /** Resolve physical pointer coordinates through the viewport last drawn on the canvas. */
+  cellAtPointer(clientX: number, clientY: number): [number, number] | null {
     const rectangle = this.canvas.getBoundingClientRect();
-    if (!rectangle.width || !rectangle.height) return [];
+    if (!rectangle.width || !rectangle.height) return null;
+    if (clientX < rectangle.left || clientY < rectangle.top || clientX >= rectangle.left + rectangle.width || clientY >= rectangle.top + rectangle.height) return null;
     const x = Math.floor((clientX - rectangle.left) * this.canvas.width / rectangle.width / this.squarePixelSize) + this.left;
     const y = Math.ceil((this.canvas.height - (clientY - rectangle.top) * this.canvas.height / rectangle.height) / this.squarePixelSize) - 1 + this.bottom;
-    return [...state.items.values()].filter((item) => !item.carrierId && itemOccupiesPosition(item, x, y, state.player.z));
+    return [x, y];
   }
 
   private drawObject(obj: Pick<PeerState, 'x' | 'y' | 'nickname'>, color: string, name: string): void {

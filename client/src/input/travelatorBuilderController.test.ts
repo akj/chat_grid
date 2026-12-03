@@ -18,7 +18,7 @@ function setup() {
   const cancel = vi.fn();
   const announceMenuEntry = vi.fn();
   const controller = createTravelatorBuilderController({ state, send, updateStatus, cancel, announceMenuEntry,
-    hasPermission: () => true, blip: vi.fn(), confirm: vi.fn(), applyTextInputEdit: vi.fn(),
+    blip: vi.fn(), confirm: vi.fn(), applyTextInputEdit: vi.fn(),
     setReplaceTextOnNextType: vi.fn(), openOptionSelector: vi.fn(), openConfirmation: vi.fn(),
   }, vi.fn());
   controller.openList();

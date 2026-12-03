@@ -7,6 +7,7 @@ from app.models import (
     BroadcastChatMessagePacket,
     BroadcastPositionPacket,
     WorldSoundPacket,
+    DoorActionPacket,
 )
 
 
@@ -169,12 +170,41 @@ async def test_belt_uses_wall_passage_and_debounces_blockage_without_speech(
     now[0] += 100
     await runtime.tick()
     assert client.x == (21 if blocked else 22)
-    assert len(world.transport.packets_of_type(listener, WorldSoundPacket)) == 1
-    assert len(world.transport.packets_of_type(client, WorldSoundPacket)) == 1
+    assert (
+        len(
+            [
+                packet
+                for packet in world.transport.packets_of_type(
+                    listener, WorldSoundPacket
+                )
+                if packet.sound == "/sounds/wall.ogg"
+            ]
+        )
+        == 1
+    )
+    assert (
+        len(
+            [
+                packet
+                for packet in world.transport.packets_of_type(client, WorldSoundPacket)
+                if packet.sound == "/sounds/wall.ogg"
+            ]
+        )
+        == 1
+    )
     assert not world.transport.packets_of_type(client, BroadcastChatMessagePacket)
     now[0] += 100
     await runtime.tick()
-    assert len(world.transport.packets_of_type(client, WorldSoundPacket)) == 1
+    assert (
+        len(
+            [
+                packet
+                for packet in world.transport.packets_of_type(client, WorldSoundPacket)
+                if packet.sound == "/sounds/wall.ogg"
+            ]
+        )
+        == 1
+    )
 
 
 async def test_blocked_rider_resumes_when_another_user_opens_the_door(
@@ -196,10 +226,27 @@ async def test_blocked_rider_resumes_when_another_user_opens_the_door(
     )
 
     async def door_action(actor, action, **values):
+        if action == "add":
+            return await world.server.door_runtime.handle(
+                actor,
+                DoorActionPacket.model_validate(
+                    dict(
+                        type="door_action", structureId=wall.id, action=action, **values
+                    )
+                ),
+                can_edit=lambda: True,
+            )
+        current = world.server.structure_service.structures[wall.id].doors[0]
         await world.server._handle_message(
             actor,
             json.dumps(
-                dict(type="door_action", structureId=wall.id, action=action, **values)
+                dict(
+                    type="door_action",
+                    structureId=wall.id,
+                    action="interact",
+                    revision=current.revision,
+                    **values,
+                )
             ),
         )
 
@@ -327,7 +374,16 @@ async def test_platform_edge_bumps_once_while_belt_remains_active(world, monkeyp
         now[0] += 100
         await runtime.tick()
     assert rider.x == 40 and rider.riding_travelator_id
-    assert len(world.transport.packets_of_type(rider, WorldSoundPacket)) == 1
+    assert (
+        len(
+            [
+                packet
+                for packet in world.transport.packets_of_type(rider, WorldSoundPacket)
+                if packet.sound == "/sounds/wall.ogg"
+            ]
+        )
+        == 1
+    )
 
 
 async def test_restore_clears_a_rider_when_the_restored_entrance_is_under_them(
@@ -408,4 +464,13 @@ async def test_walk_edge_sound_comes_from_the_server_once_per_contact(
         assert len(sounds) == 1 and sounds[0].sound == "/sounds/wall.ogg"
     now[0] += world.server.movement_tick_ms * 2 + 1
     await walk(world, client, dx=-1)
-    assert len(world.transport.packets_of_type(client, WorldSoundPacket)) == 2
+    assert (
+        len(
+            [
+                packet
+                for packet in world.transport.packets_of_type(client, WorldSoundPacket)
+                if packet.sound == "/sounds/wall.ogg"
+            ]
+        )
+        == 2
+    )

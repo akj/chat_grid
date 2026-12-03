@@ -1,4 +1,4 @@
-"""Door behavior through the same packet entry point as real clients."""
+"""Door runtime policy and semantic interaction packets from real clients."""
 
 from __future__ import annotations
 
@@ -8,7 +8,12 @@ from pathlib import Path
 import pytest
 
 from app.client import ClientConnection
-from app.models import DoorActionResultPacket, StructureUpsertPacket, WorldSoundPacket
+from app.models import (
+    DoorActionPacket,
+    DoorActionResultPacket,
+    StructureUpsertPacket,
+    WorldSoundPacket,
+)
 from app.structure_service import StructureError, StructureService
 
 from .conftest import World
@@ -33,6 +38,41 @@ def door_world(make_world, tmp_path: Path):
 async def action(
     world: World, client: ClientConnection, wall_id: str, operation: str, **values
 ):
+    wall = world.server.structure_service.structures.get(wall_id)
+    current = (
+        next((door for door in wall.doors if door.id == values.get("doorId")), None)
+        if wall
+        else None
+    )
+    if current and operation in {"interact", "remove"}:
+        values.setdefault("revision", current.revision)
+    if operation in {"keypad_digit", "keypad_cancel"}:
+        session = world.server.door_runtime.sessions.get(values.get("doorId", ""))
+        if session and session.client is client:
+            values.setdefault("keypadSessionId", session.session_id)
+    if operation not in {"interact", "remove", "keypad_digit", "keypad_cancel"}:
+        packet = DoorActionPacket.model_validate(
+            dict(type="door_action", structureId=wall_id, action=operation, **values)
+        )
+        try:
+            return await world.server.door_runtime.handle(
+                client,
+                packet,
+                can_edit=lambda: world.server._client_has_permission(
+                    client, "world.structure.edit"
+                ),
+            )
+        except StructureError as exc:
+            return DoorActionResultPacket.model_validate(
+                dict(
+                    type="door_action_result",
+                    action=operation,
+                    ok=False,
+                    message=str(exc),
+                    structureId=wall_id,
+                    doorId=values.get("doorId"),
+                )
+            )
     await world.server._handle_message(
         client,
         json.dumps(
@@ -56,6 +96,80 @@ async def add(door_world, **values):
         result = await action(world, owner, wall_id, "update", doorId=door_id, **values)
         assert result.ok
     return door_id
+
+
+async def test_keypad_input_and_pending_cancellation_cannot_target_a_new_session(
+    door_world,
+):
+    world, owner, _, wall_id = door_world
+    door_id = await add(door_world, pin="0042")
+    first = await action(
+        world, owner, wall_id, "interact", doorId=door_id, requestId="open-first"
+    )
+    assert first.keypadActive
+
+    async def send(operation, **values):
+        await world.server._handle_message(
+            owner,
+            json.dumps(
+                dict(
+                    type="door_action",
+                    structureId=wall_id,
+                    doorId=door_id,
+                    action=operation,
+                    requestId="session-check",
+                    **values,
+                )
+            ),
+        )
+        return world.transport.last_packet_of_type(owner, DoorActionResultPacket)
+
+    assert not (await send("keypad_digit", digit="0")).ok
+    assert not (await send("keypad_cancel")).ok
+    assert world.server.door_runtime.sessions[door_id].digits == ""
+    assert (await send("keypad_cancel", interactionRequestId="open-first")).ok
+    second = await action(
+        world, owner, wall_id, "interact", doorId=door_id, requestId="open-second"
+    )
+    assert second.keypadSessionId != first.keypadSessionId
+    assert not (await send("keypad_cancel", interactionRequestId="open-first")).ok
+    assert not (
+        await send("keypad_digit", digit="0", keypadSessionId=first.keypadSessionId)
+    ).ok
+    assert (
+        await send("keypad_digit", digit="0", keypadSessionId=second.keypadSessionId)
+    ).ok
+    assert world.server.door_runtime.sessions[door_id].digits == "0"
+    assert (await send("keypad_cancel", keypadSessionId=second.keypadSessionId)).ok
+
+
+@pytest.mark.parametrize(
+    "operation", ["add", "update", "open", "close", "lock", "unlock", "keypad_begin"]
+)
+async def test_public_door_packets_cannot_skip_the_projected_controls(
+    door_world, operation
+):
+    world, owner, _, wall_id = door_world
+    door_id = await add(door_world)
+    before = world.server.structure_service.dump_state()
+    await world.server._handle_message(
+        owner,
+        json.dumps(
+            dict(
+                type="door_action",
+                action=operation,
+                structureId=wall_id,
+                doorId=door_id,
+                revision=0,
+                offset=1,
+                title="Unreviewed",
+                requestId="obsolete-door",
+            )
+        ),
+    )
+    denied = world.transport.last_packet_of_type(owner, DoorActionResultPacket)
+    assert not denied.ok and denied.requestId == "obsolete-door"
+    assert world.server.structure_service.dump_state() == before
 
 
 async def pin(world, client, wall_id, door_id, digits="0042"):

@@ -29,6 +29,8 @@ function setup(keypad = true, fields = sharedDoorFields) {
   let mode: GameMode = 'normal';
   const send = vi.fn<(packet: BuilderAuthoring) => void>();
   const choose = vi.fn();
+  const confirm = vi.fn();
+  const doorSend = vi.fn();
   const status = vi.fn();
   const keypadSound = vi.fn().mockResolvedValue(undefined);
   const back = vi.fn();
@@ -50,9 +52,9 @@ function setup(keypad = true, fields = sharedDoorFields) {
     textState,
     setReplaceTextOnNextType: vi.fn(),
     applyTextInputEdit: edit,
-    send: vi.fn(),
+    send: doorSend,
     choose,
-    confirm: vi.fn(),
+    confirm,
     status,
     cue: vi.fn(),
     blip: vi.fn(),
@@ -64,7 +66,7 @@ function setup(keypad = true, fields = sharedDoorFields) {
   });
   let revision = 0;
   function respond(packet: BuilderAuthoring, ok = true, pinSetupRequired = false) {
-    const projected: ProjectedBuilderField[] = fields.filter((field) => field.context !== 'list' && field.context !== 'draft' && field.id !== 'delete'
+    const projected: ProjectedBuilderField[] = fields.filter((field) => field.context !== 'list' && field.context !== 'draft'
       && (door.hasPin || field.id !== 'clearPin')
       && (door.unlockMode === 'keypad' || !['keypadSides', 'pinRequiredFor', 'unlockTimeoutSeconds'].includes(field.id)))
       .map((field) => ({ ...field, value: (door as unknown as Record<string, string | number | boolean>)[field.id],
@@ -80,10 +82,24 @@ function setup(keypad = true, fields = sharedDoorFields) {
   controller.open(wall, door, back);
   const key = (code: string, value = code) => controller.handleInput(mode, code, value);
   const reply = (ok = true, pinSetupRequired = false) => respond(send.mock.lastCall![0], ok, pinSetupRequired);
-  return { door, wall, edit, controller, send, choose, status, keypadSound, back, key, reply, mode: () => mode };
+  return { door, wall, edit, controller, send, choose, confirm, doorSend, status, keypadSound, back, key, reply, mode: () => mode };
 }
 
 describe('native door settings', () => {
+  it('uses the projected delete row and confirmation from the grid', () => {
+    const fields = structuredClone(sharedDoorFields);
+    fields.find((field) => field.id === 'delete')!.confirmation = 'Remove the Studio entrance?';
+    const test = setup(true, fields);
+    for (let index = 0; index < 7; index++) test.key('ArrowDown');
+    test.key('Enter');
+    expect(test.confirm).toHaveBeenLastCalledWith(expect.objectContaining({ prompt: 'Remove the Studio entrance?' }));
+    expect(test.doorSend).not.toHaveBeenCalled();
+    test.confirm.mock.lastCall![0].onConfirm();
+    expect(test.doorSend).toHaveBeenCalledWith({ type: 'door_action', action: 'remove', requestId: expect.any(String), structureId: 'w', doorId: 'd', revision: 4 });
+    expect(test.back).not.toHaveBeenCalled();
+    test.controller.result({ type: 'door_action_result', action: 'remove', ok: true, message: 'Door removed.', structureId: 'w', doorId: 'd', requestId: test.doorSend.mock.lastCall![0].requestId });
+    expect(test.back).toHaveBeenCalledOnce();
+  });
   it('takes labels, limits and arrow steps from the server catalog', () => {
     const fields = structuredClone(sharedDoorFields);
     fields.find((field) => field.id === 'title')!.label = 'Door label';

@@ -6,7 +6,6 @@ use super::{
 };
 use chatgrid::session::SessionState;
 use serde_json::{Value, json};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Page {
@@ -16,7 +15,7 @@ pub(super) enum Page {
         users: Vec<Value>,
     },
     Roles {
-        username: Option<String>,
+        user_id: Option<String>,
         catalog: Value,
     },
     Permissions {
@@ -28,14 +27,15 @@ pub(super) enum Page {
         catalog: Value,
     },
     ConfirmAccount {
-        username: String,
+        user_id: String,
+        confirmation: Value,
     },
 }
 
 enum Operation {
     Users(String),
     Roles {
-        username: Option<String>,
+        user_id: Option<String>,
         edit: Option<(String, String)>,
     },
     Mutation {
@@ -49,7 +49,7 @@ impl Operation {
         match self {
             Self::Users(action) => action,
             Self::Roles {
-                username: Some(_), ..
+                user_id: Some(_), ..
             } => "change_user_role",
             Self::Roles { .. } => "manage_roles",
             Self::Mutation { key, .. } => match *key {
@@ -64,6 +64,7 @@ impl Operation {
 }
 
 pub(super) struct Pending {
+    request_id: String,
     expected: Operation,
     abandoned: bool,
 }
@@ -72,21 +73,8 @@ fn records(value: &Value) -> impl Iterator<Item = &Value> {
     value.as_array().into_iter().flatten()
 }
 
-fn last_seen(record: &Value, now: u64) -> String {
-    if record["online"] == true {
-        return "last seen now".into();
-    }
-    let Some(seen) = record["lastSeenAt"].as_u64().filter(|n| *n > 0) else {
-        return "last seen unknown".into();
-    };
-    let minutes = now.saturating_sub(seen) / 60_000;
-    let (n, unit) = match minutes {
-        0 => return "last seen just now".into(),
-        1..60 => (minutes, "minute"),
-        60..1440 => (minutes / 60, "hour"),
-        _ => (minutes / 1440, "day"),
-    };
-    format!("last seen {n} {unit}{} ago", if n == 1 { "" } else { "s" })
+fn role_id(catalog: &Value, name: &str) -> Option<i64> {
+    records(&catalog["roles"]).find(|role| role["name"] == name)?["id"].as_i64()
 }
 
 fn delete_role_unavailable_message(role: &Value) -> Option<&str> {
@@ -103,7 +91,7 @@ impl Page {
             Self::Replacement { catalog, .. } => {
                 text(&catalog["roleActions"]["replacement"], "label")
             }
-            Self::ConfirmAccount { .. } => "Confirm account deletion",
+            Self::ConfirmAccount { confirmation, .. } => text(confirmation, "title"),
         }
     }
 
@@ -113,7 +101,7 @@ impl Page {
             Self::Users { action, .. } => action,
             Self::ConfirmAccount { .. } => "delete_account",
             Self::Roles {
-                username: Some(_), ..
+                user_id: Some(_), ..
             } => "change_user_role",
             _ => "manage_roles",
         }
@@ -126,10 +114,6 @@ impl Page {
         {
             return Vec::new();
         }
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_millis() as u64;
         match self {
             Self::Home => state
                 .admin_actions
@@ -138,27 +122,15 @@ impl Page {
                 .collect(),
             Self::Users { users, .. } => users
                 .iter()
-                .map(|u| {
-                    let name = text(u, "username");
-                    row(
-                        name,
-                        format!(
-                            "{name}, {}, {}, {}",
-                            text(u, "role"),
-                            text(u, "status"),
-                            last_seen(u, now)
-                        ),
-                        "",
-                    )
-                })
+                .map(|u| row(text(u, "id"), text(u, "label"), ""))
                 .collect(),
-            Self::Roles { username, catalog } => {
+            Self::Roles { user_id, catalog } => {
                 let mut rows: Vec<_> = records(&catalog["roles"])
                     .map(|r| {
                         let name = text(r, "name");
                         row(
                             &format!("role/{name}"),
-                            if username.is_some() {
+                            if user_id.is_some() {
                                 name.to_owned()
                             } else {
                                 format!("{name}, {}", r["userCount"])
@@ -168,7 +140,7 @@ impl Page {
                     })
                     .collect();
                 // Role rows and action rows use distinct identifiers.
-                if username.is_none() {
+                if user_id.is_none() {
                     rows.push(row(
                         "add",
                         text(&catalog["roleActions"]["add"], "label"),
@@ -201,23 +173,27 @@ impl Page {
                 rows
             }
             Self::Replacement { role, catalog } => records(&catalog["roles"])
-                .filter(|r| r["name"] != *role)
-                .map(|r| {
+                .find(|r| r["name"] == *role)
+                .into_iter()
+                .flat_map(|r| records(&r["replacementRoles"]))
+                .filter_map(Value::as_str)
+                .map(|name| {
                     row(
-                        text(r, "name"),
-                        text(r, "name"),
+                        name,
+                        name,
                         text(&catalog["roleActions"]["replacement"], "tooltip"),
                     )
                 })
                 .collect(),
-            Self::ConfirmAccount { username } => vec![
-                row("no", "No", "Keep this account."),
-                row(
-                    "yes",
-                    format!("Yes, delete {username}"),
-                    "Permanently delete this account.",
-                ),
-            ],
+            Self::ConfirmAccount { confirmation, .. } => records(&confirmation["choices"])
+                .map(|choice| {
+                    row(
+                        text(choice, "id"),
+                        text(choice, "label"),
+                        text(choice, "tooltip"),
+                    )
+                })
+                .collect(),
         }
     }
 }
@@ -238,11 +214,17 @@ impl App {
         }
     }
 
-    fn admin_operation(&mut self, packet: Value, expected: Operation) {
+    fn admin_operation(&mut self, mut packet: Value, expected: Operation) {
         if self.admin_request.is_some() {
             self.say("Waiting for server response.", true);
-        } else if self.send(packet) {
+        } else {
+            let request_id = self.next_request_id("admin");
+            packet["requestId"] = json!(request_id);
+            if !self.send(packet) {
+                return;
+            }
             self.admin_request = Some(Pending {
+                request_id,
                 expected,
                 abandoned: false,
             });
@@ -259,7 +241,9 @@ impl App {
                 "delete_account" => json!({"type":"admin_users_list","action":"delete_account"}),
                 _ => return,
             },
-            Operation::Roles { .. } => json!({"type":"admin_roles_list"}),
+            Operation::Roles { user_id, .. } => {
+                json!({"type":"admin_roles_list","userId":user_id})
+            }
             _ => return,
         };
         self.admin_operation(packet, operation);
@@ -283,7 +267,7 @@ impl App {
             Page::Home => {
                 let request = if id == "manage_roles" {
                     Operation::Roles {
-                        username: None,
+                        user_id: None,
                         edit: None,
                     }
                 } else {
@@ -291,9 +275,9 @@ impl App {
                 };
                 self.admin_lists(request);
             }
-            Page::Users { action, .. } => match action.as_str() {
+            Page::Users { action, users } => match action.as_str() {
                 "change_user_role" => self.admin_lists(Operation::Roles {
-                    username: Some(id.to_owned()),
+                    user_id: Some(id.to_owned()),
                     edit: None,
                 }),
                 "ban_user" | "unban_user" => {
@@ -302,23 +286,33 @@ impl App {
                     } else {
                         "user_unban"
                     };
-                    let packet = json!({ "type": format!("admin_{operation}"), "username": id });
+                    let packet = json!({ "type": format!("admin_{operation}"), "userId": id });
                     self.admin_mutate(packet, operation, Some(Operation::Users(action)));
                 }
-                "delete_account" => self.open_screen(Screen::Admin(Page::ConfirmAccount {
-                    username: id.to_owned(),
-                })),
+                "delete_account" => {
+                    if let Some(confirmation) = users
+                        .iter()
+                        .find(|u| u["id"] == id)
+                        .map(|u| &u["deleteConfirmation"])
+                        .filter(|c| c["choices"].as_array().is_some_and(|rows| !rows.is_empty()))
+                    {
+                        self.open_screen(Screen::Admin(Page::ConfirmAccount {
+                            user_id: id.to_owned(),
+                            confirmation: confirmation.clone(),
+                        }));
+                    }
+                }
                 _ => {
                     if let Some(selected) = self.menu_rows.iter().find(|row| row.id == id) {
                         self.say(&selected.label, true);
                     }
                 }
             },
-            Page::ConfirmAccount { username } => {
+            Page::ConfirmAccount { user_id, .. } => {
                 let next = Operation::Users("delete_account".into());
                 if id == "yes" {
                     self.admin_mutate(
-                        json!({"type": "admin_user_delete", "username": username}),
+                        json!({"type": "admin_user_delete", "userId": user_id}),
                         "user_delete",
                         Some(next),
                     );
@@ -327,20 +321,20 @@ impl App {
                 }
             }
             Page::Roles {
-                username: Some(username),
-                ..
+                user_id: Some(user_id),
+                catalog,
             } => {
                 let Some(role) = id.strip_prefix("role/") else {
                     return;
                 };
                 self.admin_mutate(
-                    json!({"type": "admin_user_set_role", "username": username, "role": role}),
+                    json!({"type": "admin_user_set_role", "userId": user_id, "roleId": role_id(&catalog,role)}),
                     "user_set_role",
                     Some(Operation::Users("change_user_role".into())),
                 );
             }
             Page::Roles {
-                username: None,
+                user_id: None,
                 catalog,
             } => {
                 if let Some(role) = id.strip_prefix("role/") {
@@ -351,9 +345,11 @@ impl App {
                 } else if id == "add" {
                     self.request_dialog(Request::Text {
                         title: text(&catalog["roleActions"]["add"], "label").into(),
-                        label: "Role name".into(),
+                        label: text(&catalog["roleActions"]["add"], "fieldLabel").into(),
                         initial: String::new(),
-                        maximum: 32,
+                        maximum: catalog["roleActions"]["add"]["maxLength"]
+                            .as_u64()
+                            .unwrap_or(0) as usize,
                         controls: None,
                         action: TextAction::NewAdminRole,
                     });
@@ -376,18 +372,23 @@ impl App {
                 let Some(record) = records(&catalog["roles"]).find(|r| r["name"] == role) else {
                     return;
                 };
-                let enabled = !records(&record["permissions"]).any(|permission| permission == id);
+                if let Some(reason) = record["permissionEditDenial"].as_str() {
+                    self.say(reason, true);
+                    self.ui_cue(crate::sound::UiCue::Cancel);
+                    return;
+                }
+                let expected = records(&record["permissions"]).any(|permission| permission == id);
                 self.admin_mutate(
-                    json!({"type": "admin_role_update_permissions", "role": role, "permission": id, "enabled": enabled}),
+                    json!({"type": "admin_role_update_permissions", "roleId": role_id(&catalog,&role), "permission": id, "expectedEnabled": expected}),
                     "role_update_permissions",
-                    Some(Operation::Roles { username: None, edit: Some((role, id.to_owned())) }),
+                    Some(Operation::Roles { user_id: None, edit: Some((role, id.to_owned())) }),
                 );
             }
-            Page::Replacement { role, .. } => self.admin_mutate(
-                json!({"type": "admin_role_delete", "role": role, "replacementRole": id}),
+            Page::Replacement { role, catalog } => self.admin_mutate(
+                json!({"type": "admin_role_delete", "roleId": role_id(&catalog,&role), "replacementRoleId": role_id(&catalog,id)}),
                 "role_delete",
                 Some(Operation::Roles {
-                    username: None,
+                    user_id: None,
                     edit: None,
                 }),
             ),
@@ -405,10 +406,10 @@ impl App {
                 self.admin_lists(Operation::Users("delete_account".into()))
             }
             Page::Roles {
-                username: Some(_), ..
+                user_id: Some(_), ..
             } => self.admin_lists(Operation::Users("change_user_role".into())),
             Page::Permissions { catalog, .. } => self.open_screen(Screen::Admin(Page::Roles {
-                username: None,
+                user_id: None,
                 catalog,
             })),
             _ => self.open_admin(),
@@ -418,7 +419,7 @@ impl App {
     pub(super) fn create_admin_role(&mut self, name: String) {
         if matches!(
             self.screen,
-            Screen::Admin(Page::Roles { username: None, .. })
+            Screen::Admin(Page::Roles { user_id: None, .. })
         ) && self
             .state
             .admin_actions
@@ -429,7 +430,7 @@ impl App {
                 json!({"type":"admin_role_create","name":name}),
                 "role_create",
                 Some(Operation::Roles {
-                    username: None,
+                    user_id: None,
                     edit: None,
                 }),
             );
@@ -461,6 +462,13 @@ impl App {
         ) {
             return;
         }
+        if self
+            .admin_request
+            .as_ref()
+            .is_none_or(|request| packet["requestId"] != request.request_id)
+        {
+            return;
+        }
         let Some(pending) = self.admin_request.take() else {
             return;
         };
@@ -469,6 +477,13 @@ impl App {
         }
         if kind == "admin_action_result" && packet["ok"] != true {
             self.say(text(packet, "message"), true);
+            if packet["permissionValue"].is_object()
+                && let Operation::Mutation {
+                    next: Some(next), ..
+                } = pending.expected
+            {
+                self.admin_lists(*next);
+            }
             return;
         }
         match pending.expected {
@@ -481,7 +496,7 @@ impl App {
                     self.open_screen(Screen::Admin(Page::Users { action, users }));
                 }
             }
-            Operation::Roles { username, edit } if kind == "admin_roles_list" => {
+            Operation::Roles { user_id, edit } if kind == "admin_roles_list" => {
                 let catalog = packet.clone();
                 if let Some((role, key)) = edit {
                     let enabled = records(&catalog["roles"])
@@ -493,7 +508,7 @@ impl App {
                         self.say(if enabled { "on" } else { "off" }, true);
                     }
                 } else {
-                    self.open_screen(Screen::Admin(Page::Roles { username, catalog }));
+                    self.open_screen(Screen::Admin(Page::Roles { user_id, catalog }));
                 }
             }
             Operation::Mutation { key, next }
@@ -519,7 +534,7 @@ mod tests {
     #[test]
     fn role_picker_uses_the_catalog_for_add_and_replacement_help() {
         let catalog = json!({
-            "roles": [{"name":"guest"}, {"name":"member"}],
+            "roles": [{"name":"guest","replacementRoles":["member"]}, {"name":"member"}, {"name":"hidden"}],
             "roleActions": {
                 "add": {"label":"New role", "tooltip":"Create one."},
                 "replacement": {"label":"Choose successor", "tooltip":"Move users here."}
@@ -531,7 +546,7 @@ mod tests {
             ..Default::default()
         };
         let list = Page::Roles {
-            username: None,
+            user_id: None,
             catalog: catalog.clone(),
         }
         .rows(&state);

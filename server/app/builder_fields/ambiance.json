@@ -13,6 +13,7 @@
   },
   {
     "id": "name",
+    "minLength": 1,
     "label": "Name",
     "tooltip": "Set the name announced for this ambiance.",
     "valueType": "text",

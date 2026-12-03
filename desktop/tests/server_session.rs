@@ -82,9 +82,13 @@ fn real_server_registration_login_movement_and_chat() {
     let created = wait_for(&session, &mut state, "item_action_result");
     assert_eq!(created["ok"], true);
     let item_id = created["itemId"].as_str().unwrap();
-    session.send(json!({"type":"item_update","itemId":item_id,"params":{"emitSound":"chat.ogg","emitVolume":25}})).unwrap();
-    let updated = wait_for(&session, &mut state, "item_action_result");
-    assert_eq!(updated["ok"], true);
+    for (field, value) in [("emitSound", json!("chat.ogg")), ("emitVolume", json!(25))] {
+        session.send(json!({"type":"item_update","itemId":item_id,"fieldEdit":{
+            "field":field,"operation":"set","value":value,"expectedVersion":state.items[item_id]["version"]
+        }})).unwrap();
+        let updated = wait_for(&session, &mut state, "item_action_result");
+        assert_eq!(updated["ok"], true, "{updated}");
+    }
     let mut audio = chatgrid::world_audio::AudioScene::default();
     audio.update(&state, chatgrid::world_audio::AudioSettings::default());
     assert_eq!(audio.mix_emitter(&format!("item:{item_id}")).gain, 0.25);
@@ -107,7 +111,10 @@ fn real_server_registration_login_movement_and_chat() {
     session
         .send(json!({"type":"update_position","x":before.x,"y":before.y,"z":before.z+1}))
         .unwrap();
-    wait_for(&session, &mut state, "update_position");
+    // The invalid absolute packet has no reply. The next accepted turn reports the live pose.
+    session.turn("right").unwrap();
+    let pose = wait_for(&session, &mut state, "update_position");
+    assert_eq!(pose["facingDeg"], (before.facing_deg + 45) % 360);
     assert_eq!(
         state.player.as_ref().unwrap().z,
         before.z,
@@ -478,12 +485,11 @@ fn real_server_piano_notes_recording_demo_and_cleanup_reach_both_clients() {
     actor
         .send(json!({"type":"item_use","itemId":item}))
         .unwrap();
-    assert_eq!(
-        wait_for(&actor, &mut state, "item_piano_status")["event"],
-        "use_mode_entered"
-    );
+    let entered = wait_for(&actor, &mut state, "item_piano_status");
+    assert_eq!(entered["event"], "use_mode_entered");
+    let session_id = entered["sessionId"].as_str().unwrap().to_owned();
     actor
-        .send(json!({"type":"item_piano_recording","itemId":item,"action":"toggle_record"}))
+        .send(json!({"type":"item_piano_recording","sessionId":session_id,"itemId":item,"action":"toggle_record"}))
         .unwrap();
     assert_eq!(
         wait_for(&actor, &mut state, "item_piano_status")["recordingState"],
@@ -497,28 +503,28 @@ fn real_server_piano_notes_recording_demo_and_cleanup_reach_both_clients() {
         }
     }
     actor
-        .send(json!({"type":"item_piano_recording","itemId":item,"action":"demo"}))
+        .send(json!({"type":"item_piano_recording","sessionId":session_id,"itemId":item,"action":"demo"}))
         .unwrap();
     assert_eq!(
         wait_for(&actor, &mut state, "item_action_result")["ok"],
         false
     );
     actor
-        .send(json!({"type":"item_piano_note","itemId":item,"keyId":"KeyA","midi":60,"on":true}))
+        .send(json!({"type":"item_piano_note","sessionId":session_id,"itemId":item,"keyId":"KeyA","midi":60,"on":true}))
         .unwrap();
     let live = wait_for(&peer, &mut peer_state, "item_piano_note");
     assert_eq!(live["senderId"], state.player.as_ref().unwrap().id);
     assert_eq!(live["midi"], 60);
     assert_eq!(live["on"], true);
     actor
-        .send(json!({"type":"item_piano_note","itemId":item,"keyId":"KeyA","midi":60,"on":false}))
+        .send(json!({"type":"item_piano_note","sessionId":session_id,"itemId":item,"keyId":"KeyA","midi":60,"on":false}))
         .unwrap();
     assert_eq!(
         wait_for(&peer, &mut peer_state, "item_piano_note")["on"],
         false
     );
     actor
-        .send(json!({"type":"item_piano_recording","itemId":item,"action":"stop_record"}))
+        .send(json!({"type":"item_piano_recording","sessionId":session_id,"itemId":item,"action":"stop_record"}))
         .unwrap();
     assert_eq!(
         wait_for(&actor, &mut state, "item_piano_status")["recordingState"],
@@ -526,13 +532,13 @@ fn real_server_piano_notes_recording_demo_and_cleanup_reach_both_clients() {
     );
     let saved_song = state.items[&item]["params"]["songId"].clone();
     actor
-        .send(json!({"type":"item_piano_recording","itemId":item,"action":"playback"}))
+        .send(json!({"type":"item_piano_recording","sessionId":session_id,"itemId":item,"action":"playback"}))
         .unwrap();
     let saved = wait_for_piano_note(&actor, &mut state, None, true);
     let saved_source = saved["senderId"].as_str().unwrap().to_owned();
     wait_for_piano_note(&actor, &mut state, Some(&saved_source), false);
     actor
-        .send(json!({"type":"item_piano_recording","itemId":item,"action":"demo"}))
+        .send(json!({"type":"item_piano_recording","sessionId":session_id,"itemId":item,"action":"demo"}))
         .unwrap();
     let demo = wait_for_piano_note(&actor, &mut state, None, true);
     let demo_source = demo["senderId"].as_str().unwrap().to_owned();
@@ -540,13 +546,13 @@ fn real_server_piano_notes_recording_demo_and_cleanup_reach_both_clients() {
     wait_for_piano_note(&peer, &mut peer_state, Some(&demo_source), true);
     assert_eq!(state.items[&item]["params"]["songId"], saved_song);
     actor
-        .send(json!({"type":"item_piano_recording","itemId":item,"action":"stop_demo"}))
+        .send(json!({"type":"item_piano_recording","sessionId":session_id,"itemId":item,"action":"stop_demo"}))
         .unwrap();
     wait_for_piano_note(&actor, &mut state, Some(&demo_source), false);
     wait_for_piano_note(&peer, &mut peer_state, Some(&demo_source), false);
     // A confirmed walking step no longer prevents releasing this actor's old note.
     actor
-        .send(json!({"type":"item_piano_note","itemId":item,"keyId":"KeyA","midi":60,"on":true}))
+        .send(json!({"type":"item_piano_note","sessionId":session_id,"itemId":item,"keyId":"KeyA","midi":60,"on":true}))
         .unwrap();
     wait_for_piano_note(
         &peer,
@@ -557,7 +563,7 @@ fn real_server_piano_notes_recording_demo_and_cleanup_reach_both_clients() {
     actor.move_by(1, 0, 0, &state).unwrap();
     wait_for(&actor, &mut state, "update_position");
     actor
-        .send(json!({"type":"item_piano_note","itemId":item,"keyId":"KeyA","midi":60,"on":false}))
+        .send(json!({"type":"item_piano_note","sessionId":session_id,"itemId":item,"keyId":"KeyA","midi":60,"on":false}))
         .unwrap();
     wait_for_piano_note(
         &peer,

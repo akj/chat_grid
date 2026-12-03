@@ -1,4 +1,9 @@
-import type { BuilderCatalog, BuilderField } from '../state/builderCatalog';
+import type { BuilderCatalog, BuilderField, BuilderListEntry } from '../state/builderCatalog';
+
+/** Display the grid's description while retaining the entity's target identity. */
+export function builderListEntry(entity: { id: string; listEntry?: BuilderListEntry | null }): BuilderListEntry {
+  return { ...entity.listEntry, id: entity.id, label: entity.listEntry?.label ?? entity.id };
+}
 
 /** Return whether the server explicitly projected a builder category for this session. */
 export function builderCategoryPresent(catalog: BuilderCatalog, kind: string): boolean {

@@ -6,6 +6,7 @@ import math
 from typing import TYPE_CHECKING
 
 from .acoustic_zones import client_acoustic_zone_id
+from .movement import COMPASS_NAMES
 from .client import ClientConnection
 from .door_actions import available_actions
 from .item_catalog import ITEM_TYPE_LABELS
@@ -64,19 +65,9 @@ def relative(actor: ClientConnection, x: int, y: int, z: int) -> str:
         direction = "directly east" if dx > 0 else "directly west"
     else:
         direction = ""
-    names = (
-        "north",
-        "northeast",
-        "east",
-        "southeast",
-        "south",
-        "southwest",
-        "west",
-        "northwest",
-    )
     octant = math.floor(math.atan2(dx, dy) / (math.pi / 4) + 0.5) % 8
     distance = math.floor(math.hypot(dx, dy) + 0.5)
-    return f"{distance} {'square' if distance == 1 else 'squares'} {direction or names[octant]}"
+    return f"{distance} {'square' if distance == 1 else 'squares'} {direction or COMPASS_NAMES[octant]}"
 
 
 def item_label(item: WorldItem) -> str:
@@ -123,6 +114,7 @@ def entry(
         location=place,
         direction=direction,
         carrying=carrying,
+        presence="last seen now" if kind == "user" else "",
         description=f"{label}, {direction}, {place}{carrying}",
     )
 

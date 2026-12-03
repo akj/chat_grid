@@ -185,7 +185,7 @@ impl App {
             Screen::WallPlacement => "Add wall",
             Screen::WorldOptions { .. } => "Choose value",
             Screen::Builder => "World Builder",
-            Screen::Checkpoints(ref page) => page.title(),
+            Screen::Checkpoints(ref page) => page.title(&self.state),
             Screen::BuilderPlatforms => "Platforms",
             Screen::BuilderRegions => "Regions",
             Screen::BuilderTravelators => "Travelators",
@@ -479,9 +479,7 @@ impl App {
         let Some(id) = self.menu.selected() else {
             return;
         };
-        if let Screen::ItemActions { item_id } = &self.screen
-            && id != "inspect"
-        {
+        if let Screen::ItemActions { item_id } = &self.screen {
             self.request_item_actions(
                 Some(&item_id.clone()),
                 false,
@@ -725,7 +723,7 @@ impl App {
     }
 
     pub(super) fn perform_item(&mut self, item_id: &str, purpose: ItemPurpose) {
-        if matches!(purpose, ItemPurpose::Inspect | ItemPurpose::Manage) {
+        if purpose == ItemPurpose::Manage {
             self.perform_allowed_item(item_id, purpose);
         } else {
             self.request_item_actions(
@@ -737,17 +735,20 @@ impl App {
     }
 
     pub(super) fn perform_allowed_item(&mut self, item_id: &str, purpose: ItemPurpose) {
-        let Some(item) = self.state.items.get(item_id) else {
+        if !self.state.items.contains_key(item_id) {
             return;
-        };
+        }
         match purpose {
             ItemPurpose::Edit=>self.open_screen(Screen::Properties{item_id:item_id.into(),inspect:false}),
             ItemPurpose::Inspect=>self.open_screen(Screen::Properties{item_id:item_id.into(),inspect:true}),
             ItemPurpose::Manage=>self.open_screen(Screen::ItemActions{item_id:item_id.into()}),
             ItemPurpose::Pickup=>{
-                let packet=if browser::held(&self.state,item){
-                    json!({"type":"item_drop","itemId":item_id})
-                }else{json!({"type":"item_pickup","itemId":item_id})};
+                let action = self.state.item_actions.get(item_id).into_iter().flatten()
+                    .find_map(|row| match row["id"].as_str() {
+                        Some("pickup") => Some("item_pickup"), Some("drop") => Some("item_drop"), _ => None,
+                    });
+                let Some(action) = action else { return; };
+                let packet=json!({"type":action,"itemId":item_id});
                 if self.send(packet){self.close_screen();}
             }
             ItemPurpose::Use|ItemPurpose::SecondaryUse=>{
@@ -812,18 +813,15 @@ impl App {
         feedback: crate::sound::UiCue,
     ) {
         let request_id = self.next_request_id("property");
-        let managed = self
-            .state
-            .items
-            .get(item_id)
-            .is_some_and(super::item_fields::managed);
-        let packet = if managed {
-            super::item_fields::packet(item_id, &request_id, key, operation, &value, version)
-        } else if key == "title" {
-            json!({"type":"item_update","itemId":item_id,"requestId":request_id,"title":value})
-        } else {
-            json!({"type":"item_update","itemId":item_id,"requestId":request_id,"params":{key:value}})
-        };
+        if !self.state.items.get(item_id).is_some_and(|item| {
+            browser::properties(&self.state, item, false)
+                .iter()
+                .any(|field| field == key)
+        }) {
+            return;
+        }
+        let packet =
+            super::item_fields::packet(item_id, &request_id, key, operation, &value, version);
         if self.send(packet) {
             self.property_requests.insert(
                 self.request_sequence,
@@ -857,41 +855,22 @@ impl App {
             return;
         };
         let metadata = &definition["propertyMetadata"][key];
-        if super::item_fields::managed(item) {
-            if !matches!(metadata["valueType"].as_str(), Some("number" | "boolean"))
-                && !metadata["options"]
-                    .as_array()
-                    .is_some_and(|options| !options.is_empty())
-            {
-                return;
-            }
-            self.property_drafts.remove(&(item_id.into(), key.into()));
-            self.queue_field_operation(
-                item_id,
-                key,
-                keypress.operation(),
-                Value::Null,
-                None,
-                feedback,
-            );
+        if !matches!(metadata["valueType"].as_str(), Some("number" | "boolean"))
+            && !metadata["options"]
+                .as_array()
+                .is_some_and(|options| !options.is_empty())
+        {
             return;
         }
-        // Older grids do not provide semantic fields; keep their existing adapter.
-        let current = self
-            .property_requests
-            .values()
-            .rev()
-            .find(|request| request.item_id == item_id && request.key == key)
-            .map(|request| request.value.clone())
-            .unwrap_or_else(|| browser::property_value(item, key));
-        if let Some(adjustment) = browser::adjust(&current, metadata, keypress) {
-            if adjustment.hit_boundary {
-                self.ui_cue(crate::sound::UiCue::Cancel);
-                return;
-            }
-            self.property_drafts.remove(&(item_id.into(), key.into()));
-            self.queue_field_operation(item_id, key, "set", adjustment.value, None, feedback);
-        }
+        self.property_drafts.remove(&(item_id.into(), key.into()));
+        self.queue_field_operation(
+            item_id,
+            key,
+            keypress.operation(),
+            Value::Null,
+            None,
+            feedback,
+        );
     }
 
     fn adjust_property(&mut self, keypress: browser::PropertyKey) {
@@ -998,6 +977,7 @@ impl App {
             self.ui_cue(crate::sound::UiCue::Cancel);
         }
         if kind == "auth_permissions" {
+            self.reconcile_checkpoint_access();
             if let Some(category) = self.screen.builder_category()
                 && !self.state.builder_category_available(category)
             {

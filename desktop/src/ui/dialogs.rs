@@ -63,9 +63,15 @@ pub(super) enum Request {
     },
     MicrophoneGain,
     Server,
-    ConfirmTravelatorDelete,
+    ConfirmTravelatorDelete {
+        label: String,
+        confirmation: String,
+        expected_revision: Value,
+    },
     ConfirmRegionDelete {
         id: String,
+        label: String,
+        confirmation: String,
     },
     Credentials(bool),
     Settings,
@@ -176,16 +182,24 @@ fn dispatch(state: &Rc<RefCell<App>>) {
                 }
             }
         }
-        Request::ConfirmTravelatorDelete => {
-            let accepted = forms::confirm(&frame, "Delete travelator?", "Delete this travelator?");
+        Request::ConfirmTravelatorDelete {
+            label,
+            confirmation,
+            expected_revision,
+        } => {
+            let accepted = forms::confirm(&frame, &label, &confirmation);
             let mut app = state.borrow_mut();
             app.dialog_active = false;
             if accepted && app.world_generation == pending.generation && builder_still_open(&app) {
-                app.delete_travelator();
+                app.delete_travelator(expected_revision);
             }
         }
-        Request::ConfirmRegionDelete { id } => {
-            let accepted = forms::confirm(&frame, "Delete region?", "Delete this named region?");
+        Request::ConfirmRegionDelete {
+            id,
+            label,
+            confirmation,
+        } => {
+            let accepted = forms::confirm(&frame, &label, &confirmation);
             let mut app = state.borrow_mut();
             app.dialog_active = false;
             if accepted && valid(&app, pending.generation) && builder_still_open(&app) {

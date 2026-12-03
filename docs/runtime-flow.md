@@ -27,7 +27,18 @@ Use this pattern when reviewing a shared feature. Change what the server offers 
 
 World Builder follows the same rule at the submenu level. The grid sends available categories in `welcome.uiDefinitions.builderCatalog.root` and replaces that list in `auth_permissions.builderMenu`. A client uses the latest list for category access. The server checks permission again when it receives an edit.
 
-Inside the **World checkpoints** category, both clients still assemble Save, Browse and Restore choices from individual permission names. The server checks each checkpoint request. When extending that workflow, move the operation choices into a server response and exercise a role change between preview and restore.
+### Tracing a shared decision
+
+| Player intent | Where the grid decides | What the client supplies |
+| --- | --- | --- |
+| Walk, turn, teleport or ride | The movement handler validates relative input, resolves terrain and publishes the confirmed pose. The audio event names the recording. | A key direction, a target ID, or a local listening preference. |
+| Select an item on the map | An item action query resolves the square against live footprints, elevation, order and the player's grants. Item snapshots carry ordered inspection and editor rows. | A grid cell or target ID, then the offered action or field edit. |
+| Build a wall, door, region, ambiance, platform or travelator | The builder catalog and entity inspections name the available rows, sections, labels, values and delete prompt. The mutation checks current grants and geometry. | A selected row, a typed value or adjustment, and the revision for a saved edit. |
+| Save, browse or restore a checkpoint | The checkpoint projection supplies each page's actions, field limits and confirmation choices. Restore compares the preview revision with the live world. | The chosen operation and the selected checkpoint or draft label. |
+| Assign a role, toggle a permission or delete an account | The account service filters the live roster, replacement roles and protected accounts. A permission toggle checks the value shown to the administrator. | The stable target ID, request ID and the field value observed before an edit. |
+| Capture voice | Session packets carry the effective capture grant. The server also enforces publishing rights when issuing media credentials. | Device choice and local mute. |
+
+Regression cases for these boundaries live in the [movement protocol tests](../server/tests/test_models.py), [item action tests](../server/tests/test_item_actions.py), [checkpoint tests](../server/tests/test_checkpoints.py) and [role editor tests](../server/tests/test_role_permission_edits.py). The browser and Windows tests also consume the same [checkpoint](../client/src/input/checkpointUi.fixture.json), [builder](../client/src/input/builderPresentation.fixture.json) and [map](../client/src/items/fixtures/map-items.json) examples.
 
 ## Walkable platforms
 
@@ -264,13 +275,10 @@ Native Windows forms are dispatched after the initiating UI callback returns. Th
 
 Travelator transport uses a server task rather than the render loop. The task and packet-driven walking share platform validation, wall/door collision, canonical position delivery, saved position updates and carried-item synchronization. Automatic transport is separate from held-arrow timing, but both mutate the same confirmed player position. The world mutation gate prevents a belt tick from racing an exclusive checkpoint restore; shutdown and restore drain the task before replacing transient boarding state.
 
-Revision-bound World Builder projections adapt the existing wall, door and ambiance catalogs to live entities. Absolute geometry changes go through shared atomic service methods; legacy unit resize/slide intents delegate to those methods. Permission checks precede inspection, mutations consume their normal world-edit budget, and post-broadcast replies refresh from current canonical state. Door PIN writes continue through DoorRuntime, with hashing and final permission/parent checks before publication.
+Revision-bound World Builder projections adapt the existing wall, door and ambiance catalogs to live entities. The grid applies geometry changes through the current inspection and checks the displayed revision before an absolute edit or deletion. Permission checks precede inspection, mutations consume their normal world-edit budget, and post-broadcast replies refresh from current canonical state. Door PIN writes continue through DoorRuntime, with hashing and final permission/parent checks before publication.
 
 Piano item use enters a dedicated keyboard mode in web and Windows clients. Shared
-presentation bindings map keys to final MIDI notes and command IDs. Native input
-owns held-key ordering and mono fallback, while canonical item updates supply
-instrument and envelope settings. Local note presentation is immediate; peer and
-server-playback packets use the same note DTO and spatial item renderer. The
+presentation bindings map physical keys to base notes and command IDs. The grid applies the piano's current octave and remembers the accepted pitch until release. Both clients use its pitch map for immediate local synthesis. Held-key ordering and mono fallback use the device clock. Peer and playback packets carry the accepted pitch and instrument settings. The
 server owns recording, saved playback and bundled demo scheduling. Runtime cleanup
 emits final note-offs even if the item was removed; canonical source removal also
 terminates native voices.
@@ -338,8 +346,7 @@ encode compass input plus the local facing-relative preference. The server uses
 its current player position and heading after earlier turns and belt pushes,
 validates the step, and tags accepted position packets with the movement cause.
 Only changed, confirmed walking/belt positions produce local arrival feedback.
-This keeps rate-limit corrections and repeated packets from replaying footsteps
-or item/door discovery. Native footsteps also require the canonical walking tag.
+The grid emits each walking, entrance or boarding sound once. Repeat positions and rate-limit corrections leave both movement audio and item/door discovery quiet.
 Nickname editing submits the draft to the server for canonicalization. The
 server validates and reserves stored display names before welcome, using the
 same Unicode lookup key for duplicate checks and private-message addressing.

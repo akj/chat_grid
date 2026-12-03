@@ -21,7 +21,9 @@ async def test_item_update_returns_request_id_on_every_outcome(
         type="item_update",
         itemId=item.id,
         requestId="item-property-9",
-        params={"endX": 40},
+        fieldEdit=dict(
+            field="width", operation="set", value=1, expectedVersion=item.version
+        ),
     )
     if outcome == "missing":
         packet["itemId"] = "missing"
@@ -30,7 +32,7 @@ async def test_item_update_returns_request_id_on_every_outcome(
     elif outcome == "carried":
         item.carrierId = world.join("Other", x=40, y=40).id
     elif outcome == "unsupported":
-        packet["params"] = {"endX": 41}
+        packet["fieldEdit"]["value"] = 2
     elif outcome == "limited":
         monkeypatch.setattr(world.server, "_consume_rate_limit", lambda *_: False)
 
@@ -59,7 +61,19 @@ async def test_update_from_another_floor_checks_edit_permission(
     editor.x, editor.y, editor.z = 10, 11, 5
     editor.permissions = {permission}
     await world.server._handle_message(
-        editor, json.dumps(dict(type="item_update", itemId=item.id, title="Away"))
+        editor,
+        json.dumps(
+            dict(
+                type="item_update",
+                itemId=item.id,
+                fieldEdit=dict(
+                    field="title",
+                    operation="set",
+                    value="Away",
+                    expectedVersion=item.version,
+                ),
+            )
+        ),
     )
     result = world.transport.last_packet_of_type(editor, ItemActionResultPacket)
     assert result.ok is allowed

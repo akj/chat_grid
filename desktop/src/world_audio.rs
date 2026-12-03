@@ -16,6 +16,11 @@ use std::time::{Duration, Instant};
 
 pub const DEFAULT_HEARING_RADIUS: f64 = include!("../../server/app/default_hearing_radius.json");
 
+/// Shared grid recordings and gains for continuous device-rendered motion audio.
+pub static MOTION_AUDIO: LazyLock<Value> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("../../server/app/motion_audio.json")).unwrap()
+});
+
 /// Standard range for world sounds and speech, measured in grid squares.
 pub fn grid_hearing_radius(state: &SessionState) -> f64 {
     state
@@ -25,7 +30,6 @@ pub fn grid_hearing_radius(state: &SessionState) -> f64 {
         .filter(|value| value.is_finite() && *value > 0.0)
         .unwrap_or(DEFAULT_HEARING_RADIUS)
 }
-pub const FOOTSTEP_GAIN: f32 = 0.7;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -535,67 +539,13 @@ pub struct WorldSoundCue {
     pub layer: AudioLayer,
 }
 
-/// Selects cues before applying a packet so rejected moves and first sightings stay silent.
-pub struct WorldAudioRuntime {
-    random_state: u64,
-}
-
-impl Default for WorldAudioRuntime {
-    fn default() -> Self {
-        use std::time::{SystemTime, UNIX_EPOCH};
-        Self {
-            random_state: SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_nanos() as u64
-                | 1,
-        }
-    }
-}
+/// Render canonical one-shot world events before applying their accompanying state.
+#[derive(Default)]
+pub struct WorldAudioRuntime {}
 
 impl WorldAudioRuntime {
     pub fn handle_packet(&mut self, state: &SessionState, packet: &Value) -> Vec<WorldSoundCue> {
         match packet["type"].as_str().unwrap_or_default() {
-            "update_position" => {
-                let mut cues: Vec<_> = self.step(state, packet).into_iter().collect();
-                let id = packet["id"].as_str().unwrap_or_default();
-                let previous = if state.player.as_ref().is_some_and(|player| player.id == id) {
-                    state
-                        .player
-                        .as_ref()
-                        .and_then(|player| player.riding_travelator_id.as_deref())
-                } else {
-                    state
-                        .users
-                        .get(id)
-                        .and_then(|user| user["ridingTravelatorId"].as_str())
-                };
-                if packet["ridingTravelatorId"]
-                    .as_str()
-                    .is_some_and(|belt| Some(belt) != previous)
-                    && let Some(cue) = rider_start(state, packet)
-                {
-                    cues.push(cue);
-                }
-                cues
-            }
-            "welcome" => std::iter::once(&packet["player"])
-                .chain(packet["users"].as_array().into_iter().flatten())
-                .filter(|user| user["ridingTravelatorId"].is_string())
-                .filter_map(|user| rider_start(state, user))
-                .collect(),
-            "teleport_complete" => AudioPosition::from_packet(packet)
-                .map(|source| WorldSoundCue {
-                    item_id: None,
-                    preserve_stereo_at_source: false,
-                    sound: "/sounds/teleport.ogg".into(),
-                    source: Some(source),
-                    gain: 1.0,
-                    range: grid_hearing_radius(state),
-                    layer: AudioLayer::World,
-                })
-                .into_iter()
-                .collect(),
             "world_sound" | "item_use_sound" => {
                 let Some(mut source) = AudioPosition::from_packet(packet) else {
                     return vec![];
@@ -632,110 +582,27 @@ impl WorldAudioRuntime {
                         .flatten(),
                     preserve_stereo_at_source: packet["type"] == "item_use_sound",
                     sound: sound.into(),
-                    source: Some(source),
+                    source: (!state.player.as_ref().is_some_and(|player| {
+                        packet["actorId"].as_str() == Some(player.id.as_str())
+                    }))
+                    .then_some(source),
                     gain: packet["gain"].as_f64().unwrap_or(1.0) as f32,
                     range: packet["range"]
                         .as_f64()
                         .unwrap_or_else(|| grid_hearing_radius(state)),
-                    layer: AudioLayer::World,
+                    layer: if packet["localFeedback"] == true
+                        && state.player.as_ref().is_some_and(|player| {
+                            packet["actorId"].as_str() == Some(player.id.as_str())
+                        }) {
+                        AudioLayer::Feedback
+                    } else {
+                        AudioLayer::World
+                    },
                 }]
             }
             _ => vec![],
         }
     }
-
-    fn step(&mut self, state: &SessionState, packet: &Value) -> Option<WorldSoundCue> {
-        let id = packet["id"].as_str()?;
-        let local = state.player.as_ref().is_some_and(|player| player.id == id);
-        let previous = if local {
-            state.player.as_ref().map(AudioPosition::from)
-        } else {
-            state.users.get(id).and_then(AudioPosition::from_packet)
-        }?;
-        let position = AudioPosition::from_packet(packet)?;
-        let distance = (position.x - previous.x).hypot(position.y - previous.y);
-        let entered = (distance > 0.0 || position.z != previous.z)
-            && on_travelator_entrance(state, &position);
-        if !entered
-            && (distance == 0.0
-                || distance > 1.5
-                || position.z != previous.z
-                || packet["movement"] != "walk"
-                || packet["travelatorId"].is_string())
-        {
-            return None;
-        }
-        let sound = if entered {
-            "/sounds/travelator_entrance.ogg".into()
-        } else {
-            self.footstep(state, &position)
-        };
-        Some(WorldSoundCue {
-            item_id: None,
-            preserve_stereo_at_source: false,
-            sound,
-            source: (!local).then_some(position),
-            gain: FOOTSTEP_GAIN,
-            range: grid_hearing_radius(state),
-            layer: if local && !entered {
-                AudioLayer::Feedback
-            } else {
-                AudioLayer::World
-            },
-        })
-    }
-
-    fn footstep(&mut self, state: &SessionState, position: &AudioPosition) -> String {
-        let set = state
-            .platforms
-            .values()
-            .find(|platform| platform_contains(platform, position))
-            .and_then(|platform| platform["footstepSet"].as_str())
-            .unwrap_or("default");
-        let sets = state
-            .welcome
-            .as_ref()
-            .and_then(|welcome| welcome["worldConfig"]["footstepSets"].as_array());
-        let urls = sets
-            .and_then(|sets| {
-                sets.iter()
-                    .find(|entry| {
-                        entry["id"] == set
-                            && entry["urls"]
-                                .as_array()
-                                .is_some_and(|urls| !urls.is_empty())
-                    })
-                    .or_else(|| sets.iter().find(|entry| entry["id"] == "default"))
-            })
-            .and_then(|entry| entry["urls"].as_array());
-        self.random_state ^= self.random_state << 13;
-        self.random_state ^= self.random_state >> 7;
-        self.random_state ^= self.random_state << 17;
-        urls.and_then(|urls| urls.get(self.random_state as usize % urls.len().max(1)))
-            .and_then(Value::as_str)
-            .unwrap_or("/sounds/steps/default/step-1.ogg")
-            .into()
-    }
-}
-
-fn rider_start(state: &SessionState, packet: &Value) -> Option<WorldSoundCue> {
-    let position = AudioPosition::from_packet(packet)?;
-    if position.acoustic_zone_id.starts_with("elevator:") {
-        return None;
-    }
-    let local = state
-        .player
-        .as_ref()
-        .is_some_and(|player| Some(player.id.as_str()) == packet["id"].as_str());
-    Some(WorldSoundCue {
-        item_id: None,
-        sound: "/sounds/travelator_start.ogg".into(),
-        source: (!local).then_some(position),
-        preserve_stereo_at_source: false,
-        gain: FOOTSTEP_GAIN,
-        range: grid_hearing_radius(state),
-        layer: AudioLayer::World,
-    })
 }
 
 fn coordinate(value: &Value, key: &str) -> f64 {
@@ -754,18 +621,6 @@ pub(crate) fn platform_distance(platform: &Value, position: &AudioPosition) -> f
     (position.x - position.x.clamp(x0, x1))
         .hypot(position.y - position.y.clamp(y0, y1))
         .hypot(position.z - z)
-}
-
-fn platform_contains(platform: &Value, position: &AudioPosition) -> bool {
-    platform_distance(platform, position) == 0.0
-}
-
-fn on_travelator_entrance(state: &SessionState, position: &AudioPosition) -> bool {
-    state.travelators.values().any(|belt| {
-        coordinate(belt, "startX") == position.x
-            && coordinate(belt, "startY") == position.y
-            && coordinate(belt, "floorZ") == position.z
-    })
 }
 
 #[cfg(test)]

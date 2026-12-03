@@ -1,0 +1,28 @@
+[
+  {
+    "kind": "platform",
+    "entity": {"id":"platform","name":"Upper deck","startX":1,"startY":2,"endX":3,"endY":4,"z":40},
+    "listEntry": {"id":"platform","label":"Upper deck, 1, 2 to 3, 4, elevation 40","tooltip":"Press Enter to edit this platform."}
+  },
+  {
+    "kind": "region",
+    "entity": {"id":"region","name":"Studio","startX":1,"startY":2,"endX":3,"endY":4,"floorZ":-2},
+    "listEntry": {"id":"region","label":"Studio, 1, 2 to 3, 4, elevation -2","tooltip":"Press Enter to edit this region."}
+  },
+  {
+    "kind": "ambiance",
+    "entity": {"id":"ambiance","name":"Courtyard","soundId":"rain","startX":1,"startY":2,"endX":3,"endY":4,"floorZ":40},
+    "listEntry": {"id":"ambiance","label":"Courtyard, 1, 2 to 3, 4, elevation 40","tooltip":"Press Enter to edit this ambiance."}
+  },
+  {
+    "kind": "travelator",
+    "entity": {"id":"travelator","name":"Walkway","startX":1,"startY":2,"endX":3,"endY":2,"floorZ":0},
+    "listEntry": {"id":"travelator","label":"Walkway, 1, 2 to 3, 2, elevation 0","tooltip":"Press Enter to edit this travelator."}
+  },
+  {
+    "kind": "wall",
+    "entity": {"id":"wall","title":"Brick","startX":4,"startY":5,"orientation":"horizontal","length":2,"floorZ":40,"doors":[{"id":"door","offset":1,"title":"Studio door"}]},
+    "listEntry": {"id":"wall","label":"Brick, 2 squares, horizontal, start 4, 5, elevation 40","tooltip":"Press Enter to edit this wall."},
+    "doorEntry": {"id":"door","label":"Studio door, edge 2","tooltip":"Press Enter to edit this door."}
+  }
+]

@@ -165,8 +165,8 @@ impl App {
             "secondaryUseItem" => self.select_here(ItemPurpose::SecondaryUse),
 
             "speakFacing" => {
-                if let Some(player) = &self.state.player {
-                    self.say(&format!("Facing {}.", player.facing_direction()), true);
+                if let Some(label) = self.state.facing_label() {
+                    self.say(&format!("Facing {label}."), true);
                 }
             }
             "speakUsers" => self.request_readout("people"),

@@ -51,6 +51,62 @@ def editor_fields(item: WorldItem) -> list[dict]:
     return rows
 
 
+def display_value(value: Any) -> str:
+    """Format a canonical field value identically for every client."""
+    if value is None or value == "":
+        return "none"
+    if isinstance(value, bool):
+        return "on" if value else "off"
+    if isinstance(value, float) and value.is_integer():
+        return str(int(value))
+    if isinstance(value, list):
+        return ",".join(display_value(entry) for entry in value)
+    return str(value)
+
+
+def projected_editor_fields(item: WorldItem, display: dict[str, str]) -> list[dict]:
+    """Attach canonical display values to the editable field order."""
+    return [
+        {**row, "displayValue": display.get(row["id"], display_value(row["value"]))}
+        for row in editor_fields(item)
+    ]
+
+
+def inspect_fields(item: WorldItem, display: dict[str, str]) -> list[dict]:
+    """Project the ordered visible inspection rows without client item rules."""
+    globals_ = get_item_global_properties(item.type)
+    values = {**globals_, **item.params, "title": item.title}
+    metadata: dict[str, dict[str, Any]] = ITEM_TYPE_PROPERTY_METADATA.get(item.type, {})
+    keys = [row["id"] for row in editor_fields(item)]
+    keys.extend(
+        (
+            "type",
+            "x",
+            "y",
+            "z",
+            "carrierId",
+            "version",
+            "createdBy",
+            "updatedBy",
+            "createdAt",
+            "updatedAt",
+            "capabilities",
+            "useSound",
+            "emitSound",
+        )
+    )
+    if item.type == "radio_station":
+        keys.extend(("stationName", "nowPlaying"))
+    keys.extend(sorted(item.params))
+    keys.extend(sorted(globals_))
+    keys.extend(display)
+    return [
+        {"id": key, "displayValue": display.get(key, display_value(values.get(key)))}
+        for key in dict.fromkeys(keys)
+        if _visible(values, metadata.get(key, {}).get("visibleWhen", {}))
+    ]
+
+
 def resolve_edit(item: WorldItem, edit: ItemFieldEdit) -> str | bool | int | float:
     """Resolve one visible field before the ordinary item validators and mutation run."""
     field = next((row for row in editor_fields(item) if row["id"] == edit.field), None)

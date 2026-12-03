@@ -157,7 +157,7 @@ class RegionService:
         """Encode the durable dataset used by live saves and checkpoints."""
 
         return [
-            region.model_dump(mode="json", exclude={"editor", "sortKey"})
+            region.model_dump(mode="json", exclude={"editor", "sortKey", "listEntry"})
             for region in self.regions.values()
         ]
 

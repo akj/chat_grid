@@ -39,6 +39,10 @@ function setup() {
     createdAt: 1, updatedAt: 1, version: 1,
     capabilities: [], carrierId: null, occupiedOffsets: [{ x: 0, y: 0 }],
     params: { speed: 10, enabled: true, doorOpenSeconds: 5 },
+    editorFields: [
+      { id: 'speed', value: 10, displayValue: '10' }, { id: 'enabled', value: true, displayValue: 'on' },
+      { id: 'doorOpenSeconds', value: 5, displayValue: '5' }, { id: 'title', value: 'Studio elevator', displayValue: 'Studio elevator' },
+    ],
   };
   const state = {
     mode: 'itemProperties', selectedItemId: item.id, editingPropertyKey: null as string | null,
@@ -60,6 +64,10 @@ function setup() {
   });
   function reply(ok = true, params: Record<string, unknown> = {}, message = 'Updated.') {
     Object.assign(item.params, params);
+    for (const row of item.editorFields ?? []) {
+      row.value = item.params[row.id] as string | number | boolean ?? row.value;
+      row.displayValue = item.display?.[row.id] ?? (typeof row.value === 'boolean' ? row.value ? 'on' : 'off' : String(row.value));
+    }
     const request = signalingSend.mock.lastCall![0];
     editor.handleActionResult({ type: 'item_action_result', action: 'update', ok, message, itemId: item.id, requestId: request.requestId });
   }
@@ -116,7 +124,7 @@ describe('accepted item property feedback', () => {
     state.itemPropertyIndex = 1;
     editor.handleItemPropertiesModeInput('Enter', 'Enter');
     expect(updateStatus).not.toHaveBeenCalled();
-    expect(signalingSend.mock.lastCall![0].params).toEqual({ enabled: false });
+    expect(signalingSend.mock.lastCall![0].fieldEdit).toEqual({ field: 'enabled', operation: 'next' });
     expect(editor.shouldAnnounceEcho('car')).toBe(false);
     reply(true, { enabled: false });
     expect(updateStatus.mock.calls).toEqual([['off']]);
@@ -130,7 +138,7 @@ describe('accepted item property feedback', () => {
     expect(signalingSend).toHaveBeenCalledTimes(1);
     expect(updateStatus).not.toHaveBeenCalled();
     reply(true, { speed: 10.1 });
-    expect(signalingSend.mock.lastCall![0].params).toEqual({ speed: 10.2 });
+    expect(signalingSend.mock.lastCall![0].fieldEdit).toEqual({ field: 'speed', operation: 'next' });
     reply(true, { speed: 10.2 });
     expect(updateStatus.mock.calls).toEqual([['10.1'], ['10.2']]);
   });
@@ -153,7 +161,7 @@ describe('accepted item property feedback', () => {
     updateStatus.mockClear();
     reply(true, { speed: 10.1 });
     expect(updateStatus).not.toHaveBeenCalled();
-    expect(signalingSend.mock.lastCall![0].params).toEqual({ enabled: false });
+    expect(signalingSend.mock.lastCall![0].fieldEdit).toEqual({ field: 'enabled', operation: 'next' });
     reply(true, { enabled: false });
     expect(state.itemPropertyIndex).toBe(1);
     expect(updateStatus.mock.calls).toEqual([['off']]);
@@ -162,12 +170,13 @@ describe('accepted item property feedback', () => {
   it('reads widget sizes through shared presentation and drops rejected repeated changes', () => {
     const { item, state, editor, signalingSend, updateStatus, reply } = setup();
     item.type = 'widget';
+    item.editorFields = [{ id: 'width', value: 1 }, { id: 'depth', value: 1 }, { id: 'height', value: 1 }];
     item.x = 40;
     item.display = { width: '1', depth: '1', height: '1' };
     state.itemPropertyKeys = ['width', 'depth', 'height'];
     editor.handleItemPropertiesModeInput('ArrowRight', 'ArrowRight');
     editor.handleItemPropertiesModeInput('ArrowRight', 'ArrowRight');
-    expect(signalingSend.mock.lastCall![0].params).toEqual({ width: 2 });
+    expect(signalingSend.mock.lastCall![0].fieldEdit).toEqual({ field: 'width', operation: 'next' });
     expect(updateStatus).not.toHaveBeenCalled();
     reply(false, {}, 'The item footprint does not fit on the platforms.');
     expect(signalingSend).toHaveBeenCalledTimes(1);
@@ -178,7 +187,7 @@ describe('accepted item property feedback', () => {
     item.display.width = '2';
     reply(true);
     expect(updateStatus).toHaveBeenLastCalledWith('2');
-    expect(signalingSend.mock.lastCall![0].params).toEqual({ width: 3 });
+    expect(signalingSend.mock.lastCall![0].fieldEdit).toEqual({ field: 'width', operation: 'next' });
     item.endX = 42;
     item.display.width = '3';
     reply(true);
@@ -204,7 +213,7 @@ describe('accepted item property feedback', () => {
     editor.handleItemPropertiesModeInput('ArrowRight', 'ArrowRight');
     reply(false, {}, 'Speed rejected.');
     expect(signalingSend).toHaveBeenCalledTimes(2);
-    expect(signalingSend.mock.lastCall![0].params).toEqual({ doorOpenSeconds: 5.1 });
+    expect(signalingSend.mock.lastCall![0].fieldEdit).toEqual({ field: 'doorOpenSeconds', operation: 'next' });
     reply(true, { doorOpenSeconds: 5.1 });
     expect(updateStatus.mock.calls).toEqual([['Speed rejected.'], ['5.1']]);
   });
@@ -215,7 +224,7 @@ describe('accepted item property feedback', () => {
     state.nicknameInput = '12.3';
     updateStatus.mockClear();
     editor.handleItemPropertyEditModeInput('Enter', 'Enter', false);
-    expect(signalingSend.mock.lastCall![0].params).toEqual({ speed: 12.3 });
+    expect(signalingSend.mock.lastCall![0].fieldEdit).toEqual({ field: 'speed', operation: 'set', value: 12.3, expectedVersion: 1 });
     expect(updateStatus).not.toHaveBeenCalled();
     reply(true, { speed: 12.3 });
     expect(updateStatus.mock.calls).toEqual([['12.3']]);
@@ -224,6 +233,7 @@ describe('accepted item property feedback', () => {
   it('uses the size for navigation, Space help, typed editing and confirmation', () => {
     const { item, state, editor, signalingSend, updateStatus, reply } = setup();
     item.type = 'widget';
+    item.editorFields = [{ id: 'width', value: 6 }, { id: 'depth', value: 1 }, { id: 'height', value: 1 }];
     item.x = 40;
     item.y = -10;
     item.endX = 45;
@@ -242,7 +252,7 @@ describe('accepted item property feedback', () => {
     state.nicknameInput = '8';
     updateStatus.mockClear();
     editor.handleItemPropertyEditModeInput('Enter', 'Enter', false);
-    expect(signalingSend.mock.lastCall![0].params).toEqual({ width: 8 });
+    expect(signalingSend.mock.lastCall![0].fieldEdit).toEqual({ field: 'width', operation: 'set', value: 8, expectedVersion: 1 });
     expect(updateStatus).not.toHaveBeenCalled();
     item.endX = 47;
     item.display.width = '8';
@@ -251,13 +261,16 @@ describe('accepted item property feedback', () => {
   });
 
   it('keeps widget dimensions within the shared numeric editor range', () => {
-    const { item, state, editor, signalingSend, updateStatus, sfxUiCancel } = setup();
+    const { item, state, editor, signalingSend, updateStatus, sfxUiCancel, reply } = setup();
     item.type = 'widget';
+    item.editorFields = [{ id: 'width', value: 1 }, { id: 'depth', value: 1 }, { id: 'height', value: 1 }];
     item.display = { width: '1', depth: '1', height: '1' };
     state.itemPropertyKeys = ['height'];
     editor.handleItemPropertiesModeInput('ArrowLeft', 'ArrowLeft');
+    expect(signalingSend.mock.lastCall![0].fieldEdit).toEqual({ field: 'height', operation: 'previous' });
+    reply(false, {}, 'End of range.');
     expect(sfxUiCancel).toHaveBeenCalledOnce();
-    expect(signalingSend).not.toHaveBeenCalled();
+    signalingSend.mockClear();
     editor.handleItemPropertiesModeInput('Enter', 'Enter');
     state.nicknameInput = '0';
     editor.handleItemPropertyEditModeInput('Enter', 'Enter', false);
@@ -280,7 +293,7 @@ describe('contextual property shortcuts', () => {
     expect(onAccepted).not.toHaveBeenCalled();
     reply(true, { speed: 10.1 });
     expect(onAccepted).toHaveBeenCalledWith(item, '10.1');
-    expect(signalingSend.mock.lastCall![0].params).toEqual({ speed: 10.2 });
+    expect(signalingSend.mock.lastCall![0].fieldEdit).toEqual({ field: 'speed', operation: 'next' });
     reply(false, {}, 'Permission denied.');
     expect(item.params.speed).toBe(10.1);
     expect(onAccepted).toHaveBeenCalledOnce();
