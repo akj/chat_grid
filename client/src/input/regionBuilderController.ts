@@ -3,7 +3,7 @@ import { handleMenuRowKey, restoreMenuRowIndex } from './listController';
 import { parseCoordinate } from './coordinateControls';
 import { compareBuilderSortKeys } from './builderSort';
 import { getEditSessionAction } from './editSession';
-import { builderField, builderRows } from './builderDefinitions';
+import { builderCategoryPresent, builderField, builderRows } from './builderDefinitions';
 import type { BuilderField } from '../state/builderCatalog';
 import { applyNumericPropertyKey, describePropertyHelp, formatPropertyRow, formatPropertyValue, propertyOperation } from './propertyControls';
 import type { NamedRegion } from '../state/gameState';
@@ -62,7 +62,7 @@ export function createRegionBuilderController(deps: WorldBuilderDeps, onBack: ()
   }
 
   function allowed(): boolean {
-    if (deps.hasPermission('world.structure.edit')) {
+    if (builderCategoryPresent(deps.state.builderCatalog, 'region')) {
       if (!deps.state.serverCapabilities.includes('builder_action_ids')) {
         deps.updateStatus('Update this server to edit regions.');
         deps.state.mode = 'normal';
@@ -260,6 +260,7 @@ export function createRegionBuilderController(deps: WorldBuilderDeps, onBack: ()
   }
 
   return {
+    reset: regionRequests.reset,
     openList, reconcileWorld, handleList, handleActions, handleEdit,
     handleActionResult(message: { ok: boolean; action: string; message: string; regionId?: string; requestId?: string }) {
       const operation = regionRequests.takeResult(message.requestId);

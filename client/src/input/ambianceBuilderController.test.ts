@@ -4,10 +4,11 @@ import { createInitialState, type AmbianceRegion } from '../state/gameState';
 import type { BuilderAuthoring, IncomingMessage, OutgoingMessage } from '../network/protocol';
 import { createWorldBuilderController } from './worldBuilderController';
 import type { ProjectedBuilderField } from './builderFieldSession';
+import access from './builderAccess.fixture.json';
 
 function setup() {
   const state = createInitialState();
-  state.builderCatalog.root = JSON.parse(readFileSync(new URL('../../../server/app/builder_menu.json', import.meta.url), 'utf8'));
+  state.builderCatalog.root = access.structure;
   state.serverCapabilities = ['builder_action_ids', 'builder_authoring'];
   state.builderCatalog.ambiance = JSON.parse(readFileSync(new URL('../../../server/app/builder_fields/ambiance.json', import.meta.url), 'utf8'));
   state.builderCatalog.ambiance.find((row) => row.id === 'type')!.options = [{ id: 'rain', label: 'Rain' }, { id: 'wind', label: 'Wind' }];

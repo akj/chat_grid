@@ -756,8 +756,8 @@ const doorControls = createDoorControls({
   setMode: (mode) => { state.mode = mode; },
   getWall: (id) => state.structures.get(id),
   send: (message) => signaling.send(message),
-  choose: (request) => optionSelector.open(request),
-  confirm: (request) => confirmationController.open(request),
+  choose: (request): void => worldBuilderController.openOptionSelector(request),
+  confirm: (request): void => worldBuilderController.openConfirmation(request),
   status: updateStatus, normal: () => { state.mode = 'normal'; },
   focusGrid: () => dom.canvas.focus(),
   cue: (success) => success ? audio.sfxUiConfirm() : audio.sfxUiCancel(),
@@ -779,6 +779,9 @@ const worldBuilderController = createWorldBuilderController({
   },
   openOptionSelector: (request) => optionSelector.open(request),
   openConfirmation: (request) => confirmationController.open(request),
+  closeOptionSelector: (request) => optionSelector.close(request),
+  closeConfirmation: (request) => confirmationController.close(request),
+  closeBuilderDoorSettings: () => doorControls.closeBuilderSettings(),
 });
 const itemActionRequests = createItemActionRequests({
   send: (packet) => signaling.send(packet),
@@ -1652,6 +1655,7 @@ async function handleAuthResult(message: Extract<IncomingMessage, { type: 'auth_
 function handleAuthPermissions(message: Extract<IncomingMessage, { type: 'auth_permissions' }>): void {
   const hadVoiceSend = authController.getVoiceSendAllowed();
   authController.handleAuthPermissions(message);
+  worldBuilderController.reconcileAccess();
   microphoneCapture.onVoicePermissionChange(hadVoiceSend, authController.getVoiceSendAllowed());
   if (hadVoiceSend && !authController.getVoiceSendAllowed()) {
     audio.setLoopbackEnabled(false);

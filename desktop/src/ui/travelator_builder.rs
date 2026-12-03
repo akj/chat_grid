@@ -24,7 +24,7 @@ enum Edit {
     Value(String, Value),
 }
 fn allowed(app: &App) -> bool {
-    browser::permitted(&app.state, "world.structure.edit")
+    app.state.builder_category_available("travelator")
         && browser::server_supports(&app.state, "travelator_authoring")
 }
 fn field(app: &App, key: &str) -> Value {

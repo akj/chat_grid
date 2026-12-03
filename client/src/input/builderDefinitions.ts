@@ -1,5 +1,10 @@
 import type { BuilderCatalog, BuilderField } from '../state/builderCatalog';
 
+/** Return whether the server explicitly projected a builder category for this session. */
+export function builderCategoryPresent(catalog: BuilderCatalog, kind: string): boolean {
+  return (catalog.root ?? []).some((entry) => entry.id === kind);
+}
+
 /** Return server-ordered actions/fields appropriate to one builder screen. */
 export function builderRows(catalog: BuilderCatalog, kind: string, context: 'list' | 'draft' | 'existing'): BuilderField[] {
   return (catalog[kind] ?? []).filter((field) => field.context === context

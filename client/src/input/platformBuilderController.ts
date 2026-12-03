@@ -1,5 +1,5 @@
 import { createAuthoringRequests } from './authoringRequests';
-import { builderField, builderRows } from './builderDefinitions';
+import { builderCategoryPresent, builderField, builderRows } from './builderDefinitions';
 import type { Platform } from '../state/platformGeometry';
 import type { RelativePropertyOperation } from '../network/protocol';
 import type { WorldBuilderDeps } from './worldBuilderController';
@@ -51,7 +51,7 @@ export function createPlatformBuilderController(deps: WorldBuilderDeps, back: ()
   }
 
   function allowed(): boolean {
-    if (deps.hasPermission('world.platform.edit')) return true;
+    if (builderCategoryPresent(deps.state.builderCatalog, 'platform')) return true;
     deps.state.mode = 'normal';
     deps.updateStatus('Platform editing permission required.');
     deps.cancel();

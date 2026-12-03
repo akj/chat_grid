@@ -998,6 +998,19 @@ impl App {
             self.ui_cue(crate::sound::UiCue::Cancel);
         }
         if kind == "auth_permissions" {
+            if let Some(category) = self.screen.builder_category()
+                && !self.state.builder_category_available(category)
+            {
+                match category {
+                    "platform" => self.builder = Default::default(),
+                    "region" => self.region_builder = Default::default(),
+                    "travelator" => self.travelator_builder = Default::default(),
+                    "checkpoints" => self.checkpoint_request = None,
+                    _ => self.cancel_entity_navigation(&Screen::Grid),
+                }
+                self.close_screen();
+                self.say("World Builder access changed.", true);
+            }
             match self.screen.clone() {
                 Screen::UserActions { .. } => self.refresh_screen(),
                 Screen::Properties {

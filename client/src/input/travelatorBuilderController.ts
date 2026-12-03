@@ -1,7 +1,7 @@
 import { createAuthoringRequests } from './authoringRequests';
 import { compareBuilderSortKeys } from './builderSort';
 import type { Travelator } from '../state/gameState';
-import { builderField } from './builderDefinitions';
+import { builderCategoryPresent, builderField } from './builderDefinitions';
 import type { BuilderField } from '../state/builderCatalog';
 import type { WorldBuilderDeps } from './worldBuilderController';
 import { handleMenuRowKey } from './listController';
@@ -63,7 +63,7 @@ export function createTravelatorBuilderController(deps: WorldBuilderDeps, back: 
   function textLimit(): number { return metadata(editing).maxLength!; }
 
   function allowed(): boolean {
-    if (deps.hasPermission('world.structure.edit')) {
+    if (builderCategoryPresent(deps.state.builderCatalog, 'travelator')) {
       if (!deps.state.serverCapabilities.includes('travelator_authoring')) {
         deps.state.mode = 'normal';
         deps.updateStatus('Update this server to edit travelators.');

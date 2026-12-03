@@ -22,6 +22,13 @@ impl Kind {
             Self::Ambiance => "ambiance",
         }
     }
+    pub(super) fn category_key(self) -> &'static str {
+        if self == Self::Door {
+            "wall"
+        } else {
+            self.key()
+        }
+    }
     pub(super) fn title(self) -> &'static str {
         match self {
             Self::Wall => "Walls",
@@ -76,9 +83,26 @@ pub(super) enum Confirmation {
     ClearPin(Target),
 }
 
-fn allowed(app: &App) -> bool {
-    browser::permitted(&app.state, "world.structure.edit")
+fn allowed(app: &App, kind: Kind) -> bool {
+    app.state.builder_category_available(kind.category_key())
         && browser::server_supports(&app.state, "builder_authoring")
+}
+pub(super) fn screen_category(screen: &Screen) -> Option<Kind> {
+    match screen {
+        Screen::WorldObjects { kind }
+        | Screen::WorldObject {
+            target: Target { kind, .. },
+            ..
+        } => Some(*kind),
+        Screen::WorldOptions {
+            target: Some(target),
+            ..
+        } => Some(target.kind),
+        Screen::WallDoors { .. }
+        | Screen::WallPlacement
+        | Screen::WorldOptions { target: None, .. } => Some(Kind::Wall),
+        _ => None,
+    }
 }
 fn descriptor(app: &App, kind: Kind, key: &str) -> Value {
     builder::catalog_for(app, kind.key())
@@ -139,17 +163,8 @@ fn exists(app: &App, target: &Target) -> bool {
 }
 
 pub(super) fn rows(app: &App, screen: &Screen) -> Option<Vec<Row>> {
-    if !matches!(
-        screen,
-        Screen::WorldObjects { .. }
-            | Screen::WorldObject { .. }
-            | Screen::WallPlacement
-            | Screen::WorldOptions { .. }
-            | Screen::WallDoors { .. }
-    ) {
-        return None;
-    }
-    if !allowed(app) {
+    let category = screen_category(screen)?;
+    if !allowed(app, category) {
         return Some(vec![]);
     }
     Some(match screen {
@@ -307,17 +322,10 @@ pub(super) fn rows(app: &App, screen: &Screen) -> Option<Vec<Row>> {
 
 impl App {
     pub(super) fn entity_select(&mut self, screen: Screen, key: &str) -> bool {
-        if !matches!(
-            screen,
-            Screen::WorldObjects { .. }
-                | Screen::WorldObject { .. }
-                | Screen::WallPlacement
-                | Screen::WorldOptions { .. }
-                | Screen::WallDoors { .. }
-        ) {
+        let Some(category) = screen_category(&screen) else {
             return false;
-        }
-        if !allowed(self) {
+        };
+        if !allowed(self, category) {
             self.say(
                 "World Builder permission or a grid update is required.",
                 true,
@@ -532,7 +540,14 @@ impl App {
         raw: Option<String>,
         feedback: UiCue,
     ) {
-        if !allowed(self) {
+        let category = match &operation {
+            Operation::Inspect(target, _)
+            | Operation::Field(target, _)
+            | Operation::Delete(target) => target.kind,
+            Operation::Add(kind) => *kind,
+            Operation::DoorCreate(_) => Kind::Wall,
+        };
+        if !allowed(self, category) {
             return;
         }
         let id = self.next_request_id("world-editor");
@@ -667,7 +682,7 @@ impl App {
         );
     }
     pub(super) fn entity_target_available(&self, target: &Target) -> bool {
-        allowed(self) && exists(self, target)
+        allowed(self, target.kind) && exists(self, target)
     }
     pub(super) fn cancel_entity_navigation(&mut self, next: &Screen) {
         if *next != self.screen {
@@ -840,8 +855,31 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    use super::pin_setup_required;
+    use super::{Kind, Screen, Target, pin_setup_required};
     use serde_json::json;
+
+    #[test]
+    fn builder_options_keep_the_category_of_the_editor_that_opened_them() {
+        assert_eq!(Screen::WallPlacement.builder_category(), Some("wall"));
+        for (kind, category) in [
+            (None, "wall"),
+            (Some(Kind::Door), "wall"),
+            (Some(Kind::Ambiance), "ambiance"),
+        ] {
+            let screen = Screen::WorldOptions {
+                target: kind.map(|kind| Target {
+                    kind,
+                    id: "selected".into(),
+                    parent: None,
+                }),
+                key: "type".into(),
+                options: vec![],
+                properties: false,
+            };
+            assert_eq!(screen.builder_category(), Some(category));
+        }
+        assert_eq!(Screen::Grid.builder_category(), None);
+    }
 
     #[test]
     fn native_pin_prompt_follows_the_server_result_for_any_door_snapshot() {

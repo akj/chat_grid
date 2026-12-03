@@ -256,6 +256,10 @@ export function createDoorControls(deps: Deps) {
   }
   return {
     edit, use, result, close, handleKeypadInput, setKeypadText,
+    closeBuilderSettings: () => {
+      placementRequest = null;
+      settings.close();
+    },
     getKeypadTextEntry: (): MobileTextEntry | null => keypad && keypadPolicy ? {
       label: keypadPolicy.label + ' to ' + keypadAction,
       value: digits,

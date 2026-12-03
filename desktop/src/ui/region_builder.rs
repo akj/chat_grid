@@ -57,7 +57,7 @@ pub(super) fn rows(app: &App, screen: &Screen) -> Option<Vec<Row>> {
     if matches!(
         screen,
         Screen::BuilderRegions | Screen::BuilderRegion { .. }
-    ) && (!browser::permitted(&app.state, "world.structure.edit")
+    ) && (!app.state.builder_category_available("region")
         || !browser::server_supports(&app.state, "builder_action_ids"))
     {
         return Some(vec![]);
@@ -211,7 +211,7 @@ impl App {
         self.region_builder
             .drafts
             .insert((id.into(), key.into()), raw.clone());
-        if !browser::permitted(&self.state, "world.structure.edit") {
+        if !self.state.builder_category_available("region") {
             self.say("World Builder permission required.", true);
             return;
         }

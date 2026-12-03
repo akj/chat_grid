@@ -38,7 +38,7 @@
 - Test native controls from the keyboard. Check focus on entry and return, Space help, and that adjustments announce the value once, including when the server confirms it. The Windows UI Automation harness in `desktop/scripts/test_ui.py` exercises the packaged application against a disposable grid.
 - Prefer the hosted Windows client check for unattended GUI tests. For local UI automation, build the current executable and run the silent harness. Reserve audible speech and playback checks for an explicitly requested listening session.
 - Keep `main.ts` as orchestration glue. Move reusable feature logic to focused modules; ask before large/structural refactors.
-- Keep protocol changes synced in `client/src/network/protocol.ts` and `server/app/models.py`.
+- For protocol changes, check the server models, the browser decoder in `client/src/network/protocol.ts`, and the native packet consumer in `desktop/src/session/`. For a shared behavior change, link the server case and the client tests that consume it in the change description. See the [worked example](docs/runtime-flow.md#testing-a-grid-rule-across-clients).
 
 ## Documentation Maintenance
 - Keep behavior docs in sync in the same change when features change.

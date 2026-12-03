@@ -2,7 +2,7 @@ import { createAuthoringRequests } from './authoringRequests';
 import { compareBuilderSortKeys } from './builderSort';
 import { createBuilderFieldSession } from './builderFieldSession';
 import type { IncomingMessage } from '../network/protocol';
-import { builderField } from './builderDefinitions';
+import { builderCategoryPresent, builderField } from './builderDefinitions';
 import type { BuilderField } from '../state/builderCatalog';
 import { handleMenuRowKey, restoreMenuRowIndex } from './listController';
 import type { GameState, StructurePreset, WallStructure } from '../state/gameState';
@@ -42,6 +42,9 @@ export type WorldBuilderDeps = {
   setReplaceTextOnNextType: (value: boolean) => void;
   openOptionSelector: (request: OptionSelectorRequest) => void;
   openConfirmation: (request: ConfirmationRequest) => void;
+  closeOptionSelector?: (request: OptionSelectorRequest) => boolean;
+  closeConfirmation?: (request: ConfirmationRequest) => boolean;
+  closeBuilderDoorSettings?: () => void;
 };
 
 const supportedRoots = new Set(['wall', 'ambiance', 'region', 'checkpoints', 'travelator', 'platform']);
@@ -78,15 +81,26 @@ export function createWorldBuilderController(deps: WorldBuilderDeps) {
   }
 
   const fields = createBuilderFieldSession({ send: deps.send, status: deps.updateStatus, cue: (ok) => ok ? deps.confirm() : deps.cancel() });
+  let activeCategory: string | null = null;
+  let closeOwnedPrompt: (() => boolean) | undefined;
+  function openOptionSelector(request: OptionSelectorRequest): void {
+    deps.openOptionSelector(request);
+    closeOwnedPrompt = () => deps.closeOptionSelector?.(request) ?? false;
+  }
+  function openConfirmation(request: ConfirmationRequest): void {
+    deps.openConfirmation(request);
+    closeOwnedPrompt = () => deps.closeConfirmation?.(request) ?? false;
+  }
+  const childDeps = { ...deps, openOptionSelector, openConfirmation };
   function sendSetting(_wall: WallStructure, property: PropertyId | 'preset' | 'orientation', value: string | number): void {
     fields.set(property === 'preset' ? 'type' : property, value);
   }
-  const checkpointController = createCheckpointController(deps, open);
-  const regionBuilderController = createRegionBuilderController(deps, open);
-  const travelatorBuilderController = createTravelatorBuilderController(deps, open);
-  const platformBuilderController = createPlatformBuilderController(deps, open);
+  const checkpointController = createCheckpointController(childDeps, open);
+  const regionBuilderController = createRegionBuilderController(childDeps, open);
+  const travelatorBuilderController = createTravelatorBuilderController(childDeps, open);
+  const platformBuilderController = createPlatformBuilderController(childDeps, open);
   const ambianceBuilderController = createAmbianceBuilderController({
-    ...deps,
+    ...childDeps,
     onBackToRoot: () => open(),
   });
 
@@ -114,7 +128,36 @@ export function createWorldBuilderController(deps: WorldBuilderDeps) {
     return (deps.state.builderCatalog.root ?? []).filter(entry => supportedRoots.has(entry.id));
   }
 
+  /** Close an editor immediately when a pushed builder projection revokes its category. */
+  function reconcileAccess(): void {
+    const mode = deps.state.mode;
+    if (activeCategory && builderCategoryPresent(deps.state.builderCatalog, activeCategory)) return;
+    if (!activeCategory && (mode !== 'worldBuilder' || rootActions().length)) return;
+    const closedPrompt = closeOwnedPrompt?.();
+    closeOwnedPrompt = undefined;
+    switch (activeCategory) {
+      case 'wall':
+        fields.reset();
+        wallRequests.reset();
+        deps.closeBuilderDoorSettings?.();
+        break;
+      case 'ambiance': ambianceBuilderController.reset(); break;
+      case 'region': regionBuilderController.reset(); break;
+      case 'travelator': travelatorBuilderController.reset(); break;
+      case 'platform': platformBuilderController.reset(); break;
+      case 'checkpoints': checkpointController.reset(); break;
+    }
+    activeCategory = null;
+    if (!closedPrompt && !mode.startsWith('worldBuilder') && !mode.startsWith('checkpoint')
+      && mode !== 'doorSettings' && mode !== 'doorSettingsEdit') return;
+    deps.state.mode = 'normal';
+    deps.updateStatus('World Builder access changed.');
+    deps.cancel();
+  }
+
   function open(): void {
+    activeCategory = null;
+    closeOwnedPrompt = undefined;
     fields.reset();
     ambianceBuilderController.reset();
     wallRequests.reset();
@@ -203,6 +246,7 @@ export function createWorldBuilderController(deps: WorldBuilderDeps) {
   function handleRoot(code: string, key: string): void {
     index = Math.min(index, Math.max(0, rootActions().length - 1));
     handleList(code, key, rootActions(), (entry) => {
+      activeCategory = entry;
       if (entry === 'checkpoints') { checkpointController.open(); return; }
       if (entry === 'travelator') { travelatorBuilderController.openList(); return; }
       if (entry === 'platform') { platformBuilderController.openList(); return; }
@@ -287,7 +331,7 @@ export function createWorldBuilderController(deps: WorldBuilderDeps) {
           deps.cancel();
           return;
         }
-        deps.openOptionSelector({
+        openOptionSelector({
           title: 'Wall type',
           options: getPropertyOptions(typeMetadata()),
           selectedId: wall.preset,
@@ -305,7 +349,7 @@ export function createWorldBuilderController(deps: WorldBuilderDeps) {
         return;
       }
       if (action === 'delete') {
-        deps.openConfirmation({
+        openConfirmation({
           prompt: `Delete ${wall.title}${wall.doors?.length ? " and its " + wall.doors.length + " attached doors" : ""}?`,
           onConfirm: () => {
             if (editorSession !== wallRequests.session) return;
@@ -321,7 +365,7 @@ export function createWorldBuilderController(deps: WorldBuilderDeps) {
         return;
       }
       if (action === 'orientation') {
-        deps.openOptionSelector({
+        openOptionSelector({
           title: 'Orientation',
           options: getPropertyOptions(orientationMetadata()),
           selectedId: wall.orientation,
@@ -412,6 +456,8 @@ export function createWorldBuilderController(deps: WorldBuilderDeps) {
 
   return {
     setPresets(next: StructurePreset[]) {
+      activeCategory = null;
+      closeOwnedPrompt = undefined;
       platformBuilderController.reset();
       checkpointController.reset();
       presets = [...next];
@@ -425,6 +471,9 @@ export function createWorldBuilderController(deps: WorldBuilderDeps) {
       ambianceBuilderController.setTypes(next);
     },
     open,
+    openOptionSelector,
+    openConfirmation,
+    reconcileAccess,
     hasActions: () => rootActions().length > 0,
     handleRoot,
     handleCheckpointInput: checkpointController.handleInput,

@@ -110,6 +110,14 @@ impl SessionState {
         self.authenticated && self.permissions.iter().any(|grant| grant == permission)
     }
 
+    /// Return whether the current server projection offers a builder category.
+    pub fn builder_category_available(&self, category: &str) -> bool {
+        self.welcome
+            .as_ref()
+            .and_then(|welcome| welcome["uiDefinitions"]["builderCatalog"]["root"].as_array())
+            .is_some_and(|entries| entries.iter().any(|entry| entry["id"] == category))
+    }
+
     pub fn apply(&mut self, packet: &Value) -> Result<(), String> {
         match packet["type"]
             .as_str()
@@ -324,6 +332,59 @@ mod tests {
             assert_eq!(state.command_denial("turnLeft"), None);
             assert!(state.command_denial("missing").is_some());
         }
+    }
+
+    #[test]
+    fn builder_categories_follow_projected_root_across_auth_updates() {
+        let cases: Value = serde_json::from_str(include_str!(
+            "../../../client/src/input/builderAccess.fixture.json"
+        ))
+        .unwrap();
+        let mut state = SessionState::default();
+        state
+            .apply(&json!({
+                "type": "welcome",
+                "player": {"id":"me","x":0,"y":0,"z":0,"facingDeg":0,"acousticZoneId":"floor:0"},
+                "auth": {"authenticated":true,"permissions":["world.structure.edit"]},
+                "uiDefinitions": {"builderCatalog": {"root": cases["platformOnly"]}}
+            }))
+            .unwrap();
+        assert!(state.builder_category_available("platform"));
+        assert!(!state.builder_category_available("wall"));
+        assert_eq!(
+            state.welcome.as_ref().unwrap()["uiDefinitions"]["builderCatalog"]["root"],
+            cases["platformOnly"]
+        );
+
+        state
+            .apply(&json!({
+                "type":"auth_permissions",
+                "permissions":[],
+                "builderMenu":cases["structure"],
+                "commandAccess":{}
+            }))
+            .unwrap();
+        assert!(!state.builder_category_available("platform"));
+        assert!(state.builder_category_available("wall"));
+        assert_eq!(
+            state.welcome.as_ref().unwrap()["uiDefinitions"]["builderCatalog"]["root"],
+            cases["structure"]
+        );
+
+        state
+            .apply(&json!({
+                "type":"auth_permissions",
+                "permissions":["world.structure.edit","world.platform.edit"],
+                "builderMenu":cases["revoked"],
+                "commandAccess":{}
+            }))
+            .unwrap();
+        assert!(!state.builder_category_available("platform"));
+        assert!(!state.builder_category_available("wall"));
+        assert_eq!(
+            state.welcome.as_ref().unwrap()["uiDefinitions"]["builderCatalog"]["root"],
+            cases["revoked"]
+        );
     }
 
     #[test]

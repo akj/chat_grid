@@ -93,6 +93,7 @@ pub(super) enum Request {
 pub(super) struct Pending {
     request: Request,
     generation: u64,
+    builder_category: Option<&'static str>,
 }
 
 pub(super) fn register(app: &Rc<RefCell<App>>) {
@@ -109,6 +110,7 @@ impl App {
         self.pending_dialog = Some(Pending {
             request,
             generation: self.world_generation,
+            builder_category: self.screen.builder_category(),
         });
         // The closure captures no UI pointer or non-Send Rc. Resolution occurs only
         // on the registered UI thread, after the current callback has returned.
@@ -137,6 +139,12 @@ fn dispatch(state: &Rc<RefCell<App>>) {
     };
     // All forms run without borrowing App. Timer callbacks continue to consume
     // world packets and update audio while the user types or reads a document.
+    let builder_still_open = |app: &App| {
+        pending.builder_category.is_none_or(|category| {
+            app.screen.builder_category() == Some(category)
+                && app.state.builder_category_available(category)
+        })
+    };
     match pending.request {
         Request::EntityConfirmation {
             title,
@@ -147,7 +155,7 @@ fn dispatch(state: &Rc<RefCell<App>>) {
             let accepted = forms::confirm(&frame, &title, &message);
             let mut app = state.borrow_mut();
             app.dialog_active = false;
-            if accepted && valid(&app, pending.generation) {
+            if accepted && valid(&app, pending.generation) && builder_still_open(&app) {
                 app.entity_confirmation(packet, operation);
             }
         }
@@ -172,7 +180,7 @@ fn dispatch(state: &Rc<RefCell<App>>) {
             let accepted = forms::confirm(&frame, "Delete travelator?", "Delete this travelator?");
             let mut app = state.borrow_mut();
             app.dialog_active = false;
-            if accepted && app.world_generation == pending.generation {
+            if accepted && app.world_generation == pending.generation && builder_still_open(&app) {
                 app.delete_travelator();
             }
         }
@@ -180,7 +188,7 @@ fn dispatch(state: &Rc<RefCell<App>>) {
             let accepted = forms::confirm(&frame, "Delete region?", "Delete this named region?");
             let mut app = state.borrow_mut();
             app.dialog_active = false;
-            if accepted && valid(&app, pending.generation) {
+            if accepted && valid(&app, pending.generation) && builder_still_open(&app) {
                 app.delete_region(&id);
             }
         }
@@ -258,7 +266,7 @@ fn dispatch(state: &Rc<RefCell<App>>) {
             );
             let mut app = state.borrow_mut();
             app.dialog_active = false;
-            if valid(&app, pending.generation) {
+            if valid(&app, pending.generation) && builder_still_open(&app) {
                 if let TextAction::Interaction { session_id, .. } = &action
                     && !app.interaction_is_current(session_id)
                 {
@@ -280,7 +288,12 @@ fn dispatch(state: &Rc<RefCell<App>>) {
             let accepted = forms::confirm(&frame, &title, &message);
             let mut app = state.borrow_mut();
             app.dialog_active = false;
-            if accepted && valid(&app, pending.generation) && app.send(packet) && close {
+            if accepted
+                && valid(&app, pending.generation)
+                && builder_still_open(&app)
+                && app.send(packet)
+                && close
+            {
                 app.close_screen();
             }
         }

@@ -1,6 +1,7 @@
 """Verify simultaneous editor snapshots can submit independent permission edits."""
 
 import json
+from pathlib import Path
 
 import pytest
 
@@ -8,6 +9,7 @@ from app.models import (
     AdminActionResultPacket,
     AdminRolesListResultPacket,
     AuthPermissionsPacket,
+    PlatformActionResultPacket,
 )
 
 
@@ -16,6 +18,58 @@ def world(make_world, tmp_path):
     isolated = make_world(auth_db_path=tmp_path / "auth.db")
     yield isolated
     isolated.server.auth_service.close()
+
+
+async def test_builder_categories_and_stale_edit_follow_role_changes(world):
+    fixture = Path(__file__).parents[2] / "client/src/input/builderAccess.fixture.json"
+    cases = json.loads(fixture.read_text())
+    server = world.server
+    auth = server.auth_service
+    auth.create_role("designer")
+    auth.set_role_permission("designer", "world.platform.edit", True)
+    account = auth.register("designer", "password99", role="designer").user
+    actor = world.join(
+        "Designer",
+        user_id=account.id,
+        role=account.role,
+        permissions=set(account.permissions),
+    )
+    welcome = server._build_ui_definitions(actor)
+    assert welcome["builderCatalog"]["root"] == cases["platformOnly"]
+    await server._handle_message(
+        actor,
+        json.dumps(
+            dict(
+                type="platform_add",
+                name="Bridge",
+                startX=41,
+                startY=4,
+                endX=45,
+                endY=4,
+                z=0,
+            )
+        ),
+    )
+    added = world.transport.last_packet_of_type(actor, PlatformActionResultPacket)
+    assert added.ok
+
+    auth.set_role_permission("designer", "world.platform.edit", False)
+    auth.set_role_permission("designer", "world.structure.edit", True)
+    await server._send_auth_permissions(actor)
+    refresh = world.transport.last_packet_of_type(actor, AuthPermissionsPacket)
+    assert refresh.builderMenu == cases["structure"]
+    await server._handle_message(
+        actor, json.dumps(dict(type="platform_delete", platformId=added.platformId))
+    )
+    denied = world.transport.last_packet_of_type(actor, PlatformActionResultPacket)
+    assert not denied.ok
+    assert added.platformId in server.platform_service.platforms
+
+    auth.set_role_permission("designer", "world.structure.edit", False)
+    await server._send_auth_permissions(actor)
+    refresh = world.transport.last_packet_of_type(actor, AuthPermissionsPacket)
+    assert refresh.builderMenu == cases["revoked"]
+    assert refresh.commandAccess["openWorldBuilder"] is not True
 
 
 async def test_two_role_editors_receive_only_their_accepted_field(world):

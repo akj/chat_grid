@@ -4,7 +4,7 @@ import { createBuilderFieldSession } from './builderFieldSession';
 import { compareBuilderSortKeys } from './builderSort';
 import { handleMenuRowKey, restoreMenuRowIndex } from './listController';
 import { getEditSessionAction } from './editSession';
-import { builderField } from './builderDefinitions';
+import { builderCategoryPresent, builderField } from './builderDefinitions';
 import type { BuilderField } from '../state/builderCatalog';
 import {
   applyNumericPropertyKey,
@@ -30,7 +30,6 @@ type AmbianceAction =
   | AmbianceSlideAction
   | 'delete';
 
-const AMBIANCE_PERMISSION = 'world.structure.edit';
 function isAmbianceEdgeAction(action: AmbianceAction | undefined): action is AmbianceEdgeAction {
   return action === 'startX' || action === 'startY' || action === 'endX' || action === 'endY';
 }
@@ -140,7 +139,7 @@ export function createAmbianceBuilderController(deps: WorldBuilderDeps & { onBac
   }
 
   function hasPermission(): boolean {
-    if (deps.hasPermission(AMBIANCE_PERMISSION)) {
+    if (builderCategoryPresent(deps.state.builderCatalog, 'ambiance')) {
       if (!deps.state.serverCapabilities.includes('builder_action_ids')) {
         deps.updateStatus('Update this server to edit ambiances.');
         deps.state.mode = 'normal';

@@ -17,6 +17,18 @@ The grid sends each connected player's normal command grants at welcome and repl
 | Audio devices, HRTF, panning, fades, and piano synthesis | Playback uses the device clock, listener preferences, and audio buffers. The grid supplies sources, geometry, hearing range, and instrument state. |
 | Saved server addresses and connection recovery | The client must be able to choose a grid before connecting and recover when it cannot reach the server. |
 
+### Testing a grid rule across clients
+
+Consider a player who has room for one more item. The grid offers **Add item**. Once the player places that item, the grid withdraws the offer and supplies a reason. A shortcut pressed afterward should announce that reason. A request sent from a menu opened before the quota changed must also be rejected by the server.
+
+The [server test](../server/tests/test_command_palette.py) places the item, checks the updated menu and grant, then submits another placement. The [browser test](../client/src/network/messageHandlers.test.ts) and [Windows test](../desktop/src/session/state.rs) consume the [same grant and denial](../client/src/input/commandAccess.fixture.json). A new client can replay those cases through its own controls. It needs no item-counting rule.
+
+Use this pattern when reviewing a shared feature. Change what the server offers while keeping the client input the same. Check what the player can select, what intent the client sends, and what the player hears or sees if the world changes before submission. Include each shortcut, menu or touch control that can reach the action. A client may skip controls it cannot render. An empty server offer stays empty.
+
+World Builder follows the same rule at the submenu level. The grid sends available categories in `welcome.uiDefinitions.builderCatalog.root` and replaces that list in `auth_permissions.builderMenu`. A client uses the latest list for category access. The server checks permission again when it receives an edit.
+
+Inside the **World checkpoints** category, both clients still assemble Save, Browse and Restore choices from individual permission names. The server checks each checkpoint request. When extending that workflow, move the operation choices into a server response and exercise a role change between preview and restore.
+
 ## Walkable platforms
 
 Platforms are flat rectangles in shared world coordinates. Both corners are inclusive. A new default world starts with two 41-by-41 platforms at elevations 0 and 40. The configured grid size sets the dimensions used when seeding an older world. Builders can add connected rooms, narrow bridges, or detached islands at signed coordinates. Rectangles at one elevation may share an edge, and rectangles at different elevations may cover the same horizontal space.
