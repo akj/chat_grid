@@ -27,8 +27,9 @@
 - Python: PEP 8, 4 spaces, `snake_case`, typed Pydantic models.
 - The grid owns the world. It resolves player intents against current state and supplies available actions, fields, constraints, permissions and outcomes to both clients. Recheck eligibility when applying an intent, including when an editor or menu was opened against older state.
 - Web and Windows render those results through their global controls. Keep physical input, focus, unsaved text, device preferences, decoding and time-sensitive audio interpolation on the device. For a rule used by both clients, use a server projection or shared presentation definition. Document a concrete latency, device, accessibility or offline requirement when independent client implementations are necessary.
-- When adding or porting a shared feature, trace an action from input to outcome. Identify who offers the action, selects its target, computes its result, and rechecks it on submission. Both clients should present the same ordered choices, labels, help, and denial feedback for the same user and world state.
-- Verify ownership by varying a server-supplied permission, choice, or field constraint and checking that both clients follow it through their normal controls without client changes. For relative world edits, send the adjustment intent and present the server's accepted value. Document the device-specific reason for any exception in the feature's review.
+- When adding or porting a shared feature, name the server projection that offers the action and the handler that applies it. Both clients consume its ordered targets, labels, help and denial feedback. Keep raw role permissions inside the server and its administrative editor. Send effective capabilities to sessions.
+- Route each normal-mode entry point through the current `commandAccess` grant, including touch buttons and native menus. An absent offer disables the control. For relative world edits, send the adjustment intent and present the accepted value.
+- Test a changed permission, choice or field constraint through both clients' normal controls using the same server case. Submit from a screen opened before the change and check the server's response. When replacing an intent, retire its old write path and test that the old packet leaves world state intact.
 - Backward compatibility: not required during current development phase; prefer simpler clean-cut changes over compatibility shims/migrations unless the user asks otherwise.
 - Python docstrings: for `server/app` changes, include module docstring, class docstring, and docstrings for public functions/methods where behavior/contracts matter.
 - Shared logic first: when behavior is reused across modes/features, implement it in shared helpers/modules rather than duplicating branch-specific logic.
@@ -37,7 +38,7 @@
 - Test native controls from the keyboard. Check focus on entry and return, Space help, and that adjustments announce the value once, including when the server confirms it. The Windows UI Automation harness in `desktop/scripts/test_ui.py` exercises the packaged application against a disposable grid.
 - Prefer the hosted Windows client check for unattended GUI tests. For local UI automation, build the current executable and run the silent harness. Reserve audible speech and playback checks for an explicitly requested listening session.
 - Keep `main.ts` as orchestration glue. Move reusable feature logic to focused modules; ask before large/structural refactors.
-- Keep protocol changes synced in `client/src/network/protocol.ts` and `server/app/models.py`.
+- For protocol changes, check the server models, the browser decoder in `client/src/network/protocol.ts`, and the native packet consumer in `desktop/src/session/`. For a shared behavior change, link the server case and the client tests that consume it in the change description. See the [worked example](docs/runtime-flow.md#testing-a-grid-rule-across-clients).
 
 ## Documentation Maintenance
 - Keep behavior docs in sync in the same change when features change.

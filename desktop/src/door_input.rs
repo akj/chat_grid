@@ -109,14 +109,17 @@ impl DoorInput {
     /// Escape can cancel an accepted keypad or an interaction still awaiting its reply.
     pub fn cancel(&mut self) -> Vec<DoorEffect> {
         let state = std::mem::take(&mut self.state);
-        let (target, session_id) = match state {
+        let (target, session_id, interaction_request_id) = match state {
             State::Idle => return vec![],
-            State::Pending(pending) => (pending.target, None),
-            State::Keypad(keypad) => (keypad.target, Some(keypad.session_id)),
+            State::Pending(pending) => (pending.target, None, Some(pending.request_id)),
+            State::Keypad(keypad) => (keypad.target, Some(keypad.session_id), None),
         };
         let mut packet = json!({"type":"door_action","action":"keypad_cancel","structureId":target.structure_id,"doorId":target.door_id,"requestId":self.request_id()});
         if let Some(session_id) = session_id {
             packet["keypadSessionId"] = json!(session_id);
+        }
+        if let Some(request_id) = interaction_request_id {
+            packet["interactionRequestId"] = json!(request_id);
         }
         vec![DoorEffect::Send(packet), DoorEffect::StopAudio]
     }
@@ -208,6 +211,14 @@ fn message(packet: &Value) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn escape_before_the_reply_cancels_only_its_opening_request() {
+        let mut input = super::DoorInput::default();
+        let opening = request(&input.interact(target(), false));
+        let cancelled = request(&input.key("Escape").unwrap());
+        assert_eq!(cancelled["interactionRequestId"], opening["requestId"]);
+        assert!(cancelled.get("keypadSessionId").is_none());
+    }
     use super::*;
     fn target() -> DoorTarget {
         DoorTarget {

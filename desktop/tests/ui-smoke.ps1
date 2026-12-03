@@ -96,13 +96,17 @@ public sealed class ChatGridTestDesktop : IDisposable {
     // Run in the fixture's child process on its private desktop. Set only this
     // input queue's Shift modifier and restore it before detaching.
     public static void ShiftKey(IntPtr window, int key) {
+        Key(window, key, true);
+    }
+    public static void Key(IntPtr window, int key, bool shift = false) {
         uint current = GetCurrentThreadId(), target = GetWindowThreadProcessId(window, IntPtr.Zero);
         if (!AttachThreadInput(current,target,true)) throw new Win32Exception();
         byte[] original = new byte[256];
         try {
             if (!GetKeyboardState(original)) throw new Win32Exception();
             byte[] shifted = (byte[])original.Clone();
-            shifted[0x10] = shifted[0xA0] = 128;
+            foreach (int modifier in new [] { 0x10, 0x11, 0x12, 0x5B, 0x5C, 0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5 }) shifted[modifier] = 0;
+            if (shift) shifted[0x10] = shifted[0xA0] = 128;
             if (!SetKeyboardState(shifted)) throw new Win32Exception();
             IntPtr result;
             int keyInfo=1 | ((int)MapVirtualKey((uint)key,0) << 16);
@@ -373,7 +377,11 @@ try {
     $preferencesFile = Join-Path $profilePath 'ChatGrid/preferences.json'
     $deadline = [DateTime]::UtcNow.AddSeconds(5)
     while (-not (Test-Path -LiteralPath $preferencesFile)) {
-        if ([DateTime]::UtcNow -ge $deadline) { throw 'Audio shortcut did not save its value.' }
+        if ([DateTime]::UtcNow -ge $deadline) {
+            $history = Find-NamedElement $window 'History' -ControlType ([Windows.Automation.ControlType]::Document)
+            $feedback = $history.GetCurrentPattern([Windows.Automation.TextPattern]::Pattern).DocumentRange.GetText(-1)
+            throw "Audio shortcut did not save its value to $preferencesFile. History: $feedback"
+        }
         Start-Sleep -Milliseconds 50
     }
     $preferences = Get-Content -LiteralPath $preferencesFile -Raw | ConvertFrom-Json
@@ -582,7 +590,7 @@ try {
         }
         Write-Output 'PASS: E and Q announce server-confirmed headings and F reads the current direction.'
         foreach ($unused in 1..2) { [ChatGridTestDesktop]::ShiftKey($gridHandle,27) }
-        [void][ChatGridTestDesktop]::PostMessage($gridHandle,0x0100,[IntPtr]85,[IntPtr]::Zero)
+        [ChatGridTestDesktop]::Key($gridHandle,85,$false)
         $expectedUsers=if ($PianoScenario) {'3 users: nativeui, pianoobserver, scout'} else {'2 users: nativeui, scout'}
         $deadline=[DateTime]::UtcNow.AddSeconds(8)
         while (($transcript.DocumentRange.GetText(-1).TrimEnd() -split '[\r\n]')[-1] -cne $expectedUsers) {
@@ -950,9 +958,9 @@ try {
             Edit-BuilderField 'Elevation' '40' '40' '5'
             Wait-TravelatorFeedback '40'
             Invoke-Element (Find-NamedElement $list 'Delete travelator')
-            $confirmation=Find-NamedElement $root 'Delete travelator?' -ControlType ([Windows.Automation.ControlType]::Window)
+            $confirmation=Find-NamedElement $root 'Delete travelator' -ControlType ([Windows.Automation.ControlType]::Window)
             Invoke-Element (Find-NamedElement $confirmation 'Yes' -ControlType ([Windows.Automation.ControlType]::Button))
-            Wait-DialogClosed 'Delete travelator?'
+            Wait-DialogClosed 'Delete travelator'
             Wait-TravelatorFeedback 'Travelator deleted.'
             Find-NamedElement $list 'Add travelator' | Out-Null
             Write-Output 'PASS: server-projected native travelator placement, direction/axis refresh, queued speed, retained rejected draft and confirmed deletion.'
@@ -994,9 +1002,9 @@ try {
             Invoke-Element (Find-NamedElement $list 'Regions')
             Invoke-Element (Find-NamedElement $list 'Native room, 0, 0 to 12, 0, elevation 40')
             Invoke-Element (Find-NamedElement $list 'Delete region')
-            $confirmation=Find-NamedElement $root 'Delete region?' -ControlType ([Windows.Automation.ControlType]::Window)
+            $confirmation=Find-NamedElement $root 'Delete region' -ControlType ([Windows.Automation.ControlType]::Window)
             Invoke-Element (Find-NamedElement $confirmation 'Yes' -ControlType ([Windows.Automation.ControlType]::Button))
-            Wait-DialogClosed 'Delete region?'
+            Wait-DialogClosed 'Delete region'
             Wait-RegionFeedback 'Region deleted.'
             Find-NamedElement $list 'Add region' | Out-Null
             Write-Output 'PASS: server-authored region controls, creation, queued edge editing, location feedback and confirmed deletion.'

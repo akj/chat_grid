@@ -19,10 +19,10 @@ function createAuthDom(): Parameters<typeof createAuthController>[0]['dom'] {
 
 describe('microphone permission reapplication', () => {
   it.each([
-    { permissions: ['voice.send'], muted: false, expectedMuted: false },
-    { permissions: ['voice.send'], muted: true, expectedMuted: true },
-    { permissions: [], muted: false, expectedMuted: true },
-  ])('restores the current voice/mute policy: $expectedMuted', ({ permissions, muted, expectedMuted }) => {
+    { voiceSendAllowed: true, muted: false, expectedMuted: false },
+    { voiceSendAllowed: true, muted: true, expectedMuted: true },
+    { voiceSendAllowed: false, muted: false, expectedMuted: true },
+  ])('restores the current voice/mute policy: $expectedMuted', ({ voiceSendAllowed, muted, expectedMuted }) => {
     const applyMuteToTrack = vi.fn();
     const signalingSend = vi.fn();
     const controller = createAuthController({
@@ -46,10 +46,10 @@ describe('microphone permission reapplication', () => {
       pushChatMessage: vi.fn(),
       onServerAdminMenuActions: vi.fn(),
     });
-    controller.handleAuthPermissions({ type: 'auth_permissions', role: 'user', permissions });
-    expect(signalingSend.mock.calls).toEqual(permissions.length ? [] : [[{ type: 'livekit_token_request' }]]);
+    controller.handleAuthPermissions({ type: 'auth_permissions', role: 'user', voiceSendAllowed });
+    expect(signalingSend.mock.calls).toEqual(voiceSendAllowed ? [[{ type: 'livekit_token_request' }]] : []);
     signalingSend.mockClear();
-    controller.handleAuthPermissions({ type: 'auth_permissions', role: 'user', permissions });
+    controller.handleAuthPermissions({ type: 'auth_permissions', role: 'user', voiceSendAllowed });
     expect(signalingSend).not.toHaveBeenCalled();
     applyMuteToTrack.mockClear();
 
@@ -59,6 +59,63 @@ describe('microphone permission reapplication', () => {
     expect(applyMuteToTrack).toHaveBeenCalledOnce();
     expect(applyMuteToTrack).toHaveBeenCalledWith(expectedMuted);
   });
+
+  it('does not request replacement credentials when the grid has no voice service', () => {
+    const signalingSend = vi.fn();
+    const controller = createAuthController({
+      dom: {} as Parameters<typeof createAuthController>[0]['dom'],
+      authPolicyStorageKey: 'test',
+      authSessionCookieSetUrl: '/session',
+      authSessionCookieClearUrl: '/session',
+      authSessionCookieClientHeader: 'test',
+      initialAuthUsername: '',
+      isRunning: () => true,
+      isVoiceConfigured: () => false,
+      isMuted: () => false,
+      isConnecting: () => false,
+      setConnecting: vi.fn(),
+      applyMuteToTrack: vi.fn(),
+      signalingSend,
+      disconnect: vi.fn(),
+      saveAuthUsername: vi.fn(),
+      setConnectionStatus: vi.fn(),
+      updateStatus: vi.fn(),
+      pushChatMessage: vi.fn(),
+      onServerAdminMenuActions: vi.fn(),
+    });
+    controller.handleAuthPermissions({ type: 'auth_permissions', role: 'user', voiceSendAllowed: false });
+    expect(signalingSend).not.toHaveBeenCalled();
+  });
+});
+
+it('preserves entered usernames and counts password whitespace and Unicode code points', () => {
+  const dom = createAuthDom();
+  const signalingSend = vi.fn();
+  const auth = createAuthController({
+    dom, authPolicyStorageKey: 'auth-policy-test', authSessionCookieSetUrl: '/session',
+    authSessionCookieClearUrl: '/session', authSessionCookieClientHeader: 'test',
+    initialAuthUsername: '', isRunning: () => false, isMuted: () => false,
+    isConnecting: () => false, setConnecting: vi.fn(), applyMuteToTrack: vi.fn(),
+    signalingSend, disconnect: vi.fn(), saveAuthUsername: vi.fn(),
+    setConnectionStatus: vi.fn(), updateStatus: vi.fn(), pushChatMessage: vi.fn(),
+    onServerAdminMenuActions: vi.fn(),
+  });
+  auth.initializeUi();
+  auth.applyWelcomeAuth({
+    authenticated: true, userId: '', role: 'user', voiceSendAllowed: false, policy: {
+      usernameMinLength: 1, usernameMaxLength: 32, passwordMinLength: 2, passwordMaxLength: 2,
+    },
+  }, []);
+  auth.setAuthMode('register');
+  dom.registerUsername.value = 'MixedCase';
+  dom.registerPassword.value = ' 😀';
+  dom.registerPasswordConfirm.value = ' 😀';
+  auth.updateConnectAvailability();
+  expect(dom.connectButton.disabled).toBe(false);
+  expect(dom.registerPassword.hasAttribute('maxlength')).toBe(false);
+  expect(auth.beginConnection(true)).toBe(true);
+  auth.sendAuthRequest();
+  expect(signalingSend).toHaveBeenCalledWith({ type: 'auth_register', username: 'MixedCase', password: ' 😀' });
 });
 
 it.each([false, true])('ends a replaced session once without clearing another tab cookie, connecting=%s', async (connecting) => {
@@ -102,7 +159,7 @@ it.each([false, true])('ends a replaced session once without clearing another ta
       clearChatHistory: vi.fn(), onServerAdminMenuActions: vi.fn(),
     });
     auth.initializeUi();
-    auth.applyWelcomeAuth({ authenticated: true, userId: 'account', permissions: ['voice.send'] }, []);
+    auth.applyWelcomeAuth({ authenticated: true, userId: 'account', voiceSendAllowed: true }, []);
     dom.authPassword.value = 'old password';
     const message = incomingMessageSchema.parse({ type: 'session_replaced', message: 'You were signed out because this account logged in elsewhere.' });
     if (message.type !== 'session_replaced') throw new Error('Wrong packet');

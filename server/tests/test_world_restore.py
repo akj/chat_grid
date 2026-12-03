@@ -34,7 +34,9 @@ async def test_restore_cancels_old_work_before_it_runs_and_releases_riders(world
     # This runnable already occupies a place on the loop's ready queue.
     old_task = asyncio.create_task(stale_move())
     server.item_runtime.elevator._tasks["removed-car"] = old_task
-    server.item_runtime.piano.active_keys_by_client[rider.id] = {("piano", "C4")}
+    server.item_runtime.piano.active_keys_by_client[rider.id] = {
+        ("piano", "expired-session", "C4"): 60
+    }
     server.door_runtime.start()
     server.item_runtime.start()
     try:

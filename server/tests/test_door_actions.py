@@ -2,7 +2,8 @@
 
 from app.door_actions import available_actions
 from app.models import WallDoor
-from app.models import DoorActionResultPacket, DoorActionsPacket
+from app.models import BuilderAuthoringResultPacket, DoorActionsPacket
+from app.builder_authoring import revision
 import json
 
 
@@ -56,25 +57,34 @@ async def test_stationary_and_moved_listeners_get_updated_door_choices(make_worl
         builder,
         json.dumps(
             {
-                "type": "door_action",
-                "action": "add",
-                "structureId": wall.id,
-                "offset": 0,
+                "type": "builder_authoring",
+                "requestId": "add-door",
+                "kind": "door",
+                "action": "create",
+                "parentId": wall.id,
+                "value": wall.startX,
+                "expectedRevision": revision(wall),
             }
         ),
     )
-    created = world.transport.last_packet_of_type(builder, DoorActionResultPacket)
+    created = world.transport.last_packet_of_type(builder, BuilderAuthoringResultPacket)
     assert created.ok
     targets = world.transport.last_packet_of_type(listener, DoorActionsPacket).targets
-    assert targets[0]["doorId"] == created.doorId and "secondaryLabel" not in targets[0]
+    assert (
+        targets[0]["doorId"] == created.targetId and "secondaryLabel" not in targets[0]
+    )
     await world.server._handle_message(
         builder,
         json.dumps(
             {
-                "type": "door_action",
-                "action": "update",
-                "structureId": wall.id,
-                "doorId": created.doorId,
+                "type": "builder_authoring",
+                "requestId": "pin-door",
+                "kind": "door",
+                "action": "set",
+                "parentId": wall.id,
+                "targetId": created.targetId,
+                "field": "pin",
+                "expectedRevision": created.revision,
                 "pin": "0042",
             }
         ),

@@ -1,8 +1,10 @@
 import type { GameMode } from '../state/gameState';
-import { handleYesNoMenuInput, YES_NO_OPTIONS } from './yesNoMenu';
+import { YES_NO_OPTIONS } from './yesNoMenu';
+import { handleMenuRowKey } from './listController';
 
 export type ConfirmationRequest = {
   prompt: string;
+  options?: readonly { id: string; label: string; tooltip?: string }[];
   onConfirm: () => void;
   onCancel: () => void;
 };
@@ -21,10 +23,12 @@ export function createConfirmationController(deps: ConfirmationDeps) {
   let index = 0;
 
   function open(next: ConfirmationRequest): void {
+    const options = next.options ?? YES_NO_OPTIONS;
+    if (options.length === 0) return;
     request = next;
     index = 0;
     deps.state.mode = 'confirmYesNo';
-    deps.announceMenuEntry(next.prompt, YES_NO_OPTIONS[index].label);
+    deps.announceMenuEntry(next.prompt, options[index].label);
   }
 
   function handleInput(code: string, key: string): void {
@@ -32,16 +36,19 @@ export function createConfirmationController(deps: ConfirmationDeps) {
       deps.state.mode = 'normal';
       return;
     }
-    const control = handleYesNoMenuInput(code, key, index);
+    const options: readonly { id: string; label: string; tooltip?: string }[] = request.options ?? YES_NO_OPTIONS;
+    if (code === 'Space' && !options[index]?.tooltip) return;
+    const control = handleMenuRowKey(code, key, options, index, {
+      label: row => row.label, tooltip: row => row.tooltip,
+      updateStatus: deps.updateStatus, blip: deps.blip,
+    });
     if (control.type === 'move') {
       index = control.index;
-      deps.updateStatus(YES_NO_OPTIONS[index].label);
-      deps.blip();
       return;
     }
     if (control.type === 'cancel' || control.type === 'select') {
       const active = request;
-      const confirmed = control.type === 'select' && YES_NO_OPTIONS[index].id === 'yes';
+      const confirmed = control.type === 'select' && options[index].id === 'yes';
       request = null;
       if (confirmed) active.onConfirm();
       else {

@@ -36,6 +36,7 @@ class KeypadSession:
     session_id: str = field(default_factory=lambda: uuid.uuid4().hex)
     digits: str = field(default="", repr=False)
     checking: bool = False
+    opening_request_id: str | None = None
 
 
 class DoorRuntime:
@@ -216,10 +217,13 @@ class DoorRuntime:
         if packet.action == "keypad_cancel":
             session = self.sessions.get(door.id)
             if session is not None and session.client is client:
-                if (
-                    packet.keypadSessionId is not None
-                    and packet.keypadSessionId != session.session_id
-                ):
+                supplied = packet.keypadSessionId or packet.interactionRequestId
+                expected = (
+                    session.session_id
+                    if packet.keypadSessionId
+                    else session.opening_request_id
+                )
+                if not supplied or supplied != expected:
                     raise StructureError("Keypad session changed. Try again.")
                 del self.sessions[door.id]
             return self._result(packet, "Cancelled.", session_id=packet.keypadSessionId)
@@ -292,6 +296,7 @@ class DoorRuntime:
             if current.client is not client:
                 raise StructureError("Keypad in use.")
             # Repeated Enter preserves the original inactivity deadline.
+            current.opening_request_id = packet.requestId
             return self._result(
                 packet,
                 PIN_POLICY["entryPrompt"],
@@ -299,7 +304,12 @@ class DoorRuntime:
                 session_id=current.session_id,
             )
         self.sessions[door.id] = KeypadSession(
-            client, packet.structureId, action, door.revision, self.now_ms()
+            client,
+            packet.structureId,
+            action,
+            door.revision,
+            self.now_ms(),
+            opening_request_id=packet.requestId,
         )
         return self._result(
             packet,
@@ -327,10 +337,7 @@ class DoorRuntime:
             raise StructureError(
                 "Start keypad entry first." if session is None else "Keypad in use."
             )
-        if (
-            packet.keypadSessionId is not None
-            and packet.keypadSessionId != session.session_id
-        ):
+        if packet.keypadSessionId != session.session_id:
             raise StructureError("Keypad session changed. Try again.")
         if (
             packet.digit is None

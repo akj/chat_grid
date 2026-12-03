@@ -12,63 +12,88 @@ from app.delivery import WebsocketTransport
 from app.models import (
     AuthResultPacket,
     BroadcastChatMessagePacket,
+    ChatSubmitResultPacket,
     PrivateMessageDeliveryPacket,
-    PrivateRecipientResultPacket,
 )
 
 from .conftest import World
 
 
-async def lookup(world: World, sender, nickname: str) -> PrivateRecipientResultPacket:
+@pytest.mark.parametrize("packet_type", ["chat_message", "private_message"])
+async def test_delivery_packet_types_cannot_bypass_compose_ingress(world, packet_type):
+    sender = world.join("Sender")
+    recipient = world.join("Recipient")
+    observer = world.join("Observer")
     await world.server._handle_message(
         sender,
         json.dumps(
             {
-                "type": "private_recipient_lookup",
-                "requestId": "lookup-1",
-                "nickname": nickname,
+                "type": packet_type,
+                "targetId": recipient.id,
+                "message": "hello",
             }
         ),
     )
-    return world.transport.last_packet_of_type(sender, PrivateRecipientResultPacket)
+    assert not world.transport.packets_of_type(sender, PrivateMessageDeliveryPacket)
+    assert not world.transport.packets_to(recipient)
+    assert not world.transport.packets_to(observer)
+
+
+async def submit_typed_private(
+    world: World, sender, nickname: str
+) -> ChatSubmitResultPacket:
+    await world.server._handle_message(
+        sender,
+        json.dumps(
+            {
+                "type": "chat_submit",
+                "requestId": "typed-private",
+                "message": f'/msg "{nickname}" hello',
+            }
+        ),
+    )
+    return world.transport.last_packet_of_type(sender, ChatSubmitResultPacket)
 
 
 @pytest.mark.asyncio
-async def test_unicode_lookup_pins_online_recipient_and_keeps_message_quota(world):
+async def test_unicode_recipient_resolution_consumes_one_chat_slot_per_message(world):
     sender = world.join("Sender")
-    recipient = world.join("Straße")
+    recipient = world.join("Stra\u00dfe")
     observer = world.join("Other")
     for _ in range(5):
-        result = await lookup(world, sender, "STRASSE")
-        assert result.targetId == recipient.id
-        assert result.peerNickname == "Straße"
-        assert result.requestId == "lookup-1"
-    assert (await lookup(world, sender, "STRASSE")).error
-    assert not world.transport.packets_to(recipient)
-    assert not world.transport.packets_to(observer)
-    for _ in range(5):
-        await send(world, sender, recipient.id, "hi")
+        result = await submit_typed_private(world, sender, "STRASSE")
+        assert result.ok and result.private
+    assert not (await submit_typed_private(world, sender, "STRASSE")).ok
     assert (
         len(world.transport.packets_of_type(recipient, PrivateMessageDeliveryPacket))
         == 5
     )
+    assert not world.transport.packets_to(observer)
 
 
 @pytest.mark.asyncio
-async def test_lookup_requires_one_eligible_full_name_and_chat_permission(world):
+async def test_typed_private_recipient_requires_one_live_full_name_and_chat_permission(
+    world,
+):
     sender = world.join("Sender")
-    one = world.join("Straße")
+    one = world.join("Stra\u00dfe")
     two = world.join("STRASSE")
-    assert (await lookup(world, sender, "Stra")).error
-    assert (await lookup(world, sender, "Straße")).error
+    assert not (await submit_typed_private(world, sender, "Stra")).ok
+    assert not (await submit_typed_private(world, sender, "Stra\u00dfe")).ok
+    assert not world.transport.packets_to(one)
+    assert not world.transport.packets_to(two)
     two.revoked = True
-    assert (await lookup(world, sender, "strasse")).targetId == one.id
+    assert (await submit_typed_private(world, sender, "strasse")).ok
+    assert (
+        world.transport.last_packet_of_type(one, PrivateMessageDeliveryPacket).message
+        == "hello"
+    )
     one.world_ready = False
-    assert (await lookup(world, sender, "Straße")).error
+    assert not (await submit_typed_private(world, sender, "Stra\u00dfe")).ok
     sender.permissions.discard("chat.send")
     assert (
-        await lookup(world, sender, "Sender")
-    ).error == "You are not allowed to send chat messages."
+        await submit_typed_private(world, sender, "Sender")
+    ).message == "You are not allowed to send chat messages."
 
 
 @pytest.mark.asyncio
@@ -112,8 +137,8 @@ async def test_failed_socket_write_reports_error_without_success_copy(world, fai
 
     assert len(sender_socket.messages) == 1
     response = sender_socket.messages[0]
-    assert response["type"] == "chat_message"
-    assert response["system"] is True
+    assert response["type"] == "chat_submit_result"
+    assert response["ok"] is False
     assert "could not receive" in response["message"]
     assert "secret" not in response["message"]
     assert observer_socket.messages == []
@@ -124,7 +149,12 @@ async def send(world: World, sender, target_id: str, message: str) -> None:
     await world.server._handle_message(
         sender,
         json.dumps(
-            {"type": "private_message", "targetId": target_id, "message": message}
+            {
+                "type": "chat_submit",
+                "requestId": "private-test",
+                "targetId": target_id,
+                "message": message,
+            }
         ),
     )
 
@@ -138,7 +168,8 @@ async def test_private_delivery_uses_authenticated_identity_and_literal_body(wor
         sender,
         json.dumps(
             {
-                "type": "private_message",
+                "type": "chat_submit",
+                "requestId": "literal-body",
                 "targetId": recipient.id,
                 "message": "/me says hello",
                 "senderNickname": "Forged",
@@ -155,7 +186,7 @@ async def test_private_delivery_uses_authenticated_identity_and_literal_body(wor
     assert outgoing.direction == "outgoing"
     assert outgoing.peerNickname == "Sam"
     assert outgoing.message == incoming.message
-    assert len(world.transport.packets_to(sender)) == 1
+    assert len(world.transport.packets_to(sender)) == 2
     assert len(world.transport.packets_to(recipient)) == 1
     assert world.transport.packets_to(observer) == []
 
@@ -177,9 +208,9 @@ async def test_private_target_is_connection_and_survives_rename_only(world):
     world.transport.clear()
     await send(world, sender, recipient.id, "a secret")
     assert world.transport.packets_to(replacement) == []
-    assert world.transport.last_packet_of_type(
-        sender, BroadcastChatMessagePacket
-    ).system
+    assert (
+        world.transport.last_packet_of_type(sender, ChatSubmitResultPacket).ok is False
+    )
 
 
 @pytest.mark.asyncio
@@ -203,8 +234,8 @@ async def test_rejections_are_sender_only(world, failure):
     else:
         recipient.revoked = True
     await send(world, sender, target_id, message)
-    response = world.transport.last_packet_of_type(sender, BroadcastChatMessagePacket)
-    assert response.system
+    response = world.transport.last_packet_of_type(sender, ChatSubmitResultPacket)
+    assert not response.ok
     assert world.transport.packets_to(recipient) == []
     assert world.transport.packets_to(observer) == []
     assert not world.transport.packets_of_type(sender, PrivateMessageDeliveryPacket)
@@ -225,7 +256,10 @@ async def test_private_and_public_messages_share_chat_quota(world):
     recipient = world.join("Sam")
     for index in range(4):
         await world.server._handle_message(
-            sender, json.dumps({"type": "chat_message", "message": str(index)})
+            sender,
+            json.dumps(
+                {"type": "chat_submit", "requestId": "quota", "message": str(index)}
+            ),
         )
     await send(world, sender, recipient.id, "last allowed")
     await send(world, sender, recipient.id, "too many")
@@ -235,9 +269,7 @@ async def test_private_and_public_messages_share_chat_quota(world):
     )
     assert (
         "too quickly"
-        in world.transport.last_packet_of_type(
-            sender, BroadcastChatMessagePacket
-        ).message
+        in world.transport.last_packet_of_type(sender, ChatSubmitResultPacket).message
     )
 
 
@@ -249,9 +281,9 @@ async def test_invalid_message_length_is_private_and_redacted(world, caplog, mes
     with caplog.at_level(logging.WARNING):
         await send(world, sender, recipient.id, message)
     assert "secret" not in caplog.text
-    assert world.transport.last_packet_of_type(
-        sender, BroadcastChatMessagePacket
-    ).system
+    assert (
+        world.transport.last_packet_of_type(sender, ChatSubmitResultPacket).ok is False
+    )
     assert world.transport.packets_to(recipient) == []
 
 

@@ -1,5 +1,8 @@
 # Audio Architecture
 
+The grid emits `world_sound` for confirmed walking, entering a travelator and boarding. Each event identifies the recording, position, gain and actor. The actor can hear a centered cue while other listeners hear the same event in space. Continuous travelator playback follows the grid's rider ID. Clients own decoding, device latency and spatial mixing.
+
+
 ## Audio Domains
 
 - Voice: remote LiveKit audio tracks. Chat Grid supplies player positions and applies the positional mix.

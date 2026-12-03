@@ -4,10 +4,12 @@ import { createInitialState } from '../state/gameState';
 import { createTravelatorBuilderController } from './travelatorBuilderController';
 import fixture from './travelatorAuthoring.fixture.json';
 import type { IncomingMessage } from '../network/protocol';
+import access from './builderAccess.fixture.json';
 
 type Result = Extract<IncomingMessage, { type: 'travelator_authoring_result' }>;
 function setup() {
   const state = createInitialState();
+  state.builderCatalog.root = access.structure;
   state.serverCapabilities = ['travelator_authoring'];
   state.builderCatalog.travelator = JSON.parse(readFileSync(new URL('../../../server/app/builder_fields/travelator.json', import.meta.url), 'utf8'));
   state.travelators.set('belt', { id: 'belt', ...fixture.draft });
@@ -16,7 +18,7 @@ function setup() {
   const cancel = vi.fn();
   const announceMenuEntry = vi.fn();
   const controller = createTravelatorBuilderController({ state, send, updateStatus, cancel, announceMenuEntry,
-    hasPermission: () => true, blip: vi.fn(), confirm: vi.fn(), applyTextInputEdit: vi.fn(),
+    blip: vi.fn(), confirm: vi.fn(), applyTextInputEdit: vi.fn(),
     setReplaceTextOnNextType: vi.fn(), openOptionSelector: vi.fn(), openConfirmation: vi.fn(),
   }, vi.fn());
   controller.openList();

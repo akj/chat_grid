@@ -37,7 +37,9 @@ export type WorldItem = {
   carrierId?: string | null;
   display?: Record<string, string>;
   elevatorAcousticPhase?: { id: number; state: 'opening' | 'arriving' | 'closing'; elapsedMs: number; durationMs: number };
-  editorFields?: Array<{ id: string; value: string | number | boolean }> | null;
+  editorFields?: Array<{ id: string; value: string | number | boolean; displayValue?: string }> | null;
+  inspectFields?: Array<{ id: string; displayValue: string }> | null;
+  pianoPitchMap?: number[] | null;
   elevatorControls?: { title: string; autoOpen: boolean; options: Array<{ id: string; label: string; tooltip?: string }> } | null;
   occupiedOffsets: Array<{ x: number; y: number }>;
 };
@@ -55,6 +57,7 @@ export type AmbianceRegion = {
   volume: number;
   fadeDistance: number;
   sortKey?: string;
+  listEntry?: import('./builderCatalog').BuilderListEntry | null;
 };
 
 export type NamedRegion = {
@@ -67,6 +70,7 @@ export type NamedRegion = {
   endY: number;
   editor?: BuilderProjection;
   sortKey?: string;
+  listEntry?: import('./builderCatalog').BuilderListEntry | null;
 };
 
 /** Ordered endpoints of a one-square-wide moving sidewalk. */
@@ -78,6 +82,7 @@ export type WallDoor = import('zod').infer<typeof import('../network/protocol').
 
 export type WallStructure = {
   doors?: WallDoor[];
+  doorActions?: import('./builderCatalog').BuilderListEntry[] | null;
   id: string;
   floorZ: number;
   startX: number;
@@ -92,6 +97,7 @@ export type WallStructure = {
   preset: string;
   contactSound: string;
   sortKey?: string;
+  listEntry?: import('./builderCatalog').BuilderListEntry | null;
 };
 
 export type StructurePreset = Omit<WallStructure, 'id' | 'floorZ' | 'startX' | 'startY' | 'orientation' | 'length' | 'preset' | 'doors'> & {
@@ -192,7 +198,10 @@ export type GameState = {
   textPolicy?: TextPolicy;
   userActions?: import('../input/optionSelector').OptionSelectorEntry[];
   serverCapabilities: string[];
+  facingLabels?: Record<string, string>;
+  commandAccess?: import('../network/protocol').CommandAccess;
   builderCatalog: import('./builderCatalog').BuilderCatalog;
+  checkpointUi?: import('../network/protocol').CheckpointUi;
   running: boolean;
   mode: GameMode;
   keysPressed: Record<string, boolean>;
@@ -271,27 +280,6 @@ export function createInitialState(): GameState {
   };
 }
 
-/** Names a server-owned compass heading for spoken orientation. */
-export function getFacingDirection(facingDeg: number): string {
-  const directions = ['north', 'northeast', 'east', 'southeast', 'south', 'southwest', 'west', 'northwest'];
-  return directions[facingDeg / 45] ?? 'unknown';
-}
-
-export function getDirection(px: number, py: number, tx: number, ty: number): string {
-  const dx = tx - px;
-  const dy = ty - py;
-  if (dx === 0 && dy === 0) return 'here';
-  if (dx === 0) return dy > 0 ? 'directly north' : 'directly south';
-  if (dy === 0) return dx > 0 ? 'directly east' : 'directly west';
-
-  const octants = ['east', 'northeast', 'north', 'northwest', 'west', 'southwest', 'south', 'southeast'] as const;
-  const step = Math.PI / 4;
-  const rawIndex = Math.round(Math.atan2(dy, dx) / step);
-  const index = ((rawIndex % octants.length) + octants.length) % octants.length;
-  return octants[index];
-}
-
-/** Returns whether an item occupies the requested floor. */
 export function isItemOnFloor(item: WorldItem, z: number): boolean {
   const floorZs = item.params.floorZs;
   return Array.isArray(floorZs)

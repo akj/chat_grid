@@ -83,7 +83,7 @@ async def test_ban_and_delete_close_connections_that_have_not_joined(
     spare, username = await log_in_without_joining(world)
 
     await world.server._handle_message(
-        admin, json.dumps({"type": packet_type, "username": username})
+        admin, json.dumps({"type": packet_type, "userId": spare.user_id})
     )
 
     assert cast(ClosableSocket, spare.websocket).closed is True
@@ -164,7 +164,15 @@ async def test_ban_revokes_every_connection_before_waiting_on_any_close(
 
     ban = asyncio.create_task(
         world.server._handle_message(
-            admin, json.dumps({"type": "admin_user_ban", "username": username})
+            admin,
+            json.dumps(
+                {
+                    "type": "admin_user_ban",
+                    "userId": world.server.auth_service.get_user_id_by_username(
+                        username
+                    ),
+                }
+            ),
         )
     )
     await held_socket.close_started.wait()
@@ -174,7 +182,14 @@ async def test_ban_revokes_every_connection_before_waiting_on_any_close(
         assert cast(ClosableSocket, pending.websocket).closed is True
 
         await world.server._handle_message(
-            joined, json.dumps({"type": "chat_message", "message": "still here"})
+            joined,
+            json.dumps(
+                {
+                    "type": "chat_submit",
+                    "requestId": "test-chat",
+                    "message": "still here",
+                }
+            ),
         )
         assert not world.transport.packets_of_type(observer, BroadcastChatMessagePacket)
     finally:

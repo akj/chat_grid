@@ -1,5 +1,8 @@
 import { incomingMessageSchema } from './protocol';
 import readouts from '../state/fixtures/worldReadouts.json';
+import accessCases from '../input/commandAccess.fixture.json';
+import movementSounds from '../audio/movementSounds.fixture.json';
+import { runGridCommand } from '../input/mainModeCommands';
 import { describe, expect, it, vi } from 'vitest';
 import { createInitialState, type WallStructure, type WorldItem } from '../state/gameState';
 import { createOnMessageHandler } from './messageHandlers';
@@ -42,9 +45,9 @@ function setupRemoteMovement() {
     state,
     peerManager,
     refreshAcousticModel: vi.fn(),
-    randomFootstepUrl: (x: number, y: number, z: number) => (x === 5 && y === 4 && z === 0 ? '/sounds/steps/bridge/plank.ogg' : '/sounds/steps/default/step-1.ogg'),
     playWorldSound,
     playSample,
+    resolveIncomingSoundUrl: (url: string) => url,
     PRIVATE_SOUND_URL: '/sounds/private.ogg',
     updateStatus,
     pushChatMessage,
@@ -76,6 +79,28 @@ function setupRemoteMovement() {
     peerManager,
   };
 }
+
+it('uses live grants for direct commands and dismisses an add menu when eligibility changes', async () => {
+  const { handler, state, updateStatus } = setupRemoteMovement();
+  const run = vi.fn();
+  const denied = vi.fn();
+  const add = () => runGridCommand(state.commandAccess, 'addItem', run, denied);
+  add();
+  expect(denied).toHaveBeenCalledOnce();
+  await handler(incomingMessageSchema.parse({ type: 'command_access', commandAccess: accessCases.granted }));
+  add();
+  expect(run).toHaveBeenCalledOnce();
+  state.mode = 'addItem';
+  await handler(incomingMessageSchema.parse({ type: 'command_access', commandAccess: accessCases.atQuota }));
+  expect(state.mode).toBe('normal');
+  expect(updateStatus).toHaveBeenCalledExactlyOnceWith(accessCases.atQuota.addItem);
+  add();
+  expect(denied).toHaveBeenLastCalledWith(accessCases.atQuota.addItem);
+  await handler(incomingMessageSchema.parse({ type: 'auth_permissions', voiceSendAllowed: false, role: 'guest', commandAccess: accessCases.revoked }));
+  add();
+  expect(denied).toHaveBeenLastCalledWith(accessCases.revoked.addItem);
+  expect(run).toHaveBeenCalledOnce();
+});
 
 it('updates pushed door choices quietly before any menu is opened', async () => {
   const test = setupRemoteMovement();
@@ -110,6 +135,13 @@ describe('other elevator passengers', () => {
 });
 
 describe('travelator position audio', () => {
+  it('renders the shared server recordings with centered actor feedback and spatial peer output', async () => {
+    const { handler, playSample, playWorldSound } = setupRemoteMovement();
+    await handler(incomingMessageSchema.parse(movementSounds.step));
+    expect(playSample).toHaveBeenCalledWith(movementSounds.step.sound, movementSounds.step.gain);
+    await handler(incomingMessageSchema.parse({...movementSounds.entrance,actorId:'peer-1'}));
+    expect(playWorldSound).toHaveBeenCalledWith(movementSounds.entrance.sound,expect.objectContaining({x:3,gain:movementSounds.entrance.gain}));
+  });
   it('presents a confirmed walking landing once and ignores unmarked corrections', async () => {
     const { handler, handleMovementLanding, state } = setupRemoteMovement();
     const previous = { x: state.player.x, y: state.player.y, z: state.player.z };
@@ -181,6 +213,7 @@ describe('travelator position audio', () => {
     await handler(incomingMessageSchema.parse({ ...position, x: 5, travelatorId: 'belt' }));
     await handler(incomingMessageSchema.parse({ ...position, x: 6, travelatorId: 'belt' }));
     await handler(incomingMessageSchema.parse({ ...position, x: 5, movement: 'walk' }));
+    await handler(incomingMessageSchema.parse({type:'world_sound',sound:'/sounds/steps/bridge/plank.ogg',actorId:'peer-1',gain:0.7,x:5,y:4,z:0,acousticZoneId:'floor:0'}));
     await handler(incomingMessageSchema.parse({ ...position, x: 6, travelatorId: 'belt' }));
     expect(playWorldSound).toHaveBeenCalledTimes(1);
     expect(playWorldSound).toHaveBeenCalledWith('/sounds/steps/bridge/plank.ogg', expect.objectContaining({ x: 5, y: 4 }));
@@ -409,8 +442,9 @@ describe('local facing announcements', () => {
     expect(peerManager.setListenerPosition).toHaveBeenCalledWith(9, 13, 25);
   });
 
-  it('announces a confirmed local facing change as the compass direction', async () => {
-    const { handler, updateStatus } = setupRemoteMovement();
+  it('announces the grid label for a confirmed local facing change', async () => {
+    const { handler, state, updateStatus } = setupRemoteMovement();
+    state.facingLabels = { 90: 'sunrise' };
 
     await handler({
       type: 'update_position',
@@ -422,7 +456,7 @@ describe('local facing announcements', () => {
       acousticZoneId: 'elevator:car-1',
     });
 
-    expect(updateStatus).toHaveBeenCalledWith('east');
+    expect(updateStatus).toHaveBeenCalledWith('sunrise');
   });
 
   it('does not announce unchanged local facing or remote facing updates', async () => {
@@ -464,7 +498,7 @@ describe('remote movement audio', () => {
   });
 
   it('routes footsteps with the authoritative peer acoustic zone', async () => {
-    const { handler, playWorldSound, state } = setupRemoteMovement();
+    const { handler, playWorldSound } = setupRemoteMovement();
 
     await handler({
       type: 'update_position',
@@ -477,14 +511,9 @@ describe('remote movement audio', () => {
       movement: 'walk',
     });
 
-    expect(playWorldSound).toHaveBeenCalledWith('/sounds/steps/bridge/plank.ogg', {
-      x: 5,
-      y: 4,
-      z: 0,
-      acousticZoneId: 'floor:0',
-      gain: 0.7,
-    });
-    expect(state.peers.get('peer-1')?.facingDeg).toBe(90);
+    expect(playWorldSound).not.toHaveBeenCalled();
+    await handler(incomingMessageSchema.parse({type:'world_sound',sound:'/sounds/steps/custom/one.ogg',actorId:'peer-1',gain:0.7,x:5,y:4,z:0,acousticZoneId:'floor:0'}));
+    expect(playWorldSound).toHaveBeenCalledWith('/sounds/steps/custom/one.ogg',expect.objectContaining({acousticZoneId:'floor:0'}));
   });
 
   it('does not play a footstep for a facing-only presence update', async () => {
@@ -592,4 +621,18 @@ it('validates and forwards each fresh LiveKit token to the voice connection', as
     ['wss://voice.test', 'initial-token'],
     ['wss://voice.test', 'fresh-token'],
   ]);
+});
+
+it('reports an unavailable LiveKit service without attempting a room connection', async () => {
+  const updateStatus = vi.fn();
+  const audioUiCancel = vi.fn();
+  const connectToLiveKit = vi.fn();
+  const handler = createOnMessageHandler({ updateStatus, audioUiCancel, connectToLiveKit } as unknown as Parameters<typeof createOnMessageHandler>[0]);
+  await handler(incomingMessageSchema.parse({
+    type: 'livekit_unavailable',
+    message: 'Voice is unavailable on this grid.',
+  }));
+  expect(updateStatus).toHaveBeenCalledWith('Voice is unavailable on this grid.');
+  expect(audioUiCancel).toHaveBeenCalledOnce();
+  expect(connectToLiveKit).not.toHaveBeenCalled();
 });

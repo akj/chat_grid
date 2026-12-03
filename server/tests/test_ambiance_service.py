@@ -9,6 +9,8 @@ from typing import cast
 
 import pytest
 
+from app.builder_authoring import revision
+from app.models import BuilderAuthoringResultPacket
 from app.ambiance_service import AmbianceError, AmbianceService
 from app.client import ClientConnection
 from app.models import (
@@ -263,75 +265,46 @@ async def test_packet_mutations_require_permission_and_publish_before_result(
     assert welcome.worldConfig is not None
     assert welcome.worldConfig["ambianceTypes"][0]["id"] == "city"
 
+    for field, value in [
+        ("name", "Garden"),
+        ("endX", 3),
+        ("slideY", 3),
+        ("volume", 50),
+    ]:
+        transport.clear()
+        entity = server.ambiance_service.ambiances[region_id]
+        await server._handle_message(
+            editor,
+            json.dumps(
+                dict(
+                    type="builder_authoring",
+                    kind="ambiance",
+                    action="set",
+                    targetId=region_id,
+                    requestId=field,
+                    field=field,
+                    value=value,
+                    expectedRevision=revision(entity),
+                )
+            ),
+        )
+        reply = transport.last_packet_of_type(editor, BuilderAuthoringResultPacket)
+        assert reply.ok and reply.requestId == field, reply.message
+        assert reply.fields is not None
+        assert next(row["value"] for row in reply.fields if row["id"] == field) == value
+        assert transport.packets_of_type(denied, AmbianceUpsertPacket)
+    entity = server.ambiance_service.ambiances[region_id]
+    assert (entity.startY, entity.endY) == (3, 3)
     transport.clear()
     await server._handle_message(
         editor,
         json.dumps(
-            {
-                "type": "ambiance_update",
-                "ambianceId": region_id,
-                "name": "Garden",
-            }
+            dict(
+                type="ambiance_delete",
+                ambianceId=region_id,
+                expectedRevision=revision(entity),
+            )
         ),
-    )
-    assert (
-        transport.last_packet_of_type(editor, AmbianceActionResultPacket).message
-        == "Garden"
-    )
-
-    transport.clear()
-    await server._handle_message(
-        editor,
-        json.dumps(
-            {
-                "type": "ambiance_resize",
-                "ambianceId": region_id,
-                "edge": "east",
-                "delta": 1,
-            }
-        ),
-    )
-    assert (
-        transport.last_packet_of_type(editor, AmbianceActionResultPacket).message == "3"
-    )
-
-    transport.clear()
-    await server._handle_message(
-        editor,
-        json.dumps(
-            {
-                "type": "ambiance_slide",
-                "ambianceId": region_id,
-                "axis": "y",
-                "delta": 1,
-            }
-        ),
-    )
-    assert (
-        transport.last_packet_of_type(editor, AmbianceActionResultPacket).message
-        == "3 to 3"
-    )
-
-    transport.clear()
-    await server._handle_message(
-        editor,
-        json.dumps(
-            {
-                "type": "ambiance_update",
-                "ambianceId": region_id,
-                "volume": 50,
-            }
-        ),
-    )
-    assert (
-        transport.last_packet_of_type(editor, AmbianceActionResultPacket).message
-        == "50 percent"
-    )
-
-    transport.clear()
-    await server._handle_message(
-        editor,
-        json.dumps({"type": "ambiance_delete", "ambianceId": region_id}),
     )
     assert (
         transport.last_packet_of_type(denied, AmbianceRemovePacket).ambianceId

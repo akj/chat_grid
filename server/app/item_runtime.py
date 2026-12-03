@@ -25,8 +25,8 @@ from .item_catalog import (
 )
 from .item_service import ItemService
 from .item_sessions import ItemSessions
-from .item_editor import editor_fields, resolve_edit
-from .item_targets import nearby_items
+from .item_editor import inspect_fields, projected_editor_fields, resolve_edit
+from .item_targets import items_at_position, nearby_items
 from .item_geometry import (
     END_COORDINATES,
     ITEM_DIMENSIONS,
@@ -86,6 +86,7 @@ from .models import (
 LOGGER = logging.getLogger("chgrid.server")
 
 _ACTION_TEXT = {
+    "inspect": ("Inspect", "Read all item properties."),
     "use": ("Use", "Use this item."),
     "secondary_use": ("Secondary action", "Use this item's secondary action."),
     "edit": ("Edit item", "Open this item's editable properties."),
@@ -123,6 +124,17 @@ class ItemRuntimeHost(Protocol):
 
     def _request_state_save(self) -> None: ...
 
+    async def _publish_movement_audio(
+        self,
+        client: ClientConnection,
+        origin: tuple[int, int, int],
+        *,
+        walking: bool = False,
+        boarded: bool = False,
+    ) -> None:
+        """Publish server-selected landing sounds after a canonical relocation."""
+        ...
+
 
 class ItemRuntime:
     """Own item-domain routing, shared rules, and per-type runtimes."""
@@ -156,6 +168,9 @@ class ItemRuntime:
                 now_ms=lambda: self.item_service.now_ms(),
                 is_client_connected=lambda client: any(
                     active is client for active in self.clients.values()
+                ),
+                landing_audio=lambda client, origin: self.host._publish_movement_audio(
+                    client, origin
                 ),
             )
         )
@@ -344,7 +359,9 @@ class ItemRuntime:
             return True
         if isinstance(packet, ItemActionsPacket):
             candidates = (
-                nearby_items(self.items.values(), client)
+                items_at_position(self.items.values(), packet.position)
+                if packet.position is not None
+                else nearby_items(self.items.values(), client)
                 if packet.nearby
                 else list(self.items.values())
             )
@@ -434,8 +451,13 @@ class ItemRuntime:
 
         from .ui_metadata import ITEM_MANAGEMENT_ACTION_DEFINITIONS
 
+        inspect = ItemActionDescriptor(
+            id="inspect",
+            label=_ACTION_TEXT["inspect"][0],
+            tooltip=_ACTION_TEXT["inspect"][1],
+        )
         if item.carrierId not in (None, client.id):
-            return []
+            return [inspect]
         nearby = item.carrierId == client.id or self.item_is_on_client_square(
             item, client
         )
@@ -485,11 +507,7 @@ class ItemRuntime:
                     and "carryable" in item.capabilities
                 )
             elif action == "duplicate":
-                allowed = allowed and (
-                    not client.user_id
-                    or self._owned_item_count(client.user_id)
-                    < self.host.max_items_per_user
-                )
+                allowed = self.creation_error(client) is None
             if allowed:
                 actions.append(
                     ItemActionDescriptor(
@@ -498,7 +516,7 @@ class ItemRuntime:
                         tooltip=definition["tooltip"],
                     )
                 )
-        return actions
+        return [*actions, inspect]
 
     def _item_permission(
         self, client: ClientConnection, item: WorldItem, action: str
@@ -519,22 +537,11 @@ class ItemRuntime:
     ) -> None:
         """Handle one add item packet."""
 
-        if not self.client_has_permission(client, "item.create"):
-            await self.send_result(
-                client, False, "add", "Not authorized to create items."
-            )
+        if error := self.creation_error(client):
+            await self.send_result(client, False, "add", error)
             return
         if not is_known_item_type(packet.itemType):
             await self.send_result(client, False, "add", "Unknown item type.")
-            return
-        max_items = self.host.max_items_per_user
-        if client.user_id and self._owned_item_count(client.user_id) >= max_items:
-            await self.send_result(
-                client,
-                False,
-                "add",
-                f"You already own the maximum of {max_items} items. Delete one before placing another.",
-            )
             return
         item = self.item_service.default_item(client, packet.itemType)
         if item.type == "teleporter" and self.teleport_destination_error(
@@ -596,10 +603,8 @@ class ItemRuntime:
         if source is None:
             await self.send_result(client, False, "duplicate", "Item not found.")
             return
-        if not self.client_has_permission(client, "item.create"):
-            await self.send_result(
-                client, False, "duplicate", "Not authorized to create items."
-            )
+        if error := self.creation_error(client):
+            await self.send_result(client, False, "duplicate", error)
             return
         if source.carrierId not in (None, client.id):
             await self.send_result(
@@ -608,15 +613,6 @@ class ItemRuntime:
                 "duplicate",
                 "Item is carried by another user.",
                 source.id,
-            )
-            return
-        max_items = self.host.max_items_per_user
-        if client.user_id and self._owned_item_count(client.user_id) >= max_items:
-            await self.send_result(
-                client,
-                False,
-                "duplicate",
-                f"You already own the maximum of {max_items} items. Delete one before placing another.",
             )
             return
         item = self.item_service.default_item(client, source.type)
@@ -794,7 +790,7 @@ class ItemRuntime:
                 drop_item.id,
             )
             return
-        if not self.host._is_in_bounds(packet.x, packet.y) or packet.z != client.z:
+        if not self.host._is_in_bounds(client.x, client.y):
             await self.send_result(
                 client,
                 False,
@@ -813,7 +809,7 @@ class ItemRuntime:
             )
             return
         placed = drop_item.model_copy(deep=True)
-        move_item(placed, packet.x, packet.y, packet.z)
+        move_item(placed, client.x, client.y, client.z)
         if not self._item_footprint_in_bounds(placed):
             await self.send_result(
                 client,
@@ -824,7 +820,7 @@ class ItemRuntime:
             )
             return
         drop_item.carrierId = None
-        move_item(drop_item, packet.x, packet.y, packet.z)
+        move_item(drop_item, client.x, client.y, client.z)
         self.item_service.resting_positions[drop_item.id] = (
             drop_item.x,
             drop_item.y,
@@ -1659,25 +1655,20 @@ class ItemRuntime:
             )
             return
         current_item = update_item
-        if packet.fieldEdit is not None:
-            try:
-                if packet.title is not None or packet.params is not None:
-                    raise ValueError("Submit one field edit at a time.")
-                value = resolve_edit(current_item, packet.fieldEdit)
-                key = packet.fieldEdit.field
-                patch = {"title": value} if key == "title" else {"params": {key: value}}
-                packet = packet.model_copy(update=patch)
-            except ValueError as exc:
-                await send_result(client, False, "update", str(exc), current_item.id)
-                return
+        try:
+            value = resolve_edit(current_item, packet.fieldEdit)
+        except ValueError as exc:
+            await send_result(client, False, "update", str(exc), current_item.id)
+            return
+        key = packet.fieldEdit.field
         previous_stop = (
             int(update_item.params["currentZ"])
             if update_item.type == "elevator"
             else None
         )
         update_item = current_item.model_copy(deep=True)
-        if packet.title is not None:
-            title = packet.title.strip()
+        if key == "title":
+            title = str(value).strip()
             if not title:
                 await send_result(
                     client,
@@ -1689,35 +1680,21 @@ class ItemRuntime:
                 return
             update_item.title = title[:80]
         edits_bounds = False
-        if packet.params:
-            incoming_params = dict(packet.params)
+        if key != "title":
+            incoming_params = {key: value}
             try:
                 for dimension, start_field, endpoint_field in ITEM_DIMENSIONS:
-                    if (
-                        dimension not in incoming_params
-                        and endpoint_field not in incoming_params
-                    ):
+                    if dimension not in incoming_params:
                         continue
                     edits_bounds = True
                     if update_item.type != "widget":
                         raise ValueError("Only widgets support editable dimensions.")
-                    if dimension in incoming_params:
-                        if endpoint_field in incoming_params:
-                            raise ValueError(
-                                "Specify a size or an ending coordinate for each axis."
-                            )
-                        size = incoming_params.pop(dimension)
-                        if type(size) is not int or not 1 <= size <= ITEM_SPAN_LIMIT:
-                            raise ValueError(
-                                f"Item dimensions must be whole numbers between 1 and {ITEM_SPAN_LIMIT}."
-                            )
-                        endpoint = getattr(update_item, start_field) + size - 1
-                    else:
-                        endpoint = incoming_params.pop(endpoint_field)
-                        if type(endpoint) is not int:
-                            raise ValueError(
-                                "Ending coordinates must be whole numbers."
-                            )
+                    size = incoming_params.pop(dimension)
+                    if type(size) is not int or not 1 <= size <= ITEM_SPAN_LIMIT:
+                        raise ValueError(
+                            f"Item dimensions must be whole numbers between 1 and {ITEM_SPAN_LIMIT}."
+                        )
+                    endpoint = getattr(update_item, start_field) + size - 1
                     setattr(update_item, endpoint_field, endpoint)
                 if edits_bounds and not self._item_footprint_in_bounds(update_item):
                     raise ValueError(
@@ -1786,22 +1763,16 @@ class ItemRuntime:
         update_item.updatedBy = actor_id
         update_item.updatedByName = actor_name
         update_item.version += 1
-        accepted_field = None
-        if packet.fieldEdit:
-            key = packet.fieldEdit.field
-            accepted_field = next(
-                (row for row in editor_fields(update_item) if row["id"] == key), None
-            )
-            if accepted_field:
-                display = self._build_item_display_values(update_item)
-                raw = accepted_field["value"]
-                if isinstance(raw, bool):
-                    formatted = "on" if raw else "off"
-                elif isinstance(raw, float) and raw.is_integer():
-                    formatted = str(int(raw))
-                else:
-                    formatted = str(raw)
-                accepted_field["displayValue"] = display.get(key, formatted)
+        accepted_field = next(
+            (
+                row
+                for row in projected_editor_fields(
+                    update_item, self._build_item_display_values(update_item)
+                )
+                if row["id"] == key
+            ),
+            None,
+        )
         result_message = f"Updated {update_item.title}."
         if (
             previous_stop is not None
@@ -1927,13 +1898,18 @@ class ItemRuntime:
     def outbound_item(self, item: WorldItem) -> WorldItem:
         """Return one outbound item snapshot enriched with server-owned display values."""
 
+        display = self._build_item_display_values(item)
         return item.model_copy(
             update={
-                "display": self._build_item_display_values(item),
+                "display": display,
                 "elevatorAcousticPhase": self.elevator.acoustic_phase(item)
                 if item.type == "elevator"
                 else None,
-                "editorFields": editor_fields(item),
+                "editorFields": projected_editor_fields(item, display),
+                "inspectFields": inspect_fields(item, display),
+                "pianoPitchMap": self.piano.pitch_map(item)
+                if item.type == "piano"
+                else None,
                 "elevatorControls": self.elevator.destination_controls(item)
                 if item.type == "elevator"
                 else None,
@@ -1947,6 +1923,15 @@ class ItemRuntime:
         actor_id = client.user_id or client.id
         actor_name = client.username or client.nickname or actor_id
         return actor_id, actor_name
+
+    def creation_error(self, client: ClientConnection) -> str | None:
+        """Use the same create permission and ownership limit for offers and writes."""
+        if not self.client_has_permission(client, "item.create"):
+            return "Not authorized to create items."
+        limit = self.host.max_items_per_user
+        if client.user_id and self._owned_item_count(client.user_id) >= limit:
+            return f"You already own the maximum of {limit} items. Delete one before placing another."
+        return None
 
     def _owned_item_count(self, user_id: str) -> int:
         """Count items owned by one account, for `items.max_items_per_user`."""

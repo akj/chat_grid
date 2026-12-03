@@ -9,9 +9,7 @@ from websockets.asyncio.server import ServerConnection
 
 from .models import FacingDeg
 
-RateLimitName = Literal[
-    "chat", "nickname_lookup", "piano", "item_changes", "item_updates"
-]
+RateLimitName = Literal["chat", "piano", "item_changes", "item_updates"]
 
 
 @dataclass(frozen=True)
@@ -60,6 +58,8 @@ class ClientConnection:
     blocked_walk_at_ms: int = 0
     discovery_position: tuple[int, int, int, str] | None = None
     discovery_features: frozenset[str] = frozenset()
+    # Track quota crossings without scanning the grid on every item audio/pose update.
+    projected_owned_items: set[str] = field(default_factory=set)
     item_session: ItemSession | None = None
     # Fixed-window state per limit: (window index, actions used in that window).
     rate_limit_windows: dict[RateLimitName, tuple[int, int]] = field(

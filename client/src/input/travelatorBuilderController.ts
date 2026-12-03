@@ -1,14 +1,14 @@
 import { createAuthoringRequests } from './authoringRequests';
 import { compareBuilderSortKeys } from './builderSort';
 import type { Travelator } from '../state/gameState';
-import { builderField } from './builderDefinitions';
+import { builderCategoryPresent, builderField, builderListEntry } from './builderDefinitions';
 import type { BuilderField } from '../state/builderCatalog';
 import type { WorldBuilderDeps } from './worldBuilderController';
 import { handleMenuRowKey } from './listController';
 import { getEditSessionAction } from './editSession';
 import type { IncomingMessage } from '../network/protocol';
 import type { MobileTextEntry } from './mobileController';
-import { applyNumericPropertyKey, describePropertyHelp, formatPropertyRow, formatPropertyValue, getPropertyOptions, propertyOperation, validateNumericPropertyInput, type PropertyControlMetadata } from './propertyControls';
+import { applyNumericPropertyKey, describePropertyHelp, formatPropertyRow, formatPropertyValue, getPropertyOptions, propertyOperation, validateNumericPropertyInput, validateTextPropertyInput, type PropertyControlMetadata } from './propertyControls';
 
 type Property = 'name' | 'setStart' | 'setEnd' | 'slide' | 'direction' | 'floorZ' | 'secondsPerSquare';
 type TravelatorDraft = NonNullable<Extract<IncomingMessage, { type: 'travelator_authoring_result' }>['draft']>;
@@ -63,7 +63,7 @@ export function createTravelatorBuilderController(deps: WorldBuilderDeps, back: 
   function textLimit(): number { return metadata(editing).maxLength!; }
 
   function allowed(): boolean {
-    if (deps.hasPermission('world.structure.edit')) {
+    if (builderCategoryPresent(deps.state.builderCatalog, 'travelator')) {
       if (!deps.state.serverCapabilities.includes('travelator_authoring')) {
         deps.state.mode = 'normal';
         deps.updateStatus('Update this server to edit travelators.');
@@ -130,7 +130,7 @@ export function createTravelatorBuilderController(deps: WorldBuilderDeps, back: 
   function listEntries() {
     return [
       definition('add'),
-      ...travelators.map((travelator) => ({ id: travelator.id, label: `${travelator.name}, ${travelator.startX}, ${travelator.startY} to ${travelator.endX}, ${travelator.endY}, elevation ${travelator.floorZ}`, tooltip: 'Press Enter to edit this travelator.' })),
+      ...travelators.map(builderListEntry),
     ];
   }
 
@@ -261,8 +261,10 @@ export function createTravelatorBuilderController(deps: WorldBuilderDeps, back: 
         deps.send({ type: 'travelator_authoring', action: 'create', draft, requestId });
       } else if (selectedId) {
         const id = selectedId;
+        const expectedRevision = revision;
+        if (!expectedRevision) return;
         const confirmationSession = requests.session;
-        deps.openConfirmation({ prompt: `Delete ${travelator.name}?`, onConfirm: () => {
+        deps.openConfirmation({ prompt: entries()[index].confirmation ?? entries()[index].label, onConfirm: () => {
           if (confirmationSession !== requests.session || !allowed() || requests.pending) return;
           if (!deps.state.travelators.has(id)) {
             openList();
@@ -272,7 +274,7 @@ export function createTravelatorBuilderController(deps: WorldBuilderDeps, back: 
           }
           deps.state.mode = 'worldBuilderTravelatorActions';
           const requestId = beginRequest('delete');
-          deps.send({ type: 'travelator_delete', travelatorId: id, requestId });
+          deps.send({ type: 'travelator_delete', travelatorId: id, requestId, expectedRevision });
         }, onCancel: () => { if (confirmationSession === requests.session) openActions(); } });
       }
     }
@@ -294,8 +296,10 @@ export function createTravelatorBuilderController(deps: WorldBuilderDeps, back: 
       deps.cancel();
     } else if (action === 'submit') {
       const raw = deps.state.nicknameInput.trim();
-      const parsed = editing === 'name' ? (raw.length > 0 && raw.length <= definition('name').maxLength! ? { ok: true as const, value: raw } : { ok: false as const, message: `${definition('name').label} must contain 1 to ${definition('name').maxLength} characters.` })
-        : validateNumericPropertyInput(propertyLabel(editing), raw, metadata(editing), editing !== 'secondsPerSquare');
+      const row = metadata(editing);
+      const parsed = row.valueType === 'text'
+        ? validateTextPropertyInput(propertyLabel(editing), raw, row)
+        : validateNumericPropertyInput(propertyLabel(editing), raw, row, (row.range?.step ?? 1) >= 1);
       if (!parsed.ok) { deps.updateStatus(parsed.message); deps.cancel(); return; }
       if (!setProperty(editing, parsed.value)) return;
       submittedText = true;

@@ -1,69 +1,30 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { WorldItem } from '../state/gameState';
-import {
-  applyServerItemUiDefinitions,
-  getEditableItemPropertyKeys,
-  isItemPropertyVisible,
-} from './itemRegistry';
+import { createItemPropertyPresentation } from './itemPropertyPresentation';
+import { applyServerItemUiDefinitions, getEditableItemPropertyKeys, getInspectItemPropertyKeys } from './itemRegistry';
+import projection from './fixtures/item-fields.json';
 
-function item(params: Record<string, unknown> = {}, type = 'widget'): WorldItem {
-  return {
-    id: 'item-1',
-    type,
-    title: type,
-    x: 1,
-    y: 1,
-    z: 0,
-    createdBy: 'user-1',
-    updatedBy: 'user-1',
-    createdAt: 1,
-    updatedAt: 1,
-    version: 1,
-    capabilities: [],
-    params,
-    occupiedOffsets: [{ x: 0, y: 0 }],
-  };
-}
+describe('server item fields', () => {
+  afterEach(() => applyServerItemUiDefinitions(undefined));
 
-function installEmitterMetadata(globalProperties: Record<string, unknown> = {}): void {
-  applyServerItemUiDefinitions({
-    itemTypes: [{
-      type: 'widget',
-      editableProperties: ['emitSound', 'directional', 'facing', 'emitEffect', 'emitEffectValue'],
-      propertyMetadata: {
-        emitSound: { valueType: 'sound' },
-        directional: { valueType: 'boolean' },
-        facing: { valueType: 'number', visibleWhen: { emitSound: '!', directional: true } },
-        emitEffect: { valueType: 'list' },
-        emitEffectValue: { valueType: 'number', visibleWhen: { emitSound: '!', emitEffect: '!off' } },
-      },
-      globalProperties,
-    }],
-  });
-}
-
-describe('item property visibility', () => {
-  afterEach(() => {
-    applyServerItemUiDefinitions(undefined);
-  });
-
-  it('requires a non-empty sound and directional mode before showing facing', () => {
-    installEmitterMetadata();
-    expect(isItemPropertyVisible(item({ emitSound: '', directional: true }), 'facing')).toBe(false);
-    expect(isItemPropertyVisible(item({ emitSound: 'none', directional: true }), 'facing')).toBe(false);
-    expect(isItemPropertyVisible(item({ emitSound: 'sounds/beacon.ogg', directional: false }), 'facing')).toBe(false);
-    expect(isItemPropertyVisible(item({ emitSound: 'sounds/beacon.ogg', directional: true }), 'facing')).toBe(true);
-  });
-
-  it('treats global empty sound sentinels as empty when params omit the value', () => {
-    installEmitterMetadata({ emitSound: 'none' });
-    expect(getEditableItemPropertyKeys(item({ directional: true }))).toEqual(['emitSound', 'directional', 'emitEffect']);
-  });
-
-  it('requires a non-off effect before showing effect amount', () => {
-    installEmitterMetadata();
-    expect(isItemPropertyVisible(item({ emitSound: 'sounds/beacon.ogg', emitEffect: 'off' }), 'emitEffectValue')).toBe(false);
-    expect(isItemPropertyVisible(item({ emitSound: 'sounds/beacon.ogg' }), 'emitEffectValue')).toBe(true);
-    expect(isItemPropertyVisible(item({ emitSound: 'sounds/beacon.ogg', emitEffect: 'reverb' }), 'emitEffectValue')).toBe(true);
+  it('uses the projected order and displays despite conflicting local values and visibility metadata', () => {
+    applyServerItemUiDefinitions({ itemTypes: [{
+      type: 'widget', editableProperties: ['title', 'width'],
+      propertyMetadata: { width: { valueType: 'number', visibleWhen: { enabled: true } } },
+    }] });
+    const item: WorldItem = {
+      id: 'item', type: 'widget', title: 'Old', x: 0, y: 0, z: 0,
+      version: 1, createdAt: 1, updatedAt: 1, createdBy: 'owner', updatedBy: 'owner',
+      params: { width: 99, enabled: false, unprojected: 'private' }, capabilities: [], occupiedOffsets: [],
+      ...projection,
+    };
+    expect(getEditableItemPropertyKeys(item)).toEqual(['width', 'title']);
+    expect(getInspectItemPropertyKeys(item)).toEqual(['width', 'title', 'type']);
+    const presentation = createItemPropertyPresentation();
+    expect(presentation.getItemPropertyValue(item, 'title')).toBe('Canonical');
+    expect(presentation.getItemPropertyValue(item, 'width')).toBe('3');
+    expect(getEditableItemPropertyKeys({ ...item, editorFields: [] })).toEqual([]);
+    expect(getInspectItemPropertyKeys({ ...item, inspectFields: [] })).toEqual([]);
+    expect(getEditableItemPropertyKeys({ ...item, editorFields: undefined })).toEqual([]);
   });
 });

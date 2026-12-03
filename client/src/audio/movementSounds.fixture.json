@@ -1,0 +1,5 @@
+{
+  "step": {"type":"world_sound","sound":"/sounds/steps/custom/one.ogg","actorId":"self","localFeedback":true,"gain":0.7,"x":2,"y":0,"z":0,"acousticZoneId":"floor:0"},
+  "entrance": {"type":"world_sound","sound":"/sounds/travelator_entrance.ogg","actorId":"self","localFeedback":false,"gain":0.7,"x":3,"y":0,"z":0,"acousticZoneId":"floor:0"},
+  "boarding": {"type":"world_sound","sound":"/sounds/travelator_start.ogg","actorId":"self","localFeedback":false,"gain":0.7,"x":4,"y":0,"z":0,"acousticZoneId":"floor:0"}
+}

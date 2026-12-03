@@ -8,7 +8,7 @@ export type ProjectedBuilderField = BuilderField & {
   displayValue?: string;
 };
 type Value = string | number | boolean;
-type Change = { field: string; value?: Value; operation?: RelativePropertyOperation; pin?: string; announce: boolean };
+type Change = { field: string; value?: Value; operation?: RelativePropertyOperation; pin?: string; announce: boolean; expectedRevision?: string };
 let sequence = 0;
 
 /** Keep semantic field edits ordered against the grid's latest accepted revision. */
@@ -44,7 +44,7 @@ export function createBuilderFieldSession(deps: {
     pending = { id, change };
     deps.send({
       type: 'builder_authoring', requestId: id, kind: target.kind, action: 'set',
-      targetId: target.id, parentId: target.parentId, expectedRevision: projection.revision,
+      targetId: target.id, parentId: target.parentId, expectedRevision: change.expectedRevision ?? projection.revision,
       field: change.field, ...(operation ? { operation } : { value: change.value }), pin: change.pin,
     });
   }
@@ -55,6 +55,7 @@ export function createBuilderFieldSession(deps: {
     field,
     fields: (): ProjectedBuilderField[] => projection?.fields ?? [],
     entity: () => projection?.entity ?? null,
+    revision: () => projection?.revision ?? undefined,
     display,
     reset,
     refresh() {
@@ -70,8 +71,8 @@ export function createBuilderFieldSession(deps: {
       pending = { id: requestId, ready };
       deps.send({ type: 'builder_authoring', requestId, kind, targetId: id, parentId, action: 'inspect' });
     },
-    set(key: string, value: Value | undefined, pin?: string, announce = true) {
-      queued.push({ field: key, value, pin, announce }); next();
+    set(key: string, value: Value | undefined, pin?: string, announce = true, expectedRevision = projection?.revision ?? undefined) {
+      queued.push({ field: key, value, pin, announce, expectedRevision }); next();
     },
     adjust(key: string, code: string): boolean {
       const row = field(key);

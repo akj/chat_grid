@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from .models import COORDINATE_LIMIT, WorldItem
+from .models import COORDINATE_LIMIT, Platform, WorldItem
 
 ITEM_SPAN_LIMIT = 1000
 END_COORDINATES = ("endX", "endY", "endZ")
@@ -26,21 +26,36 @@ def item_bounds(item: WorldItem) -> tuple[int, int, int, int, int, int]:
     )
 
 
+def item_on_elevation(item: WorldItem, z: int) -> bool:
+    """Use the shaft's configured stops or the item's inclusive vertical extent."""
+    if item.type == "elevator":
+        stops = item.params.get("floorZs", [0, 40])
+        return isinstance(stops, list) and z in stops
+    return item.z <= z <= (item.endZ if item.endZ is not None else item.z)
+
+
 def nearest_item_cell(
-    item: WorldItem, x: int, y: int, z: int
+    item: WorldItem, x: int, y: int, z: int, *, platform: Platform | None = None
 ) -> tuple[int, int] | None:
-    """Find the nearest occupied horizontal cell at z, including elevator stops."""
-    start_x, start_y, start_z, end_x, end_y, end_z = item_bounds(item)
-    stops = item.params.get("floorZs")
-    on_floor = z in stops if isinstance(stops, list) else start_z <= z <= end_z
-    if not on_floor:
+    """Find the nearest occupied cell at z, optionally restricted to one platform."""
+    if not item_on_elevation(item, z) or (platform and platform.z != z):
         return None
-    if any(getattr(item, field) is not None for field in END_COORDINATES):
+    start_x, start_y, _, end_x, end_y, _ = item_bounds(item)
+    if item.type == "widget" and any(
+        getattr(item, field) is not None for field in END_COORDINATES
+    ):
+        if platform:
+            start_x, end_x = max(start_x, platform.startX), min(end_x, platform.endX)
+            start_y, end_y = max(start_y, platform.startY), min(end_y, platform.endY)
+            if start_x > end_x or start_y > end_y:
+                return None
         return max(start_x, min(x, end_x)), max(start_y, min(y, end_y))
     cells = (
         (start_x + int(offset.get("x", 0)), start_y + int(offset.get("y", 0)))
         for offset in item.occupiedOffsets
     )
+    if platform is not None:
+        cells = (cell for cell in cells if platform.contains(*cell, z))
     return min(
         cells, key=lambda cell: (cell[0] - x) ** 2 + (cell[1] - y) ** 2, default=None
     )

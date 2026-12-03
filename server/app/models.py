@@ -7,9 +7,15 @@ from typing import Annotated, Literal, TypeAlias
 from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, StrictInt
 from .door_policy import PIN_LENGTH
 
-from .names import CHAT_COMPOSE_MAX_LENGTH, CHAT_MESSAGE_MAX_LENGTH
+from .names import (
+    CHAT_COMPOSE_MAX_LENGTH,
+    CHAT_MESSAGE_MAX_LENGTH,
+    ROLE_NAME_MAX_LENGTH,
+)
 
 COORDINATE_LIMIT = 1_000_000
+CHECKPOINT_LABEL_MAX_LENGTH = 100
+LIVEKIT_UNAVAILABLE_MESSAGE = "Voice is unavailable on this grid."
 WorldCoordinate: TypeAlias = Annotated[
     StrictInt, Field(ge=-COORDINATE_LIMIT, le=COORDINATE_LIMIT)
 ]
@@ -27,14 +33,6 @@ class BasePacket(BaseModel):
     type: str
 
 
-class UpdatePositionPacket(BasePacket):
-    type: Literal["update_position"]
-    x: int
-    y: int
-    z: int
-    travelatorId: str | None = None
-
-
 class MovePacket(BasePacket):
     """Request one walking step from the server's current position and heading."""
 
@@ -42,13 +40,6 @@ class MovePacket(BasePacket):
     dx: StrictInt = Field(ge=-1, le=1)
     dy: StrictInt = Field(ge=-1, le=1)
     relativeToFacing: bool = Field(default=False, strict=True)
-
-
-class UpdateFacingPacket(BasePacket):
-    """Request one of the eight canonical player facing headings."""
-
-    type: Literal["update_facing"]
-    facingDeg: FacingDeg
 
 
 class TurnPacket(BasePacket):
@@ -82,6 +73,8 @@ class UpdateNicknamePacket(BasePacket):
 
 
 class ChatMessagePacket(BasePacket):
+    """Internal public delivery after canonical compose parsing."""
+
     type: Literal["chat_message"]
     message: str = Field(min_length=1, max_length=CHAT_MESSAGE_MAX_LENGTH)
 
@@ -107,16 +100,8 @@ class ChatSubmitResultPacket(BasePacket):
     action: bool = False
 
 
-class PrivateRecipientLookupPacket(BasePacket):
-    """Resolve a displayed nickname before submitting a targeted message."""
-
-    type: Literal["private_recipient_lookup"]
-    requestId: str = Field(min_length=1, max_length=128)
-    nickname: str = Field(max_length=CHAT_COMPOSE_MAX_LENGTH)
-
-
 class PrivateMessagePacket(BasePacket):
-    """Send text to one currently connected recipient."""
+    """Internal private delivery after canonical compose parsing."""
 
     type: Literal["private_message"]
     targetId: str = Field(min_length=1, max_length=128)
@@ -155,52 +140,59 @@ class LiveKitTokenRequestPacket(BasePacket):
     type: Literal["livekit_token_request"]
 
 
-class AdminRolesListPacket(BasePacket):
+class AdminRequest(BasePacket):
+    """Correlate an administration reply with the control that submitted it."""
+
+    requestId: str | None = None
+
+
+class AdminRolesListPacket(AdminRequest):
     type: Literal["admin_roles_list"]
+    userId: str | None = None
 
 
-class AdminRoleCreatePacket(BasePacket):
+class AdminRoleCreatePacket(AdminRequest):
     type: Literal["admin_role_create"]
-    name: str = Field(min_length=1, max_length=32)
+    name: str = Field(min_length=1, max_length=ROLE_NAME_MAX_LENGTH)
 
 
-class AdminRoleUpdatePermissionsPacket(BasePacket):
+class AdminRoleUpdatePermissionsPacket(AdminRequest):
     type: Literal["admin_role_update_permissions"]
-    role: str = Field(min_length=1, max_length=32)
+    roleId: int = Field(gt=0, strict=True)
     permission: str = Field(min_length=1)
-    enabled: bool
+    expectedEnabled: bool
 
 
-class AdminRoleDeletePacket(BasePacket):
+class AdminRoleDeletePacket(AdminRequest):
     type: Literal["admin_role_delete"]
-    role: str = Field(min_length=1, max_length=32)
-    replacementRole: str = Field(min_length=1, max_length=32)
+    roleId: int = Field(gt=0, strict=True)
+    replacementRoleId: int = Field(gt=0, strict=True)
 
 
-class AdminUsersListPacket(BasePacket):
+class AdminUsersListPacket(AdminRequest):
     type: Literal["admin_users_list"]
     action: Literal["set_role", "ban", "unban", "delete_account"] | None = None
 
 
-class AdminUserSetRolePacket(BasePacket):
+class AdminUserSetRolePacket(AdminRequest):
     type: Literal["admin_user_set_role"]
-    username: str = Field(min_length=1, max_length=128)
-    role: str = Field(min_length=1, max_length=32)
+    userId: str = Field(min_length=1, max_length=128)
+    roleId: int = Field(gt=0, strict=True)
 
 
-class AdminUserBanPacket(BasePacket):
+class AdminUserBanPacket(AdminRequest):
     type: Literal["admin_user_ban"]
-    username: str = Field(min_length=1, max_length=128)
+    userId: str = Field(min_length=1, max_length=128)
 
 
-class AdminUserUnbanPacket(BasePacket):
+class AdminUserUnbanPacket(AdminRequest):
     type: Literal["admin_user_unban"]
-    username: str = Field(min_length=1, max_length=128)
+    userId: str = Field(min_length=1, max_length=128)
 
 
-class AdminUserDeletePacket(BasePacket):
+class AdminUserDeletePacket(AdminRequest):
     type: Literal["admin_user_delete"]
-    username: str = Field(min_length=1, max_length=128)
+    userId: str = Field(min_length=1, max_length=128)
 
 
 class LocatePacket(BasePacket):
@@ -239,6 +231,7 @@ class WorldReadoutEntry(BaseModel):
     location: str
     direction: str
     carrying: str = ""
+    presence: str = ""
     description: str
 
 
@@ -290,6 +283,7 @@ class ItemActionsPacket(BasePacket):
     requestId: str = Field(min_length=1, max_length=128)
     itemId: str | None = None
     nearby: bool = False
+    position: tuple[WorldCoordinate, WorldCoordinate, WorldCoordinate] | None = None
 
 
 class ItemActionDescriptor(BaseModel):
@@ -325,9 +319,6 @@ class ItemDuplicatePacket(BasePacket):
 class ItemDropPacket(BasePacket):
     type: Literal["item_drop"]
     itemId: str
-    x: int
-    y: int
-    z: int
 
 
 class ItemDeletePacket(BasePacket):
@@ -458,16 +449,22 @@ class ItemSecondaryUsePacket(BasePacket):
 
 
 class ItemPianoNotePacket(BasePacket):
+    """Press a base MIDI pitch or release an accepted key using its identity."""
+
     type: Literal["item_piano_note"]
     itemId: str
+    sessionId: str = Field(min_length=1, max_length=128)
     keyId: str = Field(min_length=1, max_length=32)
     midi: int = Field(ge=0, le=127)
     on: bool
 
 
 class ItemPianoRecordingPacket(BasePacket):
+    """Apply a control from one currently open piano session."""
+
     type: Literal["item_piano_recording"]
     itemId: str
+    sessionId: str = Field(min_length=1, max_length=128)
     action: Literal[
         "toggle_record",
         "playback",
@@ -489,12 +486,13 @@ class ItemFieldEdit(BaseModel):
 
 
 class ItemUpdatePacket(BasePacket):
+    """Submit exactly one projected field intent against the current item."""
+
+    model_config = ConfigDict(extra="forbid")
     type: Literal["item_update"]
     itemId: str
     requestId: str | None = Field(default=None, max_length=128)
-    title: str | None = Field(default=None, max_length=80)
-    params: dict | None = None
-    fieldEdit: ItemFieldEdit | None = None
+    fieldEdit: ItemFieldEdit
 
 
 class StructureAddWallPacket(BasePacket):
@@ -552,6 +550,7 @@ class StructureDeletePacket(BasePacket):
     type: Literal["structure_delete"]
     requestId: str | None = None
     structureId: str
+    expectedRevision: str | None = Field(default=None, min_length=1, max_length=128)
 
 
 class DoorActionPacket(BasePacket):
@@ -576,6 +575,7 @@ class DoorActionPacket(BasePacket):
     manualLock: bool = False
     requestId: str | None = Field(default=None, min_length=1, max_length=128)
     keypadSessionId: str | None = Field(default=None, min_length=1, max_length=128)
+    interactionRequestId: str | None = Field(default=None, min_length=1, max_length=128)
     offset: StrictInt | None = Field(default=None, ge=0)
     title: str | None = Field(default=None, min_length=1, max_length=80)
     unlockMode: Literal["none", "keypad"] | None = None
@@ -633,6 +633,7 @@ class AmbianceDeletePacket(BasePacket):
     type: Literal["ambiance_delete"]
     requestId: str | None = None
     ambianceId: str
+    expectedRevision: str | None = Field(default=None, min_length=1, max_length=128)
 
 
 class RegionAddPacket(BasePacket):
@@ -733,6 +734,7 @@ class TravelatorDeletePacket(BasePacket):
     type: Literal["travelator_delete"]
     requestId: str | None = Field(default=None, max_length=128)
     travelatorId: str
+    expectedRevision: str | None = Field(default=None, min_length=1, max_length=128)
 
 
 class PlatformNewPacket(BasePacket):
@@ -802,7 +804,7 @@ class CheckpointActionPacket(BasePacket):
     type: Literal["checkpoint_action"]
     action: Literal["capture", "list", "preview", "restore"]
     requestId: str | None = Field(default=None, min_length=1, max_length=100)
-    label: str = Field(default="", max_length=100)
+    label: str = Field(default="", max_length=CHECKPOINT_LABEL_MAX_LENGTH)
     checkpointId: str | None = Field(default=None, min_length=1, max_length=100)
     page: int = Field(default=0, ge=0, le=100000)
     worldRevision: str | None = Field(default=None, min_length=1, max_length=128)
@@ -853,6 +855,16 @@ class CommandMenuRequestPacket(BasePacket):
     localFacts: dict[str, bool] = Field(default_factory=dict, max_length=8)
 
 
+CommandAccess = dict[str, Literal[True] | str]
+
+
+class CommandAccessPacket(BasePacket):
+    """Replace the session's normal command grants after an ownership change."""
+
+    type: Literal["command_access"] = "command_access"
+    commandAccess: CommandAccess
+
+
 class CommandMenuResultPacket(BasePacket):
     """Ordered current command descriptions projected by the grid."""
 
@@ -864,16 +876,11 @@ class CommandMenuResultPacket(BasePacket):
 ClientPacket = (
     CommandMenuRequestPacket
     | BuilderAuthoringPacket
-    | UpdatePositionPacket
     | MovePacket
-    | UpdateFacingPacket
     | TurnPacket
     | TeleportToPacket
     | UpdateNicknamePacket
-    | ChatMessagePacket
     | ChatSubmitPacket
-    | PrivateMessagePacket
-    | PrivateRecipientLookupPacket
     | AuthRegisterPacket
     | AuthLoginPacket
     | AuthResumePacket
@@ -988,7 +995,7 @@ class AuthResultPacket(BasePacket):
     sessionToken: str | None = None
     username: str | None = None
     role: str | None = None
-    permissions: list[str] | None = None
+    voiceSendAllowed: bool | None = None
     adminMenuActions: list[dict[str, str]] | None = None
     nickname: str | None = None
     authPolicy: dict | None = None
@@ -1004,8 +1011,10 @@ class SessionReplacedPacket(BasePacket):
 class AuthPermissionsPacket(BasePacket):
     type: Literal["auth_permissions"]
     role: str
-    permissions: list[str]
+    voiceSendAllowed: bool
+    commandAccess: CommandAccess | None = None
     builderMenu: list[dict[str, str]] | None = None
+    checkpointUi: dict | None = None
     userActions: list[dict[str, str]] | None = None
     adminMenuActions: list[dict[str, str]] | None = None
 
@@ -1069,6 +1078,13 @@ class LiveKitTokenPacket(BasePacket):
     url: str
 
 
+class LiveKitUnavailablePacket(BasePacket):
+    """Tell an authenticated client that this grid has no voice service configured."""
+
+    type: Literal["livekit_unavailable"] = "livekit_unavailable"
+    message: str = LIVEKIT_UNAVAILABLE_MESSAGE
+
+
 class BroadcastChatMessagePacket(BasePacket):
     type: Literal["chat_message"]
     message: str
@@ -1076,16 +1092,6 @@ class BroadcastChatMessagePacket(BasePacket):
     senderNickname: str | None = None
     system: bool = False
     action: bool = False
-
-
-class PrivateRecipientResultPacket(BasePacket):
-    """Report the matching connection or a lookup error only to the requester."""
-
-    type: Literal["private_recipient_result"] = "private_recipient_result"
-    requestId: str
-    targetId: str | None = None
-    peerNickname: str | None = None
-    error: str | None = None
 
 
 class PrivateMessageDeliveryPacket(BasePacket):
@@ -1144,6 +1150,8 @@ class WorldItem(BaseModel):
     display: dict[str, str] | None = None
     elevatorAcousticPhase: ElevatorAcousticPhase | None = None
     editorFields: list[dict] | None = None
+    inspectFields: list[dict] | None = None
+    pianoPitchMap: list[int] | None = None
     elevatorControls: dict | None = None
     occupiedOffsets: list[dict[str, int]] = Field(
         default_factory=lambda: [{"x": 0, "y": 0}]
@@ -1197,6 +1205,7 @@ class WallDoor(BaseModel):
     unlockDeadlineMs: StrictInt | None = None
     hasPin: bool = False
     revision: StrictInt = Field(default=0, ge=0)
+    listEntry: dict[str, str] | None = None
 
 
 class FootstepSet(BaseModel):
@@ -1233,6 +1242,7 @@ class Platform(BaseModel):
     teleportable: bool = True
     editor: BuilderProjection | None = None
     sortKey: str | None = None
+    listEntry: dict[str, str] | None = None
 
     def contains(self, x: int, y: int, z: int) -> bool:
         """Return whether the cell lies on this platform, including its edges."""
@@ -1287,6 +1297,8 @@ class WallStructure(BaseModel):
     contactSound: str = "/sounds/wall.ogg"
     doors: list[WallDoor] = Field(default_factory=list)
     sortKey: str | None = None
+    listEntry: dict[str, str] | None = None
+    doorActions: list[dict[str, str]] | None = None
 
 
 class AmbianceRegion(BaseModel):
@@ -1303,6 +1315,7 @@ class AmbianceRegion(BaseModel):
     volume: StrictInt = Field(default=25, ge=0, le=100)
     fadeDistance: FiniteFloat = Field(default=5.0, ge=0.0, le=100.0)
     sortKey: str | None = None
+    listEntry: dict[str, str] | None = None
 
 
 class NamedRegion(BaseModel):
@@ -1317,6 +1330,7 @@ class NamedRegion(BaseModel):
     endY: WorldCoordinate
     editor: BuilderProjection | None = None
     sortKey: str | None = None
+    listEntry: dict[str, str] | None = None
 
 
 class Travelator(BaseModel):
@@ -1331,6 +1345,7 @@ class Travelator(BaseModel):
     endY: WorldCoordinate
     secondsPerSquare: TravelatorSecondsPerSquare = DEFAULT_TRAVELATOR_SECONDS_PER_SQUARE
     sortKey: str | None = None
+    listEntry: dict[str, str] | None = None
 
     def contains(self, x: int, y: int, z: int) -> bool:
         """Return whether a world cell belongs to the inclusive belt."""
@@ -1494,6 +1509,9 @@ class WorldSoundPacket(BasePacket):
     acousticZoneId: str
     range: int | None = None
     doorOrientation: Literal["horizontal", "vertical"] | None = None
+    actorId: str | None = None
+    localFeedback: bool = False
+    gain: float = 1.0
 
 
 class ItemClockAnnouncePacket(BasePacket):
@@ -1580,10 +1598,17 @@ class AdminRoleMenuAction(BaseModel):
     tooltip: str
 
 
+class AdminRoleNameField(AdminRoleMenuAction):
+    """Role creation form label and grid-owned input limit."""
+
+    fieldLabel: str
+    maxLength: int = Field(gt=0)
+
+
 class AdminRoleActions(BaseModel):
     """Shared add and replacement actions for role menus."""
 
-    add: AdminRoleMenuAction
+    add: AdminRoleNameField
     replacement: AdminRoleMenuAction
 
 
@@ -1594,14 +1619,30 @@ class AdminRoleSummary(BaseModel):
     userCount: int
     permissions: list[str]
     deleteAction: AdminRoleDeleteAction
+    replacementRoles: list[str] = Field(default_factory=list)
+    permissionEditDenial: str | None = None
 
 
 class AdminRolesListResultPacket(BasePacket):
     type: Literal["admin_roles_list"]
+    requestId: str | None = None
     roles: list[AdminRoleSummary]
     permissionKeys: list[str]
     permissionTooltips: dict[str, str] | None = None
     roleActions: AdminRoleActions
+
+
+class AccountDeletionChoice(AdminRoleMenuAction):
+    """An actionable choice for the named account."""
+
+    id: Literal["no", "yes"]
+
+
+class AccountDeletionConfirmation(BaseModel):
+    """The confirmation offered for an eligible account."""
+
+    title: str
+    choices: list[AccountDeletionChoice]
 
 
 class AdminUserSummary(BaseModel):
@@ -1611,10 +1652,13 @@ class AdminUserSummary(BaseModel):
     status: Literal["active", "disabled"]
     lastSeenAt: int
     online: bool = False
+    label: str
+    deleteConfirmation: AccountDeletionConfirmation | None = None
 
 
 class AdminUsersListResultPacket(BasePacket):
     type: Literal["admin_users_list"]
+    requestId: str | None = None
     users: list[AdminUserSummary]
 
 
@@ -1628,6 +1672,7 @@ class RolePermissionValue(BaseModel):
 
 class AdminActionResultPacket(BasePacket):
     type: Literal["admin_action_result"]
+    requestId: str | None = None
     ok: bool
     action: Literal[
         "role_create",
@@ -1715,6 +1760,8 @@ class CheckpointSummary(BaseModel):
     createdAt: int
     createdBy: str
     counts: dict[str, int]
+    displayLabel: str = ""
+    tooltip: str = ""
 
 
 class CheckpointChangeCounts(BaseModel):
@@ -1732,6 +1779,8 @@ class CheckpointPreview(BaseModel):
     worldRevision: str
     changes: dict[str, CheckpointChangeCounts]
     warnings: list[str]
+    summary: str = ""
+    confirmationPrompt: str = ""
 
 
 class CheckpointResultPacket(BasePacket):
@@ -1746,6 +1795,7 @@ class CheckpointResultPacket(BasePacket):
     page: int | None = None
     hasNext: bool | None = None
     preview: CheckpointPreview | None = None
+    checkpointUi: dict | None = None
 
 
 class WorldRestoredPacket(BasePacket):

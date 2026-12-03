@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { configureSpatialAudio, createSpatialPanner, disconnectSpatialPanner, resolveSpatialMix, SPATIAL_TIME_CONSTANT_SECONDS, updateSpatialPanner } from './spatial';
+import VOICE_PRESENTATION from './voicePresentation.json';
 
 function param(initial = 0) {
   return { value: initial, setTargetAtTime: vi.fn(function (this: { value: number }, value: number) { this.value = value; }) };
@@ -20,6 +21,23 @@ function context() {
 }
 
 describe('shared spatial renderer', () => {
+  it('uses the shared voice near-field definition and preserves normal far falloff', () => {
+    const adjacent = resolveSpatialMix({
+      dx: 1, dy: 0, range: 10,
+      nearFieldDistance: VOICE_PRESENTATION.nearFieldDistance,
+      nearFieldGain: VOICE_PRESENTATION.nearFieldGain,
+    })!;
+    const farVoice = resolveSpatialMix({
+      dx: 3, dy: 0, range: 10,
+      nearFieldDistance: VOICE_PRESENTATION.nearFieldDistance,
+      nearFieldGain: VOICE_PRESENTATION.nearFieldGain,
+    })!;
+    const farWorld = resolveSpatialMix({ dx: 3, dy: 0, range: 10 })!;
+    expect(adjacent.gain).toBe(VOICE_PRESENTATION.nearFieldGain);
+    expect(farVoice.gain).toBeCloseTo(farWorld.gain);
+    expect(farVoice.gain).toBeLessThan(VOICE_PRESENTATION.nearFieldGain);
+  });
+
   it('switches existing and future sources without browser distance attenuation', () => {
     const ctx = context();
     const panner = createSpatialPanner(ctx);

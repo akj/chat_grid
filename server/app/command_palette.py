@@ -8,7 +8,12 @@ from .builder_catalog import builder_menu
 from .door_actions import available_actions as door_actions
 from .item_geometry import nearest_item_cell
 from .item_targets import nearby_items
-from .models import CommandMenuRequestPacket, CommandMenuResultPacket
+from .models import (
+    LIVEKIT_UNAVAILABLE_MESSAGE,
+    CommandAccess,
+    CommandMenuRequestPacket,
+    CommandMenuResultPacket,
+)
 
 if TYPE_CHECKING:
     from .client import ClientConnection
@@ -17,6 +22,34 @@ if TYPE_CHECKING:
 COMMANDS: list[dict] = json.loads(
     Path(__file__).with_name("main_commands.json").read_text(encoding="utf-8")
 )
+
+
+def command_access(
+    server: "SignalingServer", actor: "ClientConnection"
+) -> CommandAccess:
+    """Return each installed command's session grant or the reason to announce."""
+    access: CommandAccess = {}
+    for row in COMMANDS:
+        command = row["id"]
+        permission = row.get("permission")
+        if permission and not server._client_has_permission(actor, permission):
+            access[command] = row["denied"]
+        elif command == "toggleMute" and not server.livekit_enabled:
+            access[command] = LIVEKIT_UNAVAILABLE_MESSAGE
+        elif command == "addItem":
+            access[command] = server.item_runtime.creation_error(actor) or True
+        elif command == "openWorldBuilder" and not builder_menu(
+            actor.permissions or set()
+        ):
+            access[command] = "World Builder permission required."
+        elif (
+            command == "openAdminMenu"
+            and not server._build_admin_menu_actions_for_client(actor)
+        ):
+            access[command] = "No user or admin actions available."
+        else:
+            access[command] = True
+    return access
 
 
 def project(
@@ -33,32 +66,15 @@ def project(
         for action in server.item_runtime.available_actions(actor, item)
     }
     doors = door_actions(server.structure_service, actor)
-    world_actions: set[str] = set()
-    for item in items:
-        world_actions.update(
-            action.id for action in server.item_runtime.available_actions(actor, item)
-        )
-        if "edit" in world_actions and world_actions.intersection(
-            {"delete", "duplicate", "transfer", "hand"}
-        ):
-            break
     peers = [
         peer
         for peer in server.clients.values()
         if peer is not actor and peer.world_ready and not peer.revoked
     ]
-    can_create = server._client_has_permission(actor, "item.create") and (
-        not actor.user_id
-        or server.item_runtime._owned_item_count(actor.user_id)
-        < server.max_items_per_user
-    )
+    access = command_access(server, actor)
     facts = {
         "mainHelpAvailable": request.localFacts.get("mainHelpAvailable", False),
         "chatMessageCount": request.localFacts.get("chatMessageCount", False),
-        "voiceSendAllowed": server._client_has_permission(actor, "voice.send"),
-        "hasAdminActions": bool(server._build_admin_menu_actions_for_client(actor)),
-        "hasWorldBuilder": bool(builder_menu(actor.permissions or set())),
-        "itemTypeCount": can_create,
         "visibleItemCount": any(
             item.carrierId is None
             and nearest_item_cell(item, actor.x, actor.y, actor.z) is not None
@@ -73,25 +89,18 @@ def project(
         "nearbyDoorCount": bool(doors),
         "nearbyKeypad": any("secondaryLabel" in door for door in doors),
         "manageableItemCount": bool(
-            world_actions.intersection({"delete", "duplicate", "transfer", "hand"})
+            near_actions.intersection({"delete", "duplicate", "transfer", "hand"})
         ),
-        "hasEditableItemTarget": "edit" in world_actions,
+        "hasEditableItemTarget": "edit" in near_actions,
         "hasInspectableItemTarget": bool(near),
-        "inElevator": bool(
-            actor.elevator_id
-            and actor.elevator_id in server.items
-            and server._client_has_permission(actor, "item.use")
-        ),
+        "inElevator": bool(actor.elevator_id and actor.elevator_id in server.items),
     }
     supported = set(request.supportedIds)
     rows = [
         {key: row[key] for key in ("id", "label", "shortcut", "tooltip", "section")}
         for row in COMMANDS
         if row["id"] in supported
-        and (
-            not row.get("permission")
-            or server._client_has_permission(actor, row["permission"])
-        )
+        and access[row["id"]] is True
         and (not row["whenAny"] or any(facts.get(key, False) for key in row["whenAny"]))
     ]
     return CommandMenuResultPacket(requestId=request.requestId, actions=rows)

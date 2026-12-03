@@ -6,11 +6,13 @@ from uuid import uuid4
 
 import pytest
 
+from app.builder_authoring import revision
 from app.server import AUTH_RATE_LIMIT_PER_IDENTITY, AUTH_RATE_LIMIT_PER_IP
 from app.config import RateLimitsConfigSection
 from app.models import (
     AuthLoginPacket,
     BroadcastChatMessagePacket,
+    ChatSubmitResultPacket,
     ItemActionResultPacket,
     ItemPianoNoteBroadcastPacket,
     PlatformActionResultPacket,
@@ -41,7 +43,10 @@ def clock(make_world, monkeypatch: pytest.MonkeyPatch):
 
 async def send_chat(world: World, client, message: str) -> None:
     await world.server._handle_message(
-        client, json.dumps({"type": "chat_message", "message": message})
+        client,
+        json.dumps(
+            {"type": "chat_submit", "requestId": "test-chat", "message": message}
+        ),
     )
 
 
@@ -106,9 +111,13 @@ async def test_chat_default_limit_is_five_per_five_seconds(make_world, clock) ->
     await send_chat(world, sender, "too many")
 
     assert user_chat(world, observer) == [f"hello {index}" for index in range(5)]
-    assert system_chat(world, sender) == [
-        "You are sending messages too quickly. Please wait a moment."
-    ]
+    assert system_chat(world, sender) == []
+    rejected = world.transport.last_packet_of_type(sender, ChatSubmitResultPacket)
+    assert not rejected.ok
+    assert (
+        rejected.message
+        == "You are sending messages too quickly. Please wait a moment."
+    )
     assert system_chat(world, observer) == []
 
     now.now_ms += 5_000
@@ -129,6 +138,11 @@ async def test_piano_note_ons_over_limit_are_dropped_but_releases_pass(
     listener = world.join("listener", x=6, y=6)
     piano = world.server.item_service.default_item(sender, "piano")
     world.server.item_service.add_item(piano)
+    await world.server._handle_message(
+        sender, json.dumps({"type": "item_use", "itemId": piano.id})
+    )
+    assert sender.item_session is not None
+    world.transport.clear()
 
     async def note(key_id: str, on: bool) -> None:
         await world.server._handle_message(
@@ -136,6 +150,7 @@ async def test_piano_note_ons_over_limit_are_dropped_but_releases_pass(
             json.dumps(
                 {
                     "type": "item_piano_note",
+                    "sessionId": sender.item_session.id,
                     "itemId": piano.id,
                     "keyId": key_id,
                     "midi": 60,
@@ -251,7 +266,18 @@ async def test_item_updates_have_their_own_limit(make_world, clock) -> None:
     for title in ("One", "Two", "Three"):
         await server._handle_message(
             client,
-            json.dumps({"type": "item_update", "itemId": item_id, "title": title}),
+            json.dumps(
+                {
+                    "type": "item_update",
+                    "itemId": item_id,
+                    "fieldEdit": {
+                        "field": "title",
+                        "operation": "set",
+                        "value": title,
+                        "expectedVersion": server.item_service.items[item_id].version,
+                    },
+                }
+            ),
         )
 
     results = world.transport.packets_of_type(client, ItemActionResultPacket)
@@ -269,7 +295,18 @@ async def test_item_updates_have_their_own_limit(make_world, clock) -> None:
     now.now_ms += 1_000
     await server._handle_message(
         client,
-        json.dumps({"type": "item_update", "itemId": item_id, "title": "Four"}),
+        json.dumps(
+            {
+                "type": "item_update",
+                "itemId": item_id,
+                "fieldEdit": {
+                    "field": "title",
+                    "operation": "set",
+                    "value": "Four",
+                    "expectedVersion": server.item_service.items[item_id].version,
+                },
+            }
+        ),
     )
     assert server.item_service.items[item_id].title == "Four"
 
@@ -283,6 +320,10 @@ async def test_platform_arrow_edits_use_the_update_budget(make_world, clock) -> 
     builder = world.join("Builder")
 
     async def send(packet):
+        if "platformId" in packet:
+            packet["expectedRevision"] = revision(
+                world.server.platform_service.platforms[packet["platformId"]]
+            )
         await world.server._handle_message(builder, json.dumps(packet))
         return world.transport.last_packet_of_type(builder, PlatformActionResultPacket)
 
@@ -298,15 +339,20 @@ async def test_platform_arrow_edits_use_the_update_budget(make_world, clock) -> 
         )
     )
     assert added.ok
-    update = dict(type="platform_update", platformId=added.platformId)
-    for end_x in range(42, 54):
-        assert (await send(dict(update, endX=end_x))).ok
-    rejected = await send(dict(update, endX=54, requestId="repeat"))
+    update = dict(
+        type="platform_update",
+        platformId=added.platformId,
+        field="endX",
+        operation="next",
+    )
+    for _ in range(12):
+        assert (await send(dict(update))).ok
+    rejected = await send(dict(update, requestId="repeat"))
     assert not rejected.ok and rejected.requestId == "repeat"
     assert world.server.platform_service.platforms[added.platformId].endX == 53
 
     now.now_ms += 1_000
-    assert (await send(dict(update, endX=54))).ok
+    assert (await send(dict(update))).ok
     deleted = await send(dict(type="platform_delete", platformId=added.platformId))
     assert not deleted.ok and "too quickly" in deleted.message
 

@@ -1,7 +1,20 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createItemActionRequests } from './itemActionRequests';
+import mapCase from './fixtures/map-items.json';
 
 describe('item action requests', () => {
+  it('sends the physical cell and keeps the server map order and explicit empty result', () => {
+    const send = vi.fn();
+    const apply = vi.fn();
+    const requests = createItemActionRequests({ send, context: () => 'normal' });
+    requests.request(undefined, false, apply, mapCase.position as [number, number, number]);
+    expect(send.mock.lastCall![0]).toMatchObject({ type: 'item_actions', position: mapCase.position });
+    requests.handle({ type: 'item_actions_result', requestId: 'item-actions-1', ...mapCase });
+    expect(requests.order()).toEqual(mapCase.itemOrder);
+    requests.request(undefined, false, apply, [2, 1, 0]);
+    requests.handle({ type: 'item_actions_result', requestId: 'item-actions-2', itemOrder: [], items: {} });
+    expect(requests.order()).toEqual([]);
+  });
   it('keeps canonical nearby order and the server default for cabin Enter', () => {
     const send = vi.fn();
     const requests = createItemActionRequests({ send, context: () => 'grid' });

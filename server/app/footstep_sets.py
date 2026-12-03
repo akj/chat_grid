@@ -28,7 +28,7 @@ def _natural_name(path: Path) -> tuple:
 
 
 def discover_footstep_sets(sounds_dir: Path) -> list[FootstepSet]:
-    """Publish nonempty Ogg directories, with a default entry for browser fallback."""
+    """Publish nonempty Ogg directories, with a default entry for grid-selected footsteps."""
     discovered = {"default": FootstepSet(id="default", title="Default", urls=[])}
     try:
         for directory in sorted(sounds_dir.iterdir(), key=_natural_name):

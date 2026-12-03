@@ -1,0 +1,8 @@
+{
+  "position": [2, 1, 40],
+  "itemOrder": ["lift", "broad"],
+  "items": {
+    "lift": [{"id": "inspect", "label": "Inspect", "tooltip": "Read all item properties."}],
+    "broad": [{"id": "inspect", "label": "Inspect", "tooltip": "Read all item properties."}]
+  }
+}

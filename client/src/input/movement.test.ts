@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { resolveMovementIntent } from './movement';
+import movementCases from './movement.fixture.json';
 
 describe('walking intents', () => {
   it('leaves heading-relative rotation to the server', () => {
@@ -21,5 +22,12 @@ describe('walking intents', () => {
     }
     expect(resolveMovementIntent({ ArrowUp: true, KeyW: true, KeyD: true }, false).dy).toBe(1);
     expect(resolveMovementIntent({ ArrowUp: false, KeyW: true }, false).dy).toBe(1);
+  });
+
+  it('matches the shared movement contract fixture', () => {
+    for (const { keys, dx, dy } of movementCases) {
+      const held = Object.fromEntries(keys.map((key) => [key, true]));
+      expect(resolveMovementIntent(held, false)).toMatchObject({ dx, dy });
+    }
   });
 });

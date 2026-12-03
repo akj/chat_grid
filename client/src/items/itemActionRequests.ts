@@ -18,10 +18,10 @@ export function createItemActionRequests(deps: {
     order: () => order,
     defaultUse: () => defaultUse,
     reset() { pending = null; actions = {}; order = []; defaultUse = null; },
-    request(itemId: string | undefined, nearby: boolean, apply: (actions: Actions) => void) {
+    request(itemId: string | undefined, nearby: boolean, apply: (actions: Actions) => void, position?: [number, number, number]) {
       const id = `item-actions-${++sequence}`;
       pending = { id, context: deps.context(), apply };
-      deps.send({ type: 'item_actions', requestId: id, itemId, nearby });
+      deps.send({ type: 'item_actions', requestId: id, itemId, nearby, position });
     },
     handle(message: Extract<IncomingMessage, { type: 'item_actions_result' }>) {
       if (!pending || pending.id !== message.requestId) return;

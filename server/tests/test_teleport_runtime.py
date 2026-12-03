@@ -7,6 +7,7 @@ import json
 
 import pytest
 
+from app.builder_authoring import revision
 from app.models import (
     BroadcastPositionPacket,
     BroadcastTeleportCompletePacket,
@@ -167,7 +168,15 @@ async def test_item_teleport_rejects_non_teleportable_platform(world) -> None:
     await server._handle_message(
         client,
         json.dumps(
-            dict(type="platform_update", platformId="second-floor", teleportable=False)
+            dict(
+                type="platform_update",
+                platformId="second-floor",
+                field="teleportable",
+                value=False,
+                expectedRevision=revision(
+                    server.platform_service.platforms["second-floor"]
+                ),
+            )
         ),
     )
 
@@ -232,15 +241,10 @@ async def test_transition_rejects_duplicate_use_and_client_completion(world) -> 
     )
     assert transport.last_packet_of_type(client, ItemActionResultPacket).ok is False
     await server._handle_message(
-        client, json.dumps({"type": "update_facing", "facingDeg": 90})
-    )
-    await server._handle_message(
         client, json.dumps({"type": "turn", "direction": "right"})
     )
     assert client.facing_deg == 0
-    await server._handle_message(
-        client, json.dumps({"type": "update_position", "x": 8, "y": 8, "z": 0})
-    )
+    await server._handle_message(client, json.dumps({"type": "move", "dx": 1, "dy": 1}))
     await server._handle_message(
         client,
         json.dumps({"type": "teleport_complete", "x": 30, "y": 30, "z": 0}),

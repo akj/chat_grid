@@ -3,10 +3,11 @@ import { describe, expect, it, vi } from 'vitest';
 import { createInitialState, type NamedRegion } from '../state/gameState';
 import { projectFixture } from './rectangleProjection.fixture';
 import { createWorldBuilderController } from './worldBuilderController';
+import access from './builderAccess.fixture.json';
 
 function setup() {
   const state = createInitialState();
-  state.builderCatalog.root = JSON.parse(readFileSync(new URL('../../../server/app/builder_menu.json', import.meta.url), 'utf8'));
+  state.builderCatalog.root = access.structure;
   state.serverCapabilities = ['builder_action_ids'];
   state.builderCatalog.region = JSON.parse(readFileSync(new URL('../../../server/app/builder_fields/region.json', import.meta.url), 'utf8'));
   const set = state.regions.set.bind(state.regions);
@@ -16,7 +17,7 @@ function setup() {
   const openConfirmation = vi.fn();
   const announceMenuEntry = vi.fn();
   const controller = createWorldBuilderController({
-    state, send, hasPermission: () => true, openConfirmation,
+    state, send, openConfirmation,
     updateStatus, announceMenuEntry, blip: vi.fn(), confirm: vi.fn(), cancel: vi.fn(),
     applyTextInputEdit: vi.fn(), setReplaceTextOnNextType: vi.fn(), openOptionSelector: vi.fn(),
   });

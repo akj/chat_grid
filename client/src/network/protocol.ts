@@ -24,6 +24,18 @@ const actionMetadataSchema = z.object({
   tooltip: z.string().optional(),
 });
 
+const checkpointUiSchema = z.object({
+  pages: z.record(z.string(), z.array(actionMetadataSchema)),
+  titles: z.record(z.string(), z.string()),
+  labelField: builderFieldSchema.extend({ maxLength: z.number().int().positive() }),
+});
+export type CheckpointUi = z.infer<typeof checkpointUiSchema>;
+
+const commandAccessSchema = z.record(z.string(), z.union([z.literal(true), z.string().min(1)]));
+export type CommandAccess = z.infer<typeof commandAccessSchema>;
+const commandAccessUpdateSchema = z.object({
+  type: z.literal('command_access'), commandAccess: commandAccessSchema,
+});
 export const commandMenuResultSchema = z.object({
   type: z.literal('command_menu_result'), requestId: z.string(),
   actions: z.array(actionMetadataSchema.extend({ shortcut: z.string(), section: z.string() })),
@@ -55,12 +67,15 @@ export const itemSchema = z.object({
     id: z.number().int(), state: z.enum(['opening', 'arriving', 'closing']),
     elapsedMs: z.number().int().nonnegative(), durationMs: z.number().positive(),
   }).optional(),
-  editorFields: z.array(z.object({ id: z.string(), value: z.unknown() })).transform(rows =>
-    rows.flatMap(({ id, value }) => (
-      typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean'
-        ? [{ id, value }] : []
-    )),
+  editorFields: z.array(z.object({ id: z.string(), value: z.unknown(), displayValue: z.string().optional() })).transform(rows =>
+    rows.flatMap((row): Array<{ id: string; value: string | number | boolean; displayValue?: string }> => {
+      const { value } = row;
+      return typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean'
+        ? [{ ...row, value }] : [];
+    }),
   ).nullish(),
+  inspectFields: z.array(z.object({ id: z.string(), displayValue: z.string() })).nullish(),
+  pianoPitchMap: z.array(z.number().int().min(0).max(127)).length(128).nullish(),
   occupiedOffsets: z.array(
     z.object({ x: z.number().int(), y: z.number().int() }),
   ),
@@ -78,6 +93,7 @@ export const ambianceRegionSchema = z.object({
   volume: z.number().int().min(0).max(100),
   fadeDistance: z.number().finite().nonnegative(),
   sortKey: z.string().optional(),
+  listEntry: actionMetadataSchema.nullish(),
 });
 
 export const namedRegionSchema = z.object({
@@ -90,6 +106,7 @@ export const namedRegionSchema = z.object({
   endY: z.number().int(),
   editor: builderProjectionSchema.optional(),
   sortKey: z.string().optional(),
+  listEntry: actionMetadataSchema.nullish(),
 });
 
 export const travelatorSchema = namedRegionSchema.extend({
@@ -105,6 +122,7 @@ export const platformSchema = z.object({
   teleportable: z.boolean().default(true),
   editor: builderProjectionSchema.optional(),
   sortKey: z.string().optional(),
+  listEntry: actionMetadataSchema.nullish(),
 });
 
 const doorOperation = z.enum(['add','update','remove','interact','open','close','lock','unlock','keypad_begin','keypad_digit','keypad_cancel']);
@@ -114,6 +132,7 @@ export const doorSchema = z.object({
   unlockMode: z.enum(['none','keypad']), keypadSides: z.enum(['negative','positive','both']),
   pinRequiredFor: z.enum(['unlock','lock','both']), unlockTimeoutSeconds: z.number().int().nonnegative(),
   revision: z.number().int(), unlockDeadlineMs: z.number().nullable().optional(),
+  listEntry: actionMetadataSchema.nullish(),
 });
 const doorResultSchema = z.object({
   type: z.literal('door_action_result'), ok: z.boolean(), action: doorOperation, message: z.string(),
@@ -142,6 +161,8 @@ export const wallStructureSchema = z.object({
   preset: z.string(),
   contactSound: z.string(),
   sortKey: z.string().optional(),
+  listEntry: actionMetadataSchema.nullish(),
+  doorActions: z.array(actionMetadataSchema).nullish(),
 });
 
 const structurePresetSchema = z.object({
@@ -258,7 +279,7 @@ export const welcomeMessageSchema = z.object({
       userId: z.string().nullable().optional(),
       username: z.string().nullable().optional(),
       role: z.string().nullable().optional(),
-      permissions: z.array(z.string()).optional(),
+      voiceSendAllowed: z.boolean().optional(),
       adminMenuActions: z.array(actionMetadataSchema).optional(),
       policy: z
         .object({
@@ -273,8 +294,11 @@ export const welcomeMessageSchema = z.object({
   uiDefinitions: z
     .object({
       itemTypeOrder: z.array(z.string().min(1)),
+      facingLabels: z.record(z.string(), z.string()).optional(),
+      commandAccess: commandAccessSchema.optional(),
       userActions: z.array(actionMetadataSchema).optional(),
       builderCatalog: z.record(z.string(), builderFieldsSchema).optional(),
+      checkpointUi: checkpointUiSchema.optional(),
       itemTypes: z.array(
         z.preprocess(omitUnknownItemControls, z.object({
           type: z.string().min(1),
@@ -371,7 +395,7 @@ export const authResultSchema = z.object({
   sessionToken: z.string().optional(),
   username: z.string().optional(),
   role: z.string().optional(),
-  permissions: z.array(z.string()).optional(),
+  voiceSendAllowed: z.boolean().optional(),
   adminMenuActions: z.array(actionMetadataSchema).optional(),
   nickname: z.string().optional(),
   authPolicy: z
@@ -388,6 +412,11 @@ export const livekitTokenSchema = z.object({
   type: z.literal('livekit_token'),
   token: z.string().min(1),
   url: z.string().url(),
+});
+
+export const livekitUnavailableSchema = z.object({
+  type: z.literal('livekit_unavailable'),
+  message: z.string(),
 });
 
 export const updatePositionSchema = z.object({
@@ -422,7 +451,7 @@ export const teleportTargetResultSchema = z.object({
 
 export const worldReadoutEntrySchema = z.object({
   id: z.string(), label: z.string(), x: z.number().int(), y: z.number().int(), z: z.number().int(),
-  location: z.string(), direction: z.string(), carrying: z.string(), description: z.string(),
+  location: z.string(), direction: z.string(), carrying: z.string(), presence: z.string().optional(), description: z.string(),
 });
 export const worldReadoutResultSchema = z.object({
   type: z.literal('world_readout_result'), requestId: z.string(),
@@ -470,14 +499,6 @@ export const privateMessageSchema = z.object({
   direction: z.enum(['incoming', 'outgoing']),
   peerNickname: z.string(),
   message: z.string(),
-});
-
-export const privateRecipientResultSchema = z.object({
-  type: z.literal('private_recipient_result'),
-  requestId: z.string(),
-  targetId: z.string().optional(),
-  peerNickname: z.string().optional(),
-  error: z.string().optional(),
 });
 
 const locateResultSchema = z.object({
@@ -631,8 +652,10 @@ export const itemElevatorStatusSchema = z.object({
 export const authPermissionsSchema = z.object({
   type: z.literal('auth_permissions'),
   role: z.string(),
-  permissions: z.array(z.string()),
+  voiceSendAllowed: z.boolean(),
+  commandAccess: commandAccessSchema.optional(),
   builderMenu: builderFieldsSchema.nullish(),
+  checkpointUi: checkpointUiSchema.nullish(),
   userActions: z.array(actionMetadataSchema).optional(),
   adminMenuActions: z.array(actionMetadataSchema).optional(),
 });
@@ -643,6 +666,8 @@ const adminRoleSummarySchema = z.object({
   isSystem: z.boolean(),
   userCount: z.number().int().nonnegative(),
   permissions: z.array(z.string()),
+  replacementRoles: z.array(z.string()),
+  permissionEditDenial: z.string().nullish(),
   deleteAction: z.object({
     label: z.string(),
     tooltip: z.string(),
@@ -652,23 +677,27 @@ const adminRoleSummarySchema = z.object({
 
 export const adminRolesListSchema = z.object({
   type: z.literal('admin_roles_list'),
+  requestId: z.string().optional(),
   roles: z.array(adminRoleSummarySchema),
   permissionKeys: z.array(z.string()),
   permissionTooltips: z.record(z.string(), z.string()).optional(),
   roleActions: z.object({
-    add: z.object({ label: z.string(), tooltip: z.string() }),
+    add: z.object({ label: z.string(), tooltip: z.string(), fieldLabel: z.string(), maxLength: z.number().int().positive() }),
     replacement: z.object({ label: z.string(), tooltip: z.string() }),
   }),
 });
 
 export const adminUsersListSchema = z.object({
   type: z.literal('admin_users_list'),
+  requestId: z.string().optional(),
   users: z.array(
     z.object({
       id: z.string(),
       username: z.string(),
       role: z.string(),
       status: z.enum(['active', 'disabled']),
+      label: z.string(),
+      deleteConfirmation: z.object({ title: z.string(), choices: z.array(actionMetadataSchema) }).nullish(),
       lastSeenAt: z.number().int().nonnegative(),
       online: z.boolean(),
     }),
@@ -677,6 +706,7 @@ export const adminUsersListSchema = z.object({
 
 export const adminActionResultSchema = z.object({
   type: z.literal('admin_action_result'),
+  requestId: z.string().optional(),
   ok: z.boolean(),
   action: z.enum([
     'role_create',
@@ -775,22 +805,26 @@ export const worldSoundSchema = z.object({
   acousticZoneId: z.string().min(1),
   range: z.number().int().positive().optional(),
   doorOrientation: z.enum(['horizontal', 'vertical']).optional(),
+  actorId: z.string().optional(), localFeedback: z.boolean().optional(), gain: z.number().nonnegative().optional(),
 });
 
 const checkpointSummarySchema = z.object({
   id: z.string(), label: z.string(), createdAt: z.number().int(), createdBy: z.string(),
   counts: z.record(z.string(), z.number().int().nonnegative()),
+  displayLabel: z.string().default(''), tooltip: z.string().default(''),
 });
 const checkpointPreviewSchema = z.object({
   checkpoint: checkpointSummarySchema, worldRevision: z.string(),
   changes: z.record(z.string(), z.object({ added: z.number().int(), removed: z.number().int(), modified: z.number().int() })),
   warnings: z.array(z.string()),
+  summary: z.string().default(''), confirmationPrompt: z.string().default(''),
 });
 const checkpointResultSchema = z.object({
   type: z.literal('checkpoint_result'), ok: z.boolean(), action: z.enum(['capture', 'list', 'preview', 'restore']), message: z.string(),
   requestId: z.string().nullish(),
   checkpoints: z.array(checkpointSummarySchema).nullish(), page: z.number().int().nonnegative().nullish(), hasNext: z.boolean().nullish(),
   preview: checkpointPreviewSchema.nullish(),
+  checkpointUi: checkpointUiSchema.nullish(),
 });
 const worldRestoredSchema = z.object({
   type: z.literal('world_restored'), items: z.array(itemSchema), structures: z.array(wallStructureSchema),
@@ -837,6 +871,7 @@ export type BuilderAuthoring = {
 export const incomingMessageSchema = z.discriminatedUnion('type', [
   doorActionsSchema,
   commandMenuResultSchema,
+  commandAccessUpdateSchema,
   worldReadoutResultSchema,
   locationArrivalSchema,
   builderAuthoringResultSchema,
@@ -848,6 +883,7 @@ export const incomingMessageSchema = z.discriminatedUnion('type', [
   chatSubmitResultSchema,
   welcomeMessageSchema,
   livekitTokenSchema,
+  livekitUnavailableSchema,
   updatePositionSchema,
   teleportTransitionSchema,
   teleportTargetResultSchema,
@@ -856,7 +892,6 @@ export const incomingMessageSchema = z.discriminatedUnion('type', [
   userLeftSchema,
   chatMessageSchema,
   privateMessageSchema,
-  privateRecipientResultSchema,
   locateResultSchema,
   pongSchema,
   nicknameResultSchema,
@@ -901,9 +936,9 @@ export const incomingMessageSchema = z.discriminatedUnion('type', [
 export type IncomingMessage = z.infer<typeof incomingMessageSchema>;
 
 export type DoorAction = {
-  type: 'door_action'; structureId: string; action: z.infer<typeof doorOperation>;
+  type: 'door_action'; structureId: string; action: 'interact' | 'remove' | 'keypad_digit' | 'keypad_cancel';
   doorId?: string; revision?: number; offset?: number; title?: string; pin?: string; digit?: string;
-  manualLock?: boolean; requestId?: string; keypadSessionId?: string;
+  manualLock?: boolean; requestId?: string; keypadSessionId?: string; interactionRequestId?: string;
   unlockMode?: 'none' | 'keypad'; keypadSides?: 'negative' | 'positive' | 'both';
   pinRequiredFor?: 'lock' | 'unlock' | 'both'; unlockTimeoutSeconds?: number;
 };
@@ -921,32 +956,27 @@ export type OutgoingMessage =
   | { type: 'auth_logout' }
   | { type: 'welcome_ready' }
   | { type: 'livekit_token_request' }
-  | { type: 'admin_roles_list' }
-  | { type: 'admin_role_create'; name: string }
-  | { type: 'admin_role_update_permissions'; role: string; permission: string; enabled: boolean }
-  | { type: 'admin_role_delete'; role: string; replacementRole: string }
-  | { type: 'admin_users_list'; action?: 'set_role' | 'ban' | 'unban' | 'delete_account' }
-  | { type: 'admin_user_set_role'; username: string; role: string }
-  | { type: 'admin_user_ban'; username: string }
-  | { type: 'admin_user_unban'; username: string }
-  | { type: 'admin_user_delete'; username: string }
+  | { type: 'admin_roles_list'; requestId?: string; userId?: string }
+  | { type: 'admin_role_create'; requestId?: string; name: string }
+  | { type: 'admin_role_update_permissions'; requestId?: string; roleId: number; permission: string; expectedEnabled: boolean }
+  | { type: 'admin_role_delete'; requestId?: string; roleId: number; replacementRoleId: number }
+  | { type: 'admin_users_list'; action?: 'set_role' | 'ban' | 'unban' | 'delete_account'; requestId?: string }
+  | { type: 'admin_user_set_role'; requestId?: string; userId: string; roleId: number }
+  | { type: 'admin_user_ban'; requestId?: string; userId: string }
+  | { type: 'admin_user_unban'; requestId?: string; userId: string }
+  | { type: 'admin_user_delete'; requestId?: string; userId: string }
   | { type: 'world_readout'; requestId: string; kind: 'location' | 'users' | 'items' | 'people' | 'held' }
   | { type: 'move'; dx: -1 | 0 | 1; dy: -1 | 0 | 1; relativeToFacing?: boolean }
-  | { type: 'update_position'; x: number; y: number; z: number }
-  | { type: 'update_facing'; facingDeg: FacingDeg }
   | { type: 'turn'; direction: 'left' | 'right' }
   | { type: 'teleport_to'; targetKind: 'user' | 'item'; targetId: string; requestId?: string }
   | { type: 'update_nickname'; nickname: string }
   | { type: 'chat_submit'; requestId: string; message: string; privateOnly?: boolean; targetId?: string }
-  | { type: 'chat_message'; message: string }
-  | { type: 'private_message'; targetId: string; message: string }
-  | { type: 'private_recipient_lookup'; requestId: string; nickname: string }
   | { type: 'locate'; kind: 'user' | 'item' }
   | { type: 'ping'; clientSentAt: number }
   | { type: 'item_add'; itemType: string }
   | { type: 'item_pickup'; itemId: string }
-  | { type: 'item_actions'; requestId: string; itemId?: string; nearby?: boolean }
-  | { type: 'item_drop'; itemId: string; x: number; y: number; z: number }
+  | { type: 'item_actions'; requestId: string; itemId?: string; nearby?: boolean; position?: [number, number, number] }
+  | { type: 'item_drop'; itemId: string }
   | { type: 'item_delete'; itemId: string }
   | { type: 'item_duplicate'; itemId: string }
   | { type: 'item_transfer_targets'; itemId: string }
@@ -957,45 +987,25 @@ export type OutgoingMessage =
   | { type: 'item_secondary_use'; itemId: string }
   | { type: 'travelator_authoring'; action: 'new' | 'inspect' | 'set' | 'create'; requestId: string; travelatorId?: string; draft?: Omit<z.infer<typeof travelatorSchema>, 'id'>; field?: string; value?: string | number | boolean; operation?: RelativePropertyOperation; expectedRevision?: string }
   | { type: 'travelator_add'; name: string; startX: number; startY: number; endX: number; endY: number; floorZ: number; secondsPerSquare?: number; requestId?: string }
-  | { type: 'travelator_update'; travelatorId: string; name?: string; startX?: number; startY?: number; endX?: number; endY?: number; floorZ?: number; secondsPerSquare?: number; requestId?: string }
-  | { type: 'travelator_delete'; travelatorId: string; requestId?: string }
+  | { type: 'travelator_delete'; travelatorId: string; expectedRevision: string; requestId?: string }
   | { type: 'region_add'; requestId?: string }
   | { type: 'platform_new'; requestId: string }
   | { type: 'platform_add'; requestId?: string; name: string; startX: number; startY: number; endX: number; endY: number; z: number; footstepSet?: string; teleportable?: boolean }
-  | { type: 'platform_update'; platformId: string; field?: string; value?: string | number | boolean; operation?: RelativePropertyOperation; expectedRevision?: string; requestId?: string; name?: string; startX?: number; startY?: number; endX?: number; endY?: number; z?: number; footstepSet?: string; teleportable?: boolean }
-  | { type: 'platform_delete'; platformId: string; expectedRevision?: string; requestId?: string }
-  | { type: 'region_update'; regionId: string; field?: string; value?: string | number | boolean; operation?: RelativePropertyOperation; expectedRevision?: string; name?: string; requestId?: string }
-  | { type: 'region_resize'; regionId: string; edge: 'west' | 'east' | 'south' | 'north'; delta: -1 | 1; requestId?: string }
-  | { type: 'region_slide'; regionId: string; axis: 'x' | 'y'; delta: -1 | 1; requestId?: string }
-  | { type: 'region_delete'; regionId: string; expectedRevision?: string; requestId?: string }
+  | { type: 'platform_update'; platformId: string; field: string; value?: string | number | boolean; operation?: RelativePropertyOperation; expectedRevision: string; requestId?: string }
+  | { type: 'platform_delete'; platformId: string; expectedRevision: string; requestId?: string }
+  | { type: 'region_update'; regionId: string; field: string; value?: string | number | boolean; operation?: RelativePropertyOperation; expectedRevision: string; requestId?: string }
+  | { type: 'region_delete'; regionId: string; expectedRevision: string; requestId?: string }
   | { type: 'ambiance_add'; requestId?: string }
-  | { type: 'ambiance_update'; ambianceId: string; name?: string; soundId?: string; volume?: number; fadeDistance?: number; requestId?: string }
-  | { type: 'ambiance_resize'; ambianceId: string; edge: 'west' | 'east' | 'south' | 'north'; delta: -1 | 1; requestId?: string }
-  | { type: 'ambiance_slide'; ambianceId: string; axis: 'x' | 'y'; delta: -1 | 1; requestId?: string }
-  | { type: 'ambiance_delete'; ambianceId: string; requestId?: string }
+  | { type: 'ambiance_delete'; ambianceId: string; expectedRevision: string; requestId?: string }
   | { type: 'structure_add_wall'; preset: string; direction: 'north' | 'south' | 'east' | 'west'; requestId?: string }
-  | { type: 'structure_resize_wall'; structureId: string; endpoint: 'start' | 'end'; delta: -1 | 1; requestId?: string }
-  | { type: 'structure_slide_wall'; structureId: string; delta: -1 | 1; requestId?: string }
-  | { type: 'structure_rotate_wall'; structureId: string; orientation: 'horizontal' | 'vertical'; requestId?: string }
-  | {
-      type: 'structure_update_wall';
-      requestId?: string;
-      structureId: string;
-      preset?: string;
-      soundTransmission?: number;
-      occlusionLowpassHz?: number;
-      contactSound?: string;
-    }
-  | { type: 'structure_delete'; structureId: string; requestId?: string }
-  | { type: 'item_piano_note'; itemId: string; keyId: string; midi: number; on: boolean }
-  | { type: 'item_piano_recording'; itemId: string; action: 'toggle_record' | 'playback' | 'stop_playback' | 'stop_record' | 'demo' | 'stop_demo' | 'controls' }
+  | { type: 'structure_delete'; structureId: string; expectedRevision: string; requestId?: string }
+  | { type: 'item_piano_note'; itemId: string; sessionId: string; keyId: string; midi: number; on: boolean }
+  | { type: 'item_piano_recording'; itemId: string; sessionId: string; action: 'toggle_record' | 'playback' | 'stop_playback' | 'stop_record' | 'demo' | 'stop_demo' | 'controls' }
   | {
       type: 'item_update';
       itemId: string;
       requestId?: string;
-      fieldEdit?: {field: string; operation: 'set' | RelativePropertyOperation; value?: string | number | boolean; expectedVersion?: number};
-      title?: string;
-      params?: Record<string, unknown>;
+      fieldEdit: {field: string; operation: 'set' | RelativePropertyOperation; value?: string | number | boolean; expectedVersion?: number};
     };
 
 export type RemoteUser = {

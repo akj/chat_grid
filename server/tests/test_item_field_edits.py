@@ -1,11 +1,30 @@
 """Exercise authoring through the same packet route used by both clients."""
 
 import json
+from pathlib import Path
 import pytest
 
 from app.models import ItemActionResultPacket
 from app.models import ItemFieldEdit
 from app.item_editor import resolve_edit
+from app import item_editor
+
+
+def test_item_inspection_and_editing_share_the_canonical_projection(world, monkeypatch):
+    fixture = Path(__file__).parents[2] / "client/src/items/fixtures/item-fields.json"
+    projection = json.loads(fixture.read_text())
+    item = world.server.item_service.default_item(world.join("owner"), "widget")
+    item.title = "Canonical"
+    item.endX = item.x + 2
+    monkeypatch.setitem(
+        item_editor.ITEM_TYPE_EDITABLE_PROPERTIES, "widget", ("width", "title")
+    )
+    projected = world.server.item_runtime.outbound_item(item)
+    assert projected.editorFields == projection["editorFields"]
+    assert projected.inspectFields[:3] == projection["inspectFields"]
+    item.params["directional"] = False
+    projected = world.server.item_runtime.outbound_item(item)
+    assert "facing" not in {row["id"] for row in projected.inspectFields}
 
 
 def test_decimal_adjustment_can_reach_the_lower_bound(world):
@@ -105,3 +124,35 @@ async def test_relocating_a_parked_car_returns_one_canonical_edit_notice(world):
     assert reply.ok
     notice = f"Car parked at height {car.params['currentZ']}."
     assert reply.acceptedField["displayValue"].count(notice) == 1
+
+
+@pytest.mark.parametrize(
+    "patch",
+    [
+        {"params": {"width": 99}},
+        {"title": "Unversioned"},
+        {"fieldEdit": {"field": "width", "operation": "next"}, "params": {"width": 99}},
+    ],
+)
+async def test_raw_item_patches_cannot_bypass_projected_fields_or_revisions(
+    world, patch
+):
+    actor = world.join("owner")
+    server = world.server
+    item = server.item_service.default_item(actor, "widget")
+    server.item_service.add_item(item)
+    before = item.model_dump()
+    await server._handle_message(
+        actor,
+        json.dumps(
+            {
+                "type": "item_update",
+                "requestId": "raw-rejected",
+                "itemId": item.id,
+                **patch,
+            }
+        ),
+    )
+    rejected = world.transport.last_packet_of_type(actor, ItemActionResultPacket)
+    assert rejected.requestId == "raw-rejected" and not rejected.ok
+    assert item.model_dump() == before

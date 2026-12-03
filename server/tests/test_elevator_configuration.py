@@ -6,6 +6,7 @@ import json
 
 import pytest
 
+from app.builder_authoring import revision
 from app.elevator_geometry import parse_stops
 from app.item_type_handlers import get_item_type_handler
 from app.models import ItemActionResultPacket
@@ -56,16 +57,23 @@ async def test_stop_edit_reparks_empty_car_and_requires_boardable_stop(world):
     server.platform_service.mutate(
         None, dict(name="Studio", startX=10, startY=10, endX=15, endY=15, z=20)
     )
-    await server._handle_message(
-        owner,
-        json.dumps(
-            dict(
-                type="item_update",
-                itemId=item.id,
-                params={"floorZs": "20,60", "speed": 12},
-            )
-        ),
-    )
+    for field, value in [("floorZs", "20,60"), ("speed", 12)]:
+        await server._handle_message(
+            owner,
+            json.dumps(
+                {
+                    "type": "item_update",
+                    "itemId": item.id,
+                    "fieldEdit": {
+                        "field": field,
+                        "operation": "set",
+                        "value": value,
+                        "expectedVersion": item.version,
+                    },
+                }
+            ),
+        )
+        assert world.transport.last_packet_of_type(owner, ItemActionResultPacket).ok
     assert world.transport.last_packet_of_type(owner, ItemActionResultPacket).ok
     assert item.z == item.params["currentZ"] == 20
     assert item.params["floorZs"] == [20, 60]
@@ -74,7 +82,16 @@ async def test_stop_edit_reparks_empty_car_and_requires_boardable_stop(world):
     await server._handle_message(
         owner,
         json.dumps(
-            dict(type="item_update", itemId=item.id, params={"floorZs": "30,60"})
+            dict(
+                type="item_update",
+                itemId=item.id,
+                fieldEdit=dict(
+                    field="floorZs",
+                    operation="set",
+                    value="30,60",
+                    expectedVersion=item.version,
+                ),
+            )
         ),
     )
     assert not world.transport.last_packet_of_type(owner, ItemActionResultPacket).ok
@@ -95,7 +112,16 @@ async def test_stop_edit_rejects_riders_and_pending_calls(world):
         await server._handle_message(
             owner,
             json.dumps(
-                dict(type="item_update", itemId=item.id, params={"floorZs": "0,20,40"})
+                dict(
+                    type="item_update",
+                    itemId=item.id,
+                    fieldEdit=dict(
+                        field="floorZs",
+                        operation="set",
+                        value="0,20,40",
+                        expectedVersion=item.version,
+                    ),
+                )
             ),
         )
         assert not world.transport.last_packet_of_type(owner, ItemActionResultPacket).ok
@@ -137,7 +163,14 @@ async def test_platform_delete_requires_one_boardable_stop(world):
     item.params["floorZs"] = [0, 60]
     server.item_service.add_item(item)
     await server._handle_message(
-        owner, json.dumps(dict(type="platform_delete", platformId="ground"))
+        owner,
+        json.dumps(
+            dict(
+                type="platform_delete",
+                platformId="ground",
+                expectedRevision=revision(server.platform_service.platforms["ground"]),
+            )
+        ),
     )
     result = world.transport.last_packet_of_type(owner, PlatformActionResultPacket)
     assert not result.ok and "at least one stop" in result.message

@@ -7,7 +7,9 @@
     "section": "Elevator",
     "whenAny": [
       "inElevator"
-    ]
+    ],
+    "permission": "item.use",
+    "denied": "Not authorized to use items."
   },
   {
     "id": "editNickname",
@@ -16,7 +18,8 @@
     "tooltip": "Edit your current nickname.",
     "section": "Users",
     "whenAny": [],
-    "permission": "profile.update_nickname"
+    "permission": "profile.update_nickname",
+    "denied": "Not authorized to change nickname."
   },
   {
     "id": "toggleMute",
@@ -25,7 +28,8 @@
     "tooltip": "Toggle local microphone mute.",
     "section": "Audio",
     "whenAny": [],
-    "permission": "voice.send"
+    "permission": "voice.send",
+    "denied": "Voice send is disabled for this account."
   },
   {
     "id": "toggleOutputMode",
@@ -41,7 +45,9 @@
     "shortcut": "Shift+1",
     "tooltip": "Toggle local microphone loopback monitoring.",
     "section": "Audio",
-    "whenAny": []
+    "whenAny": [],
+    "permission": "voice.send",
+    "denied": "Voice send is disabled for this account."
   },
   {
     "id": "toggleVoiceLayer",
@@ -161,9 +167,9 @@
     "shortcut": "V",
     "tooltip": "Open microphone gain editing.",
     "section": "Audio",
-    "whenAny": [
-      "voiceSendAllowed"
-    ]
+    "whenAny": [],
+    "permission": "voice.send",
+    "denied": "Voice send is disabled for this account."
   },
   {
     "id": "calibrateMicrophone",
@@ -171,9 +177,9 @@
     "shortcut": "Shift+V",
     "tooltip": "Run microphone calibration.",
     "section": "Audio",
-    "whenAny": [
-      "voiceSendAllowed"
-    ]
+    "whenAny": [],
+    "permission": "voice.send",
+    "denied": "Voice send is disabled for this account."
   },
   {
     "id": "useItem",
@@ -211,9 +217,7 @@
     "shortcut": "Shift+A",
     "tooltip": "Open the add-item menu.",
     "section": "Items",
-    "whenAny": [
-      "itemTypeCount"
-    ]
+    "whenAny": []
   },
   {
     "id": "locateNearestItem",
@@ -329,7 +333,8 @@
     "tooltip": "Start typing a chat message.",
     "section": "Chat",
     "whenAny": [],
-    "permission": "chat.send"
+    "permission": "chat.send",
+    "denied": "Not authorized to send chat."
   },
   {
     "id": "openPrivateChat",
@@ -338,7 +343,8 @@
     "tooltip": "Enter a full nickname and a message for that person.",
     "section": "Chat",
     "whenAny": [],
-    "permission": "chat.send"
+    "permission": "chat.send",
+    "denied": "Not authorized to send chat."
   },
   {
     "id": "openWorldBuilder",
@@ -346,9 +352,7 @@
     "shortcut": "Shift+W",
     "tooltip": "Create and manage world structures when permitted.",
     "section": "World Builder",
-    "whenAny": [
-      "hasWorldBuilder"
-    ]
+    "whenAny": []
   },
   {
     "id": "openAdminMenu",
@@ -356,9 +360,7 @@
     "shortcut": "Shift+Z",
     "tooltip": "List registered users and open available user actions.",
     "section": "Users",
-    "whenAny": [
-      "hasAdminActions"
-    ]
+    "whenAny": []
   },
   {
     "id": "chatPrev",

@@ -6,6 +6,10 @@ use wxdragon::prelude::{WXK_ESCAPE, WXK_F10, WXK_MENU, WXK_RETURN, WXK_WINDOWS_M
 
 pub(super) fn resolve(code: i32, letter: char, shift: bool) -> Option<&'static str> {
     Some(match (code, letter, shift) {
+        (_, ',', false) => "chatPrev",
+        (_, '.', false) => "chatNext",
+        (_, '<', _) | (_, ',', true) => "chatFirst",
+        (_, '>', _) | (_, '.', true) => "chatLast",
         (_, 'v', true) => "calibrateMicrophone",
         (_, 'v', false) => "openMicGainEdit",
         (_, 'm', false) => "toggleMute",
@@ -58,6 +62,11 @@ impl App {
     }
 
     pub(super) fn execute_grid_command(&mut self, command: &str) {
+        if let Some(reason) = self.state.command_denial(command) {
+            self.say(reason, true);
+            self.ui_cue(crate::sound::UiCue::Cancel);
+            return;
+        }
         if command != "escape" {
             self.disconnect_armed = false;
         }
@@ -124,20 +133,14 @@ impl App {
             "chatLast" => self.review_chat(super::history::Review::Last),
             "calibrateMicrophone" => self.start_calibration(),
             "openMicGainEdit" => {
-                if !self.can_send_voice() {
-                    self.say("Voice send is disabled for this account.", true);
-                    self.ui_cue(crate::sound::UiCue::Cancel);
-                } else if self.calibration.is_some() {
+                if self.calibration.is_some() {
                     self.say("Mic calibration already running.", true);
                 } else {
                     self.request_dialog(dialogs::Request::MicrophoneGain);
                 }
             }
             "toggleMute" => {
-                if !self.can_send_voice() {
-                    self.say("Voice send is disabled for this account.", true);
-                    self.ui_cue(crate::sound::UiCue::Cancel);
-                } else if let Some(voice) = &self.voice {
+                if let Some(voice) = &self.voice {
                     voice.toggle_microphone();
                 } else {
                     self.send(json!({"type":"livekit_token_request"}));
@@ -162,8 +165,8 @@ impl App {
             "secondaryUseItem" => self.select_here(ItemPurpose::SecondaryUse),
 
             "speakFacing" => {
-                if let Some(player) = &self.state.player {
-                    self.say(&format!("Facing {}.", player.facing_direction()), true);
+                if let Some(label) = self.state.facing_label() {
+                    self.say(&format!("Facing {label}."), true);
                 }
             }
             "speakUsers" => self.request_readout("people"),

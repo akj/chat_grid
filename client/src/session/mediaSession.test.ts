@@ -212,7 +212,7 @@ describe('microphone loss', () => {
 });
 
 describe('device preferences', () => {
-  it('refreshes dropdowns on devicechange only while Settings is open and stops temporary capture', async () => {
+  it('refreshes device dropdowns without opening microphone capture', async () => {
     const test = setup();
     test.mediaDevices.dispatchEvent(new Event('devicechange'));
     expect(test.mediaDevices.getUserMedia).not.toHaveBeenCalled();
@@ -222,11 +222,11 @@ describe('device preferences', () => {
     await vi.waitFor(() => expect(test.dom.audioInputSelect.options).toHaveLength(1));
     expect(test.dom.audioInputSelect.options[0].text).toBe('Default microphone');
     expect(test.dom.audioOutputSelect.options[0].text).toBe('Speakers');
-    expect(test.first.track.stop).toHaveBeenCalledTimes(1);
+    expect(test.mediaDevices.getUserMedia).not.toHaveBeenCalled();
 
     test.dom.settingsModal.classList.add('hidden');
     test.mediaDevices.dispatchEvent(new Event('devicechange'));
-    expect(test.mediaDevices.getUserMedia).toHaveBeenCalledTimes(1);
+    expect(test.mediaDevices.getUserMedia).not.toHaveBeenCalled();
   });
 
   it('routes saved output restoration through PeerManager to Web Audio', async () => {

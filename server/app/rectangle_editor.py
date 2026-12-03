@@ -40,13 +40,19 @@ def project(
     """Project ordered controls with live values, choices and geometry limits."""
     kind = "platform" if isinstance(entity, Platform) else "region"
     fields = []
-    values = entity.model_dump(exclude={"editor", "sortKey"})
+    values = entity.model_dump(exclude={"editor", "sortKey", "listEntry"})
     for row in deepcopy(builder_catalog(server.platform_service.footstep_sets)[kind]):
         if row.get("context") in {"draft", "list"}:
             continue
         key = row["id"]
         if key in values:
             row["value"] = values[key]
+        if key == "delete":
+            row["confirmation"] = f"Delete {entity.name}?"
+            if isinstance(entity, Platform):
+                row["confirmation"] += (
+                    " People on it move to 0, 0, 0, or the lowest corner of the first remaining platform."
+                )
         if kind == "region" and key in {"startX", "startY"}:
             row["range"]["max"] = values["end" + key[-1]]
         elif kind == "region" and key in {"endX", "endY"}:

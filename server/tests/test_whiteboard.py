@@ -130,7 +130,12 @@ async def test_board_limits_and_owner_property_updates_preserve_message_actions(
             {
                 "type": "item_update",
                 "itemId": item.id,
-                "params": {"entries": []},
+                "fieldEdit": {
+                    "field": "entries",
+                    "operation": "set",
+                    "value": [],
+                    "expectedVersion": item.version,
+                },
             }
         ),
     )

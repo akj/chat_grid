@@ -1,5 +1,5 @@
 import { createAuthoringRequests } from './authoringRequests';
-import { builderField, builderRows } from './builderDefinitions';
+import { builderCategoryPresent, builderField, builderRows, builderListEntry } from './builderDefinitions';
 import type { Platform } from '../state/platformGeometry';
 import type { RelativePropertyOperation } from '../network/protocol';
 import type { WorldBuilderDeps } from './worldBuilderController';
@@ -9,9 +9,9 @@ import type { BuilderField } from '../state/builderCatalog';
 import { parseCoordinate } from './coordinateControls';
 import { compareBuilderSortKeys } from './builderSort';
 import type { MobileTextEntry } from './mobileController';
-import { adjustPropertyValue, announcePropertyValue, applyNumericPropertyKey, describePropertyHelp, formatPropertyRow, formatPropertyValue, getPropertyOptions, propertyOperation, validateNumericPropertyInput } from './propertyControls';
+import { adjustPropertyValue, announcePropertyValue, applyNumericPropertyKey, describePropertyHelp, formatPropertyRow, formatPropertyValue, getPropertyOptions, propertyOperation, validateNumericPropertyInput, validateTextPropertyInput } from './propertyControls';
 
-type PlatformDraft = Omit<Platform, 'id' | 'editor' | 'sortKey'>;
+type PlatformDraft = Omit<Platform, 'id' | 'editor' | 'sortKey' | 'listEntry'>;
 type Property = keyof PlatformDraft;
 
 /** Edit flat platforms through the shared property, text, menu and confirmation controls. */
@@ -51,7 +51,7 @@ export function createPlatformBuilderController(deps: WorldBuilderDeps, back: ()
   }
 
   function allowed(): boolean {
-    if (deps.hasPermission('world.platform.edit')) return true;
+    if (builderCategoryPresent(deps.state.builderCatalog, 'platform')) return true;
     deps.state.mode = 'normal';
     deps.updateStatus('Platform editing permission required.');
     deps.cancel();
@@ -100,7 +100,7 @@ export function createPlatformBuilderController(deps: WorldBuilderDeps, back: ()
   function listEntries() {
     return [
       ...builderRows(deps.state.builderCatalog, 'platform', 'list'),
-      ...platforms.map((platform) => ({ id: platform.id, label: `${platform.name}, ${platform.startX}, ${platform.startY} to ${platform.endX}, ${platform.endY}, elevation ${platform.z}`, tooltip: 'Press Enter to edit this platform.' })),
+      ...platforms.map(builderListEntry),
     ];
   }
 
@@ -146,18 +146,18 @@ export function createPlatformBuilderController(deps: WorldBuilderDeps, back: ()
       deps.blip();
       return;
     }
-    if (!selectedId || requests.pending) return;
+    if (!selectedId || !expectedRevision || requests.pending) return;
     const requestId = beginRequest('update', property);
     deps.send({ type: 'platform_update', platformId: selectedId, requestId, field: property, value, expectedRevision });
   }
 
   function setOperation(property: Property, operation: RelativePropertyOperation): void {
     if (!selectedId || requests.pending) return;
-    const platform = current();
-    if (!platform) return;
+    const expectedRevision = deps.state.platforms.get(selectedId)?.editor?.revision;
+    if (!expectedRevision) return;
     const requestId = beginRequest('update', property);
     deps.send({ type: 'platform_update', platformId: selectedId, requestId, field: property, operation,
-      expectedRevision: deps.state.platforms.get(selectedId)?.editor?.revision });
+      expectedRevision });
   }
 
   function sendQueuedStep(): void {
@@ -249,8 +249,9 @@ export function createPlatformBuilderController(deps: WorldBuilderDeps, back: ()
       } else if (selectedId) {
         const id = selectedId;
         const revision = deps.state.platforms.get(id)?.editor?.revision;
+        if (!revision) return;
         const confirmationSession = requests.session;
-        deps.openConfirmation({ prompt: `Delete ${platform.name}? People on it move to 0, 0, 0, or the lowest corner of the first remaining platform.`, onConfirm: () => {
+        deps.openConfirmation({ prompt: editRows()[index].confirmation ?? editRows()[index].label, onConfirm: () => {
           if (confirmationSession !== requests.session || !allowed() || requests.pending) return;
           if (!deps.state.platforms.has(id)) {
             openList();
@@ -283,13 +284,9 @@ export function createPlatformBuilderController(deps: WorldBuilderDeps, back: ()
     } else if (action === 'submit') {
       const raw = deps.state.nicknameInput.trim();
       const row = metadata(editing);
-      const parsed = !raw
-        ? { ok: false as const, message: `${row.label} is required.` }
-        : row.valueType === 'number'
-        ? row.range?.step === 1 ? parseCoordinate(row.label, raw, row) : validateNumericPropertyInput(row.label, raw, row, false)
-        : raw.length > 0 && raw.length <= editingMaxLength()
-          ? { ok: true as const, value: raw }
-          : { ok: false as const, message: `${row.label} must contain 1 to ${editingMaxLength()} characters.` };
+      const parsed = row.valueType === 'number'
+        ? (row.range?.step ?? 1) >= 1 ? parseCoordinate(row.label, raw, row) : validateNumericPropertyInput(row.label, raw, row, false)
+        : validateTextPropertyInput(row.label, raw, row);
       if (!parsed.ok) { deps.updateStatus(parsed.message); deps.cancel(); return; }
       setProperty(editing, parsed.value, editingRevision);
       deps.setReplaceTextOnNextType(false);

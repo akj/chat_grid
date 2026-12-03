@@ -130,7 +130,7 @@ fn epoch_millis() -> u64 {
 
 impl App {
     fn can_send_voice(&self) -> bool {
-        self.state.permitted("voice.send")
+        self.state.voice_send_allowed
     }
 
     fn start_calibration(&mut self) {
@@ -572,8 +572,9 @@ impl App {
                         && let Some(player) = &self.state.player
                         && packet["id"] == player.id
                         && previous_facing != Some(player.facing_deg)
+                        && let Some(label) = self.state.facing_label()
                     {
-                        self.say(player.facing_direction(), true);
+                        self.say(label, true);
                     }
                     if packet["type"] == "auth_permissions"
                         && could_send_voice != self.can_send_voice()
@@ -583,7 +584,9 @@ impl App {
                         if let Some(voice) = self.voice.take() {
                             voice.mute();
                         }
-                        self.send(json!({"type":"livekit_token_request"}));
+                        if browser::server_supports(&self.state, "livekit_voice") {
+                            self.send(json!({"type":"livekit_token_request"}));
+                        }
                         self.say(
                             if self.can_send_voice() {
                                 "Voice send permission granted."
@@ -812,6 +815,14 @@ impl App {
                     }
                 }
             }
+            "livekit_unavailable" => {
+                let message = packet["message"]
+                    .as_str()
+                    .unwrap_or("Voice is unavailable on this grid.");
+                self.status.set_label(message);
+                self.say(message, true);
+                self.ui_cue(crate::sound::UiCue::Cancel);
+            }
 
             "elevator_passenger" => {
                 if let Some(message) = packet["message"].as_str() {
@@ -1032,10 +1043,6 @@ impl App {
         }
         if commands::opens_palette(code, letter, key.shift_down()) {
             self.open_grid_commands();
-            return;
-        }
-        if let Some(target) = history::Review::from_key(letter, key.shift_down()) {
-            self.review_chat(target);
             return;
         }
         if code != WXK_ESCAPE {
@@ -1275,15 +1282,6 @@ pub fn run() {
             update_install: None,
         }));
         let state = app.clone();
-        frame.on_menu_opened(move |event| {
-            if let Ok(app) = state.try_borrow()
-                && let Some(bar) = app.frame.get_menu_bar()
-            {
-                bar.enable_item(ADMIN, !app.state.admin_actions.is_empty());
-            }
-            event.skip(true);
-        });
-        let state = app.clone();
         connect.on_click(move |_| state.borrow_mut().connect());
         let state = app.clone();
         settings_button.on_click(move |_| state.borrow_mut().settings());
@@ -1416,15 +1414,15 @@ pub fn run() {
             if let Ok(app) = state.try_borrow()
                 && let Some(menu) = app.frame.get_menu_bar()
             {
-                menu.enable_item(BUILDER, !app.navigation_rows(&Screen::Builder).is_empty());
                 menu.enable_item(
-                    ADMIN,
-                    !app.navigation_rows(&Screen::Admin(admin::Page::Home))
-                        .is_empty(),
+                    BUILDER,
+                    app.state.command_denial("openWorldBuilder").is_none(),
                 );
+                menu.enable_item(ADMIN, app.state.command_denial("openAdminMenu").is_none());
                 menu.enable_item(
                     CHOOSE_FLOOR,
-                    browser::occupied_elevator(&app.state).is_some(),
+                    app.state.command_denial("chooseElevatorFloor").is_none()
+                        && browser::occupied_elevator(&app.state).is_some(),
                 );
             }
         });
@@ -1441,9 +1439,10 @@ pub fn run() {
                     let mut app = state.borrow_mut();
                     match command {
                         CONNECT => app.connect(), LOGIN => app.authenticate(false), REGISTER => app.authenticate(true),
-                        DISCONNECT => app.disconnect(), SETTINGS => app.settings(), BUILDER => app.open_builder(),
-                        ADMIN => app.open_admin(),
-                        CHOOSE_FLOOR => app.choose_floor(),
+                        DISCONNECT => app.disconnect(), SETTINGS => app.settings(),
+                        BUILDER => app.execute_grid_command("openWorldBuilder"),
+                        ADMIN => app.execute_grid_command("openAdminMenu"),
+                        CHOOSE_FLOOR => app.execute_grid_command("chooseElevatorFloor"),
                         UPDATES if app.update_install.is_none() => {
                             app.update_check.get_or_insert_with(|| crate::updates::UpdateCheck::start(true)).manual = true;
                             app.say("Checking for updates.", false);
@@ -1485,15 +1484,8 @@ pub fn run() {
                 && floor == player.z
                 && let Some((x, y)) = viewport.cell_at(point.x, point.y)
             {
-                let screen = Screen::MapItems { x, y, z: player.z };
-                let rows = app.navigation_rows(&screen);
-                match rows.as_slice() {
-                    [] => app.grid.set_focus(),
-                    [row] => app.open_screen(Screen::ItemActions {
-                        item_id: row.id.clone(),
-                    }),
-                    _ => app.open_screen(screen),
-                }
+                let z = player.z;
+                app.request_map_items(x, y, z);
             }
         });
         dialogs::register(&app);

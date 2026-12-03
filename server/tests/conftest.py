@@ -68,15 +68,21 @@ class World:
 
 
 @pytest.fixture
-def make_world():
+def make_world(tmp_path):
+    servers: list[SignalingServer] = []
+
     def make_world(**server_kwargs) -> World:
+        server_kwargs.setdefault("auth_db_path", tmp_path / f"world-{len(servers)}.db")
         transport = RecordingTransport()
         server = SignalingServer(
             "127.0.0.1", 8765, None, None, transport=transport, **server_kwargs
         )
+        servers.append(server)
         return World(server, transport)
 
-    return make_world
+    yield make_world
+    for server in servers:
+        server.auth_service.close()
 
 
 @pytest.fixture

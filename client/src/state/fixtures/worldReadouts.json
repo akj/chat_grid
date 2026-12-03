@@ -1,10 +1,10 @@
 {
   "location": "1, 1, 0, Closet, Studio, Ground floor.",
   "items": [
-    {"id":"box","label":"Cabinet (widget)","x":1,"y":1,"z":0,"location":"1, 1, 0, Closet, Studio, Ground floor","direction":"here","carrying":"","description":"Cabinet (widget), here, 1, 1, 0, Closet, Studio, Ground floor"}
+    {"id":"box","presence":"","label":"Cabinet (widget)","x":1,"y":1,"z":0,"location":"1, 1, 0, Closet, Studio, Ground floor","direction":"here","carrying":"","description":"Cabinet (widget), here, 1, 1, 0, Closet, Studio, Ground floor"}
   ],
   "users": [
-    {"id":"peer","label":"Alex","x":2,"y":1,"z":0,"location":"2, 1, 0, Studio, Ground floor","direction":"1 square directly east","carrying":"","description":"Alex, 1 square directly east, 2, 1, 0, Studio, Ground floor"}
+    {"id":"peer","presence":"last seen now","label":"Alex","x":2,"y":1,"z":0,"location":"2, 1, 0, Studio, Ground floor","direction":"1 square directly east","carrying":"","description":"Alex, 1 square directly east, 2, 1, 0, Studio, Ground floor"}
   ],
   "arrival": {
     "type":"location_arrival","x":1,"y":1,"z":0,"acousticZoneId":"floor:0",

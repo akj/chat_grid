@@ -90,5 +90,5 @@ export function createOptionSelector(deps: OptionSelectorDeps) {
     return true;
   }
 
-  return { open, handleInput, close, refresh };
+  return { open, handleInput, close, refresh, isActive: (active: OptionSelectorRequest) => request === active && deps.state.mode === 'optionSelect' };
 }

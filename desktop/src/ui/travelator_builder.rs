@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, VecDeque};
 pub(super) struct TravelatorBuilder {
     projection: Value,
     pending: Option<Pending>,
+    entry_revision: Option<Value>,
     edits: VecDeque<Edit>,
     drafts: BTreeMap<String, String>,
 }
@@ -24,7 +25,7 @@ enum Edit {
     Value(String, Value),
 }
 fn allowed(app: &App) -> bool {
-    browser::permitted(&app.state, "world.structure.edit")
+    app.state.builder_category_available("travelator")
         && browser::server_supports(&app.state, "travelator_authoring")
 }
 fn field(app: &App, key: &str) -> Value {
@@ -73,21 +74,7 @@ pub(super) fn rows(app: &App, screen: &Screen) -> Option<Vec<Row>> {
                 .collect::<Vec<_>>();
             let mut belts = app.state.travelators.values().collect::<Vec<_>>();
             belts.sort_by(|a, b| browser::compare_builder_sort_keys(a, b));
-            rows.extend(belts.into_iter().map(|v| {
-                browser::row(
-                    browser::text(v, "id"),
-                    format!(
-                        "{}, {}, {} to {}, {}, elevation {}",
-                        browser::text(v, "name"),
-                        v["startX"],
-                        v["startY"],
-                        v["endX"],
-                        v["endY"],
-                        v["floorZ"]
-                    ),
-                    "Enter edits this travelator.",
-                )
-            }));
+            rows.extend(belts.into_iter().map(browser::builder_list_row));
             rows
         }
         Screen::BuilderTravelator => app.travelator_builder.projection["fields"]
@@ -153,10 +140,16 @@ impl App {
                     return true;
                 }
                 let entry = field(self, key);
+                self.travelator_builder.entry_revision =
+                    self.travelator_builder.projection.get("revision").cloned();
                 if key == "create" {
                     self.send_travelator(json!({"action":"create","draft":self.travelator_builder.projection["draft"]}),None,None);
                 } else if key == "delete" {
-                    self.request_dialog(dialogs::Request::ConfirmTravelatorDelete);
+                    self.request_dialog(dialogs::Request::ConfirmTravelatorDelete {
+                        label: browser::text(&entry, "label").into(),
+                        confirmation: browser::text(&entry, "confirmation").into(),
+                        expected_revision: self.travelator_builder.projection["revision"].clone(),
+                    });
                 } else if let Some(options) = entry["options"].as_array().filter(|v| !v.is_empty())
                 {
                     self.open_screen(Screen::TravelatorOptions {
@@ -247,14 +240,15 @@ impl App {
             Err(message) => self.say(message, true),
         }
     }
-    pub(super) fn delete_travelator(&mut self) {
+    pub(super) fn delete_travelator(&mut self, expected_revision: Value) {
         if self.travelator_builder.pending.is_none()
             && self.travelator_builder.projection["travelatorId"].is_string()
         {
-            self.send_travelator(json!({"action":"delete","travelatorId":self.travelator_builder.projection["travelatorId"]}),None,None);
+            self.send_travelator(json!({"action":"delete","travelatorId":self.travelator_builder.projection["travelatorId"],"expectedRevision":expected_revision}),None,None);
         }
     }
     pub(super) fn adjust_travelator(&mut self, delta: browser::PropertyKey) {
+        self.travelator_builder.entry_revision = None;
         if let Some(key) = self.menu.selected() {
             let entry = field(self, &key);
             if chatgrid::property_controls::supports_adjustment(&browser::control_metadata(entry)) {
@@ -290,7 +284,11 @@ impl App {
         }
         if projection["travelatorId"].is_string() {
             packet["travelatorId"] = projection["travelatorId"].clone();
-            packet["expectedRevision"] = projection["revision"].clone();
+            packet["expectedRevision"] = self
+                .travelator_builder
+                .entry_revision
+                .take()
+                .unwrap_or_else(|| projection["revision"].clone());
         } else {
             packet["draft"] = projection["draft"].clone();
         }
@@ -380,6 +378,7 @@ mod tests {
             }),
             edits: VecDeque::from([Edit::Step("setEnd".into(), browser::PropertyKey::Right)]),
             drafts: BTreeMap::from([("name".into(), "My draft".into())]),
+            entry_revision: None,
         }
     }
     #[test]

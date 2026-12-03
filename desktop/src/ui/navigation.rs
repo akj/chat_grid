@@ -11,6 +11,7 @@ pub(super) struct PropertyRequest {
     pub value: Value,
     pub request_id: String,
     pub draft_text: Option<String>,
+    pub expected_version: Option<u64>,
     pub feedback: crate::sound::UiCue,
 }
 
@@ -184,7 +185,7 @@ impl App {
             Screen::WallPlacement => "Add wall",
             Screen::WorldOptions { .. } => "Choose value",
             Screen::Builder => "World Builder",
-            Screen::Checkpoints(ref page) => page.title(),
+            Screen::Checkpoints(ref page) => page.title(&self.state),
             Screen::BuilderPlatforms => "Platforms",
             Screen::BuilderRegions => "Regions",
             Screen::BuilderTravelators => "Travelators",
@@ -478,9 +479,7 @@ impl App {
         let Some(id) = self.menu.selected() else {
             return;
         };
-        if let Screen::ItemActions { item_id } = &self.screen
-            && id != "inspect"
-        {
+        if let Screen::ItemActions { item_id } = &self.screen {
             self.request_item_actions(
                 Some(&item_id.clone()),
                 false,
@@ -724,7 +723,7 @@ impl App {
     }
 
     pub(super) fn perform_item(&mut self, item_id: &str, purpose: ItemPurpose) {
-        if matches!(purpose, ItemPurpose::Inspect | ItemPurpose::Manage) {
+        if purpose == ItemPurpose::Manage {
             self.perform_allowed_item(item_id, purpose);
         } else {
             self.request_item_actions(
@@ -736,18 +735,20 @@ impl App {
     }
 
     pub(super) fn perform_allowed_item(&mut self, item_id: &str, purpose: ItemPurpose) {
-        let Some(item) = self.state.items.get(item_id) else {
+        if !self.state.items.contains_key(item_id) {
             return;
-        };
+        }
         match purpose {
             ItemPurpose::Edit=>self.open_screen(Screen::Properties{item_id:item_id.into(),inspect:false}),
             ItemPurpose::Inspect=>self.open_screen(Screen::Properties{item_id:item_id.into(),inspect:true}),
             ItemPurpose::Manage=>self.open_screen(Screen::ItemActions{item_id:item_id.into()}),
             ItemPurpose::Pickup=>{
-                let packet=if browser::held(&self.state,item){
-                    let Some(player)=&self.state.player else{return};
-                    json!({"type":"item_drop","itemId":item_id,"x":player.x,"y":player.y,"z":player.z})
-                }else{json!({"type":"item_pickup","itemId":item_id})};
+                let action = self.state.item_actions.get(item_id).into_iter().flatten()
+                    .find_map(|row| match row["id"].as_str() {
+                        Some("pickup") => Some("item_pickup"), Some("drop") => Some("item_drop"), _ => None,
+                    });
+                let Some(action) = action else { return; };
+                let packet=json!({"type":action,"itemId":item_id});
                 if self.send(packet){self.close_screen();}
             }
             ItemPurpose::Use|ItemPurpose::SecondaryUse=>{
@@ -812,18 +813,15 @@ impl App {
         feedback: crate::sound::UiCue,
     ) {
         let request_id = self.next_request_id("property");
-        let managed = self
-            .state
-            .items
-            .get(item_id)
-            .is_some_and(super::item_fields::managed);
-        let packet = if managed {
-            super::item_fields::packet(item_id, &request_id, key, operation, &value, version)
-        } else if key == "title" {
-            json!({"type":"item_update","itemId":item_id,"requestId":request_id,"title":value})
-        } else {
-            json!({"type":"item_update","itemId":item_id,"requestId":request_id,"params":{key:value}})
-        };
+        if !self.state.items.get(item_id).is_some_and(|item| {
+            browser::properties(&self.state, item, false)
+                .iter()
+                .any(|field| field == key)
+        }) {
+            return;
+        }
+        let packet =
+            super::item_fields::packet(item_id, &request_id, key, operation, &value, version);
         if self.send(packet) {
             self.property_requests.insert(
                 self.request_sequence,
@@ -837,6 +835,7 @@ impl App {
                         .property_drafts
                         .get(&(item_id.into(), key.into()))
                         .map(|draft| draft.text.clone()),
+                    expected_version: version,
                 },
             );
         }
@@ -856,41 +855,22 @@ impl App {
             return;
         };
         let metadata = &definition["propertyMetadata"][key];
-        if super::item_fields::managed(item) {
-            if !matches!(metadata["valueType"].as_str(), Some("number" | "boolean"))
-                && !metadata["options"]
-                    .as_array()
-                    .is_some_and(|options| !options.is_empty())
-            {
-                return;
-            }
-            self.property_drafts.remove(&(item_id.into(), key.into()));
-            self.queue_field_operation(
-                item_id,
-                key,
-                keypress.operation(),
-                Value::Null,
-                None,
-                feedback,
-            );
+        if !matches!(metadata["valueType"].as_str(), Some("number" | "boolean"))
+            && !metadata["options"]
+                .as_array()
+                .is_some_and(|options| !options.is_empty())
+        {
             return;
         }
-        // Older grids do not provide semantic fields; keep their existing adapter.
-        let current = self
-            .property_requests
-            .values()
-            .rev()
-            .find(|request| request.item_id == item_id && request.key == key)
-            .map(|request| request.value.clone())
-            .unwrap_or_else(|| browser::property_value(item, key));
-        if let Some(adjustment) = browser::adjust(&current, metadata, keypress) {
-            if adjustment.hit_boundary {
-                self.ui_cue(crate::sound::UiCue::Cancel);
-                return;
-            }
-            self.property_drafts.remove(&(item_id.into(), key.into()));
-            self.queue_field_operation(item_id, key, "set", adjustment.value, None, feedback);
-        }
+        self.property_drafts.remove(&(item_id.into(), key.into()));
+        self.queue_field_operation(
+            item_id,
+            key,
+            keypress.operation(),
+            Value::Null,
+            None,
+            feedback,
+        );
     }
 
     fn adjust_property(&mut self, keypress: browser::PropertyKey) {
@@ -954,8 +934,22 @@ impl App {
                 browser::value_label(&current)
             }
         });
+        let title = draft.map_or_else(
+            || label.clone(),
+            |draft| {
+                let current_text = if current.is_null() {
+                    String::new()
+                } else {
+                    browser::value_label(&current)
+                };
+                format!(
+                    "{label}. Current value: {current_text}. Draft value: {}.",
+                    draft.text
+                )
+            },
+        );
         self.request_dialog(dialogs::Request::Text {
-            title: label.clone(),
+            title,
             label,
             initial,
             maximum,
@@ -974,7 +968,29 @@ impl App {
 
     pub(super) fn present_navigation(&mut self, packet: &Value) {
         let kind = browser::text(packet, "type");
+        if matches!(kind, "auth_permissions" | "command_access")
+            && self.screen == Screen::AddItems
+            && let Some(reason) = self.state.command_denial("addItem").map(str::to_owned)
+        {
+            self.close_screen();
+            self.say(&reason, true);
+            self.ui_cue(crate::sound::UiCue::Cancel);
+        }
         if kind == "auth_permissions" {
+            self.reconcile_checkpoint_access();
+            if let Some(category) = self.screen.builder_category()
+                && !self.state.builder_category_available(category)
+            {
+                match category {
+                    "platform" => self.builder = Default::default(),
+                    "region" => self.region_builder = Default::default(),
+                    "travelator" => self.travelator_builder = Default::default(),
+                    "checkpoints" => self.checkpoint_request = None,
+                    _ => self.cancel_entity_navigation(&Screen::Grid),
+                }
+                self.close_screen();
+                self.say("World Builder access changed.", true);
+            }
             match self.screen.clone() {
                 Screen::UserActions { .. } => self.refresh_screen(),
                 Screen::Properties {
@@ -1016,7 +1032,25 @@ impl App {
                     self.say(&super::item_fields::feedback(packet, &request.value), true);
                     self.ui_cue(request.feedback);
                 } else if let Some(message) = packet["message"].as_str() {
+                    let current = self.state.items.get(&request.item_id);
+                    let current_version = current.and_then(|item| item["version"].as_u64());
+                    let draft_key = (request.item_id.clone(), request.key.clone());
                     self.say(message, true);
+                    if let (Some(text), Some(draft)) = (
+                        request.draft_text.as_deref(),
+                        self.property_drafts.get_mut(&draft_key),
+                    ) && super::item_fields::rebase_draft(
+                        draft,
+                        text,
+                        request.expected_version,
+                        current_version,
+                    ) && matches!(&self.screen, Screen::Properties { item_id, inspect: false } if item_id == &request.item_id)
+                        && self.menu.selected().is_some_and(|key| key == request.key)
+                        && !self.dialog_active
+                    {
+                        // The reopened dialog presents the confirmed value alongside the retained draft.
+                        self.edit_property(&request.item_id, &request.key);
+                    }
                     self.ui_cue(crate::sound::UiCue::Cancel);
                 }
             }
@@ -1065,11 +1099,36 @@ fn walking_delta(keys: &BTreeSet<i32>) -> (i32, i32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[derive(serde::Deserialize)]
+    struct MovementCase {
+        keys: Vec<String>,
+        dx: i32,
+        dy: i32,
+    }
+
     #[test]
-    fn walking_keys_combine_across_aliases_and_opposing_keys_cancel() {
-        assert_eq!(walking_delta(&BTreeSet::from([87, WXK_RIGHT])), (1, 1));
-        assert_eq!(walking_delta(&BTreeSet::from([WXK_UP, 87])), (0, 1));
-        assert_eq!(walking_delta(&BTreeSet::from([87, 83, 65, 68])), (0, 0));
-        assert_eq!(walking_delta(&BTreeSet::from([83, WXK_LEFT])), (-1, -1));
+    fn walking_keys_match_shared_movement_contract() {
+        let cases: Vec<MovementCase> = serde_json::from_str(include_str!(
+            "../../../client/src/input/movement.fixture.json"
+        ))
+        .unwrap();
+        for case in cases {
+            let keys = case
+                .keys
+                .iter()
+                .map(|key| match key.as_str() {
+                    "ArrowUp" => WXK_UP,
+                    "ArrowDown" => WXK_DOWN,
+                    "ArrowLeft" => WXK_LEFT,
+                    "ArrowRight" => WXK_RIGHT,
+                    "KeyW" => 87,
+                    "KeyA" => 65,
+                    "KeyS" => 83,
+                    "KeyD" => 68,
+                    _ => panic!("unknown fixture key: {key}"),
+                })
+                .collect();
+            assert_eq!(walking_delta(&keys), (case.dx, case.dy));
+        }
     }
 }

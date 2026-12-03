@@ -1,12 +1,13 @@
 import type { RelativePropertyOperation } from '../network/protocol';
 import { formatSteppedNumber, snapNumberToStep } from './numeric';
 
-export type PropertyOption = { id: string; label: string };
+export type PropertyOption = { id: string; label: string; tooltip?: string };
 
 export type PropertyControlMetadata = {
   valueType?: string;
   tooltip?: string;
   maxLength?: number;
+  minLength?: number;
   options?: readonly (string | PropertyOption)[];
   range?: { min: number; max: number; step?: number; anchor?: number };
 };
@@ -19,6 +20,16 @@ export type PropertyAdjustment = {
   displayValue: string;
   hitBoundary: boolean;
 };
+
+/** Validate text lengths supplied by the grid before submitting an editor value. */
+export function validateTextPropertyInput(label: string, value: string, metadata: PropertyControlMetadata) {
+  const minimum = metadata.minLength ?? 0;
+  const maximum = metadata.maxLength ?? Infinity;
+  if (value.trim().length < minimum || value.length > maximum) {
+    return { ok: false as const, message: `${label} must contain ${minimum} to ${maximum} characters.` };
+  }
+  return { ok: true as const, value };
+}
 
 /** Normalize property option metadata for selectors and direct cycling. */
 export function getPropertyOptions(metadata: PropertyControlMetadata | undefined): PropertyOption[] {

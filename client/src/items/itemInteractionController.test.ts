@@ -93,6 +93,16 @@ function createFixture() {
 }
 
 describe('item interaction controller', () => {
+  it('rechecks an open editor against the latest action projection after a role change', () => {
+    const { controller, deps, ground, projections } = createFixture();
+    controller.beginItemProperties(ground);
+    projections.set(ground.id, []);
+    controller.reconcileAccess();
+    expect(deps.state.mode).toBe('normal');
+    expect(deps.state.selectedItemId).toBeNull();
+    expect(deps.onBeginProperties).toHaveBeenCalledTimes(2);
+    expect(deps.updateStatus).toHaveBeenLastCalledWith('This item action is no longer available.');
+  });
   it('opens an edit session for editing but not inspection', () => {
     const { controller, deps, ground } = createFixture();
     controller.beginItemProperties(ground);
@@ -362,5 +372,21 @@ describe('item interaction controller', () => {
       targets: [{ userId: 'late', username: 'Late', online: true }],
     });
     expect(fixture.deps.state.mode).toBe('itemManageOptions');
+  });
+
+  it('preserves the server recipient order without applying local eligibility rules', () => {
+    const fixture = createFixture();
+    fixture.controller.beginItemManagement(fixture.held);
+    fixture.controller.handleItemManageOptionsModeInput('ArrowDown', 'ArrowDown');
+    fixture.controller.handleItemManageOptionsModeInput('Enter', 'Enter');
+    fixture.controller.handleItemHandTargets({
+      type: 'item_hand_targets', itemId: fixture.held.id,
+      targets: [
+        { userId: 'z', username: 'Zed', online: false },
+        { userId: 'a', username: 'Alpha', online: true },
+      ],
+    });
+    fixture.controller.handleItemManageTransferUserModeInput('Enter', 'Enter');
+    expect(fixture.deps.signalingSend).toHaveBeenLastCalledWith({ type: 'item_hand', itemId: fixture.held.id, targetUserId: 'z' });
   });
 });

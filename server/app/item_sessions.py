@@ -89,7 +89,9 @@ class ItemSessions:
             return None
         client.item_session = None
         if session.kind == "piano":
-            await self.runtime.piano.release_client_item(client, session.item_id)
+            await self.runtime.piano.release_client_item(
+                client, session.item_id, session.id
+            )
         if not notify:
             return None
         return ItemSessionClosedPacket(

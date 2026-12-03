@@ -19,6 +19,7 @@ def candidate(values: Mapping[str, object]) -> Travelator:
     """Validate global geometry without requiring a draft to have platform support."""
     values = dict(values)
     values.pop("sortKey", None)
+    values.pop("listEntry", None)
     values.pop("editor", None)
     if isinstance(values.get("name"), str):
         values["name"] = str(values["name"]).strip()
@@ -35,13 +36,13 @@ def candidate(values: Mapping[str, object]) -> Travelator:
 
 def draft_values(belt: Travelator) -> dict[str, object]:
     """Share the live schema with previews, excluding the persisted identity."""
-    return belt.model_dump(exclude={"id", "editor", "sortKey"})
+    return belt.model_dump(exclude={"id", "editor", "sortKey", "listEntry"})
 
 
 def revision(belt: Travelator) -> str:
     """Bind axis-dependent edits to the exact canonical projection the actor saw."""
     encoded = json.dumps(
-        belt.model_dump(exclude={"editor", "sortKey"}),
+        belt.model_dump(exclude={"editor", "sortKey", "listEntry"}),
         sort_keys=True,
         separators=(",", ":"),
     ).encode()
@@ -87,6 +88,8 @@ def project(belt: Travelator, *, existing: bool) -> list[dict]:
         field = row["id"]
         if field in values:
             row["value"] = values[field]
+        if field == "delete":
+            row["confirmation"] = f"Delete {belt.name}?"
         if field in ("setStart", "setEnd"):
             increasing = end > start
             bound = "max" if (field == "setStart") == increasing else "min"

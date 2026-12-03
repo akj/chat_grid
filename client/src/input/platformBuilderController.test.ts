@@ -6,9 +6,11 @@ import { projectFixture } from './rectangleProjection.fixture';
 import { parseCoordinate } from './coordinateControls';
 
 import { builderFieldSchema } from '../state/builderCatalog';
+import access from './builderAccess.fixture.json';
 
 function setup() {
   const state = createInitialState();
+  state.builderCatalog.root = access.platformOnly;
   const fixture = new URL('../../../server/app/builder_fields/platform.json', import.meta.url);
   state.builderCatalog.platform = builderFieldSchema.array().parse(JSON.parse(readFileSync(fixture, 'utf8')));
   state.builderCatalog.platform.find((row) => row.id === 'footstepSet')!.options = [
@@ -27,7 +29,7 @@ function setup() {
   const openOptionSelector = vi.fn();
   const cancel = vi.fn();
   const controller = createPlatformBuilderController({
-    state, hasPermission: () => true, send, updateStatus, announceMenuEntry: vi.fn(),
+    state, send, updateStatus, announceMenuEntry: vi.fn(),
     blip: vi.fn(), confirm: vi.fn(), cancel, applyTextInputEdit: vi.fn(),
     setReplaceTextOnNextType: vi.fn(), openOptionSelector, openConfirmation,
   }, back);

@@ -4,20 +4,22 @@ import { createInitialState, type AmbianceRegion } from '../state/gameState';
 import type { BuilderAuthoring, IncomingMessage, OutgoingMessage } from '../network/protocol';
 import { createWorldBuilderController } from './worldBuilderController';
 import type { ProjectedBuilderField } from './builderFieldSession';
+import access from './builderAccess.fixture.json';
+import presentation from './builderPresentation.fixture.json';
 
 function setup() {
   const state = createInitialState();
-  state.builderCatalog.root = JSON.parse(readFileSync(new URL('../../../server/app/builder_menu.json', import.meta.url), 'utf8'));
+  state.builderCatalog.root = access.structure;
   state.serverCapabilities = ['builder_action_ids', 'builder_authoring'];
   state.builderCatalog.ambiance = JSON.parse(readFileSync(new URL('../../../server/app/builder_fields/ambiance.json', import.meta.url), 'utf8'));
   state.builderCatalog.ambiance.find((row) => row.id === 'type')!.options = [{ id: 'rain', label: 'Rain' }, { id: 'wind', label: 'Wind' }];
   const area: AmbianceRegion = { id: 'area', name: 'Courtyard', soundId: 'rain', floorZ: 40,
-    startX: 4, startY: 4, endX: 8, endY: 7, volume: 25, fadeDistance: 3 };
+    startX: 4, startY: 4, endX: 8, endY: 7, volume: 25, fadeDistance: 3,
+    listEntry: presentation.find((entry) => entry.kind === 'ambiance')!.listEntry };
   state.ambiances.set(area.id, area);
   const send = vi.fn<(packet: OutgoingMessage) => void>();
   const status = vi.fn(); const announce = vi.fn(); const choose = vi.fn(); const confirm = vi.fn();
-  let allowed = true;
-  const controller = createWorldBuilderController({ state, send, hasPermission: () => allowed,
+  const controller = createWorldBuilderController({ state, send,
     updateStatus: status, announceMenuEntry: announce, blip: vi.fn(), confirm: vi.fn(), cancel: vi.fn(),
     applyTextInputEdit: vi.fn(), setReplaceTextOnNextType: vi.fn(), openOptionSelector: choose, openConfirmation: confirm });
   controller.setAmbianceTypes([{ id: 'rain', title: 'Rain', url: '' }, { id: 'wind', title: 'Wind', url: '' }]);
@@ -25,7 +27,7 @@ function setup() {
   function reply(ok = true, message = '', overrides: Partial<Extract<IncomingMessage, { type: 'builder_authoring_result' }>> = {}) {
     const packet = send.mock.lastCall![0] as BuilderAuthoring;
     const current = state.ambiances.get('area')!;
-    const values: Record<string, string | number> = { ...current, type: current.soundId, slideX: current.startX, slideY: current.startY };
+    const values = { ...current, type: current.soundId, slideX: current.startX, slideY: current.startY } as unknown as Record<string, string | number>;
     const fields: ProjectedBuilderField[] = state.builderCatalog.ambiance
       .filter((row) => row.context !== 'list' && row.context !== 'draft')
       .map((row) => ({ ...row, value: values[row.id],
@@ -42,7 +44,7 @@ function setup() {
     reply(); send.mockClear();
   }
   openArea();
-  return { controller, state, area, send, status, announce, choose, confirm, reply, openArea, deny: () => { allowed = false; } };
+  return { controller, state, area, send, status, announce, choose, confirm, reply, openArea };
 }
 
 describe('ambiance field projections', () => {

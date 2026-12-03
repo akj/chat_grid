@@ -30,6 +30,11 @@ def position(client):
 
 
 async def send(world, actor, **packet):
+    if (
+        packet.get("type") in {"item_piano_note", "item_piano_recording"}
+        and actor.item_session is not None
+    ):
+        packet.setdefault("sessionId", actor.item_session.id)
     await world.server._handle_message(actor, json.dumps(packet))
 
 
@@ -75,7 +80,9 @@ async def test_remote_view_policy_and_permissions_belong_to_server(world):
     actor.permissions.clear()
     await world.server.delivery.send(
         actor,
-        AuthPermissionsPacket(type="auth_permissions", role="user", permissions=[]),
+        AuthPermissionsPacket(
+            type="auth_permissions", role="user", voiceSendAllowed=False
+        ),
     )
     assert actor.item_session is None
     assert (
@@ -167,9 +174,9 @@ async def test_piano_leaving_releases_peer_note_once_even_when_cleanup_reenters(
     piano = world.server.item_runtime.piano
     original = piano.release_client_item
 
-    async def cleanup(client, item_id):
+    async def cleanup(client, item_id, session_id):
         assert client.item_session is None
-        await original(client, item_id)
+        await original(client, item_id, session_id)
         # Finalizing a recording can publish the same item while this projector awaits.
         await world.server.delivery.send(
             client, ItemUpsertPacket(type="item_upsert", item=item)
@@ -184,7 +191,9 @@ async def test_piano_leaving_releases_peer_note_once_even_when_cleanup_reenters(
         actor.permissions.clear()
         await world.server.delivery.send(
             actor,
-            AuthPermissionsPacket(type="auth_permissions", role="user", permissions=[]),
+            AuthPermissionsPacket(
+                type="auth_permissions", role="user", voiceSendAllowed=False
+            ),
         )
     await world.server.delivery.send(actor, position(actor))
     assert wrapped.await_count == 1

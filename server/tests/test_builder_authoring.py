@@ -41,6 +41,43 @@ def field(result, key):
     return next(row for row in result.fields if row["id"] == key)
 
 
+async def test_door_list_and_wall_sections_follow_canonical_authoring_state(authoring):
+    world, actor, wall_id, _ = authoring
+    first = await request(world, actor, kind="wall", targetId=wall_id)
+    assert [row["id"] for row in first.entity["doorActions"]] == ["add"]
+    assert field(first, "soundTransmission")["section"] == "properties"
+    assert "section" not in field(first, "setStart")
+    wall = world.server.structure_service.structures[wall_id]
+    created = await request(
+        world,
+        actor,
+        kind="door",
+        action="create",
+        parentId=wall_id,
+        expectedRevision=first.revision,
+        value=wall.startX,
+    )
+    assert created.ok
+    current = await request(world, actor, kind="wall", targetId=wall_id)
+    assert [row["id"] for row in current.entity["doorActions"]] == [created.targetId]
+    assert current.entity["doorActions"][0]["label"].endswith("edge 1")
+    assert (
+        field(current, "delete")["confirmation"]
+        == f"Delete {wall.title} and its 1 attached doors?"
+    )
+    stale = await request(
+        world,
+        actor,
+        kind="door",
+        action="create",
+        parentId=wall_id,
+        expectedRevision=first.revision,
+        value=wall.startX,
+    )
+    assert not stale.ok
+    assert len(world.server.structure_service.structures[wall_id].doors) == 1
+
+
 async def edit(world, actor, prior, key, value=None, **values):
     return await request(
         world,

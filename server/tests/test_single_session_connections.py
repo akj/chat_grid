@@ -99,7 +99,9 @@ async def test_replacement_drains_state_drops_inventory_and_does_not_wait_for_ol
         )
         assert not old_socket.closed
         grid.transport.clear()
-        await packet(grid, old, type="chat_message", message="late message")
+        await packet(
+            grid, old, type="chat_submit", requestId="late", message="late message"
+        )
         await packet(grid, old, type="welcome_ready")
         await packet(grid, old, type="auth_logout")
         await grid.server.delivery.send(

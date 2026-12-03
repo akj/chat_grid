@@ -76,7 +76,7 @@ pub(super) fn rows(app: &App, screen: &Screen) -> Option<Vec<Row>> {
     if matches!(
         screen,
         Screen::BuilderPlatforms | Screen::BuilderPlatform { .. } | Screen::BuilderOptions { .. }
-    ) && !browser::permitted(&app.state, "world.platform.edit")
+    ) && !app.state.builder_category_available("platform")
     {
         return Some(vec![]);
     }
@@ -115,19 +115,7 @@ pub(super) fn rows(app: &App, screen: &Screen) -> Option<Vec<Row>> {
             let mut platforms = app.state.platforms.values().collect::<Vec<_>>();
             platforms.sort_by(|a, b| browser::compare_builder_sort_keys(a, b));
             for platform in platforms {
-                rows.push(browser::row(
-                    browser::text(platform, "id"),
-                    format!(
-                        "{}, {}, {} to {}, {}, elevation {}",
-                        browser::text(platform, "name"),
-                        platform["startX"],
-                        platform["startY"],
-                        platform["endX"],
-                        platform["endY"],
-                        platform["z"]
-                    ),
-                    "Enter edits this platform.",
-                ));
+                rows.push(browser::builder_list_row(platform));
             }
             Some(rows)
         }
@@ -207,6 +195,24 @@ pub(super) fn rows(app: &App, screen: &Screen) -> Option<Vec<Row>> {
     }
 }
 
+impl Screen {
+    pub(super) fn builder_category(&self) -> Option<&'static str> {
+        match self {
+            Self::BuilderPlatforms | Self::BuilderPlatform { .. } | Self::BuilderOptions { .. } => {
+                Some("platform")
+            }
+            Self::BuilderRegions | Self::BuilderRegion { .. } => Some("region"),
+            Self::BuilderTravelators | Self::BuilderTravelator | Self::TravelatorOptions { .. } => {
+                Some("travelator")
+            }
+            Self::Checkpoints(_) => Some("checkpoints"),
+            screen => {
+                super::entity_builder::screen_category(screen).map(|kind| kind.category_key())
+            }
+        }
+    }
+}
+
 impl App {
     pub(super) fn navigation_rows(&self, screen: &Screen) -> Vec<Row> {
         super::entity_builder::rows(self, screen)
@@ -217,13 +223,6 @@ impl App {
     }
 
     pub(super) fn open_builder(&mut self) {
-        if catalog(self).is_empty() && super::checkpoints::Page::Home.rows(&self.state).is_empty() {
-            self.say(
-                "This grid needs an update to provide the shared World Builder controls.",
-                true,
-            );
-            return;
-        }
         self.open_screen(Screen::Builder);
     }
 
@@ -277,8 +276,8 @@ impl App {
                 } else if selected == "delete" {
                     if let Some(id) = id {
                         self.request_dialog(dialogs::Request::Confirm {
-                            title: "Delete platform?".into(),
-                            message: "Delete this platform?".into(),
+                            title: browser::text(&descriptor(self, selected), "label").into(),
+                            message: browser::text(&descriptor(self, selected), "confirmation").into(),
                             packet: json!({"type":"platform_delete","platformId":id,"expectedRevision":current(self).map(|p| p["editor"]["revision"].clone())}),
                             close: true,
                         });
@@ -371,7 +370,7 @@ impl App {
     }
 
     pub(super) fn set_builder_property(&mut self, key: &str, value: Value) {
-        if !browser::permitted(&self.state, "world.platform.edit") {
+        if !self.state.builder_category_available("platform") {
             self.say("Platform editing permission required.", true);
             return;
         }
@@ -401,8 +400,7 @@ impl App {
     }
 
     fn set_builder_operation(&mut self, key: &str, operation: browser::PropertyKey) {
-        if !browser::permitted(&self.state, "world.platform.edit") || self.builder.pending.is_some()
-        {
+        if !self.state.builder_category_available("platform") || self.builder.pending.is_some() {
             return;
         }
         let Screen::BuilderPlatform { id: Some(id) } = &self.screen else {

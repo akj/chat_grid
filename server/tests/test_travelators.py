@@ -7,9 +7,11 @@ from pydantic import ValidationError
 
 from app.config import RateLimitsConfigSection
 from app.builder_list import sort_key
+from app.travelator_authoring import revision
 from app.models import (
     Travelator,
     TravelatorActionResultPacket,
+    TravelatorAuthoringResultPacket,
     TravelatorAddPacket,
     TravelatorUpdatePacket,
     TravelatorUpsertPacket,
@@ -102,23 +104,38 @@ async def test_authorized_mutations_and_public_hydration(world):
     )
     public_belt = public_world(world.server)["travelators"][0]
     assert {
-        key: value for key, value in public_belt.items() if key != "sortKey"
-    } == belt.model_dump(exclude={"sortKey"})
+        key: value
+        for key, value in public_belt.items()
+        if key not in {"sortKey", "listEntry"}
+    } == belt.model_dump(exclude={"sortKey", "listEntry"})
     assert public_belt["sortKey"] == sort_key(belt.floorZ, belt.name, belt.id)
     assert "sortKey" not in world.server.travelator_service.dump_state()[0]
     await world.server._handle_message(
         builder,
         json.dumps(
             {
-                "type": "travelator_update",
+                "type": "travelator_authoring",
+                "action": "set",
+                "requestId": "speed",
                 "travelatorId": belt.id,
-                "secondsPerSquare": 1,
+                "expectedRevision": revision(belt),
+                "field": "secondsPerSquare",
+                "value": 1,
             }
         ),
     )
     assert world.server.travelator_service.travelators[belt.id].secondsPerSquare == 1
     await world.server._handle_message(
-        builder, json.dumps({"type": "travelator_delete", "travelatorId": belt.id})
+        builder,
+        json.dumps(
+            {
+                "type": "travelator_delete",
+                "travelatorId": belt.id,
+                "expectedRevision": revision(
+                    world.server.travelator_service.travelators[belt.id]
+                ),
+            }
+        ),
     )
     assert not world.server.travelator_service.travelators
 
@@ -133,18 +150,35 @@ async def test_arrow_updates_use_a_separate_budget_from_creation(
     monkeypatch.setattr(world.server.item_service, "now_ms", lambda: 1000)
     builder = world.join("builder")
 
-    async def submit(packet):
-        await world.server._handle_message(builder, json.dumps(packet))
+    await world.server._handle_message(
+        builder, json.dumps({"type": "travelator_add", **geometry()})
+    )
+    created = world.transport.last_packet_of_type(builder, TravelatorActionResultPacket)
+    assert created.ok
+
+    async def move_end(end_x, request):
+        belt = world.server.travelator_service.travelators[created.travelatorId]
+        await world.server._handle_message(
+            builder,
+            json.dumps(
+                dict(
+                    type="travelator_authoring",
+                    action="set",
+                    travelatorId=belt.id,
+                    requestId=request,
+                    field="setEnd",
+                    value=end_x,
+                    expectedRevision=revision(belt),
+                )
+            ),
+        )
         return world.transport.last_packet_of_type(
-            builder, TravelatorActionResultPacket
+            builder, TravelatorAuthoringResultPacket
         )
 
-    created = await submit({"type": "travelator_add", **geometry()})
-    assert created.ok
-    update = {"type": "travelator_update", "travelatorId": created.travelatorId}
     for end_x in (5, 6):
-        assert (await submit({**update, "endX": end_x})).ok
-    rejected = await submit({**update, "endX": 7, "requestId": "last"})
+        assert (await move_end(end_x, str(end_x))).ok
+    rejected = await move_end(7, "last")
     assert not rejected.ok and rejected.requestId == "last"
     assert world.server.travelator_service.travelators[created.travelatorId].endX == 6
 

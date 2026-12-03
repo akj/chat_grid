@@ -5,7 +5,8 @@ import {
   type SpatialTransmissionResolver,
 } from './audioEngine';
 
-export const WORLD_FOOTSTEP_GAIN = 0.7;
+import motionAudio from '../../../server/app/motion_audio.json';
+export const WORLD_FOOTSTEP_GAIN = motionAudio.gain;
 
 export type WorldSoundSource = SpatialAudioPosition & {
   itemId?: string;

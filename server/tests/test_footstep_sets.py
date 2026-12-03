@@ -4,6 +4,7 @@ import json
 
 import pytest
 
+from app.builder_authoring import revision
 from app.footstep_sets import discover_footstep_sets
 from app.models import PlatformActionResultPacket
 from app.platform_service import PlatformError, PlatformService
@@ -74,7 +75,13 @@ async def test_platform_footsteps_validate_live_packets_and_survive_checkpoint(
     await server._handle_message(
         actor,
         json.dumps(
-            {"type": "platform_update", "platformId": "ground", "footstepSet": "wood"}
+            dict(
+                type="platform_update",
+                platformId="ground",
+                field="footstepSet",
+                value="wood",
+                expectedRevision=revision(server.platform_service.platforms["ground"]),
+            )
         ),
     )
     assert world.transport.last_packet_of_type(actor, PlatformActionResultPacket).ok

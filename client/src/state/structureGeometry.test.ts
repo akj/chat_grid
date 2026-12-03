@@ -1,9 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { WallStructure } from './gameState';
 import {
-  adjacentWallDescriptions,
   wallContainsEdge,
-  wallEdgeAnchor,
   wallTransmissionBetween,
   wallAcousticMixBetween,
 } from './structureGeometry';
@@ -52,18 +50,6 @@ describe('wall structure geometry', () => {
     expect(wallContainsEdge(run, 'horizontal', 2, 3)).toBe(true);
     expect(wallContainsEdge(run, 'horizontal', 4, 3)).toBe(true);
     expect(wallContainsEdge(run, 'horizontal', 5, 3)).toBe(false);
-  });
-
-  it('reports inclusive first and last occupied edge anchors', () => {
-    expect(wallEdgeAnchor(wall({ length: 1 }), 'end')).toEqual([2, 3, 0]);
-    expect(wallEdgeAnchor(wall({ length: 3 }), 'end')).toEqual([4, 3, 0]);
-    expect(wallEdgeAnchor(wall({ orientation: 'vertical', length: 2 }), 'end')).toEqual([2, 4, 0]);
-  });
-
-  it('describes walls bordering a cell for accessible inspection', () => {
-    const north = wall({ id: 'north', startX: 4, startY: 5, length: 1 });
-    const east = wall({ id: 'east', title: 'Curtain', startX: 5, startY: 4, orientation: 'vertical', length: 1 });
-    expect(adjacentWallDescriptions([north, east], 4, 4, 0)).toEqual(['Wall north', 'Curtain east']);
   });
 
   it('multiplies every transmission crossed by an audio ray', () => {

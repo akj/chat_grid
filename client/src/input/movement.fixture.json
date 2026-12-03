@@ -1,0 +1,10 @@
+[
+  { "keys": ["ArrowUp", "ArrowRight"], "dx": 1, "dy": 1 },
+  { "keys": ["KeyW", "ArrowRight"], "dx": 1, "dy": 1 },
+  { "keys": ["ArrowUp", "KeyW"], "dx": 0, "dy": 1 },
+  { "keys": ["ArrowUp", "ArrowDown"], "dx": 0, "dy": 0 },
+  { "keys": ["KeyW", "KeyS"], "dx": 0, "dy": 0 },
+  { "keys": ["ArrowUp", "KeyS", "ArrowLeft", "KeyD"], "dx": 0, "dy": 0 },
+  { "keys": ["ArrowDown", "ArrowLeft"], "dx": -1, "dy": -1 },
+  { "keys": [], "dx": 0, "dy": 0 }
+]

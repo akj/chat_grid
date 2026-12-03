@@ -21,6 +21,7 @@
   },
   {
     "id": "title",
+    "minLength": 1,
     "label": "Name",
     "tooltip": "Set the name of this door.",
     "valueType": "text",

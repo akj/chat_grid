@@ -22,6 +22,13 @@ impl Kind {
             Self::Ambiance => "ambiance",
         }
     }
+    pub(super) fn category_key(self) -> &'static str {
+        if self == Self::Door {
+            "wall"
+        } else {
+            self.key()
+        }
+    }
     pub(super) fn title(self) -> &'static str {
         match self {
             Self::Wall => "Walls",
@@ -41,12 +48,14 @@ enum Inspect {
     Edit,
     Parent,
     Placement,
+    Doors,
 }
 #[derive(Default)]
 pub(super) struct Editor {
     target: Option<Target>,
     projection: Value,
     pending: Option<Pending>,
+    entry_revision: Option<Value>,
     edits: VecDeque<Edit>,
     drafts: BTreeMap<(Target, String), String>,
     placements: BTreeMap<String, String>,
@@ -76,9 +85,26 @@ pub(super) enum Confirmation {
     ClearPin(Target),
 }
 
-fn allowed(app: &App) -> bool {
-    browser::permitted(&app.state, "world.structure.edit")
+fn allowed(app: &App, kind: Kind) -> bool {
+    app.state.builder_category_available(kind.category_key())
         && browser::server_supports(&app.state, "builder_authoring")
+}
+pub(super) fn screen_category(screen: &Screen) -> Option<Kind> {
+    match screen {
+        Screen::WorldObjects { kind }
+        | Screen::WorldObject {
+            target: Target { kind, .. },
+            ..
+        } => Some(*kind),
+        Screen::WorldOptions {
+            target: Some(target),
+            ..
+        } => Some(target.kind),
+        Screen::WallDoors { .. }
+        | Screen::WallPlacement
+        | Screen::WorldOptions { target: None, .. } => Some(Kind::Wall),
+        _ => None,
+    }
 }
 fn descriptor(app: &App, kind: Kind, key: &str) -> Value {
     builder::catalog_for(app, kind.key())
@@ -139,17 +165,8 @@ fn exists(app: &App, target: &Target) -> bool {
 }
 
 pub(super) fn rows(app: &App, screen: &Screen) -> Option<Vec<Row>> {
-    if !matches!(
-        screen,
-        Screen::WorldObjects { .. }
-            | Screen::WorldObject { .. }
-            | Screen::WallPlacement
-            | Screen::WorldOptions { .. }
-            | Screen::WallDoors { .. }
-    ) {
-        return None;
-    }
-    if !allowed(app) {
+    let category = screen_category(screen)?;
+    if !allowed(app, category) {
         return Some(vec![]);
     }
     Some(match screen {
@@ -171,55 +188,25 @@ pub(super) fn rows(app: &App, screen: &Screen) -> Option<Vec<Row>> {
                 Kind::Door => vec![],
             };
             objects.sort_by(|a, b| browser::compare_builder_sort_keys(a, b));
-            rows.extend(objects.into_iter().map(|entity| {
-                browser::row(
-                    browser::text(entity, "id"),
-                    if *kind == Kind::Wall {
-                        format!(
-                            "{}, {} at {}, {}, elevation {}, {} edges",
-                            browser::text(entity, "title"),
-                            browser::text(entity, "orientation"),
-                            entity["startX"],
-                            entity["startY"],
-                            entity["floorZ"],
-                            entity["length"]
-                        )
-                    } else {
-                        format!(
-                            "{}, {}, {} to {}, {}, elevation {}",
-                            browser::text(entity, "name"),
-                            entity["startX"],
-                            entity["startY"],
-                            entity["endX"],
-                            entity["endY"],
-                            entity["floorZ"]
-                        )
-                    },
-                    "Enter edits this object.",
-                )
-            }));
+            rows.extend(objects.into_iter().map(browser::builder_list_row));
             rows
         }
         Screen::WallDoors { wall_id } => {
             let Some(wall) = app.state.structures.get(wall_id) else {
                 return Some(vec![]);
             };
-            let add = descriptor(app, Kind::Door, "add");
-            let mut rows = vec![browser::row(
-                "add",
-                browser::text(&add, "label"),
-                browser::text(&add, "tooltip"),
-            )];
-            let mut doors = wall["doors"].as_array().cloned().unwrap_or_default();
-            doors.sort_by_key(|door| door["offset"].as_i64());
-            rows.extend(doors.iter().map(|door| {
-                browser::row(
-                    browser::text(door, "id"),
-                    format!("{}, edge {}", browser::text(door, "title"), door["offset"]),
-                    "Enter edits this door.",
-                )
-            }));
-            rows
+            wall["doorActions"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|entry| {
+                    browser::row(
+                        browser::text(entry, "id"),
+                        browser::text(entry, "label"),
+                        browser::text(entry, "tooltip"),
+                    )
+                })
+                .collect()
         }
         Screen::WallPlacement => ["type", "direction", "add"]
             .into_iter()
@@ -261,10 +248,7 @@ pub(super) fn rows(app: &App, screen: &Screen) -> Option<Vec<Row>> {
                     fields
                         .iter()
                         .filter(|row| {
-                            let property = matches!(
-                                browser::text(row, "id"),
-                                "soundTransmission" | "occlusionLowpassHz" | "contactSound"
-                            );
+                            let property = row["section"] == "properties";
                             target.kind != Kind::Wall || property == *properties
                         })
                         .map(|entry| {
@@ -297,7 +281,9 @@ pub(super) fn rows(app: &App, screen: &Screen) -> Option<Vec<Row>> {
                         .as_str()
                         .map(str::to_owned)
                         .unwrap_or_else(|| browser::value_label(option)),
-                    "Enter selects this value.",
+                    option["tooltip"]
+                        .as_str()
+                        .unwrap_or("Enter selects this value."),
                 )
             })
             .collect(),
@@ -307,17 +293,10 @@ pub(super) fn rows(app: &App, screen: &Screen) -> Option<Vec<Row>> {
 
 impl App {
     pub(super) fn entity_select(&mut self, screen: Screen, key: &str) -> bool {
-        if !matches!(
-            screen,
-            Screen::WorldObjects { .. }
-                | Screen::WorldObject { .. }
-                | Screen::WallPlacement
-                | Screen::WorldOptions { .. }
-                | Screen::WallDoors { .. }
-        ) {
+        let Some(category) = screen_category(&screen) else {
             return false;
-        }
-        if !allowed(self) {
+        };
+        if !allowed(self, category) {
             self.say(
                 "World Builder permission or a grid update is required.",
                 true,
@@ -400,19 +379,21 @@ impl App {
             }
             Screen::WorldObject { target, properties } => {
                 let entry = field(self, key);
+                self.entity_builder.entry_revision =
+                    self.entity_builder.projection.get("revision").cloned();
                 match key {
                     "properties" => self.open_screen(Screen::WorldObject {
                         target,
                         properties: true,
                     }),
-                    "doors" => self.open_screen(Screen::WallDoors { wall_id: target.id }),
+                    "doors" => self.inspect_entity(target, Inspect::Doors),
                     "delete" => {
                         let packet = match target.kind {
                             Kind::Wall => {
-                                json!({"type":"structure_delete","structureId":target.id})
+                                json!({"type":"structure_delete","structureId":target.id,"expectedRevision":self.entity_builder.projection["revision"]})
                             }
                             Kind::Ambiance => {
-                                json!({"type":"ambiance_delete","ambianceId":target.id})
+                                json!({"type":"ambiance_delete","ambianceId":target.id,"expectedRevision":self.entity_builder.projection["revision"]})
                             }
                             Kind::Door => {
                                 json!({"type":"door_action","action":"remove","structureId":target.parent,"doorId":target.id,"revision":self.entity_builder.projection["entity"]["revision"]})
@@ -420,7 +401,7 @@ impl App {
                         };
                         self.request_dialog(dialogs::Request::EntityConfirmation {
                             title: browser::text(&entry, "label").into(),
-                            message: "Delete this object?".into(),
+                            message: browser::text(&entry, "confirmation").into(),
                             packet,
                             operation: Confirmation::Delete(target),
                         });
@@ -430,7 +411,7 @@ impl App {
                         let packet = self.entity_field_packet(&target, key, Value::Null);
                         self.request_dialog(dialogs::Request::EntityConfirmation {
                             title: "Clear PIN?".into(),
-                            message: "Remove this PIN and disable the keypad?".into(),
+                            message: browser::text(&entry, "confirmation").into(),
                             packet,
                             operation: Confirmation::ClearPin(target),
                         });
@@ -532,7 +513,14 @@ impl App {
         raw: Option<String>,
         feedback: UiCue,
     ) {
-        if !allowed(self) {
+        let category = match &operation {
+            Operation::Inspect(target, _)
+            | Operation::Field(target, _)
+            | Operation::Delete(target) => target.kind,
+            Operation::Add(kind) => *kind,
+            Operation::DoorCreate(_) => Kind::Wall,
+        };
+        if !allowed(self, category) {
             return;
         }
         let id = self.next_request_id("world-editor");
@@ -585,6 +573,7 @@ impl App {
         }
     }
     pub(super) fn adjust_entity(&mut self, delta: browser::PropertyKey) {
+        self.entity_builder.entry_revision = None;
         let Some(key) = self.menu.selected() else {
             return;
         };
@@ -644,6 +633,9 @@ impl App {
                 return;
             }
             let mut packet = self.entity_field_packet(&target, &key, value);
+            if let Some(revision) = self.entity_builder.entry_revision.take() {
+                packet["expectedRevision"] = revision;
+            }
             if let Some(operation) = operation {
                 packet["operation"] = json!(operation);
                 packet.as_object_mut().unwrap().remove("value");
@@ -658,6 +650,9 @@ impl App {
     }
     pub(super) fn send_entity_pin(&mut self, target: Target, pin: String) {
         let mut packet = self.entity_field_packet(&target, "pin", Value::Null);
+        if let Some(revision) = self.entity_builder.entry_revision.take() {
+            packet["expectedRevision"] = revision;
+        }
         packet["pin"] = json!(pin);
         self.send_entity(
             packet,
@@ -667,7 +662,7 @@ impl App {
         );
     }
     pub(super) fn entity_target_available(&self, target: &Target) -> bool {
-        allowed(self) && exists(self, target)
+        allowed(self, target.kind) && exists(self, target)
     }
     pub(super) fn cancel_entity_navigation(&mut self, next: &Screen) {
         if *next != self.screen {
@@ -724,6 +719,8 @@ impl App {
                         self.open_screen(object_screen(target));
                     } else if matches!(purpose, Inspect::Parent) {
                         self.open_screen_key(object_screen(target), "doors");
+                    } else if matches!(purpose, Inspect::Doors) {
+                        self.open_screen(Screen::WallDoors { wall_id: target.id });
                     } else {
                         let placement = &packet["placement"];
                         if placement["options"].as_array().is_none_or(Vec::is_empty) {
@@ -840,8 +837,31 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    use super::pin_setup_required;
+    use super::{Kind, Screen, Target, pin_setup_required};
     use serde_json::json;
+
+    #[test]
+    fn builder_options_keep_the_category_of_the_editor_that_opened_them() {
+        assert_eq!(Screen::WallPlacement.builder_category(), Some("wall"));
+        for (kind, category) in [
+            (None, "wall"),
+            (Some(Kind::Door), "wall"),
+            (Some(Kind::Ambiance), "ambiance"),
+        ] {
+            let screen = Screen::WorldOptions {
+                target: kind.map(|kind| Target {
+                    kind,
+                    id: "selected".into(),
+                    parent: None,
+                }),
+                key: "type".into(),
+                options: vec![],
+                properties: false,
+            };
+            assert_eq!(screen.builder_category(), Some(category));
+        }
+        assert_eq!(Screen::Grid.builder_category(), None);
+    }
 
     #[test]
     fn native_pin_prompt_follows_the_server_result_for_any_door_snapshot() {

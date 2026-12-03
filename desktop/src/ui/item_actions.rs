@@ -4,6 +4,7 @@ use quiet_list::Select;
 use serde_json::{Value, json};
 
 pub(super) enum Intent {
+    Map { x: i32, y: i32, z: i32 },
     Menu(String),
     Select(ItemPurpose),
     Perform(String, ItemPurpose),
@@ -38,11 +39,22 @@ fn matches_purpose(action: &str, purpose: ItemPurpose) -> bool {
         ItemPurpose::Use => action == "use",
         ItemPurpose::SecondaryUse => action == "secondary_use",
         ItemPurpose::Manage => matches!(action, "delete" | "duplicate" | "transfer" | "hand"),
-        ItemPurpose::Inspect => true,
+        ItemPurpose::Inspect => action == "inspect",
     }
 }
 
 impl App {
+    pub(super) fn request_map_items(&mut self, x: i32, y: i32, z: i32) {
+        let id = self.next_request_id("map-items");
+        if self.send(json!({"type":"item_actions","requestId":id,"position":[x,y,z]})) {
+            self.item_action_request = Some(Request {
+                id,
+                screen: self.screen.clone(),
+                generation: self.world_generation,
+                intent: Intent::Map { x, y, z },
+            });
+        }
+    }
     pub(super) fn request_item_actions(
         &mut self,
         item_id: Option<&str>,
@@ -91,6 +103,17 @@ impl App {
             }
         }
         match request.intent {
+            Intent::Map { x, y, z } => {
+                let screen = Screen::MapItems { x, y, z };
+                let rows = self.navigation_rows(&screen);
+                match rows.as_slice() {
+                    [] => {}
+                    [row] => self.open_screen(Screen::ItemActions {
+                        item_id: row.id.clone(),
+                    }),
+                    _ => self.open_screen(screen),
+                }
+            }
             Intent::RefreshEditor(item_id) => {
                 if !self
                     .state

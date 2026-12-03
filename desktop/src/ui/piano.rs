@@ -41,6 +41,13 @@ fn supported_control(row: &Value) -> bool {
         && row.get("unavailableMessage").is_none_or(Value::is_string)
 }
 
+fn preview_pitch(item: &Value, base: u8) -> Option<u8> {
+    item["pianoPitchMap"][usize::from(base)]
+        .as_u64()
+        .and_then(|pitch| u8::try_from(pitch).ok())
+        .filter(|pitch| *pitch <= 127)
+}
+
 impl App {
     pub(super) fn release_piano_keys(&mut self) {
         let Some(piano) = self.piano.as_mut() else {
@@ -49,7 +56,8 @@ impl App {
         let events = piano.keyboard.release_all();
         let sender = piano.sender_id.clone();
         let item = piano.item_id.clone();
-        self.piano_events(&sender, &item, events, true);
+        let session = piano.session_id.clone();
+        self.piano_events(&sender, &item, &session, events, true);
     }
 
     pub(super) fn stop_piano(&mut self, send: bool, announce: bool) {
@@ -59,13 +67,12 @@ impl App {
         self.piano_events(
             &piano.sender_id,
             &piano.item_id,
+            &piano.session_id,
             piano.keyboard.release_all(),
             send,
         );
         if send && !piano.session_id.is_empty() {
             self.send(json!({"type":"item_session_exit","itemId":piano.item_id,"sessionId":piano.session_id}));
-        } else if send {
-            self.send(json!({"type":"item_piano_recording", "itemId":piano.item_id, "action":"stop_demo"}));
         }
         if let Some(sounds) = &self.sounds {
             sounds.piano_stop_source(&piano.sender_id, &piano.item_id);
@@ -89,17 +96,25 @@ impl App {
             .or_else(|| self.state.player.as_ref().map(AudioPosition::from))
     }
 
-    fn piano_events(&self, sender: &str, item_id: &str, events: Vec<KeyEvent>, send: bool) {
+    fn piano_events(
+        &self,
+        sender: &str,
+        item_id: &str,
+        session_id: &str,
+        events: Vec<KeyEvent>,
+        send: bool,
+    ) {
         for event in events {
             if let Some(sounds) = &self.sounds {
                 if event.on {
                     if let Some(item) = self.state.items.get(item_id)
+                        && let Some(pitch) = preview_pitch(item, event.midi)
                         && let Some(position) = self.piano_position(item_id)
                         && let Some(note) = PianoNote::from_values(
                             sender,
                             item_id,
                             &event.key_id,
-                            event.midi,
+                            pitch,
                             &item["params"],
                             position,
                         )
@@ -111,7 +126,7 @@ impl App {
                 }
             }
             if send {
-                self.send(json!({"type":"item_piano_note","itemId":item_id,"keyId":event.key_id,"midi":event.midi,"on":event.on}));
+                self.send(json!({"type":"item_piano_note","sessionId":session_id,"itemId":item_id,"keyId":event.key_id,"midi":event.midi,"on":event.on}));
             }
         }
     }
@@ -131,7 +146,8 @@ impl App {
         let events = piano.keyboard.release(code, mono);
         let item = piano.item_id.clone();
         let sender = piano.sender_id.clone();
-        self.piano_events(&sender, &item, events, true);
+        let session = piano.session_id.clone();
+        self.piano_events(&sender, &item, &session, events, true);
     }
 
     pub(super) fn open_piano_commands(&mut self) {
@@ -146,9 +162,10 @@ impl App {
             controls: piano.controls.clone(),
         };
         let id = piano.item_id.clone();
+        let session_id = piano.session_id.clone();
         self.release_piano_keys();
         self.open_screen(screen);
-        self.send(json!({"type":"item_piano_recording","itemId":id,"action":"controls"}));
+        self.send(json!({"type":"item_piano_recording","itemId":id,"sessionId":session_id,"action":"controls"}));
     }
 
     pub(super) fn grid_context(&mut self) {
@@ -185,19 +202,18 @@ impl App {
         };
         let item_id = piano.item_id.clone();
         let sender = piano.sender_id.clone();
+        let session_id = piano.session_id.clone();
         match binding {
             Some(Binding::Note(midi)) => {
                 let Some(item) = self.state.items.get(&item_id) else {
                     self.stop_piano(false, false);
                     return true;
                 };
-                let octave = item["params"]["octave"].as_i64().unwrap_or(0);
-                let midi = (i64::from(midi) + octave * 12).clamp(0, 127) as u8;
                 let events =
                     piano
                         .keyboard
                         .press(code, midi, item["params"]["voiceMode"] == "mono");
-                self.piano_events(&sender, &item_id, events, true);
+                self.piano_events(&sender, &item_id, &session_id, events, true);
             }
             Some(Binding::Command(command))
                 if input::command_repeats(command) || piano.keyboard.press_command(code) =>
@@ -214,6 +230,7 @@ impl App {
             return;
         };
         let item_id = piano.item_id.clone();
+        let session_id = piano.session_id.clone();
         match command {
             "stopUseMode" => self.stop_piano(true, true),
             "openHelp" => {
@@ -241,7 +258,7 @@ impl App {
                 if let Some(actions) = control["recordingActions"].as_array() {
                     for action in actions {
                         self.send(
-                            json!({"type":"item_piano_recording","itemId":item_id,"action":action}),
+                            json!({"type":"item_piano_recording","itemId":item_id,"sessionId":session_id,"action":action}),
                         );
                     }
                 } else if let Some(field) = control["field"].as_str() {
@@ -346,6 +363,9 @@ impl App {
         if kind == "item_piano_status" {
             let item_id = packet["itemId"].as_str().unwrap_or_default();
             if packet["event"] == "use_mode_entered"
+                && packet["sessionId"]
+                    .as_str()
+                    .is_some_and(|id| !id.is_empty())
                 && let Some(player) = &self.state.player
             {
                 let sender_id = player.id.clone();
@@ -362,6 +382,7 @@ impl App {
             }
             if let Some(piano) = self.piano.as_mut()
                 && piano.item_id == item_id
+                && packet["sessionId"] == piano.session_id
             {
                 piano.controls = packet["controls"]
                     .as_array()
@@ -434,6 +455,17 @@ impl App {
 #[cfg(test)]
 mod control_tests {
     use super::*;
+    #[test]
+    fn local_preview_uses_grid_pitches_even_with_a_stale_octave() {
+        let pitches: Value = serde_json::from_str(include_str!(
+            "../../../client/src/items/types/piano/pitch-map.fixture.json"
+        ))
+        .unwrap();
+        let item = json!({"params":{"octave":-1},"pianoPitchMap":pitches});
+        assert_eq!(preview_pitch(&item, 60), Some(72));
+        assert_eq!(preview_pitch(&item, 127), Some(127));
+        assert_eq!(preview_pitch(&json!({"params":{"octave":1}}), 60), None);
+    }
 
     #[test]
     fn future_controls_cannot_submit_an_unrecognized_edit() {

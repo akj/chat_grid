@@ -19,7 +19,10 @@ function World-Row([string]$Prefix) {
     do {
         $list=World-Menu
         $items=$list.FindAll([Windows.Automation.TreeScope]::Children,[Windows.Automation.Condition]::TrueCondition)
-        foreach($item in $items) { if($item.Current.Name.StartsWith($Prefix,[StringComparison]::Ordinal)) { return $item } }
+        foreach ($item in $items) {
+            $name = $item.Current.Name
+            if ($name -and $name.StartsWith($Prefix, [StringComparison]::Ordinal)) { return $item }
+        }
         Start-Sleep -Milliseconds 50
     } while([DateTime]::UtcNow -lt $deadline)
     $labels=@($items | ForEach-Object {$_.Current.Name}) -join "; "

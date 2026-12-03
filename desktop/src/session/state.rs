@@ -19,22 +19,6 @@ pub struct Player {
     pub riding_travelator_id: Option<String>,
 }
 
-impl Player {
-    pub fn facing_direction(&self) -> &'static str {
-        match self.facing_deg {
-            0 => "north",
-            45 => "northeast",
-            90 => "east",
-            135 => "southeast",
-            180 => "south",
-            225 => "southwest",
-            270 => "west",
-            315 => "northwest",
-            _ => "unknown",
-        }
-    }
-}
-
 #[derive(Clone, Copy, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AuthPolicy {
@@ -62,14 +46,61 @@ pub struct SessionState {
     pub travelators: BTreeMap<String, Value>,
     pub welcome: Option<Value>,
     pub authenticated: bool,
-    pub permissions: Vec<String>,
+    pub voice_send_allowed: bool,
     pub admin_actions: Vec<Value>,
 }
 
 impl SessionState {
-    /// Use the current server-issued grants, including changes during a session.
-    pub fn permitted(&self, permission: &str) -> bool {
-        self.authenticated && self.permissions.iter().any(|grant| grant == permission)
+    /// Spoken compass name supplied by this grid for the confirmed numeric bearing.
+    pub fn facing_label(&self) -> Option<&str> {
+        let heading = self.player.as_ref()?.facing_deg.to_string();
+        self.welcome.as_ref()?["uiDefinitions"]["facingLabels"][heading].as_str()
+    }
+
+    /// A missing command or grant cannot open a server-backed session control.
+    pub fn command_denial(&self, id: &str) -> Option<&str> {
+        // The disconnected window still exposes its local playback settings and help.
+        if self.welcome.is_none()
+            && matches!(
+                id,
+                "toggleVoiceLayer"
+                    | "toggleItemLayer"
+                    | "toggleMediaLayer"
+                    | "toggleWorldLayer"
+                    | "masterVolumeUp"
+                    | "masterVolumeDown"
+                    | "toggleOutputMode"
+                    | "toggleHrtf"
+                    | "openEffectSelect"
+                    | "effectValueUp"
+                    | "effectValueDown"
+                    | "openHelp"
+                    | "escape"
+                    | "chatPrev"
+                    | "chatNext"
+                    | "chatFirst"
+                    | "chatLast"
+            )
+        {
+            return None;
+        }
+        match self
+            .welcome
+            .as_ref()
+            .map(|w| &w["uiDefinitions"]["commandAccess"][id])
+        {
+            Some(Value::Bool(true)) => None,
+            Some(Value::String(reason)) => Some(reason),
+            _ => Some("This command is unavailable on this grid."),
+        }
+    }
+
+    /// Return whether the current server projection offers a builder category.
+    pub fn builder_category_available(&self, category: &str) -> bool {
+        self.welcome
+            .as_ref()
+            .and_then(|welcome| welcome["uiDefinitions"]["builderCatalog"]["root"].as_array())
+            .is_some_and(|entries| entries.iter().any(|entry| entry["id"] == category))
     }
 
     pub fn apply(&mut self, packet: &Value) -> Result<(), String> {
@@ -112,7 +143,8 @@ impl SessionState {
                         .cloned()
                         .unwrap_or_default();
                     self.authenticated = packet["auth"]["authenticated"].as_bool().unwrap_or(true);
-                    self.permissions = permissions(&packet["auth"]);
+                    self.voice_send_allowed =
+                        self.authenticated && packet["auth"]["voiceSendAllowed"] == true;
                     self.welcome = Some(packet.clone());
                 }
             }
@@ -122,7 +154,7 @@ impl SessionState {
             }
             "auth_result" => {
                 self.authenticated = packet["ok"].as_bool().unwrap_or(false);
-                self.permissions = permissions(packet);
+                self.voice_send_allowed = self.authenticated && packet["voiceSendAllowed"] == true;
                 self.admin_actions = if self.authenticated {
                     packet["adminMenuActions"]
                         .as_array()
@@ -136,6 +168,10 @@ impl SessionState {
                 self.door_actions = packet["targets"].as_array().cloned().unwrap_or_default();
             }
             "auth_permissions" => {
+                if let Some(welcome) = self.welcome.as_mut() {
+                    welcome["uiDefinitions"]["commandAccess"] = packet["commandAccess"].clone();
+                    welcome["uiDefinitions"]["checkpointUi"] = packet["checkpointUi"].clone();
+                }
                 if packet["userActions"].is_array()
                     && let Some(welcome) = self.welcome.as_mut()
                 {
@@ -147,7 +183,7 @@ impl SessionState {
                     welcome["uiDefinitions"]["builderCatalog"]["root"] =
                         packet["builderMenu"].clone();
                 }
-                self.permissions = permissions(packet);
+                self.voice_send_allowed = self.authenticated && packet["voiceSendAllowed"] == true;
                 self.admin_actions = if self.authenticated {
                     packet["adminMenuActions"]
                         .as_array()
@@ -156,6 +192,18 @@ impl SessionState {
                 } else {
                     Vec::new()
                 };
+            }
+            "command_access" => {
+                if let Some(welcome) = self.welcome.as_mut() {
+                    welcome["uiDefinitions"]["commandAccess"] = packet["commandAccess"].clone();
+                }
+            }
+            "checkpoint_result" => {
+                if packet["checkpointUi"].is_object()
+                    && let Some(welcome) = self.welcome.as_mut()
+                {
+                    welcome["uiDefinitions"]["checkpointUi"] = packet["checkpointUi"].clone();
+                }
             }
             "update_position" | "teleport_complete" => {
                 let id = packet["id"].as_str().ok_or("Position has no player ID.")?;
@@ -222,16 +270,6 @@ impl SessionState {
     }
 }
 
-fn permissions(packet: &Value) -> Vec<String> {
-    packet["permissions"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .map(str::to_owned)
-        .collect()
-}
-
 fn upsert(map: &mut BTreeMap<String, Value>, value: &Value) -> Result<(), String> {
     let id = value["id"].as_str().ok_or("Server entity has no ID.")?;
     map.insert(id.to_owned(), value.clone());
@@ -250,15 +288,108 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn heading_uses_the_label_for_the_confirmed_bearing() {
+        let mut state = SessionState::default();
+        state.apply(&json!({"type":"welcome","player":{"id":"self","x":0,"y":0,"z":0,"facingDeg":90,"acousticZoneId":"floor:0"},"uiDefinitions":{"facingLabels":{"90":"sunrise"}}})).unwrap();
+        assert_eq!(state.facing_label(), Some("sunrise"));
+        state.apply(&json!({"type":"update_position","id":"self","x":0,"y":0,"z":0,"facingDeg":135,"acousticZoneId":"floor:0"})).unwrap();
+        assert_eq!(state.facing_label(), None);
+    }
+
+    #[test]
+    fn command_grants_follow_welcome_quota_and_permission_updates() {
+        let cases: Value = serde_json::from_str(include_str!(
+            "../../../client/src/input/commandAccess.fixture.json"
+        ))
+        .unwrap();
+        let mut state = SessionState::default();
+        assert_eq!(state.command_denial("toggleItemLayer"), None);
+        assert!(state.command_denial("addItem").is_some());
+        state
+            .apply(&json!({"type":"welcome",
+            "player":{"id":"me","x":0,"y":0,"z":0,"facingDeg":0,"acousticZoneId":"floor:0"},
+            "uiDefinitions":{"commandAccess":cases["granted"]}}))
+            .unwrap();
+        assert_eq!(state.command_denial("addItem"), None);
+        for (kind, case) in [
+            ("command_access", "atQuota"),
+            ("auth_permissions", "revoked"),
+        ] {
+            state
+                .apply(&json!({"type":kind,"permissions":[],"commandAccess":cases[case]}))
+                .unwrap();
+            assert_eq!(
+                state.command_denial("addItem"),
+                cases[case]["addItem"].as_str()
+            );
+            assert_eq!(state.command_denial("turnLeft"), None);
+            assert!(state.command_denial("missing").is_some());
+        }
+    }
+
+    #[test]
+    fn builder_categories_follow_projected_root_across_auth_updates() {
+        let cases: Value = serde_json::from_str(include_str!(
+            "../../../client/src/input/builderAccess.fixture.json"
+        ))
+        .unwrap();
+        let mut state = SessionState::default();
+        state
+            .apply(&json!({
+                "type": "welcome",
+                "player": {"id":"me","x":0,"y":0,"z":0,"facingDeg":0,"acousticZoneId":"floor:0"},
+                "auth": {"authenticated":true,"permissions":["world.structure.edit"]},
+                "uiDefinitions": {"builderCatalog": {"root": cases["platformOnly"]}}
+            }))
+            .unwrap();
+        assert!(state.builder_category_available("platform"));
+        assert!(!state.builder_category_available("wall"));
+        assert_eq!(
+            state.welcome.as_ref().unwrap()["uiDefinitions"]["builderCatalog"]["root"],
+            cases["platformOnly"]
+        );
+
+        state
+            .apply(&json!({
+                "type":"auth_permissions",
+                "permissions":[],
+                "builderMenu":cases["structure"],
+                "commandAccess":{}
+            }))
+            .unwrap();
+        assert!(!state.builder_category_available("platform"));
+        assert!(state.builder_category_available("wall"));
+        assert_eq!(
+            state.welcome.as_ref().unwrap()["uiDefinitions"]["builderCatalog"]["root"],
+            cases["structure"]
+        );
+
+        state
+            .apply(&json!({
+                "type":"auth_permissions",
+                "permissions":["world.structure.edit","world.platform.edit"],
+                "builderMenu":cases["revoked"],
+                "commandAccess":{}
+            }))
+            .unwrap();
+        assert!(!state.builder_category_available("platform"));
+        assert!(!state.builder_category_available("wall"));
+        assert_eq!(
+            state.welcome.as_ref().unwrap()["uiDefinitions"]["builderCatalog"]["root"],
+            cases["revoked"]
+        );
+    }
+
+    #[test]
     fn replacement_clears_identity_permissions_and_every_world_projection() {
         let mut state = SessionState::default();
-        state.apply(&json!({"type":"welcome","player":{"id":"self","x":0,"y":0,"z":0,"facingDeg":0,"acousticZoneId":"floor:0"},"auth":{"authenticated":true,"permissions":["voice.send"]},"users":[{"id":"peer"}],"items":[{"id":"item"}],"platforms":[{"id":"platform"}],"structures":[{"id":"wall"}],"ambiances":[{"id":"ambiance"}],"regions":[{"id":"region"}],"travelators":[{"id":"belt"}]})).unwrap();
+        state.apply(&json!({"type":"welcome","player":{"id":"self","x":0,"y":0,"z":0,"facingDeg":0,"acousticZoneId":"floor:0"},"auth":{"authenticated":true,"voiceSendAllowed":true},"users":[{"id":"peer"}],"items":[{"id":"item"}],"platforms":[{"id":"platform"}],"structures":[{"id":"wall"}],"ambiances":[{"id":"ambiance"}],"regions":[{"id":"region"}],"travelators":[{"id":"belt"}]})).unwrap();
         state
             .apply(&json!({"type":"session_replaced","message":"Signed out."}))
             .unwrap();
         assert!(!state.authenticated);
         assert!(state.player.is_none());
-        assert!(state.permissions.is_empty());
+        assert!(!state.voice_send_allowed);
         assert!(state.admin_actions.is_empty());
         assert!(state.welcome.is_none());
         for map in [

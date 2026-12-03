@@ -3,27 +3,32 @@ import { describe, expect, it, vi } from 'vitest';
 import { createInitialState, type StructurePreset } from '../state/gameState';
 import type { BuilderAuthoring, IncomingMessage, OutgoingMessage } from '../network/protocol';
 import { createWorldBuilderController } from './worldBuilderController';
+import { createOptionSelector } from './optionSelector';
 import type { ProjectedBuilderField } from './builderFieldSession';
+import access from './builderAccess.fixture.json';
+import presentation from './builderPresentation.fixture.json';
 
 const brick: StructurePreset = { id: 'brick', title: 'Brick', movementBlocked: true,
   soundTransmission: 0, occlusionLowpassHz: 800, height: 40, contactSound: '/sounds/wall.ogg' };
 
 function setup() {
   const state = createInitialState();
-  state.builderCatalog.root = JSON.parse(readFileSync(new URL('../../../server/app/builder_menu.json', import.meta.url), 'utf8'));
+  state.builderCatalog.root = access.structure;
   state.serverCapabilities = ['builder_action_ids', 'builder_authoring'];
   state.builderCatalog.wall = JSON.parse(readFileSync(new URL('../../../server/app/builder_fields/wall.json', import.meta.url), 'utf8'));
   state.builderCatalog.wall.find((row) => row.id === 'type')!.options = [{ id: 'brick', label: 'Brick' }, { id: 'glass', label: 'Glass' }];
   state.structures.set('wall', { ...brick, id: 'wall', preset: 'brick', floorZ: 40,
-    startX: 4, startY: 5, length: 2, orientation: 'horizontal' });
+    startX: 4, startY: 5, length: 2, orientation: 'horizontal',
+    listEntry: presentation.find((entry) => entry.kind === 'wall')!.listEntry });
   const send = vi.fn<(packet: OutgoingMessage) => void>();
   const status = vi.fn();
   const announce = vi.fn();
-  const choose = vi.fn();
+  const selector = createOptionSelector({ state, announceMenuEntry: announce, updateStatus: status, blip: vi.fn(), cancel: vi.fn() });
+  const choose = vi.fn(selector.open);
   const confirm = vi.fn();
-  const controller = createWorldBuilderController({ state, send, hasPermission: () => true,
+  const controller = createWorldBuilderController({ state, send,
     updateStatus: status, announceMenuEntry: announce, blip: vi.fn(), confirm: vi.fn(), cancel: vi.fn(),
-    applyTextInputEdit: vi.fn(), setReplaceTextOnNextType: vi.fn(), openOptionSelector: choose, openConfirmation: confirm });
+    applyTextInputEdit: vi.fn(), setReplaceTextOnNextType: vi.fn(), openOptionSelector: choose, closeOptionSelector: selector.close, openConfirmation: confirm });
   controller.setPresets([brick]);
   let revision = 0;
   function reply(ok = true, message = '', overrides: Partial<IncomingMessage & { type: 'builder_authoring_result' }> = {}) {
@@ -49,10 +54,69 @@ function setup() {
     reply(); send.mockClear();
   }
   openWall();
-  return { controller, state, send, status, announce, choose, confirm, reply, openWall };
+  return { controller, state, send, status, announce, choose, selector, confirm, reply, openWall };
 }
 
 describe('wall field projections', () => {
+  it('keeps a type choice bound to the revision shown before a refresh', () => {
+    const test = setup();
+    test.controller.handleWallActions('Enter', 'Enter');
+    const choice = test.choose.mock.lastCall![0];
+    test.controller.reconcileWalls();
+    test.reply();
+    choice.onSelect('glass');
+    expect(test.send.mock.lastCall![0]).toMatchObject({ field: 'type', value: 'glass', expectedRevision: '1' });
+  });
+
+  it('keeps typed property entry bound to the revision shown before a refresh', () => {
+    const test = setup();
+    for (let index = 0; index < 5; index++) test.controller.handleWallActions('ArrowDown', 'ArrowDown');
+    test.controller.handleWallActions('Enter', 'Enter');
+    test.controller.handlePropertyList('Enter', 'Enter');
+    test.state.nicknameInput = '0.35';
+    test.controller.reconcileWalls();
+    test.reply();
+    test.controller.handlePropertyEdit('Enter', 'Enter');
+    expect(test.send.mock.lastCall![0]).toMatchObject({ field: 'soundTransmission', value: 0.35, expectedRevision: '1' });
+  });
+
+  it('withdraws the open wall choice when the grid removes the category', () => {
+    const test = setup();
+    test.controller.handleWallActions('Enter', 'Enter');
+    expect(test.state.mode).toBe('optionSelect');
+    test.state.builderCatalog.root = access.platformOnly;
+    test.controller.reconcileAccess();
+    expect(test.state.mode).toBe('normal');
+    test.selector.handleInput('Enter', 'Enter');
+    expect(test.send).not.toHaveBeenCalled();
+  });
+
+  it('leaves a newer unrelated choice open when wall access changes', () => {
+    const test = setup();
+    test.controller.handleWallActions('Enter', 'Enter');
+    const selected = vi.fn();
+    test.selector.open({ title: 'Audio device', options: [{id: 'headphones', label: 'Headphones'}], onSelect: selected, onCancel: vi.fn() });
+    test.state.builderCatalog.root = access.revoked;
+    test.controller.reconcileAccess();
+    expect(test.state.mode).toBe('optionSelect');
+    test.selector.handleInput('Enter', 'Enter');
+    expect(selected).toHaveBeenCalledWith('headphones');
+    expect(test.send).not.toHaveBeenCalled();
+  });
+
+  it('drops a late wall inspect after projected access is revoked', () => {
+    const test = setup();
+    test.controller.handleWallActions('Escape', 'Escape');
+    test.controller.handleWallList('Enter', 'Enter');
+    const pending = test.send.mock.lastCall![0] as BuilderAuthoring;
+    test.state.builderCatalog.root = [];
+    test.controller.reconcileAccess();
+    expect(test.state.mode).toBe('normal');
+    expect(test.controller.handleAuthoringResult({ type: 'builder_authoring_result', requestId: pending.requestId,
+      kind: 'wall', action: 'inspect', ok: true, message: '', targetId: 'wall', revision: 'late' })).toBe(false);
+    expect(test.state.mode).toBe('normal');
+  });
+
   it('keeps Add wall first, lists every elevation, and preserves list focus', () => {
     const test = setup();
     test.controller.handleWallActions('Escape', 'Escape');

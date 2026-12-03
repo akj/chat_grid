@@ -4,7 +4,9 @@ import json
 
 import pytest
 
+from app.builder_authoring import revision
 from app.models import (
+    BuilderAuthoringResultPacket,
     AmbianceActionResultPacket,
     RegionActionResultPacket,
     StructureActionResultPacket,
@@ -44,34 +46,61 @@ async def test_all_builder_mutations_echo_their_request_id(make_world, tmp_path,
         await world.server._handle_message(
             actor, json.dumps({**packet, "requestId": tag})
         )
-        result = world.transport.last_packet_of_type(actor, RESULTS[kind])
-        assert result.requestId == tag
-        assert result.ok, result.message
+        reply_type = (
+            BuilderAuthoringResultPacket
+            if packet["type"] == "builder_authoring"
+            else RESULTS[kind]
+        )
+        result = world.transport.last_packet_of_type(actor, reply_type)
+        assert result.requestId == tag and result.ok, result.message
         return result
 
     added = await send(create(kind), "create")
     id_key = "structureId" if kind == "structure" else f"{kind}Id"
     entity_id = getattr(added, id_key)
-    if kind == "structure":
-        packets = [
-            {"type": "structure_resize_wall", "endpoint": "end", "delta": 1},
-            {"type": "structure_slide_wall", "delta": 1},
-            {"type": "structure_rotate_wall", "orientation": "vertical"},
-            {"type": "structure_update_wall", "soundTransmission": 0.5},
-            {"type": "structure_delete"},
-        ]
-    else:
-        packets = [
-            {"type": f"{kind}_resize", "edge": "east", "delta": 1},
-            {"type": f"{kind}_slide", "axis": "x", "delta": 1},
+    entities = {
+        "structure": world.server.structure_service.structures,
+        "ambiance": world.server.ambiance_service.ambiances,
+        "region": world.server.region_service.regions,
+    }[kind]
+    fields = {
+        "structure": [
+            ("setEnd", 6),
+            ("slide", 6),
+            ("orientation", "vertical"),
+            ("soundTransmission", 0.5),
+        ],
+        "ambiance": [("endX", 6), ("slideX", 5), ("volume", 30)],
+        "region": [("endX", 6), ("slideX", 5), ("name", "Studio")],
+    }
+    for field, value in fields[kind]:
+        intent = (
+            dict(type="region_update", regionId=entity_id)
+            if kind == "region"
+            else dict(
+                type="builder_authoring",
+                kind="wall" if kind == "structure" else kind,
+                action="set",
+                targetId=entity_id,
+            )
+        )
+        await send(
             {
-                "type": f"{kind}_update",
-                **({"volume": 30} if kind == "ambiance" else {"name": "Studio"}),
+                **intent,
+                "field": field,
+                "value": value,
+                "expectedRevision": revision(entities[entity_id]),
             },
-            {"type": f"{kind}_delete"},
-        ]
-    for index, packet in enumerate(packets):
-        await send({**packet, id_key: entity_id}, f"edit-{index}")
+            field,
+        )
+    await send(
+        {
+            "type": f"{kind}_delete",
+            id_key: entity_id,
+            "expectedRevision": revision(entities[entity_id]),
+        },
+        "delete",
+    )
 
 
 @pytest.mark.parametrize("kind", RESULTS)
@@ -111,8 +140,11 @@ def test_catalog_uses_the_current_grids_wall_and_ambiance_choices(make_world, tm
     catalog = world.server._build_ui_definitions(actor)["builderCatalog"]
     wall_type = next(row for row in catalog["wall"] if row["id"] == "type")
     ambiance_type = next(row for row in catalog["ambiance"] if row["id"] == "type")
-    assert wall_type["options"] == [{"id": "brick", "label": "Brick"}]
-    assert ambiance_type["options"] == [{"id": "rain", "label": "Rain"}]
+    assert [(r["id"], r["label"]) for r in wall_type["options"]] == [("brick", "Brick")]
+    assert "blocks movement" in wall_type["options"][0]["tooltip"]
+    assert [(r["id"], r["label"]) for r in ambiance_type["options"]] == [
+        ("rain", "Rain")
+    ]
 
 
 async def test_welcome_advertises_correlated_builder_results(make_world, tmp_path):

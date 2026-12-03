@@ -8,7 +8,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from .client import ClientConnection
-from .item_geometry import item_bounds
+from .item_geometry import item_on_elevation, nearest_item_cell
 from .item_catalog import ITEM_TYPE_LABELS
 from .delivery import Delivery
 from .models import TeleportToPacket, TeleportTargetResultPacket, WorldItem
@@ -109,7 +109,7 @@ class TeleportTargetRuntime:
             return "Item not found."
         if item.carrierId is not None:
             return "That item is being carried."
-        if not item.z <= elevation <= (item.endZ if item.endZ is not None else item.z):
+        if not item_on_elevation(item, elevation):
             return "That item is on another elevation."
         return None
 
@@ -120,20 +120,17 @@ def item_teleport_landing(
     """Find the nearest allowed square in the item's footprint at the actor's height."""
     if item.carrierId is not None:
         raise ValueError("That item is being carried.")
-    start_x, start_y, start_z, end_x, end_y, end_z = item_bounds(item)
-    if not start_z <= actor.z <= end_z:
+    if not item_on_elevation(item, actor.z):
         raise ValueError("That item is on another elevation.")
     nearest: TeleportDestination | None = None
     shortest = math.inf
     for platform in platforms.platforms.values():
         if platform.z != actor.z or not platform.teleportable:
             continue
-        min_x, max_x = max(start_x, platform.startX), min(end_x, platform.endX)
-        min_y, max_y = max(start_y, platform.startY), min(end_y, platform.endY)
-        if min_x > max_x or min_y > max_y:
+        cell = nearest_item_cell(item, actor.x, actor.y, actor.z, platform=platform)
+        if cell is None:
             continue
-        x = max(min_x, min(max_x, actor.x))
-        y = max(min_y, min(max_y, actor.y))
+        x, y = cell
         distance = (x - actor.x) ** 2 + (y - actor.y) ** 2
         if distance < shortest:
             nearest, shortest = (x, y, actor.z), distance

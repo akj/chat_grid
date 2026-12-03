@@ -30,7 +30,7 @@ For saved platforms and items, you can press adjustment keys again or move to an
 ## Normal Mode
 
 ### Movement
-- Use the arrow keys or WASD to walk. W, A, S and D act like Up, Left, Down and Right respectively, including for diagonals. Standard mode uses compass directions. In HRTF mode, movement is relative to your facing.
+- Use the arrow keys or WASD to walk. W, A, S and D act like Up, Left, Down and Right respectively, including for diagonals. Holding opposite directions cancels movement on that axis. Standard mode uses compass directions. In HRTF mode, movement is relative to your facing.
 - `Q` / `E`: Turn facing left/right by 45 degrees in standard or HRTF mode; confirmed turns announce the new compass direction
 - `Shift+K`, `Applications`, or `Shift+F10`: Open the command palette in supported modes
 - `?`: Open help viewer
@@ -61,7 +61,7 @@ For saved platforms and items, you can press adjustment keys again or move to an
 - `H`: What are you holding?
 - `I`: Locate nearest item
 - `Shift+I`: List unheld items on your current elevation, nearest occupied footprint first, and teleport to the selected item with `Enter`
-- `Shift+A`: Add item. Browse item types alphabetically or type the first letter of a name.
+- `Shift+A`: Add item. Browse item types alphabetically or type the first letter of a name. If your role or ownership quota prevents creation, the shortcut announces the grid's reason.
 - `O`: Edit item properties
 - `Shift+O`: Inspect all item properties
 - `Shift+D`: Pick up or drop item
@@ -90,7 +90,7 @@ The keypad beeps once per digit. The success or failure sound plays after the fo
 
 ### World Builder
 
-Open **World Builder** with Shift+W or through Commands. **World checkpoints** offers these actions according to your permissions:
+Open **World Builder** with Shift+W or through Commands. **World checkpoints** shows the grid's current choices. It refreshes when your permissions change, including while you are looking at a preview.
 
 - **Save checkpoint** takes an optional label. Press Enter or touch Save checkpoint. The server confirms after writing the checkpoint.
 - **Browse checkpoints** lists the newest first, 25 per page. Enter or Select previews a checkpoint with the changes it would make to the current world. Space reads help. Back returns to the selected row.
@@ -109,7 +109,7 @@ Open **World Builder** with Shift+W or through Commands. **World checkpoints** o
 - `Space`: Read specific help for the selected World Builder action, preset, direction, or wall. Property help uses shared metadata to report its type, options or numeric range, and editability.
 - In **Walls**, select a wall and choose **Doors** to list its attached doors. Add door selects an unused unit edge by number and coordinates. A wall can have multiple doors. Sliding and rotating moves them with the wall. Remove a door before trimming away its edge.
 - When a door has a PIN, its **Clear PIN** row asks for confirmation before clearing it.
-- Door settings uses the World Builder controls. Up/Down selects a property, Left/Right adjusts an option or timeout, Enter edits a value or opens its option list, and Escape goes back. Choosing Keypad and confirming its PIN arms the lock. An open door stays open and requires the PIN on its protected side after it closes. Keypad mode adds a four-digit PIN, keypad side(s), Require PIN for (Unlock by default, Lock, or Both), and an unlock timeout of 0 to 300 seconds. A newly configured keypad defaults to 10 seconds. Zero keeps the door unlocked until manually locked. Expiry arms the lock even if the door is open; passage remains possible until it closes.
+- Selecting a door opens its settings. The grid includes the removal action and its confirmation with the other available settings. Door settings uses the World Builder controls. Up/Down selects a property, Left/Right adjusts an option or timeout, Enter edits a value or opens its option list, and Escape goes back. Choosing Keypad and confirming its PIN arms the lock. An open door stays open and requires the PIN on its protected side after it closes. Keypad mode adds a four-digit PIN, keypad side(s), Require PIN for (Unlock by default, Lock, or Both), and an unlock timeout of 0 to 300 seconds. A newly configured keypad defaults to 10 seconds. Zero keeps the door unlocked until manually locked. Expiry arms the lock even if the door is open; passage remains possible until it closes.
 - Walls are edited live. Other connected clients receive and render changes immediately.
 - In **Regions**, **Add region** creates a one-square region at your current tile. Edit its name with Enter, adjust Start X/Y and End X/Y with Left/Right, or slide its complete rectangle with Slide X/Y. Deletion uses the default-No confirmation. Regions may overlap and have no audio settings.
 - `C` reads coordinates first, then every containing named region from smallest inclusive area to largest, then the platform name. For example, inside a closet within a studio on the Main floor it reads `x, y, z, Closet, Studio, Main floor`. Adjacent wall information follows the location when present. Other location readouts use the same coordinates, regions, then platform order.
@@ -124,7 +124,7 @@ The number-key audio toggles act once per press; holding a key does not toggle r
 - `P`: Ping server
 - `V`: Set microphone gain
 - `Shift+V`: Microphone calibration
-- `M`: Mute/unmute local microphone
+- `M`: Mute or unmute your microphone when the grid offers voice and your account can send. On a grid without voice, or with a listen-only account, joining in the browser leaves the microphone idle.
 - `Shift+M`: Toggle stereo/mono output
 - `Shift+1` (`!`): Toggle loopback monitor
 - `1`: Toggle voice layer
@@ -229,7 +229,7 @@ Piano keyboard and command bindings are shared by browser and Windows clients.
 Shift+K, Applications, Shift+F10 or right-click opens the piano command list.
 The grid supplies the available actions, their labels and help. Opening the list refreshes recording ownership, saved recording and edit permissions. Keyboard shortcuts use the same accepted actions. Live note presses and releases remain responsive while the grid processes commands.
 
-Windows property editors open after the grid confirms the edit action and render the server's projected fields. A live permission change refreshes that action from the grid and closes an editor that has lost access. Rejected writes retain their draft and announce the server's reason. Numeric piano previews operate within the active piano or selected editor.
+Windows property editors open after the grid confirms the edit action and render the server's projected fields. A live permission change refreshes that action from the grid and closes an editor that has lost access. Rejected writes retain their draft and announce the server's reason. If someone changes the item while you are editing text, review the current value alongside your draft before submitting again. Numeric piano previews operate within the active piano or selected editor.
 Enter requests the server's demo; X requests the saved recording. Neither starts
 while recording or paused. Z starts, pauses or resumes recording; C stops playback
 and recording. Session commands act once per held key, while Minus and Equals can

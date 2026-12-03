@@ -8,12 +8,37 @@ of each world edit. Use the same server operation for a keyboard shortcut, menu,
 Recheck permission and world state when applying the operation because either can change while a
 menu is open.
 
+The grid sends each connected player's normal command grants at welcome and replaces them when eligibility changes. A shortcut or touch button can therefore give the grid's denial immediately. Opening a target menu asks the grid for current choices. Windows also exposes its playback preferences and bundled help before connection.
+
 | Client responsibility | Reason it belongs on the device |
 | --- | --- |
 | Physical keys, touch, focus, and screen-reader output | Browser events and Windows accessibility events use different APIs. Both dispatch the selected action and present its result. |
 | Draft text, selection, and error focus | A user can keep typing while a request is in flight and can correct an entry after a rejection. A draft becomes world state only when the server accepts it. |
 | Audio devices, HRTF, panning, fades, and piano synthesis | Playback uses the device clock, listener preferences, and audio buffers. The grid supplies sources, geometry, hearing range, and instrument state. |
 | Saved server addresses and connection recovery | The client must be able to choose a grid before connecting and recover when it cannot reach the server. |
+
+### Testing a grid rule across clients
+
+Consider a player who has room for one more item. The grid offers **Add item**. Once the player places that item, the grid withdraws the offer and supplies a reason. A shortcut pressed afterward should announce that reason. A request sent from a menu opened before the quota changed must also be rejected by the server.
+
+The [server test](../server/tests/test_command_palette.py) places the item, checks the updated menu and grant, then submits another placement. The [browser test](../client/src/network/messageHandlers.test.ts) and [Windows test](../desktop/src/session/state.rs) consume the [same grant and denial](../client/src/input/commandAccess.fixture.json). A new client can replay those cases through its own controls. It needs no item-counting rule.
+
+Use this pattern when reviewing a shared feature. Change what the server offers while keeping the client input the same. Check what the player can select, what intent the client sends, and what the player hears or sees if the world changes before submission. Include each shortcut, menu or touch control that can reach the action. A client may skip controls it cannot render. An empty server offer stays empty.
+
+World Builder follows the same rule at the submenu level. The grid sends available categories in `welcome.uiDefinitions.builderCatalog.root` and replaces that list in `auth_permissions.builderMenu`. A client uses the latest list for category access. The server checks permission again when it receives an edit.
+
+### Tracing a shared decision
+
+| Player intent | Where the grid decides | What the client supplies |
+| --- | --- | --- |
+| Walk, turn, teleport or ride | The movement handler validates relative input, resolves terrain and publishes the confirmed pose. The audio event names the recording. | A key direction, a target ID, or a local listening preference. |
+| Select an item on the map | An item action query resolves the square against live footprints, elevation, order and the player's grants. Item snapshots carry ordered inspection and editor rows. | A grid cell or target ID, then the offered action or field edit. |
+| Build a wall, door, region, ambiance, platform or travelator | The builder catalog and entity inspections name the available rows, sections, labels, values and delete prompt. The mutation checks current grants and geometry. | A selected row, a typed value or adjustment, and the revision for a saved edit. |
+| Save, browse or restore a checkpoint | The checkpoint projection supplies each page's actions, field limits and confirmation choices. Restore compares the preview revision with the live world. | The chosen operation and the selected checkpoint or draft label. |
+| Assign a role, toggle a permission or delete an account | The account service filters the live roster, replacement roles and protected accounts. A permission toggle checks the value shown to the administrator. | The stable target ID, request ID and the field value observed before an edit. |
+| Capture voice | Session packets carry the effective capture grant. The server also enforces publishing rights when issuing media credentials. | Device choice and local mute. |
+
+Regression cases for these boundaries live in the [movement protocol tests](../server/tests/test_models.py), [item action tests](../server/tests/test_item_actions.py), [checkpoint tests](../server/tests/test_checkpoints.py) and [role editor tests](../server/tests/test_role_permission_edits.py). The browser and Windows tests also consume the same [checkpoint](../client/src/input/checkpointUi.fixture.json), [builder](../client/src/input/builderPresentation.fixture.json) and [map](../client/src/items/fixtures/map-items.json) examples.
 
 ## Walkable platforms
 
@@ -45,7 +70,7 @@ Each travelator sets its own time per square, from 0.05 to 1.00 seconds in incre
    - includes `authPolicy` limits for username/password.
 6. Client sends `auth_login` or `auth_register` (or explicit `auth_resume` if provided by caller).
 7. Server sends `auth_result`.
-   - includes role + permissions for authenticated session.
+   - includes the account role and the effective voice capture grant.
 8. The browser saves the grid's `HttpOnly` cookie via `GET <base_path>auth/session/set` (`Authorization: Bearer <sessionToken>`, `X-Chgrid-Auth-Client: 1`). Explicit logout clears it via `GET <base_path>auth/session/clear`. A displaced tab returns to Login and leaves the shared cookie available to the winning tab.
    - the optional PHP media proxy validates that same cookie through `GET <base_path>auth/session/check` before relaying media
 9. Server sends `welcome` with users, items, structures, and structure-preset snapshots, followed by a short-lived `livekit_token` when LiveKit is configured.
@@ -98,6 +123,7 @@ Radio metadata polling is limited to stations near a listener, deduplicated by s
 
 - Voice, world samples and locate tones, radios, item emitters, elevator ambience, and piano notes use the same positional renderer in `audio/spatial.ts`.
 - Voice tracks remain connected for the shared 200 ms spatial fade when a listener or speaker leaves hearing range or cabin connectivity. Returning during the fade cancels the pending unsubscribe. A departed track cannot finish attaching stale audio after its peer leaves.
+- Web and Windows use the same near-field gain for voice. Adjacent speakers retain full distance gain before the listener's volume and environmental effects apply.
 - Both standard and HRTF modes use a browser `PannerNode`, with the `equalpower` and `HRTF` panning models respectively. Standard mode preserves range-based stereo panning: the horizontal offset divided by the sound range feeds a sine curve, so nearby lateral steps produce small pan changes. HRTF uses the actual 3D source bearing. The application owns distance gain, source directionality, wall filtering, and acoustic-zone transmission. Browser distance attenuation is disabled to avoid applying a second distance curve.
 - In stereo, an ambiance or item plays with its original channel balance when the listener is inside its footprint. Stepping outside restores directional rendering, including HRTF when enabled. Volume, falloff and acoustic filtering still apply.
 - Positions use listener-relative world coordinates, mapping grid north (`+y`) to audio forward (`-z`) and world height to audio up. Standard-mode arrows retain compass movement; HRTF-mode arrows move relative to facing without changing it. `Q` and `E` turn facing left or right by 45 degrees in either audio mode and announce the confirmed compass direction without a prefix; `F` announces the current facing. Only HRTF uses facing to rotate audio; standard audio remains north-aligned. The shared renderer rotates source coordinates into the listener frame and smooths their positions over roughly 200 ms, keeping the native listener fixed for consistent turning across browsers. Co-located sounds remain directly centered throughout a turn.
@@ -114,7 +140,7 @@ Core incoming message effects:
 - `livekit_token`: connects the authenticated browser to the LiveKit audio room.
 - `auth_required`: prompt client to authenticate before gameplay messages.
 - `auth_result`: auth success/failure with optional session token + account metadata + `authPolicy`.
-- `auth_permissions`: live permission refresh (role + permission set) after role/permission admin changes.
+- `auth_permissions`: replaces the session's effective grants and available action rows after administrative changes.
 - `admin_roles_list`: role metadata + user counts + permission keys for role management UI.
 - `admin_users_list`: registered-user metadata for the read-only Shift+Z list and role/ban administration flows.
 - `admin_action_result`: success/error for role/user admin mutations.
@@ -249,13 +275,10 @@ Native Windows forms are dispatched after the initiating UI callback returns. Th
 
 Travelator transport uses a server task rather than the render loop. The task and packet-driven walking share platform validation, wall/door collision, canonical position delivery, saved position updates and carried-item synchronization. Automatic transport is separate from held-arrow timing, but both mutate the same confirmed player position. The world mutation gate prevents a belt tick from racing an exclusive checkpoint restore; shutdown and restore drain the task before replacing transient boarding state.
 
-Revision-bound World Builder projections adapt the existing wall, door and ambiance catalogs to live entities. Absolute geometry changes go through shared atomic service methods; legacy unit resize/slide intents delegate to those methods. Permission checks precede inspection, mutations consume their normal world-edit budget, and post-broadcast replies refresh from current canonical state. Door PIN writes continue through DoorRuntime, with hashing and final permission/parent checks before publication.
+Revision-bound World Builder projections adapt the existing wall, door and ambiance catalogs to live entities. The grid applies geometry changes through the current inspection and checks the displayed revision before an absolute edit or deletion. Permission checks precede inspection, mutations consume their normal world-edit budget, and post-broadcast replies refresh from current canonical state. Door PIN writes continue through DoorRuntime, with hashing and final permission/parent checks before publication.
 
 Piano item use enters a dedicated keyboard mode in web and Windows clients. Shared
-presentation bindings map keys to final MIDI notes and command IDs. Native input
-owns held-key ordering and mono fallback, while canonical item updates supply
-instrument and envelope settings. Local note presentation is immediate; peer and
-server-playback packets use the same note DTO and spatial item renderer. The
+presentation bindings map physical keys to base notes and command IDs. The grid applies the piano's current octave and remembers the accepted pitch until release. Both clients use its pitch map for immediate local synthesis. Held-key ordering and mono fallback use the device clock. Peer and playback packets carry the accepted pitch and instrument settings. The
 server owns recording, saved playback and bundled demo scheduling. Runtime cleanup
 emits final note-offs even if the item was removed; canonical source removal also
 terminates native voices.
@@ -323,8 +346,7 @@ encode compass input plus the local facing-relative preference. The server uses
 its current player position and heading after earlier turns and belt pushes,
 validates the step, and tags accepted position packets with the movement cause.
 Only changed, confirmed walking/belt positions produce local arrival feedback.
-This keeps rate-limit corrections and repeated packets from replaying footsteps
-or item/door discovery. Native footsteps also require the canonical walking tag.
+The grid emits each walking, entrance or boarding sound once. Repeat positions and rate-limit corrections leave both movement audio and item/door discovery quiet.
 Nickname editing submits the draft to the server for canonicalization. The
 server validates and reserves stored display names before welcome, using the
 same Unicode lookup key for duplicate checks and private-message addressing.

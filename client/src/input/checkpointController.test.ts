@@ -3,17 +3,19 @@ import { createInitialState } from '../state/gameState';
 import { createCheckpointController } from './checkpointController';
 import { createConfirmationController } from './confirmationController';
 import type { CheckpointPreview, CheckpointSummary, IncomingMessage } from '../network/protocol';
+import catalog from './checkpointUi.fixture.json';
 
-const checkpoint: CheckpointSummary = { id: 'saved', label: 'Before remodel', createdAt: 1_790_000_000_000, createdBy: 'Builder', counts: { items: 3, structures: 2, regions: 1 } };
-const preview: CheckpointPreview = { checkpoint, worldRevision: 'current-revision', changes: { items: { added: 1, removed: 2, modified: 1 } }, warnings: ['External media may have changed.'] };
+const checkpoint: CheckpointSummary = { id: 'saved', label: 'Before remodel', displayLabel: 'Before remodel, 3 items, 2 walls, 1 regions', tooltip: 'Saved by Builder. Press Enter to preview changes.', createdAt: 1_790_000_000_000, createdBy: 'Builder', counts: { items: 3, structures: 2, regions: 1 } };
+const preview: CheckpointPreview = { checkpoint, worldRevision: 'current-revision', changes: { items: { added: 1, removed: 2, modified: 1 } }, warnings: ['External media may have changed.'], summary: 'items: 1 added, 2 removed, 1 modified. External media may have changed.', confirmationPrompt: 'Restore Before remodel for everyone?' };
 function setup(permissions = ['capture', 'view', 'restore']) {
   const state = createInitialState();
+  state.checkpointUi = permissions.length === 3 ? catalog.all : catalog.viewOnly;
   const send = vi.fn();
   const updateStatus = vi.fn();
   const announceMenuEntry = vi.fn();
   const confirmation = createConfirmationController({ state, announceMenuEntry, updateStatus, blip: vi.fn(), cancel: vi.fn() });
   const back = vi.fn();
-  const controller = createCheckpointController({ state, send, updateStatus, announceMenuEntry, hasPermission: (key) => permissions.some((permission) => key === `world.checkpoint.${permission}`), blip: vi.fn(), confirm: vi.fn(), cancel: vi.fn(), applyTextInputEdit: vi.fn(), setReplaceTextOnNextType: vi.fn(), openOptionSelector: vi.fn(), openConfirmation: confirmation.open }, back);
+  const controller = createCheckpointController({ state, send, updateStatus, announceMenuEntry, blip: vi.fn(), confirm: vi.fn(), cancel: vi.fn(), applyTextInputEdit: vi.fn(), setReplaceTextOnNextType: vi.fn(), openOptionSelector: vi.fn(), openConfirmation: confirmation.open, closeConfirmation: confirmation.close }, back);
   controller.open();
   const key = (code: string, value = code) => controller.handleInput(code, value);
   const result = (message: Extract<IncomingMessage, { type: 'checkpoint_result' }>) => controller.result({ ...message, requestId: send.mock.calls.at(-1)?.[0].requestId });
@@ -28,6 +30,38 @@ function browse(test: ReturnType<typeof setup>) {
 }
 
 describe('manual checkpoint controls', () => {
+  it('follows server order and copy and withdraws a pending restore confirmation', () => {
+    const test = setup();
+    test.state.checkpointUi = { ...catalog.all, pages: { ...catalog.all.pages, home: [{ id: 'browse', label: 'Grid archives', tooltip: 'Grid browse help' }] } };
+    test.controller.open();
+    expect(test.announceMenuEntry).toHaveBeenLastCalledWith('World checkpoints', 'Grid archives');
+    test.state.checkpointUi = catalog.all;
+    test.controller.open();
+    browse(test);
+    test.key('ArrowDown'); test.key('Enter');
+    test.state.checkpointUi = catalog.viewOnly;
+    test.controller.reconcileAccess();
+    expect(test.state.mode).toBe('checkpointPreview');
+    test.confirmation.handleInput('ArrowDown', 'ArrowDown');
+    test.confirmation.handleInput('Enter', 'Enter');
+    expect(test.send.mock.calls.some(([packet]) => packet.action === 'restore')).toBe(false);
+  });
+
+  it('discards an in-flight preview after view access is revoked and can reopen after regrant', () => {
+    const test = setup();
+    test.key('ArrowDown'); test.key('Enter');
+    test.result({ type: 'checkpoint_result', action: 'list', ok: true, message: '', checkpoints: [checkpoint], page: 0 });
+    test.key('Enter');
+    const requestId = test.send.mock.lastCall![0].requestId;
+    test.state.checkpointUi = catalog.captureOnly;
+    test.controller.reconcileAccess();
+    test.controller.result({ type: 'checkpoint_result', requestId, action: 'preview', ok: true, message: '', preview });
+    expect(test.state.mode).toBe('checkpointMenu');
+    test.state.checkpointUi = catalog.all;
+    test.controller.open();
+    test.key('ArrowDown'); test.key('Enter');
+    expect(test.send.mock.lastCall![0]).toMatchObject({ action: 'list' });
+  });
   it('lets Escape abandon a pending list and ignores its result after a new request', () => {
     const test = setup();
     test.key('ArrowDown');
