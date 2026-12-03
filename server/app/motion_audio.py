@@ -43,9 +43,10 @@ def landing_sounds(
             (entry.urls for entry in sets if entry.id == selected and entry.urls), []
         )
         if not urls:
-            urls = next((entry.urls for entry in sets if entry.id == "default"), [])
-        if urls:
-            sounds.append((_RANDOM.choice(urls), True))
+            urls = next(
+                (entry.urls for entry in sets if entry.id == "default"), []
+            ) or ["/sounds/steps/default/step-1.ogg"]
+        sounds.append((_RANDOM.choice(urls), True))
     if boarded and client.riding_travelator_id is not None:
         sounds.append(("/sounds/travelator_start.ogg", False))
     return [

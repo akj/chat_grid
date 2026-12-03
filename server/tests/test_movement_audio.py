@@ -21,6 +21,25 @@ def test_missing_surface_recording_uses_the_grids_default_set(make_world, tmp_pa
     assert not landing_sounds(world.server, actor, (2, 0, 0), walking=True)
 
 
+async def test_empty_server_index_publishes_the_bundled_fallback_to_actor_and_observer(
+    make_world, tmp_path
+):
+    world = make_world(footstep_sounds_dir=tmp_path / "missing-steps")
+    actor = world.join("Walker", x=1, y=0)
+    observer = world.join("Listener", x=0, y=0)
+    assert all(not entry.urls for entry in world.server.platform_service.footstep_sets)
+    expected = "/sounds/steps/default/step-1.ogg"
+    assert (
+        Path(__file__).parents[2] / "client/public" / expected.lstrip("/")
+    ).is_file()
+    await world.server._handle_message(actor, json.dumps(dict(type="move", dx=1, dy=0)))
+    for listener in (actor, observer):
+        packet = world.transport.last_packet_of_type(listener, WorldSoundPacket)
+        assert packet.sound == expected
+        assert packet.actorId == actor.id and packet.localFeedback
+        assert (packet.x, packet.y, packet.z) == (2, 0, 0)
+
+
 async def test_step_sound_keeps_the_acknowledged_landing_while_delivery_yields(
     world, monkeypatch
 ):

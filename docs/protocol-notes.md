@@ -36,7 +36,7 @@ A deliberately submitted login/register opens signaling with `auth=credentials` 
 
 Send item_duplicate with itemId to duplicate a ground item anywhere in the world or an item held by the caller. The server broadcasts item_upsert for the independent caller-owned copy at the caller's position and replies with item_action_result, action duplicate, and the new itemId on success. The client announces the duplication result once and returns to normal play. Failures create neither an item nor a saved song. Duplication uses the same creation rate budget as item_add and the ordinary ownership quota.
 
-Named regions use `region_add`, `region_update` (name), `region_resize` (one edge, delta -1/+1), `region_slide` (axis, delta -1/+1) and `region_delete`. The server gates mutations with `world.structure.edit`, publishes `region_upsert`/`region_remove`, then sends `region_action_result`. Each region contains `id`, `name`, `floorZ`, `startX`, `startY`, `endX` and `endY`. Bounds are inclusive, and overlapping rectangles are valid. Welcome includes the complete `regions` collection.
+Named regions use `region_add`, `region_update` for a projected name, edge or slide field, and `region_delete`. Updates and deletions carry the observed revision. The server gates mutations with `world.structure.edit`, publishes `region_upsert`/`region_remove`, then sends `region_action_result`. Each region contains `id`, `name`, `floorZ`, `startX`, `startY`, `endX` and `endY`. Bounds are inclusive, and overlapping rectangles are valid. Welcome includes the complete `regions` collection.
 
 This is a behavior guide for packet semantics beyond raw schemas.
 
@@ -56,7 +56,7 @@ This is a behavior guide for packet semantics beyond raw schemas.
 - `livekit_token_request`: request fresh voice credentials with `{ "type": "livekit_token_request" }`. Requires an authenticated, world-ready client. When LiveKit is configured, the server replies only to the requester with `livekit_token`; when it is not configured, it replies with `livekit_unavailable`. Unauthenticated requests receive the normal authentication error, and pre-ready requests are ignored.
 - `admin_roles_list`: request server role list (with user counts + permission sets).
 - `admin_role_create`: create role.
-- `admin_role_update_permissions`: set one named permission on or off for a role. The result identifies the accepted role, permission and value. Edits to other permissions are preserved.
+- `admin_role_update_permissions`: toggle one named permission on a role by ID when `expectedEnabled` matches its current value. The result identifies the accepted role, permission and value. Edits to other permissions are preserved.
 - The role list, assignment targets and deletion replacements respect the acting user's current grants. Only administrators may assign the admin role. Delegated managers can manage roles within their own permissions, and the grid rechecks those limits when applying a change.
 - `admin_role_delete`: delete role with replacement role reassignment.
 - `admin_users_list`: request the read-only registered-user list with no `action` (`user.list` permission), or request targets for an administration action (`action`: `set_role | ban | unban | delete_account`, gated by that action's permission).
@@ -88,10 +88,7 @@ This is a behavior guide for packet semantics beyond raw schemas.
 - `item_piano_note`: realtime piano note on/off for active piano use mode.
 - `item_piano_recording`: piano record/playback control (`toggle_record`, `playback`, `stop_playback`).
 - `structure_add_wall`: create a one-edge wall from a server preset on the requested side of the builder's current square.
-- `structure_resize_wall`: decrease or increase one complete wall run's inclusive first/last occupied edge anchor by one; the result reports only the authoritative anchor `x, y, z`.
-- `structure_slide_wall`: move a complete horizontal run along y or a complete vertical run along x by one edge, preserving its length.
-- `structure_rotate_wall`: set a run to horizontal or vertical while preserving its canonical start coordinate and length.
-- `structure_update_wall`: update one wall run's explicit `soundTransmission`, `occlusionLowpassHz`, and/or `contactSound`; supplying `preset` reapplies all server-owned defaults for that type before optional explicit overrides.
+- `builder_authoring` with `kind: "wall"` accepts a projected field, an observed revision and a value or relative adjustment. The grid resolves endpoints, sliding, orientation, presets, acoustics and contact sounds, then returns the current fields.
 - `structure_delete`: delete one complete wall run.
 
 ## Server -> Client
@@ -187,12 +184,12 @@ This is a behavior guide for packet semantics beyond raw schemas.
 - `auth_result.authPolicy`: server auth limits echoed on auth success/failure responses.
 - `auth_result.sessionToken` is used by the client to call the instance-scoped HTTP endpoint `GET <base_path>auth/session/set` (`Authorization: Bearer <sessionToken>`, `X-Chgrid-Auth-Client: 1`) so the server can issue an instance-scoped `HttpOnly` session cookie.
 - `welcome.platforms` and `world_restored.platforms` carry the complete set of walkable rectangles. Records have a stable `id`, `name`, signed inclusive `startX`, `startY`, `endX`, `endY`, and one elevation `z`. The server sends `platform_upsert` and `platform_remove` for live changes.
-- `welcome.travelators` and `world_restored.travelators` contain each belt's `id`, `name`, ordered inclusive `startX/Y` and `endX/Y`, and `floorZ`. Builders send `travelator_add`, `travelator_update`, or `travelator_delete` and receive a correlated `travelator_action_result`. The server broadcasts `travelator_upsert` and `travelator_remove`.
+- `welcome.travelators` and `world_restored.travelators` contain each belt's `id`, `name`, ordered inclusive `startX/Y` and `endX/Y`, and `floorZ`. Builders submit drafts and edit saved fields through `travelator_authoring`. Deleting a saved belt uses `travelator_delete` with its observed revision. The server broadcasts `travelator_upsert` and `travelator_remove`.
 - `move` requests one walking step with signed `dx` and `dy` in -1..1. With `relativeToFacing: true`, the server rotates that input by the current canonical heading. Otherwise input is compass-aligned. Each packet starts from the current server position and retains its elevation. The existing platform, wall, elevator, teleport, and walking-budget checks apply. The caller receives `update_position` for both accepted steps and corrections; accepted steps are also broadcast to peers. Zero input is a no-op. The grid sends the wall impact or crossing sound to the mover and observers. `update_position` travels only from the server to clients.
 - Both clients send relative `move` intents for walking. The server advances travelators on their own cadence.
 - A belt-driven `update_position` includes `travelatorId`. The server checks the belt beneath the rider, the one-square move towards the exit, the belt cadence and ordinary passage rules. Walking uses its own movement budget.
-- A travelator's `secondsPerSquare` field sets its movement interval. Add and update requests accept 0.05 through 1.00 in 0.01-second steps. Old records and add requests without a speed use 0.10. An update that omits speed retains the current setting.
-- Platforms include `footstepSet`, defaulting to `default` for existing worlds and checkpoints. `welcome.worldConfig.footstepSets` publishes installed set IDs, titles and sample URLs discovered from `client/public/sounds/steps/<set>/`. Platform add/update accepts an installed ID. An unavailable saved choice remains editable and uses the grid's default footsteps until its assets are installed again.
+- A travelator's `secondsPerSquare` field sets its movement interval. The speed field accepts 0.05 through 1.00 in 0.01-second steps. Older saved records and new belts use 0.10 by default.
+- Platforms include `footstepSet`, defaulting to `default` for existing worlds and checkpoints. `welcome.worldConfig.footstepSets` publishes installed set IDs, titles and sample URLs discovered from `client/public/sounds/steps/<set>/`. Platform add/update accepts an installed ID. An unavailable saved choice remains editable and uses the grid's default footsteps until its assets are installed again. If the sound index contains no default samples, the grid sends the bundled default recording.
 - Platforms carry a boolean `teleportable` property. Omission in older saved worlds and checkpoints means `true`. Platform creation and updates use the same field as the welcome snapshot and platform upserts.
 - Builders with `world.platform.edit` send `platform_add`, `platform_update`, or `platform_delete`. Updates and deletions identify the platform by `platformId`. The server replies with `platform_action_result` and sends accepted changes to all connected clients. An optional `requestId` is echoed on both successful and rejected results so the editor can ignore replies from an abandoned session. Repeated coordinate adjustments are applied sequentially from authoritative results and discarded when the edit fails or the selected property changes.
 - `welcome.worldConfig.gridSize` supplies the initial square dimensions for older worlds and a display scale for the canvas.
@@ -279,11 +276,9 @@ This is a behavior guide for packet semantics beyond raw schemas.
 - `welcome.ambiances` contains server-owned inclusive rectangles: `id`, `name`, `soundId`, `floorZ`, `startX`, `startY`, `endX`, `endY`, `volume`, `fadeDistance`.
 - `welcome.worldConfig.ambianceTypes` contains the server-discovered `{id, title, url}` sound catalog.
 - `ambiance_add` creates a default one-square region at the caller's position; its name is Ambiance, the first configured sound is selected, volume is 25, and Fade distance is 5.
-- `ambiance_update` carries `ambianceId` and optional `name`, `soundId`, `volume`, and `fadeDistance`. Type selection does not reset the other properties.
-- `ambiance_resize` carries `ambianceId`, `edge` (`west`, `east`, `south`, `north`), and `delta` (-1 or 1). `ambiance_slide` carries `ambianceId`, `axis` (`x`, `y`), and `delta` (-1 or 1). These are atomic server-relative edits.
-- `ambiance_delete` carries `ambianceId`.
+- `builder_authoring` with `kind: "ambiance"` accepts the selected field and its observed revision. The grid resolves sound, volume, fade, name and rectangle edits. `ambiance_delete` takes the ID and revision shown at confirmation.
 - Every mutation requires `world.structure.edit`. Bounds, minimum area, sound selection, and numeric/name validation are server-owned. Overlap is allowed.
-- Accepted mutations broadcast `ambiance_upsert` with the complete `ambiance`, or `ambiance_remove` with `ambianceId`, before sending the caller `ambiance_action_result` (`ok`, `action`, `message`, optional `ambianceId`).
+- Accepted mutations broadcast `ambiance_upsert` with the complete `ambiance`, or `ambiance_remove` with `ambianceId`, before sending the caller the correlated `builder_authoring_result` for a field edit or `ambiance_action_result` for creation and deletion (`ok`, `action`, `message`, optional `ambianceId`).
 
 ## Wall doors
 
