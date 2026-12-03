@@ -67,6 +67,44 @@ pub struct SessionState {
 }
 
 impl SessionState {
+    /// A missing command or grant cannot open a server-backed session control.
+    pub fn command_denial(&self, id: &str) -> Option<&str> {
+        // The disconnected window still exposes its local playback settings and help.
+        if self.welcome.is_none()
+            && matches!(
+                id,
+                "toggleVoiceLayer"
+                    | "toggleItemLayer"
+                    | "toggleMediaLayer"
+                    | "toggleWorldLayer"
+                    | "masterVolumeUp"
+                    | "masterVolumeDown"
+                    | "toggleOutputMode"
+                    | "toggleHrtf"
+                    | "openEffectSelect"
+                    | "effectValueUp"
+                    | "effectValueDown"
+                    | "openHelp"
+                    | "escape"
+                    | "chatPrev"
+                    | "chatNext"
+                    | "chatFirst"
+                    | "chatLast"
+            )
+        {
+            return None;
+        }
+        match self
+            .welcome
+            .as_ref()
+            .map(|w| &w["uiDefinitions"]["commandAccess"][id])
+        {
+            Some(Value::Bool(true)) => None,
+            Some(Value::String(reason)) => Some(reason),
+            _ => Some("This command is unavailable on this grid."),
+        }
+    }
+
     /// Use the current server-issued grants, including changes during a session.
     pub fn permitted(&self, permission: &str) -> bool {
         self.authenticated && self.permissions.iter().any(|grant| grant == permission)
@@ -136,6 +174,9 @@ impl SessionState {
                 self.door_actions = packet["targets"].as_array().cloned().unwrap_or_default();
             }
             "auth_permissions" => {
+                if let Some(welcome) = self.welcome.as_mut() {
+                    welcome["uiDefinitions"]["commandAccess"] = packet["commandAccess"].clone();
+                }
                 if packet["userActions"].is_array()
                     && let Some(welcome) = self.welcome.as_mut()
                 {
@@ -156,6 +197,11 @@ impl SessionState {
                 } else {
                     Vec::new()
                 };
+            }
+            "command_access" => {
+                if let Some(welcome) = self.welcome.as_mut() {
+                    welcome["uiDefinitions"]["commandAccess"] = packet["commandAccess"].clone();
+                }
             }
             "update_position" | "teleport_complete" => {
                 let id = packet["id"].as_str().ok_or("Position has no player ID.")?;
@@ -248,6 +294,37 @@ fn remove(map: &mut BTreeMap<String, Value>, packet: &Value, field: &str) {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn command_grants_follow_welcome_quota_and_permission_updates() {
+        let cases: Value = serde_json::from_str(include_str!(
+            "../../../client/src/input/commandAccess.fixture.json"
+        ))
+        .unwrap();
+        let mut state = SessionState::default();
+        assert_eq!(state.command_denial("toggleItemLayer"), None);
+        assert!(state.command_denial("addItem").is_some());
+        state
+            .apply(&json!({"type":"welcome",
+            "player":{"id":"me","x":0,"y":0,"z":0,"facingDeg":0,"acousticZoneId":"floor:0"},
+            "uiDefinitions":{"commandAccess":cases["granted"]}}))
+            .unwrap();
+        assert_eq!(state.command_denial("addItem"), None);
+        for (kind, case) in [
+            ("command_access", "atQuota"),
+            ("auth_permissions", "revoked"),
+        ] {
+            state
+                .apply(&json!({"type":kind,"permissions":[],"commandAccess":cases[case]}))
+                .unwrap();
+            assert_eq!(
+                state.command_denial("addItem"),
+                cases[case]["addItem"].as_str()
+            );
+            assert_eq!(state.command_denial("turnLeft"), None);
+            assert!(state.command_denial("missing").is_some());
+        }
+    }
 
     #[test]
     fn replacement_clears_identity_permissions_and_every_world_projection() {

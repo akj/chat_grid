@@ -128,9 +128,7 @@ export class MediaSession {
       return;
     }
 
-    let temporaryStream: MediaStream | null = null;
     try {
-      temporaryStream = await navigator.mediaDevices.getUserMedia({ audio: true });
       const devices = await navigator.mediaDevices.enumerateDevices();
       const { dom } = this.options;
       dom.audioInputSelect.innerHTML = '';
@@ -165,8 +163,6 @@ export class MediaSession {
       this.updateDeviceSummary();
     } catch {
       this.options.updateStatus('Could not list devices.');
-    } finally {
-      temporaryStream?.getTracks().forEach((track) => track.stop());
     }
   }
 
@@ -297,6 +293,7 @@ export class MediaSession {
       audio.sfxUiCancel();
       return;
     }
+    const captureGeneration = this.localMediaGeneration;
     const track = this.localStream.getAudioTracks()[0];
     if (!track || track.readyState !== 'live') {
       updateStatus('No active microphone track for calibration.');
@@ -304,6 +301,7 @@ export class MediaSession {
       return;
     }
     await audio.ensureContext();
+    if (captureGeneration !== this.localMediaGeneration || !this.options.isVoiceSendAllowed()) return;
     const audioContext = audio.context;
     if (!audioContext) {
       updateStatus('Audio context unavailable.');
@@ -325,7 +323,11 @@ export class MediaSession {
 
     try {
       const startedAt = performance.now();
-      while (performance.now() - startedAt < micCalibrationDurationMs) {
+      while (
+        performance.now() - startedAt < micCalibrationDurationMs
+        && captureGeneration === this.localMediaGeneration
+        && this.options.isVoiceSendAllowed()
+      ) {
         analyser.getFloatTimeDomainData(samples);
         let sumSquares = 0;
         for (let i = 0; i < samples.length; i += 1) {
@@ -340,6 +342,8 @@ export class MediaSession {
       analyser.disconnect();
       this.calibratingMicInput = false;
     }
+
+    if (captureGeneration !== this.localMediaGeneration || !this.options.isVoiceSendAllowed()) return;
 
     const activeRms = rmsValues.filter((value) => value >= micCalibrationActiveRmsThreshold);
     if (activeRms.length < 10) {

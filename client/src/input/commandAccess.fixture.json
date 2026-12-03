@@ -1,0 +1,5 @@
+{
+  "granted": { "addItem": true, "turnLeft": true },
+  "atQuota": { "addItem": "You already own the maximum of 1 items. Delete one before placing another.", "turnLeft": true },
+  "revoked": { "addItem": "Not authorized to create items.", "turnLeft": true }
+}

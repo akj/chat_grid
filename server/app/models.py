@@ -10,6 +10,7 @@ from .door_policy import PIN_LENGTH
 from .names import CHAT_COMPOSE_MAX_LENGTH, CHAT_MESSAGE_MAX_LENGTH
 
 COORDINATE_LIMIT = 1_000_000
+LIVEKIT_UNAVAILABLE_MESSAGE = "Voice is unavailable on this grid."
 WorldCoordinate: TypeAlias = Annotated[
     StrictInt, Field(ge=-COORDINATE_LIMIT, le=COORDINATE_LIMIT)
 ]
@@ -852,6 +853,16 @@ class CommandMenuRequestPacket(BasePacket):
     localFacts: dict[str, bool] = Field(default_factory=dict, max_length=8)
 
 
+CommandAccess = dict[str, Literal[True] | str]
+
+
+class CommandAccessPacket(BasePacket):
+    """Replace the session's normal command grants after an ownership change."""
+
+    type: Literal["command_access"] = "command_access"
+    commandAccess: CommandAccess
+
+
 class CommandMenuResultPacket(BasePacket):
     """Ordered current command descriptions projected by the grid."""
 
@@ -1004,6 +1015,7 @@ class AuthPermissionsPacket(BasePacket):
     type: Literal["auth_permissions"]
     role: str
     permissions: list[str]
+    commandAccess: CommandAccess | None = None
     builderMenu: list[dict[str, str]] | None = None
     userActions: list[dict[str, str]] | None = None
     adminMenuActions: list[dict[str, str]] | None = None
@@ -1066,6 +1078,13 @@ class LiveKitTokenPacket(BasePacket):
     type: Literal["livekit_token"]
     token: str
     url: str
+
+
+class LiveKitUnavailablePacket(BasePacket):
+    """Tell an authenticated client that this grid has no voice service configured."""
+
+    type: Literal["livekit_unavailable"] = "livekit_unavailable"
+    message: str = LIVEKIT_UNAVAILABLE_MESSAGE
 
 
 class BroadcastChatMessagePacket(BasePacket):

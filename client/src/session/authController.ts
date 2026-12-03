@@ -35,6 +35,7 @@ type AuthControllerDeps = {
   authSessionCookieClientHeader: string;
   initialAuthUsername: string;
   isRunning: () => boolean;
+  isVoiceConfigured?: () => boolean;
   isMuted: () => boolean;
   isConnecting: () => boolean;
   setConnecting: (value: boolean) => void;
@@ -91,12 +92,12 @@ export function createAuthController(deps: AuthControllerDeps): {
   let credentialsAllowed = false;
 
   function sanitizeAuthUsername(value: string): string {
-    const maxLength = authPolicy?.usernameMaxLength ?? 128;
-    return value
-      .trim()
-      .toLowerCase()
-      .replace(/[^a-z0-9_-]/g, '')
-      .slice(0, Math.max(1, maxLength));
+    return value.trim().toLowerCase();
+  }
+
+  function withinLength(value: string, minimum: number, maximum: number): boolean {
+    const length = Array.from(value).length;
+    return length >= minimum && length <= maximum;
   }
 
   /** Reapply current authorization and user mute state after microphone replacement. */
@@ -146,11 +147,12 @@ export function createAuthController(deps: AuthControllerDeps): {
     deps.dom.registerUsername.minLength = usernameMin;
     deps.dom.registerUsername.maxLength = usernameMax;
     deps.dom.authPassword.minLength = passwordMin;
-    deps.dom.authPassword.maxLength = passwordMax;
+    // HTML maxlength counts UTF-16 code units, while the server counts Unicode code points.
+    deps.dom.authPassword.removeAttribute('maxlength');
     deps.dom.registerPassword.minLength = passwordMin;
-    deps.dom.registerPassword.maxLength = passwordMax;
+    deps.dom.registerPassword.removeAttribute('maxlength');
     deps.dom.registerPasswordConfirm.minLength = passwordMin;
-    deps.dom.registerPasswordConfirm.maxLength = passwordMax;
+    deps.dom.registerPasswordConfirm.removeAttribute('maxlength');
     updateConnectAvailability();
   }
 
@@ -200,13 +202,14 @@ export function createAuthController(deps: AuthControllerDeps): {
       deps.dom.authSessionView.classList.add('hidden');
     }
     const usernameMin = authPolicy?.usernameMinLength ?? 1;
+    const usernameMax = authPolicy?.usernameMaxLength ?? 128;
     const passwordMin = authPolicy?.passwordMinLength ?? 1;
-    const hasLoginCredentials =
-      sanitizeAuthUsername(deps.dom.authUsername.value).length >= usernameMin &&
-      deps.dom.authPassword.value.trim().length >= passwordMin;
+    const passwordMax = authPolicy?.passwordMaxLength ?? 256;
+    const credentialsFit = (username: string, password: string) =>
+      withinLength(username.trim(), usernameMin, usernameMax) && withinLength(password, passwordMin, passwordMax);
+    const hasLoginCredentials = credentialsFit(deps.dom.authUsername.value, deps.dom.authPassword.value);
     const hasRegisterCredentials =
-      sanitizeAuthUsername(deps.dom.registerUsername.value).length >= usernameMin &&
-      deps.dom.registerPassword.value.trim().length >= passwordMin &&
+      credentialsFit(deps.dom.registerUsername.value, deps.dom.registerPassword.value) &&
       deps.dom.registerPassword.value === deps.dom.registerPasswordConfirm.value;
     const authReady = authMode === 'login' ? true : hasRegisterCredentials;
     deps.dom.connectButton.textContent = hasSavedSessionHint
@@ -228,13 +231,13 @@ export function createAuthController(deps: AuthControllerDeps): {
 
   function buildAuthRequestPacket(): OutgoingMessage | null {
     if (authMode === 'register') {
-      const username = sanitizeAuthUsername(deps.dom.registerUsername.value);
+      const username = deps.dom.registerUsername.value;
       const password = deps.dom.registerPassword.value;
       const email = deps.dom.registerEmail.value.trim();
       if (!username || !password || password !== deps.dom.registerPasswordConfirm.value) return null;
       return { type: 'auth_register', username, password, ...(email ? { email } : {}) };
     }
-    const username = sanitizeAuthUsername(deps.dom.authUsername.value);
+    const username = deps.dom.authUsername.value;
     const password = deps.dom.authPassword.value;
     if (!username || !password) return null;
     return { type: 'auth_login', username, password };
@@ -361,7 +364,7 @@ export function createAuthController(deps: AuthControllerDeps): {
     const hadVoiceSend = voiceSendAllowed;
     applyAuthPermissions(message.role, message.permissions);
     deps.onServerAdminMenuActions(message.adminMenuActions);
-    if (hadVoiceSend !== voiceSendAllowed && deps.isRunning()) {
+    if (hadVoiceSend !== voiceSendAllowed && deps.isRunning() && deps.isVoiceConfigured?.() !== false) {
       deps.signalingSend({ type: 'livekit_token_request' });
     }
     if (hadVoiceSend && !voiceSendAllowed) {
@@ -439,14 +442,12 @@ export function createAuthController(deps: AuthControllerDeps): {
       logOutAccount();
     });
     deps.dom.authUsername.addEventListener('input', () => {
-      deps.dom.authUsername.value = sanitizeAuthUsername(deps.dom.authUsername.value);
       updateConnectAvailability();
     });
     deps.dom.authPassword.addEventListener('input', () => {
       updateConnectAvailability();
     });
     deps.dom.registerUsername.addEventListener('input', () => {
-      deps.dom.registerUsername.value = sanitizeAuthUsername(deps.dom.registerUsername.value);
       updateConnectAvailability();
     });
     deps.dom.registerPassword.addEventListener('input', () => {

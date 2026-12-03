@@ -1,4 +1,5 @@
-import { type IncomingMessage } from './protocol';
+import { type CommandAccess, type IncomingMessage } from './protocol';
+import { gridCommandDenial } from '../input/mainModeCommands';
 import { setGridHearingRadius } from '../state/gameState';
 import type { BuilderCatalog } from '../state/builderCatalog';
 import type { DoorActionTarget } from '../state/doorActions';
@@ -33,6 +34,7 @@ type MessageHandlerDeps = {
   applyServerItemUiDefinitions: (defs: unknown) => boolean;
   state: {
     builderCatalog: BuilderCatalog;
+    commandAccess?: CommandAccess;
     userActions?: import('../state/gameState').GameState['userActions'];
     serverCapabilities?: string[];
     textPolicy?: import('../state/gameState').TextPolicy;
@@ -129,6 +131,17 @@ type MessageHandlerDeps = {
  * Builds the websocket message dispatcher used by the signaling client.
  */
 export function createOnMessageHandler(deps: MessageHandlerDeps): (message: IncomingMessage) => Promise<void> {
+  function applyCommandAccess(access: CommandAccess | undefined): void {
+    deps.state.commandAccess = access;
+    if (deps.state.mode === 'addItem') {
+      const reason = gridCommandDenial(access, 'addItem');
+      if (reason) {
+        deps.state.mode = 'normal';
+        deps.updateStatus(reason);
+        deps.audioUiCancel();
+      }
+    }
+  }
 
   return async function onMessage(message: IncomingMessage): Promise<void> {
     switch (message.type) {
@@ -137,6 +150,9 @@ export function createOnMessageHandler(deps: MessageHandlerDeps): (message: Inco
         break;
       case 'command_menu_result':
         deps.handleCommandMenu?.(message);
+        break;
+      case 'command_access':
+        applyCommandAccess(message.commandAccess);
         break;
       case 'world_readout_result':
         deps.handleWorldReadout?.(message);
@@ -162,6 +178,7 @@ export function createOnMessageHandler(deps: MessageHandlerDeps): (message: Inco
         await deps.handleAuthResult(message);
         break;
       case 'auth_permissions':
+        applyCommandAccess(message.commandAccess);
         if (message.userActions) deps.state.userActions = message.userActions;
         if (message.builderMenu) deps.state.builderCatalog.root = message.builderMenu;
         deps.handleAuthPermissions(message);
@@ -264,6 +281,7 @@ export function createOnMessageHandler(deps: MessageHandlerDeps): (message: Inco
         break;
 
       case 'welcome':
+        deps.state.commandAccess = message.uiDefinitions?.commandAccess;
         deps.state.textPolicy = message.worldConfig?.textPolicy;
         setGridHearingRadius(message.worldConfig?.hearingRadius);
         deps.state.doorActions = message.doorActions ?? [];
@@ -340,6 +358,11 @@ export function createOnMessageHandler(deps: MessageHandlerDeps): (message: Inco
         deps.connectToLiveKit(message.url, message.token);
         break;
       }
+
+      case 'livekit_unavailable':
+        deps.updateStatus(message.message);
+        deps.audioUiCancel();
+        break;
 
       case 'update_position': {
         if (message.id === deps.state.player.id) {

@@ -33,7 +33,7 @@ import {
   shouldReplaceCurrentText,
 } from './input/textInput';
 import { formatCommandMenuLabel, type CommandDescriptor, type ModeInput } from './input/commandTypes';
-import { createMainCommandMenu, type MainPaletteCommand } from './input/mainModeCommands';
+import { createMainCommandMenu, runGridCommand, type MainPaletteCommand } from './input/mainModeCommands';
 import { resolveMainModeCommand, type MainModeCommand } from './input/mainCommandRouter';
 import { dispatchModeInput } from './input/modeDispatcher';
 import { handleListControlKey, handleMenuRowKey, restoreMenuRowIndex } from './input/listController';
@@ -100,6 +100,7 @@ import { getUserActions } from './input/userActions';
 import { ChatSubmissionController } from './input/chatSubmission';
 import { loadGridBranding } from './session/gridBranding';
 import { createAuthController } from './session/authController';
+import { createMicrophoneCapture } from './session/microphoneCapture';
 import { runConnectFlow, runDisconnectFlow, type ConnectFlowDeps } from './session/connectionFlow';
 import { RECONNECT_MAX_ATTEMPTS, runReconnectAttempts } from './session/reconnect';
 import { MediaSession } from './session/mediaSession';
@@ -439,6 +440,7 @@ const peerTravelatorAudio = new PeerTravelatorAudio({
 let replaceTextOnNextType = false;
 let pendingEscapeDisconnect = false;
 let micGainLoopbackRestoreState: boolean | null = null;
+let settingsOwnsMicCapture = false;
 let mainHelpViewerLines: string[] = [];
 let helpViewerLines: string[] = [];
 let helpViewerIndex = 0;
@@ -447,25 +449,35 @@ const commandPaletteCommands: Array<CommandDescriptor & { run: () => void | Prom
 let commandPaletteIndex = 0;
 let commandPaletteReturnMode: GameMode = 'normal';
 let commandPalettePeerId: string | undefined;
-let mainCommandOwner: string | null = null;
 let mainCommandRows: Array<CommandDescriptor<MainPaletteCommand>> = [];
-const mainCommandMenu = createMainCommandMenu({
-  send: (packet) => signaling.send(packet),
-  isCurrent: () => state.mode === 'commandPalette' && commandPaletteReturnMode === 'normal' && state.player.id === mainCommandOwner,
-  accept: (rows) => {
+const mainCommandMenu = createMainCommandMenu(packet => signaling.send(packet));
+
+function requestNormalCommands(ready: () => void): boolean {
+  const owner = state.player.id;
+  const mode = state.mode;
+  if (!owner) return false;
+  return mainCommandMenu.open({
+    mainHelpAvailable: mainHelpViewerLines.length > 0,
+    chatMessageCount: messageBuffer.length > 0,
+  }, rows => {
+    if (!state.running || state.player.id !== owner || state.mode !== mode) return;
     mainCommandRows = rows;
-    const commands = getAvailableCommandPaletteEntriesForMode('normal');
-    commandPaletteCommands.splice(0, commandPaletteCommands.length, ...commands);
-    commandPaletteIndex = 0;
-    if (!commands.length) {
-      state.mode = 'normal';
-      updateStatus('No commands available.');
-      audio.sfxUiCancel();
-      return;
-    }
-    announceMenuEntry('Commands', formatCommandMenuLabel(commands[0]));
-  },
-});
+    ready();
+  });
+}
+
+function presentNormalCommands(): void {
+  const commands = getAvailableCommandPaletteEntriesForMode('normal');
+  commandPaletteCommands.splice(0, commandPaletteCommands.length, ...commands);
+  commandPaletteIndex = 0;
+  if (!commands.length) {
+    state.mode = 'normal';
+    updateStatus('No commands available.');
+    audio.sfxUiCancel();
+    return;
+  }
+  announceMenuEntry('Commands', formatCommandMenuLabel(commands[0]));
+}
 let heartbeatTimerId: number | null = null;
 let heartbeatNextPingId = -1;
 let heartbeatAwaitingPong = false;
@@ -520,7 +532,9 @@ const chatSubmission = new ChatSubmissionController({
 
 const peerManager = new PeerManager(audio, updateStatus, {
   isSessionRunning: () => state.running,
-  requestToken: () => signaling.send({ type: 'livekit_token_request' }),
+  requestToken: () => {
+    if (state.serverCapabilities.includes('livekit_voice')) signaling.send({ type: 'livekit_token_request' });
+  },
 });
 
 peerManager.setVoiceMuteResolver((peer) => voiceMutes.isMuted(state.peers.get(peer.id) ?? peer));
@@ -589,6 +603,24 @@ const mediaSession = new MediaSession({
   micInputGainScaleMultiplier: MIC_INPUT_GAIN_SCALE_MULTIPLIER,
   micInputGainStep: MIC_INPUT_GAIN_STEP,
 });
+const microphoneCapture = createMicrophoneCapture({
+  isRunning: () => state.running,
+  isVoiceConfigured: () => state.serverCapabilities.includes('livekit_voice'),
+  isVoiceSendAllowed: () => authController.getVoiceSendAllowed(),
+  hasCapture: () => mediaSession.getOutboundStream() !== null,
+  preferredInputDeviceId: () => mediaSession.getPreferredInputDeviceId(),
+  checkPermission: checkMicPermission,
+  startCapture: async (deviceId) => {
+    await mediaSession.setupLocalMedia(deviceId);
+    authController.applyVoiceSendPermission();
+  },
+  stopCapture: () => mediaSession.stopLocalMedia(),
+  onPermissionRequired: () => setConnectionStatus('Microphone access is required.'),
+  onFailure: (error) => {
+    console.error(error);
+    setConnectionStatus(describeMediaError(error));
+  },
+});
 
 const itemBehaviorRegistry = new ItemBehaviorRegistry({
   state,
@@ -647,6 +679,7 @@ const authController = createAuthController({
   authSessionCookieClientHeader: AUTH_SESSION_COOKIE_CLIENT_HEADER,
   initialAuthUsername: settings.loadAuthUsername(),
   isRunning: () => state.running,
+  isVoiceConfigured: () => state.serverCapabilities.includes('livekit_voice'),
   isMuted: () => state.isMuted,
   isConnecting: () => mediaSession.isConnecting(),
   setConnecting: (value) => mediaSession.setConnecting(value),
@@ -1473,18 +1506,18 @@ async function checkMicPermission(): Promise<boolean> {
 
 /** Starts local microphone capture and rebuilds the outbound track pipeline. */
 async function setupLocalMedia(audioDeviceId = ''): Promise<void> {
-  await mediaSession.setupLocalMedia(audioDeviceId);
-  authController.applyVoiceSendPermission();
+  await microphoneCapture.selectInputDevice(audioDeviceId);
 }
 
 /** Runs a short RMS sample to estimate and apply a usable microphone input gain. */
 async function calibrateMicInputGain(): Promise<void> {
   await mediaSession.calibrateMicInputGain(clampMicInputGain, persistMicInputGain);
+  if (!state.serverCapabilities.includes('livekit_voice') && !audio.isLoopbackEnabled()) stopLocalMedia();
 }
 
 /** Stops local capture tracks and clears outbound stream references. */
 function stopLocalMedia(): void {
-  mediaSession.stopLocalMedia();
+  microphoneCapture.stop();
 }
 
 /** Maps browser media/capture errors to user-facing remediation text. */
@@ -1499,6 +1532,7 @@ function restoreLoopbackAfterMicGainEdit(): void {
   }
   audio.setLoopbackEnabled(micGainLoopbackRestoreState);
   micGainLoopbackRestoreState = null;
+  if (!audio.isLoopbackEnabled() && !state.serverCapabilities.includes('livekit_voice')) stopLocalMedia();
 }
 
 /** Stops heartbeat timer and clears in-memory heartbeat state. */
@@ -1616,7 +1650,14 @@ async function handleAuthResult(message: Extract<IncomingMessage, { type: 'auth_
 
 /** Handles server-pushed role/permission refresh events for the current session. */
 function handleAuthPermissions(message: Extract<IncomingMessage, { type: 'auth_permissions' }>): void {
+  const hadVoiceSend = authController.getVoiceSendAllowed();
   authController.handleAuthPermissions(message);
+  microphoneCapture.onVoicePermissionChange(hadVoiceSend, authController.getVoiceSendAllowed());
+  if (hadVoiceSend && !authController.getVoiceSendAllowed()) {
+    audio.setLoopbackEnabled(false);
+    micGainLoopbackRestoreState = null;
+    if (state.mode === 'micGainEdit') state.mode = 'normal';
+  }
   if (state.mode === 'commandPalette' && commandPaletteReturnMode === 'listUsers') refreshCommandPalette();
 }
 
@@ -1723,6 +1764,10 @@ function cancelReconnect(): void {
 
 /** Tears down active session state, media, peers, and UI back to pre-connect mode. */
 function disconnect(terminalReason?: string): void {
+  state.commandAccess = undefined;
+  state.serverCapabilities = [];
+  mainCommandMenu.cancel();
+  mainCommandRows = [];
   chatSubmission.reset();
   itemActionRequests.reset();
   worldReadouts.reset();
@@ -1965,7 +2010,7 @@ async function onSignalingMessage(message: IncomingMessage, onWelcome?: () => vo
   if (message.type === 'welcome') {
     onWelcome?.();
     signaling.send({ type: 'welcome_ready' });
-    await setupMediaAfterAuth();
+    await microphoneCapture.onWelcome();
     if (playSelfLoginSound) {
       void audio.playSample(SYSTEM_SOUND_URLS.logon, 1);
     }
@@ -1993,35 +2038,8 @@ async function onSignalingMessage(message: IncomingMessage, onWelcome?: () => vo
   }
 }
 
-/** Requests microphone access and initializes local media after successful auth/welcome. */
-async function setupMediaAfterAuth(): Promise<void> {
-  if (!state.running) return;
-  const canProceed = await checkMicPermission();
-  if (!canProceed) {
-    setConnectionStatus('Microphone access is required.');
-    return;
-  }
-  try {
-    await populateAudioDevices();
-    if (dom.audioInputSelect.options.length === 0) {
-      setConnectionStatus('No audio input device found. Open Audio setup or connect a microphone.');
-      return;
-    }
-    const inputDeviceId = dom.audioInputSelect.value || mediaSession.getPreferredInputDeviceId();
-    await setupLocalMedia(inputDeviceId);
-  } catch (error) {
-    console.error(error);
-    setConnectionStatus(describeMediaError(error));
-  }
-}
-
 /** Toggles local microphone track mute state. */
 function toggleMute(): void {
-  if (!authController.getVoiceSendAllowed()) {
-    updateStatus('Voice send is disabled for this account.');
-    audio.sfxUiCancel();
-    return;
-  }
   state.isMuted = !state.isMuted;
   mediaSession.applyMuteToTrack(state.isMuted);
   updateStatus(state.isMuted ? 'Muted.' : 'Unmuted.');
@@ -2066,9 +2084,23 @@ function toggleHrtfCommand(): void {
 }
 
 function toggleLoopbackCommand(): void {
+  if (!audio.isLoopbackEnabled() && !mediaSession.getOutboundStream()) {
+    const mode = state.mode;
+    void microphoneCapture.ensureForLocalUse().then((ready) => {
+      if (!ready || state.mode !== mode || !state.running) {
+        if (!state.serverCapabilities.includes('livekit_voice')) stopLocalMedia();
+        return;
+      }
+      const enabled = audio.toggleLoopback();
+      updateStatus(enabled ? 'Loopback on.' : 'Loopback off.');
+      audio.sfxUiBlip();
+    });
+    return;
+  }
   const enabled = audio.toggleLoopback();
   updateStatus(enabled ? 'Loopback on.' : 'Loopback off.');
   audio.sfxUiBlip();
+  if (!enabled && !state.serverCapabilities.includes('livekit_voice')) stopLocalMedia();
 }
 
 function adjustMasterVolumeCommand(step: number): void {
@@ -2107,27 +2139,31 @@ function speakCoordinatesCommand(): void {
 }
 
 function openMicGainEditCommand(): void {
-  if (!authController.getVoiceSendAllowed()) {
-    updateStatus('Voice send is disabled for this account.');
-    audio.sfxUiCancel();
-    return;
-  }
-  state.mode = 'micGainEdit';
-  state.nicknameInput = formatSteppedNumber(audio.getOutboundInputGain(), MIC_INPUT_GAIN_STEP);
-  state.cursorPos = state.nicknameInput.length;
-  replaceTextOnNextType = true;
-  micGainLoopbackRestoreState = audio.isLoopbackEnabled();
-  audio.setLoopbackEnabled(true);
-  announceMenuEntry('Microphone gain', state.nicknameInput);
+  const mode = state.mode;
+  void microphoneCapture.ensureForLocalUse().then((ready) => {
+    if (!ready || !state.running || state.mode !== mode) {
+      if (!state.serverCapabilities.includes('livekit_voice')) stopLocalMedia();
+      return;
+    }
+    state.mode = 'micGainEdit';
+    state.nicknameInput = formatSteppedNumber(audio.getOutboundInputGain(), MIC_INPUT_GAIN_STEP);
+    state.cursorPos = state.nicknameInput.length;
+    replaceTextOnNextType = true;
+    micGainLoopbackRestoreState = audio.isLoopbackEnabled();
+    audio.setLoopbackEnabled(true);
+    announceMenuEntry('Microphone gain', state.nicknameInput);
+  });
 }
 
 function calibrateMicrophoneCommand(): void {
-  if (!authController.getVoiceSendAllowed()) {
-    updateStatus('Voice send is disabled for this account.');
-    audio.sfxUiCancel();
-    return;
-  }
-  void calibrateMicInputGain();
+  const mode = state.mode;
+  void microphoneCapture.ensureForLocalUse().then(async (ready) => {
+    if (!ready || !state.running || state.mode !== mode) {
+      if (!state.serverCapabilities.includes('livekit_voice')) stopLocalMedia();
+      return;
+    }
+    await calibrateMicInputGain();
+  });
 }
 
 function openAdminMenuCommand(): void {
@@ -2463,7 +2499,7 @@ function getAvailableCommandPaletteEntriesForMode(mode: GameMode, peerId = state
   if (mode === 'normal') {
     return mainCommandRows.map((descriptor) => ({
       ...descriptor,
-      run: descriptor.id === 'chooseElevatorFloor' ? elevatorControls.open : mainModeCommandHandlers[descriptor.id],
+      run: () => executeGridCommand(descriptor.id),
     }));
   }
   if (itemBehaviorRegistry.canOpenModeCommandPalette(mode)) {
@@ -2499,9 +2535,8 @@ function openCommandPalette(): void {
   if (sourceMode === 'normal') {
     commandPaletteCommands.length = 0;
     commandPaletteReturnMode = 'normal';
-    mainCommandOwner = state.player.id;
     state.mode = 'commandPalette';
-    if (!mainCommandMenu.open({mainHelpAvailable: mainHelpViewerLines.length > 0, chatMessageCount: messageBuffer.length > 0})) {
+    if (!requestNormalCommands(presentNormalCommands)) {
       state.mode = 'normal';
       updateStatus('Connect to a grid first.');
     }
@@ -2530,13 +2565,20 @@ function executeCommandPaletteSelection(): void {
 }
 
 /** Handles command-mode keybindings while in main gameplay mode. */
+function executeGridCommand(command: MainPaletteCommand): void {
+  runGridCommand(state.commandAccess, command,
+    command === 'chooseElevatorFloor' ? elevatorControls.open : mainModeCommandHandlers[command],
+    reason => { updateStatus(reason); audio.sfxUiCancel(); },
+  );
+}
+
 function handleNormalModeInput(code: string, shiftKey: boolean): void {
   if (code !== 'Escape' && pendingEscapeDisconnect) {
     pendingEscapeDisconnect = false;
   }
   const command = resolveMainModeCommand(code, shiftKey);
   if (!command) return;
-  mainModeCommandHandlers[command]();
+  executeGridCommand(command);
 }
 
 /** Handles linear help viewer navigation and exit keys. */
@@ -3044,13 +3086,23 @@ async function populateAudioDevices(): Promise<void> {
 function openSettings(): void {
   lastFocusedElement = document.activeElement;
   dom.settingsModal.classList.remove('hidden');
-  void populateAudioDevices();
+  settingsOwnsMicCapture = !mediaSession.getOutboundStream() && (!state.running || state.commandAccess?.toggleMute !== true);
+  void (async () => {
+    if (!state.running || authController.getVoiceSendAllowed()) {
+      await microphoneCapture.ensureForLocalUse();
+    }
+    await populateAudioDevices();
+  })();
   dom.audioInputSelect.focus();
 }
 
 /** Closes settings modal and restores focus back to prior element or game canvas. */
 function closeSettings(): void {
   dom.settingsModal.classList.add('hidden');
+  if (settingsOwnsMicCapture && !audio.isLoopbackEnabled() && state.commandAccess?.toggleMute !== true) {
+    microphoneCapture.stop();
+  }
+  settingsOwnsMicCapture = false;
   if (lastFocusedElement instanceof HTMLElement) {
     lastFocusedElement.focus();
   } else {
@@ -3131,6 +3183,23 @@ function getMobileCommands(): MobileCommand[] {
   }));
 }
 
+function requestMobileCommands(apply: (commands: MobileCommand[]) => void): void {
+  if (state.mode === 'normal') {
+    if (!requestNormalCommands(() => apply(getMobileCommands()))) apply([]);
+    return;
+  }
+  if (state.mode === 'listItems') {
+    const itemId = state.sortedItemIds[state.itemListIndex];
+    if (!itemId) { apply([]); return; }
+    itemActionRequests.request(itemId, false, () => {
+      if (!state.running || state.mode !== 'listItems' || state.sortedItemIds[state.itemListIndex] !== itemId) return;
+      apply(getMobileCommands());
+    });
+    return;
+  }
+  apply(getMobileCommands());
+}
+
 setupKeyboardInputHandlers({
   dom: {
     settingsModal: dom.settingsModal,
@@ -3191,6 +3260,8 @@ mobileControls = setupMobileControls({
   getMode: () => state.mode,
   getMuted: () => state.isMuted,
   getCommands: getMobileCommands,
+  requestCommands: requestMobileCommands,
+  canRequestCommands: (mode) => mode === 'normal' || mode === 'listItems',
   getSelectedUserLabel: () => {
     const peer = state.mode === 'listUsers' ? selectedUser() : undefined;
     return peer ? userListLabel(peer) : null;
@@ -3198,9 +3269,9 @@ mobileControls = setupMobileControls({
   dispatchInput: handleModeInput,
   pressDirection: pressMobileDirection,
   releaseDirection: releaseMobileDirection,
-  openChat: openChatCommand,
+  openChat: () => executeGridCommand('openChat'),
   focusGrid: () => dom.canvas.focus({ preventScroll: true }),
-  toggleMute,
+  toggleMute: () => executeGridCommand('toggleMute'),
   getTextEntry: getMobileTextEntry,
   setTextEntry: (value, cursor) => {
     if (state.mode === 'doorKeypad') {

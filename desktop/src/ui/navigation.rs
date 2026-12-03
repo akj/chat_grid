@@ -989,6 +989,14 @@ impl App {
 
     pub(super) fn present_navigation(&mut self, packet: &Value) {
         let kind = browser::text(packet, "type");
+        if matches!(kind, "auth_permissions" | "command_access")
+            && self.screen == Screen::AddItems
+            && let Some(reason) = self.state.command_denial("addItem").map(str::to_owned)
+        {
+            self.close_screen();
+            self.say(&reason, true);
+            self.ui_cue(crate::sound::UiCue::Cancel);
+        }
         if kind == "auth_permissions" {
             match self.screen.clone() {
                 Screen::UserActions { .. } => self.refresh_screen(),

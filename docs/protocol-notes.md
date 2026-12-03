@@ -7,6 +7,8 @@ The `command_menu` request contains `requestId`, `supportedIds` and `localFacts`
 
 Shortcut labels describe the existing client bindings. Changing a physical shortcut requires the corresponding client update alongside the server's displayed label. Supported semantic IDs let a server omit actions that an installed client cannot execute.
 
+`welcome.uiDefinitions.commandAccess` maps each normal command ID to `true` or a denial message for this player. An absent ID is unavailable. Shortcuts, native menus, touch controls and palette selections consult the current map before dispatch. `auth_permissions.commandAccess` replaces it on permission changes. A `command_access` packet replaces it after an ownership quota crossing or a world restore. Target-specific commands still resolve their current targets on the grid. The normal Edit and Manage commands use the held items and items on the player's square. The item list can request actions for a particular remote item.
+
 Admin user and role list requests can carry a `requestId`. The grid echoes it on both a list reply and a denial so a client can discard replies to a menu the user left or reopened.
 
 ## Item action availability
@@ -47,7 +49,7 @@ This is a behavior guide for packet semantics beyond raw schemas.
 - `auth_resume`: resume prior session via stored session token.
 - `auth_logout`: revoke current session and disconnect.
 - `welcome_ready`: client confirms it accepted `welcome` preflight and is ready to join active roster. If the account was deleted or disabled, the server sends a failed `auth_result` and closes the connection.
-- `livekit_token_request`: request fresh voice credentials with `{ "type": "livekit_token_request" }`. Requires an authenticated, world-ready client and enabled LiveKit configuration. The server replies only to the requester with `livekit_token`; unauthenticated requests receive the normal authentication error, and pre-ready or disabled-LiveKit requests are ignored.
+- `livekit_token_request`: request fresh voice credentials with `{ "type": "livekit_token_request" }`. Requires an authenticated, world-ready client. When LiveKit is configured, the server replies only to the requester with `livekit_token`; when it is not configured, it replies with `livekit_unavailable`. Unauthenticated requests receive the normal authentication error, and pre-ready requests are ignored.
 - `admin_roles_list`: request server role list (with user counts + permission sets).
 - `admin_role_create`: create role.
 - `admin_role_update_permissions`: set one named permission on or off for a role. The result identifies the accepted role, permission and value. Edits to other permissions are preserved.
@@ -105,10 +107,12 @@ This is a behavior guide for packet semantics beyond raw schemas.
 - `admin_action_result`: structured result for user-list authorization and admin actions.
   - admin mutations include `user_delete` for account deletion.
 - `welcome`: initial snapshot with users/items plus server UI/world metadata.
+  - `serverInfo.capabilities` includes `livekit_voice` only when the server has complete LiveKit URL/API credentials. Without it, `toggleMute` command access reports “Voice is unavailable on this grid.” and clients avoid token refresh requests. Configured grids still issue receive-only credentials to clients without `voice.send`.
   - Server delays roster activation until `welcome_ready`, then publishes the new user's position and nickname before the login announcement.
 - `livekit_token`: short-lived authenticated LiveKit room token and public WebSocket URL.
-  - Voice publish grants follow the current `voice.send` permission. The server also updates an existing LiveKit participant when that permission changes and removes retired connection identities. Tokens keep the existing 15-minute lifetime. On an `auth_permissions` voice-grant change, both clients request fresh credentials for reconnection. Local mute preferences continue to apply.
+  - Issued whenever LiveKit is configured, including for clients without `voice.send`; those credentials remain receive-only. Voice publish grants follow the current `voice.send` permission. The server also updates an existing LiveKit participant when that permission changes and removes retired connection identities. Tokens keep the existing 15-minute lifetime. On an `auth_permissions` voice-grant change, clients request fresh credentials only when `livekit_voice` is advertised. Local mute preferences continue to apply.
   - Contains `type: "livekit_token"`, `token`, and `url`. Issued after authenticated `welcome` or in response to `livekit_token_request` when complete LiveKit configuration is enabled. Each issuance generates a token with a fresh 15-minute lifetime for the current connection identity and permissions.
+- `livekit_unavailable`: response to an authenticated, world-ready token request when the grid has no complete LiveKit configuration. Contains `type: "livekit_unavailable"` and a user-facing `message`; it carries no credentials.
   - The API secret is never sent to the browser.
 - `update_position`, `update_nickname`, `user_left`: presence updates. `welcome.player`, `welcome.users[]`, and `update_position` carry the server-owned `acousticZoneId` (`floor:<z>` or `elevator:<itemId>`), and player/presence records carry canonical `facingDeg`. Activation publishes position followed by nickname so existing clients can hydrate a complete peer entry immediately.
 - `teleport_complete`: peer teleport landing event with spatial coordinates, preserved `facingDeg`, and source `acousticZoneId`.

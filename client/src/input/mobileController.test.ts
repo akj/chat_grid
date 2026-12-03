@@ -12,7 +12,7 @@ function element<T extends HTMLElement>(id: string): T {
   return found as T;
 }
 
-function setupHarness(privateMessageAction = false) {
+function setupHarness(privateMessageAction = false, requestCommands?: (apply: (commands: import('./mobileController').MobileCommand[]) => void) => void) {
   document.body.innerHTML = `
     <canvas id="canvas" tabindex="0"></canvas>
     <button id="settingsButton" type="button">Settings</button>
@@ -116,6 +116,8 @@ function setupHarness(privateMessageAction = false) {
               run: () => { dispatched.push('run:mute-user'); },
             }]
           : [],
+    requestCommands,
+    canRequestCommands: (currentMode) => currentMode === 'normal' || currentMode === 'listItems',
     getSelectedUserLabel: () => selectedUserLabel,
     dispatchInput: (input) => {
       dispatched.push(input.code);
@@ -257,6 +259,35 @@ describe('mobile controls', () => {
     element('commandList').querySelector<HTMLButtonElement>('button')?.click();
     expect(element<HTMLDialogElement>('commandDialog').open).toBe(false);
     expect(harness.dispatched).toContain('run:test-command');
+  });
+
+  it('opens commands from the latest request and ignores stale replies', () => {
+    const requests: Array<(commands: import('./mobileController').MobileCommand[]) => void> = [];
+    const harness = setupHarness(false, (apply) => requests.push(apply));
+    const commands = element<HTMLButtonElement>('commands');
+    commands.click();
+    commands.click();
+    expect(requests).toHaveLength(2);
+    requests[0]([{ id: 'stale', label: 'Stale', section: 'Old', tooltip: '', run: vi.fn() }]);
+    expect(element<HTMLDialogElement>('commandDialog').open).toBe(false);
+    requests[1]([{ id: 'fresh', label: 'Fresh', section: 'Current', tooltip: '', run: vi.fn() }]);
+    expect(element<HTMLDialogElement>('commandDialog').open).toBe(true);
+    expect(element('commandList').textContent).toContain('Fresh');
+    expect(element('commandList').textContent).not.toContain('Stale');
+    harness.controller.sync();
+    expect(element('commandList').textContent).toContain('Fresh');
+  });
+
+  it('does not steal focus or open a menu after the request is canceled by navigation', () => {
+    const requests: Array<(commands: import('./mobileController').MobileCommand[]) => void> = [];
+    const harness = setupHarness(false, (apply) => requests.push(apply));
+    element<HTMLButtonElement>('commands').click();
+    harness.setMode('chat');
+    harness.controller.sync();
+    element('canvas').focus();
+    requests[0]([{ id: 'late', label: 'Late', section: 'Old', tooltip: '', run: vi.fn() }]);
+    expect(element<HTMLDialogElement>('commandDialog').open).toBe(false);
+    expect(document.activeElement).toBe(element('canvas'));
   });
 
   it('opens selected-user actions from the row even when the dock is disabled', () => {

@@ -8,6 +8,8 @@ of each world edit. Use the same server operation for a keyboard shortcut, menu,
 Recheck permission and world state when applying the operation because either can change while a
 menu is open.
 
+The grid sends each connected player's normal command grants at welcome and replaces them when eligibility changes. A shortcut or touch button can therefore give the grid's denial immediately. Opening a target menu asks the grid for current choices. Windows also exposes its playback preferences and bundled help before connection.
+
 | Client responsibility | Reason it belongs on the device |
 | --- | --- |
 | Physical keys, touch, focus, and screen-reader output | Browser events and Windows accessibility events use different APIs. Both dispatch the selected action and present its result. |

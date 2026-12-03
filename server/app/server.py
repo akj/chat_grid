@@ -146,6 +146,7 @@ from .models import (
     ChatSubmitPacket,
     ChatSubmitResultPacket,
     CommandMenuRequestPacket,
+    CommandAccessPacket,
     PrivateMessagePacket,
     PrivateRecipientLookupPacket,
     PrivateRecipientResultPacket,
@@ -162,6 +163,7 @@ from .models import (
     ItemUpdatePacket,
     LiveKitTokenPacket,
     LiveKitTokenRequestPacket,
+    LiveKitUnavailablePacket,
     NicknameResultPacket,
     LocatePacket,
     BroadcastPositionPacket,
@@ -501,6 +503,10 @@ class SignalingServer:
         )
         self._door_action_snapshots: dict[str, list[dict]] = {}
         self.delivery.register_projection(
+            (ItemUpsertPacket, ItemRemovePacket, WorldRestoredPacket),
+            self._project_command_access,
+        )
+        self.delivery.register_projection(
             (
                 BroadcastPositionPacket,
                 BroadcastTeleportCompletePacket,
@@ -534,6 +540,36 @@ class SignalingServer:
                 SessionReplacedPacket,
             ),
             self.item_runtime.item_sessions.project,
+        )
+
+    def _reset_projected_ownership(self, client: ClientConnection) -> None:
+        client.projected_owned_items = {
+            item.id for item in self.items.values() if item.createdBy == client.user_id
+        }
+
+    def _project_command_access(
+        self, client: ClientConnection, event: object
+    ) -> CommandAccessPacket | None:
+        """Refresh grants when a restore or change of ownership crosses the item quota."""
+        if not client.user_id or not client.world_ready:
+            return None
+        if isinstance(event, WorldRestoredPacket):
+            self._reset_projected_ownership(client)
+        elif isinstance(event, (ItemUpsertPacket, ItemRemovePacket)):
+            owned = client.projected_owned_items
+            was_full = len(owned) >= self.max_items_per_user
+            key = event.item.id if isinstance(event, ItemUpsertPacket) else event.itemId
+            item = self.items.get(key)
+            if item and item.createdBy == client.user_id:
+                owned.add(key)
+            else:
+                owned.discard(key)
+            if was_full == (len(owned) >= self.max_items_per_user):
+                return None
+        else:
+            return None
+        return CommandAccessPacket(
+            commandAccess=command_palette.command_access(self, client)
         )
 
     def _project_door_actions(
@@ -936,6 +972,7 @@ class SignalingServer:
                 type="auth_permissions",
                 role=client.role,
                 permissions=permissions,
+                commandAccess=command_palette.command_access(self, client),
                 builderMenu=builder_menu(set(permissions)),
                 userActions=user_actions(
                     self._client_has_permission(client, "chat.send")
@@ -1621,6 +1658,22 @@ class SignalingServer:
         ]
         door_actions = self.door_runtime.available_actions(client)
         self._door_action_snapshots[client.id] = door_actions
+        self._reset_projected_ownership(client)
+        capabilities = [
+            "chat_submit",
+            "command_menu",
+            "move",
+            "teleport_to",
+            "travelator_motion",
+            "travelator_authoring",
+            "builder_action_ids",
+            "piano_demo",
+            "door_interact",
+            "builder_authoring",
+            "item_actions",
+        ]
+        if self.livekit_enabled:
+            capabilities.append("livekit_voice")
         packet = WelcomePacket(
             type="welcome",
             doorActions=door_actions,
@@ -1658,19 +1711,7 @@ class SignalingServer:
             uiDefinitions=self._build_ui_definitions(client),
             serverInfo={
                 "instanceId": self.instance_id,
-                "capabilities": [
-                    "chat_submit",
-                    "command_menu",
-                    "move",
-                    "teleport_to",
-                    "travelator_motion",
-                    "travelator_authoring",
-                    "builder_action_ids",
-                    "piano_demo",
-                    "door_interact",
-                    "builder_authoring",
-                    "item_actions",
-                ],
+                "capabilities": capabilities,
                 "releaseVersion": self.release_version,
                 "serverVersion": self.server_version,
                 "expectedClientRevision": self.expected_client_revision,
@@ -1689,21 +1730,24 @@ class SignalingServer:
         await self.delivery.send(client, packet)
         await self._send_livekit_token(client)
 
-    async def _send_livekit_token(self, client: ClientConnection) -> None:
+    async def _send_livekit_token(
+        self, client: ClientConnection, *, request: bool = False
+    ) -> None:
         """Send fresh voice credentials only to this authenticated browser."""
 
-        if self.livekit_enabled and client.authenticated and not client.revoked:
-            token = self._generate_livekit_token(client)
-            client.media_token_expires_at = time.monotonic() + TOKEN_TTL_SECONDS
-            self._sync_media_permission(client)
-            await self.delivery.send(
-                client,
-                LiveKitTokenPacket(
-                    type="livekit_token",
-                    token=token,
-                    url=self.livekit_url,
-                ),
-            )
+        if not client.authenticated or client.revoked:
+            return
+        if not self.livekit_enabled:
+            if request and client.world_ready:
+                await self.delivery.send(client, LiveKitUnavailablePacket())
+            return
+        token = self._generate_livekit_token(client)
+        client.media_token_expires_at = time.monotonic() + TOKEN_TTL_SECONDS
+        self._sync_media_permission(client)
+        await self.delivery.send(
+            client,
+            LiveKitTokenPacket(type="livekit_token", token=token, url=self.livekit_url),
+        )
 
     def _prepare_client_nickname(self, client: ClientConnection) -> None:
         """Reserve and persist canonical spelling before any identity packet is sent."""
@@ -1764,6 +1808,16 @@ class SignalingServer:
         client.world_ready = True
         self._persist_client_last_seen(client, force=True)
         self.clients[client.websocket] = client
+        # Transfers can also change the account quota while welcome is in flight.
+        was_full = len(client.projected_owned_items) >= self.max_items_per_user
+        self._reset_projected_ownership(client)
+        if was_full != (len(client.projected_owned_items) >= self.max_items_per_user):
+            await self.delivery.send(
+                client,
+                CommandAccessPacket(
+                    commandAccess=command_palette.command_access(self, client)
+                ),
+            )
         # A platform can disappear between welcome and joining the active roster.
         if not self.platform_service.contains(client.x, client.y, client.z):
             client.x, client.y, client.z = self.platform_service.spawn()
@@ -2145,6 +2199,9 @@ class SignalingServer:
             "itemTypeOrder": list(ITEM_TYPE_SEQUENCE),
             "itemTypes": item_types,
             "commandMetadata": {"mainModeActions": command_palette.COMMANDS},
+            "commandAccess": command_palette.command_access(self, client)
+            if client
+            else {},
             "userActions": user_actions(
                 client is not None and self._client_has_permission(client, "chat.send")
             ),
@@ -3899,7 +3956,8 @@ class SignalingServer:
             return
 
         if isinstance(packet, LiveKitTokenRequestPacket):
-            await self._send_livekit_token(client)
+            if client.world_ready:
+                await self._send_livekit_token(client, request=True)
             return
 
         if isinstance(packet, UpdateFacingPacket):

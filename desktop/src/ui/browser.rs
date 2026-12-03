@@ -533,7 +533,7 @@ pub(super) fn rows(screen: &Screen, state: &SessionState) -> Vec<Row> {
             rows
         }
         Screen::AddItems => {
-            if !permitted(state, "item.create") {
+            if state.command_denial("addItem").is_some() {
                 return vec![];
             }
             let mut rows: Vec<Row> = catalog(state)
@@ -729,6 +729,21 @@ pub(super) fn projected_doors(state: &SessionState, secondary: bool) -> Vec<Near
 #[cfg(test)]
 mod tests {
     use chatgrid::session::Player;
+
+    #[test]
+    fn livekit_server_capability_distinguishes_disabled_from_receive_only() {
+        use serde_json::json;
+        let unavailable = super::SessionState {
+            welcome: Some(json!({"serverInfo":{"capabilities":["chat_submit"]}})),
+            ..Default::default()
+        };
+        let configured = super::SessionState {
+            welcome: Some(json!({"serverInfo":{"capabilities":["livekit_voice"]}})),
+            ..Default::default()
+        };
+        assert!(!super::server_supports(&unavailable, "livekit_voice"));
+        assert!(super::server_supports(&configured, "livekit_voice"));
+    }
 
     #[test]
     fn builder_rows_compare_only_grid_generated_ascii_keys() {

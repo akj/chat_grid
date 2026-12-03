@@ -24,6 +24,11 @@ const actionMetadataSchema = z.object({
   tooltip: z.string().optional(),
 });
 
+const commandAccessSchema = z.record(z.string(), z.union([z.literal(true), z.string().min(1)]));
+export type CommandAccess = z.infer<typeof commandAccessSchema>;
+const commandAccessUpdateSchema = z.object({
+  type: z.literal('command_access'), commandAccess: commandAccessSchema,
+});
 export const commandMenuResultSchema = z.object({
   type: z.literal('command_menu_result'), requestId: z.string(),
   actions: z.array(actionMetadataSchema.extend({ shortcut: z.string(), section: z.string() })),
@@ -273,6 +278,7 @@ export const welcomeMessageSchema = z.object({
   uiDefinitions: z
     .object({
       itemTypeOrder: z.array(z.string().min(1)),
+      commandAccess: commandAccessSchema.optional(),
       userActions: z.array(actionMetadataSchema).optional(),
       builderCatalog: z.record(z.string(), builderFieldsSchema).optional(),
       itemTypes: z.array(
@@ -388,6 +394,11 @@ export const livekitTokenSchema = z.object({
   type: z.literal('livekit_token'),
   token: z.string().min(1),
   url: z.string().url(),
+});
+
+export const livekitUnavailableSchema = z.object({
+  type: z.literal('livekit_unavailable'),
+  message: z.string(),
 });
 
 export const updatePositionSchema = z.object({
@@ -632,6 +643,7 @@ export const authPermissionsSchema = z.object({
   type: z.literal('auth_permissions'),
   role: z.string(),
   permissions: z.array(z.string()),
+  commandAccess: commandAccessSchema.optional(),
   builderMenu: builderFieldsSchema.nullish(),
   userActions: z.array(actionMetadataSchema).optional(),
   adminMenuActions: z.array(actionMetadataSchema).optional(),
@@ -840,6 +852,7 @@ export type BuilderAuthoring = {
 export const incomingMessageSchema = z.discriminatedUnion('type', [
   doorActionsSchema,
   commandMenuResultSchema,
+  commandAccessUpdateSchema,
   worldReadoutResultSchema,
   locationArrivalSchema,
   builderAuthoringResultSchema,
@@ -851,6 +864,7 @@ export const incomingMessageSchema = z.discriminatedUnion('type', [
   chatSubmitResultSchema,
   welcomeMessageSchema,
   livekitTokenSchema,
+  livekitUnavailableSchema,
   updatePositionSchema,
   teleportTransitionSchema,
   teleportTargetResultSchema,

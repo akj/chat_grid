@@ -27,6 +27,7 @@ from app.models import (
     ItemHandTargetsResultPacket,
     ItemTransferTargetsResultPacket,
     LiveKitTokenPacket,
+    LiveKitUnavailablePacket,
     PongPacket,
     WorldSoundPacket,
 )
@@ -451,13 +452,33 @@ async def test_welcome_includes_livekit_token_when_configured(
         livekit_api_secret="test-livekit-secret-with-at-least-32-bytes",
     )
     server, transport = world.server, world.transport
-    client = world.join("tester", permissions={"voice.send"}, client_id="connection-1")
+    client = world.join("tester", permissions=set(), client_id="connection-1")
 
     await server._send_welcome(client)
 
     token_packet = transport.last_packet_of_type(client, LiveKitTokenPacket)
     assert token_packet.url == "wss://livekit.example.test"
     assert token_packet.token
+    assert (
+        "livekit_voice"
+        in transport.last_packet_of_type(client, WelcomePacket).serverInfo[
+            "capabilities"
+        ]
+    )
+    # Configured grids still hand receive-only credentials to accounts without voice.send.
+    assert "voice.send" not in client.permissions
+
+
+@pytest.mark.asyncio
+async def test_welcome_omits_livekit_capability_when_voice_is_unconfigured(
+    make_world,
+) -> None:
+    world = make_world()
+    client = world.join("tester")
+    await world.server._send_welcome(client)
+    welcome = world.transport.last_packet_of_type(client, WelcomePacket)
+    assert "livekit_voice" not in welcome.serverInfo["capabilities"]
+    assert not world.transport.packets_of_type(client, LiveKitTokenPacket)
 
 
 @pytest.mark.asyncio
@@ -467,7 +488,7 @@ async def test_welcome_includes_livekit_token_when_configured(
         (True, True, True, ["livekit_token"]),
         (False, False, True, ["auth_result"]),
         (True, False, True, []),
-        (True, True, False, []),
+        (True, True, False, ["livekit_unavailable"]),
     ],
 )
 async def test_livekit_token_request(
@@ -520,6 +541,9 @@ async def test_livekit_token_request(
                 ),
             )
         ]
+    elif authenticated and world_ready and not enabled:
+        unavailable = transport.last_packet_of_type(client, LiveKitUnavailablePacket)
+        assert unavailable.message == "Voice is unavailable on this grid."
     elif not authenticated:
         assert transport.last_packet_of_type(client, AuthResultPacket).ok is False
 

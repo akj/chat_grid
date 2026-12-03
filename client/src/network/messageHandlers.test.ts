@@ -1,5 +1,7 @@
 import { incomingMessageSchema } from './protocol';
 import readouts from '../state/fixtures/worldReadouts.json';
+import accessCases from '../input/commandAccess.fixture.json';
+import { runGridCommand } from '../input/mainModeCommands';
 import { describe, expect, it, vi } from 'vitest';
 import { createInitialState, type WallStructure, type WorldItem } from '../state/gameState';
 import { createOnMessageHandler } from './messageHandlers';
@@ -76,6 +78,28 @@ function setupRemoteMovement() {
     peerManager,
   };
 }
+
+it('uses live grants for direct commands and dismisses an add menu when eligibility changes', async () => {
+  const { handler, state, updateStatus } = setupRemoteMovement();
+  const run = vi.fn();
+  const denied = vi.fn();
+  const add = () => runGridCommand(state.commandAccess, 'addItem', run, denied);
+  add();
+  expect(denied).toHaveBeenCalledOnce();
+  await handler(incomingMessageSchema.parse({ type: 'command_access', commandAccess: accessCases.granted }));
+  add();
+  expect(run).toHaveBeenCalledOnce();
+  state.mode = 'addItem';
+  await handler(incomingMessageSchema.parse({ type: 'command_access', commandAccess: accessCases.atQuota }));
+  expect(state.mode).toBe('normal');
+  expect(updateStatus).toHaveBeenCalledExactlyOnceWith(accessCases.atQuota.addItem);
+  add();
+  expect(denied).toHaveBeenLastCalledWith(accessCases.atQuota.addItem);
+  await handler(incomingMessageSchema.parse({ type: 'auth_permissions', permissions: [], role: 'guest', commandAccess: accessCases.revoked }));
+  add();
+  expect(denied).toHaveBeenLastCalledWith(accessCases.revoked.addItem);
+  expect(run).toHaveBeenCalledOnce();
+});
 
 it('updates pushed door choices quietly before any menu is opened', async () => {
   const test = setupRemoteMovement();
@@ -592,4 +616,18 @@ it('validates and forwards each fresh LiveKit token to the voice connection', as
     ['wss://voice.test', 'initial-token'],
     ['wss://voice.test', 'fresh-token'],
   ]);
+});
+
+it('reports an unavailable LiveKit service without attempting a room connection', async () => {
+  const updateStatus = vi.fn();
+  const audioUiCancel = vi.fn();
+  const connectToLiveKit = vi.fn();
+  const handler = createOnMessageHandler({ updateStatus, audioUiCancel, connectToLiveKit } as unknown as Parameters<typeof createOnMessageHandler>[0]);
+  await handler(incomingMessageSchema.parse({
+    type: 'livekit_unavailable',
+    message: 'Voice is unavailable on this grid.',
+  }));
+  expect(updateStatus).toHaveBeenCalledWith('Voice is unavailable on this grid.');
+  expect(audioUiCancel).toHaveBeenCalledOnce();
+  expect(connectToLiveKit).not.toHaveBeenCalled();
 });

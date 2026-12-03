@@ -3,8 +3,16 @@
 import json
 from pathlib import Path
 
-from app.command_palette import COMMANDS, project
-from app.models import CommandMenuRequestPacket, CommandMenuResultPacket, WallDoor
+from app.command_palette import COMMANDS, command_access, project
+from app.models import (
+    CommandAccessPacket,
+    CommandMenuRequestPacket,
+    CommandMenuResultPacket,
+    ItemActionResultPacket,
+    WallDoor,
+    WorldRestoredPacket,
+)
+from app.world_restore import public_world
 
 
 def request(ids=None, **facts):
@@ -35,6 +43,10 @@ def test_shared_projection_preserves_server_order_and_supported_subsets(world):
     assert response.actions == fixture
     assert project(world.server, actor, request([])).actions == []
     assert len({row["id"] for row in COMMANDS}) == len(COMMANDS)
+    installed = json.loads(
+        (Path(__file__).parents[2] / "client/src/input/mainCommands.json").read_text()
+    )
+    assert set(installed) <= command_access(world.server, actor).keys()
 
 
 def test_client_facts_cannot_invent_world_permissions_or_targets(world):
@@ -86,20 +98,113 @@ def test_microphone_gain_uses_the_servers_grant_and_the_installed_action(world):
     assert project(world.server, actor, request).actions == []
 
 
-def test_remote_actions_and_nearby_secondary_use_share_existing_server_rules(world):
+def test_normal_commands_use_the_same_nearby_targets_as_their_shortcuts(world):
     actor = world.join("owner")
     server = world.server
     item = server.item_service.default_item(actor, "widget")
     item.x, item.y = 1, 1
     server.item_service.add_item(item)
     available = ids(world, actor)
-    assert {"editItem", "openItemManagement", "listItems"} <= available
+    assert "listItems" in available
+    assert not available.intersection({"editItem", "openItemManagement"})
+    assert "edit" in {
+        action.id for action in server.item_runtime.available_actions(actor, item)
+    }
     assert not available.intersection({"useItem", "inspectItem", "secondaryUseItem"})
     board = server.item_service.default_item(actor, "whiteboard")
     server.item_service.add_item(board)
-    assert {"useItem", "secondaryUseItem", "inspectItem"} <= ids(world, actor)
+    assert {
+        "editItem",
+        "openItemManagement",
+        "useItem",
+        "secondaryUseItem",
+        "inspectItem",
+    } <= ids(world, actor)
     server.max_items_per_user = 0
     assert "addItem" not in ids(world, actor)
+
+
+async def test_grants_menu_and_writes_agree_across_live_quota_and_permission_changes(
+    make_world,
+):
+    cases = json.loads(
+        (
+            Path(__file__).parents[2] / "client/src/input/commandAccess.fixture.json"
+        ).read_text()
+    )
+    world = make_world(max_items_per_user=1)
+    actor = world.join("creator")
+    other = world.join("observer")
+    server = world.server
+
+    def check(case, grants):
+        assert {key: grants[key] for key in cases[case]} == cases[case]
+        assert ("addItem" in ids(world, actor)) == (grants["addItem"] is True)
+        assert set(grants) == {row["id"] for row in COMMANDS}
+
+    async def intent(kind, **fields):
+        await server._handle_message(actor, json.dumps({"type": kind, **fields}))
+        return world.transport.last_packet_of_type(actor, ItemActionResultPacket)
+
+    check("granted", server._build_ui_definitions(actor)["commandAccess"])
+    placed = await intent("item_add", itemType="widget")
+    assert placed.ok
+    check(
+        "atQuota",
+        world.transport.last_packet_of_type(actor, CommandAccessPacket).commandAccess,
+    )
+    assert not world.transport.packets_of_type(other, CommandAccessPacket)
+    for kind, fields in [
+        ("item_add", {"itemType": "widget"}),
+        ("item_duplicate", {"itemId": placed.itemId}),
+    ]:
+        result = await intent(kind, **fields)
+        assert not result.ok and result.message == cases["atQuota"]["addItem"]
+    assert (await intent("item_delete", itemId=placed.itemId)).ok
+    check(
+        "granted",
+        world.transport.last_packet_of_type(actor, CommandAccessPacket).commandAccess,
+    )
+    actor.permissions.clear()
+    check("revoked", command_access(server, actor))
+    assert (await intent("item_add", itemType="widget")).message == cases["revoked"][
+        "addItem"
+    ]
+
+
+async def test_quota_updates_both_owners_after_transfer_and_restore(make_world):
+    world = make_world(max_items_per_user=1)
+    owner = world.join("owner", user_id="1")
+    receiver = world.join("receiver", user_id="2")
+    server = world.server
+    await server._handle_message(
+        owner, json.dumps({"type": "item_add", "itemType": "widget"})
+    )
+    item_id = world.transport.last_packet_of_type(owner, ItemActionResultPacket).itemId
+    await server._handle_message(
+        owner,
+        json.dumps(
+            {
+                "type": "item_transfer",
+                "itemId": item_id,
+                "targetUserId": receiver.user_id,
+            }
+        ),
+    )
+
+    def add_grant(client):
+        return world.transport.last_packet_of_type(
+            client, CommandAccessPacket
+        ).commandAccess["addItem"]
+
+    assert add_grant(owner) is True
+    assert add_grant(receiver) == server.item_runtime.creation_error(receiver)
+    assert isinstance(add_grant(receiver), str)
+    server.items.clear()
+    await server.delivery.broadcast(
+        WorldRestoredPacket(type="world_restored", **public_world(server))
+    )
+    assert add_grant(receiver) is True
 
 
 def test_door_keypad_and_user_elevations_use_canonical_targets(make_world):

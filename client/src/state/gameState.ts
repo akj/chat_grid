@@ -192,6 +192,7 @@ export type GameState = {
   textPolicy?: TextPolicy;
   userActions?: import('../input/optionSelector').OptionSelectorEntry[];
   serverCapabilities: string[];
+  commandAccess?: import('../network/protocol').CommandAccess;
   builderCatalog: import('./builderCatalog').BuilderCatalog;
   running: boolean;
   mode: GameMode;

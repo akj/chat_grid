@@ -10,18 +10,6 @@ pub(super) enum Review {
     Last,
 }
 
-impl Review {
-    pub fn from_key(key: char, shift: bool) -> Option<Self> {
-        match (key, shift) {
-            (',', false) => Some(Self::Previous),
-            ('.', false) => Some(Self::Next),
-            ('<', _) | (',', true) => Some(Self::First),
-            ('>', _) | ('.', true) => Some(Self::Last),
-            _ => None,
-        }
-    }
-}
-
 #[derive(Default)]
 pub(super) struct Messages {
     lines: VecDeque<String>,

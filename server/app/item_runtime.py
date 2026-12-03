@@ -485,11 +485,7 @@ class ItemRuntime:
                     and "carryable" in item.capabilities
                 )
             elif action == "duplicate":
-                allowed = allowed and (
-                    not client.user_id
-                    or self._owned_item_count(client.user_id)
-                    < self.host.max_items_per_user
-                )
+                allowed = self.creation_error(client) is None
             if allowed:
                 actions.append(
                     ItemActionDescriptor(
@@ -519,22 +515,11 @@ class ItemRuntime:
     ) -> None:
         """Handle one add item packet."""
 
-        if not self.client_has_permission(client, "item.create"):
-            await self.send_result(
-                client, False, "add", "Not authorized to create items."
-            )
+        if error := self.creation_error(client):
+            await self.send_result(client, False, "add", error)
             return
         if not is_known_item_type(packet.itemType):
             await self.send_result(client, False, "add", "Unknown item type.")
-            return
-        max_items = self.host.max_items_per_user
-        if client.user_id and self._owned_item_count(client.user_id) >= max_items:
-            await self.send_result(
-                client,
-                False,
-                "add",
-                f"You already own the maximum of {max_items} items. Delete one before placing another.",
-            )
             return
         item = self.item_service.default_item(client, packet.itemType)
         if item.type == "teleporter" and self.teleport_destination_error(
@@ -596,10 +581,8 @@ class ItemRuntime:
         if source is None:
             await self.send_result(client, False, "duplicate", "Item not found.")
             return
-        if not self.client_has_permission(client, "item.create"):
-            await self.send_result(
-                client, False, "duplicate", "Not authorized to create items."
-            )
+        if error := self.creation_error(client):
+            await self.send_result(client, False, "duplicate", error)
             return
         if source.carrierId not in (None, client.id):
             await self.send_result(
@@ -608,15 +591,6 @@ class ItemRuntime:
                 "duplicate",
                 "Item is carried by another user.",
                 source.id,
-            )
-            return
-        max_items = self.host.max_items_per_user
-        if client.user_id and self._owned_item_count(client.user_id) >= max_items:
-            await self.send_result(
-                client,
-                False,
-                "duplicate",
-                f"You already own the maximum of {max_items} items. Delete one before placing another.",
             )
             return
         item = self.item_service.default_item(client, source.type)
@@ -1947,6 +1921,15 @@ class ItemRuntime:
         actor_id = client.user_id or client.id
         actor_name = client.username or client.nickname or actor_id
         return actor_id, actor_name
+
+    def creation_error(self, client: ClientConnection) -> str | None:
+        """Use the same create permission and ownership limit for offers and writes."""
+        if not self.client_has_permission(client, "item.create"):
+            return "Not authorized to create items."
+        limit = self.host.max_items_per_user
+        if client.user_id and self._owned_item_count(client.user_id) >= limit:
+            return f"You already own the maximum of {limit} items. Delete one before placing another."
+        return None
 
     def _owned_item_count(self, user_id: str) -> int:
         """Count items owned by one account, for `items.max_items_per_user`."""

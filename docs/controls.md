@@ -61,7 +61,7 @@ For saved platforms and items, you can press adjustment keys again or move to an
 - `H`: What are you holding?
 - `I`: Locate nearest item
 - `Shift+I`: List unheld items on your current elevation, nearest occupied footprint first, and teleport to the selected item with `Enter`
-- `Shift+A`: Add item. Browse item types alphabetically or type the first letter of a name.
+- `Shift+A`: Add item. Browse item types alphabetically or type the first letter of a name. If your role or ownership quota prevents creation, the shortcut announces the grid's reason.
 - `O`: Edit item properties
 - `Shift+O`: Inspect all item properties
 - `Shift+D`: Pick up or drop item
@@ -124,7 +124,7 @@ The number-key audio toggles act once per press; holding a key does not toggle r
 - `P`: Ping server
 - `V`: Set microphone gain
 - `Shift+V`: Microphone calibration
-- `M`: Mute/unmute local microphone
+- `M`: Mute or unmute your microphone when the grid offers voice and your account can send. On a grid without voice, or with a listen-only account, joining in the browser leaves the microphone idle.
 - `Shift+M`: Toggle stereo/mono output
 - `Shift+1` (`!`): Toggle loopback monitor
 - `1`: Toggle voice layer
