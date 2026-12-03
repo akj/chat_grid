@@ -308,7 +308,15 @@ def run_mount(mount, build):
                 )
 
                 with login(origin, mount, "visitor", register=True) as (visitor, _, _):
-                    send(admin, "chat_message", message="Compose two-client test")
+                    send(
+                        admin,
+                        "chat_submit",
+                        requestId="compose-chat",
+                        message="Compose two-client test",
+                    )
+                    result = receive(admin, "chat_submit_result")
+                    assert result["requestId"] == "compose-chat"
+                    assert result["ok"], result
                     received = receive(visitor, "chat_message")
                     while received.get("message") != "Compose two-client test":
                         received = receive(visitor, "chat_message")
