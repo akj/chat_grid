@@ -70,7 +70,7 @@ Each travelator sets its own time per square, from 0.05 to 1.00 seconds in incre
    - includes `authPolicy` limits for username/password.
 6. Client sends `auth_login` or `auth_register` (or explicit `auth_resume` if provided by caller).
 7. Server sends `auth_result`.
-   - includes role + permissions for authenticated session.
+   - includes the account role and the effective voice capture grant.
 8. The browser saves the grid's `HttpOnly` cookie via `GET <base_path>auth/session/set` (`Authorization: Bearer <sessionToken>`, `X-Chgrid-Auth-Client: 1`). Explicit logout clears it via `GET <base_path>auth/session/clear`. A displaced tab returns to Login and leaves the shared cookie available to the winning tab.
    - the optional PHP media proxy validates that same cookie through `GET <base_path>auth/session/check` before relaying media
 9. Server sends `welcome` with users, items, structures, and structure-preset snapshots, followed by a short-lived `livekit_token` when LiveKit is configured.
@@ -140,7 +140,7 @@ Core incoming message effects:
 - `livekit_token`: connects the authenticated browser to the LiveKit audio room.
 - `auth_required`: prompt client to authenticate before gameplay messages.
 - `auth_result`: auth success/failure with optional session token + account metadata + `authPolicy`.
-- `auth_permissions`: live permission refresh (role + permission set) after role/permission admin changes.
+- `auth_permissions`: replaces the session's effective grants and available action rows after administrative changes.
 - `admin_roles_list`: role metadata + user counts + permission keys for role management UI.
 - `admin_users_list`: registered-user metadata for the read-only Shift+Z list and role/ban administration flows.
 - `admin_action_result`: success/error for role/user admin mutations.
