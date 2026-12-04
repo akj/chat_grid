@@ -68,10 +68,10 @@ Each travelator sets its own time per square, from 0.05 to 1.00 seconds in incre
    - includes `gridName` and the configured `server.welcome_message` for pre-login branding. The web page reads the greeting from the selected grid's published `client_branding.json`. Windows receives it when connecting. An omitted or blank setting leaves the greeting empty.
    - includes `serverVersion` and `expectedClientRevision` for stale-client detection before login.
    - includes `authPolicy` limits for username/password.
-6. Client sends `auth_login` or `auth_register` (or explicit `auth_resume` if provided by caller).
+6. Login and registration send `auth_login` or `auth_register`. A deliberate Connect may submit `auth_reconnect` with the grid's single-use reconnect credential. Automatic resume uses the ordinary session cookie or `auth_resume`.
 7. Server sends `auth_result`.
    - includes the account role and the effective voice capture grant.
-8. The browser saves the grid's `HttpOnly` cookie via `GET <base_path>auth/session/set` (`Authorization: Bearer <sessionToken>`, `X-Chgrid-Auth-Client: 1`). Explicit logout clears it via `GET <base_path>auth/session/clear`. A displaced tab returns to Login and leaves the shared cookie available to the winning tab.
+8. The browser saves the grid's `HttpOnly` cookie via `GET <base_path>auth/session/set` (`Authorization: Bearer <sessionToken>`, `X-Chgrid-Auth-Client: 1`). Explicit logout clears it via `GET <base_path>auth/session/clear`. A displaced tab returns to Connect and leaves the shared cookie available to the winning tab.
    - the optional PHP media proxy validates that same cookie through `GET <base_path>auth/session/check` before relaying media
 9. Server sends `welcome` with users, items, structures, and structure-preset snapshots, followed by a short-lived `livekit_token` when LiveKit is configured.
    - `livekit.room_name` is a deployment setting in `server/config.toml`.
@@ -98,7 +98,7 @@ Each travelator sets its own time per square, from 0.05 to 1.00 seconds in incre
 
 ### Windows session replacement
 
-`session_replaced` is terminal for the native signaling worker. It revokes the old HTTP credential scope before delivering the notice, disables chat submission, and closes the socket without processing later world packets. The GUI clears voice, world state, pending actions and automatic-resume credentials. It speaks the supplied reason once and opens a fresh unauthenticated connection to the same grid. The normal accessible login form waits for the new auth policy and for any existing modal to close; stale world forms cannot submit into the new session. A connection failure does not resume the displaced account.
+`session_replaced` is terminal for the native signaling worker. It revokes the old HTTP credential scope before delivering the notice, disables chat submission and closes the socket. The GUI clears voice, world state, pending actions and automatic-resume credentials. It speaks the supplied reason once and waits for the user to choose Connect. Stale world forms cannot submit into the new session.
 
 ## Main Loop
 
@@ -200,7 +200,7 @@ Core incoming message effects:
 - Server enforces item/chat/nickname/voice/admin/World Builder permissions for each packet.
 - Role and permission changes apply live to connected users without reconnect.
 - `voice.send` changes queue a LiveKit participant grant update and are pushed through `auth_permissions`. Both clients mute locally on revocation and request fresh credentials when grants change. Current permissions and the user’s mute setting are reapplied after microphone setup or replacement.
-- The server retires a connection's LiveKit identity on logout, ban, account deletion, password-login takeover and signaling disconnect. A resumed signaling connection receives its own media identity. Media administration runs outside the world gate, with eight operations per batch, a three-second request timeout and bounded retry backoff. Failures and recovery are logged without credentials.
+- The server retires a connection's LiveKit identity on logout, ban, account deletion, takeover through password login or an explicit saved-device reconnect and signaling disconnect. A resumed signaling connection receives its own media identity. Media administration runs outside the world gate, with eight operations per batch, a three-second request timeout and bounded retry backoff. Failures and recovery are logged without credentials.
 - Self-hosted LiveKit can accept an earlier JWT until its 15-minute expiry. Changed restrictive grants and retired identities are therefore reconciled every 30 seconds through that expiry, including after an initial participant-not-found result. A stale-token reconnect may pass media before the next reconciliation. Administration outages extend that interval. The retry queue is in memory, so a signaling restart clears the queue and previously issued credentials remain bounded by their expiry. Healthy authorized participants require no periodic administration calls.
 - Successful role creation/deletion triggers a fresh `admin_roles_list` request so menus reflect the server’s current roles.
 

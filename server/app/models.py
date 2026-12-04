@@ -126,6 +126,11 @@ class AuthResumePacket(BasePacket):
     sessionToken: str = Field(min_length=1, max_length=512)
 
 
+class AuthReconnectPacket(BasePacket):
+    type: Literal["auth_reconnect"]
+    reconnectToken: str = Field(min_length=1, max_length=512)
+
+
 class AuthLogoutPacket(BasePacket):
     type: Literal["auth_logout"]
 
@@ -858,6 +863,39 @@ class CommandMenuRequestPacket(BasePacket):
 CommandAccess = dict[str, Literal[True] | str]
 
 
+TextCommand = Literal["editNickname", "openChat", "openPrivateChat"]
+
+
+class CommandTextRequestPacket(BasePacket):
+    """Request the current text field for an offered grid command."""
+
+    type: Literal["command_text_request"]
+    requestId: str = Field(min_length=1, max_length=128)
+    commandId: TextCommand
+    targetId: str | None = Field(default=None, min_length=1, max_length=128)
+
+
+class CommandTextPrompt(BaseModel):
+    """Presentation and draft constraints supplied at the time of opening."""
+
+    title: str
+    label: str
+    initial: str
+    maxLength: int
+    submitLabel: str
+
+
+class CommandTextResultPacket(BasePacket):
+    """Correlated prompt or the grid's current denial."""
+
+    type: Literal["command_text_result"] = "command_text_result"
+    requestId: str
+    commandId: TextCommand
+    ok: bool
+    prompt: CommandTextPrompt | None = None
+    message: str | None = None
+
+
 class CommandAccessPacket(BasePacket):
     """Replace the session's normal command grants after an ownership change."""
 
@@ -875,6 +913,7 @@ class CommandMenuResultPacket(BasePacket):
 
 ClientPacket = (
     CommandMenuRequestPacket
+    | CommandTextRequestPacket
     | BuilderAuthoringPacket
     | MovePacket
     | TurnPacket
@@ -884,6 +923,7 @@ ClientPacket = (
     | AuthRegisterPacket
     | AuthLoginPacket
     | AuthResumePacket
+    | AuthReconnectPacket
     | AuthLogoutPacket
     | WelcomeReadyPacket
     | LiveKitTokenRequestPacket
@@ -993,6 +1033,7 @@ class AuthResultPacket(BasePacket):
     message: str
     clearResumeHint: bool | None = None
     sessionToken: str | None = None
+    reconnectToken: str | None = None
     username: str | None = None
     role: str | None = None
     voiceSendAllowed: bool | None = None

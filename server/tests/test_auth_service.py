@@ -33,6 +33,47 @@ def test_register_and_resume_session(tmp_path: Path) -> None:
         service.close()
 
 
+def test_manual_reconnect_rotates_its_bearer_and_revokes_ordinary_session(
+    tmp_path: Path,
+) -> None:
+    service = make_auth_service(tmp_path)
+    try:
+        first = service.register("switch_user", "password99")
+        second = service.claim_reconnect(first.reconnect_token or "")
+        assert (
+            second.reconnect_token and second.reconnect_token != first.reconnect_token
+        )
+        with pytest.raises(AuthError):
+            service.resume(first.token)
+        with pytest.raises(AuthError):
+            service.claim_reconnect(first.reconnect_token or "")
+        assert service.resume(second.token).user.id == first.user.id
+    finally:
+        service.close()
+
+
+def test_logout_revokes_only_the_bound_reconnect_token(tmp_path: Path) -> None:
+    service = make_auth_service(tmp_path)
+    try:
+        first = service.register("logout_user", "password99")
+        service.revoke_session_and_reconnect(first.token)
+        with pytest.raises(AuthError):
+            service.claim_reconnect(first.reconnect_token or "")
+    finally:
+        service.close()
+
+
+def test_disabled_account_rejects_reconnect_and_removes_bearers(tmp_path: Path) -> None:
+    service = make_auth_service(tmp_path)
+    try:
+        first = service.register("disabled_user", "password99")
+        service.set_user_status("disabled_user", "disabled")
+        with pytest.raises(AuthError):
+            service.claim_reconnect(first.reconnect_token or "")
+    finally:
+        service.close()
+
+
 def test_last_position_persists_facing(tmp_path: Path) -> None:
     service = make_auth_service(tmp_path)
     try:

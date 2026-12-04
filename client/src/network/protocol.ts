@@ -40,6 +40,13 @@ export const commandMenuResultSchema = z.object({
   type: z.literal('command_menu_result'), requestId: z.string(),
   actions: z.array(actionMetadataSchema.extend({ shortcut: z.string(), section: z.string() })),
 });
+const textCommandSchema = z.enum(['editNickname', 'openChat', 'openPrivateChat']);
+export type TextCommand = z.infer<typeof textCommandSchema>;
+const commandTextResultSchema = z.object({
+  type: z.literal('command_text_result'), requestId: z.string(), commandId: textCommandSchema,
+  ok: z.boolean(), message: z.string().nullish(),
+  prompt: z.object({ title: z.string(), label: z.string(), initial: z.string(), maxLength: z.number().int().nonnegative(), submitLabel: z.string() }).nullish(),
+});
 
 export const itemSchema = z.object({
   id: z.string(),
@@ -393,6 +400,7 @@ export const authResultSchema = z.object({
   message: z.string(),
   clearResumeHint: z.boolean().optional(),
   sessionToken: z.string().optional(),
+  reconnectToken: z.string().optional(),
   username: z.string().optional(),
   role: z.string().optional(),
   voiceSendAllowed: z.boolean().optional(),
@@ -871,6 +879,7 @@ export type BuilderAuthoring = {
 export const incomingMessageSchema = z.discriminatedUnion('type', [
   doorActionsSchema,
   commandMenuResultSchema,
+  commandTextResultSchema,
   commandAccessUpdateSchema,
   worldReadoutResultSchema,
   locationArrivalSchema,
@@ -944,6 +953,7 @@ export type DoorAction = {
 };
 export type OutgoingMessage =
   | { type: 'command_menu'; requestId: string; supportedIds: string[]; localFacts: Record<string, boolean> }
+  | { type: 'command_text_request'; requestId: string; commandId: TextCommand; targetId?: string }
   | BuilderAuthoring
   | { type: 'item_interaction'; itemId: string; requestId: string; action: ItemInteractionAction; value?: string; sessionId?: string }
   | { type: 'item_session_exit'; itemId: string; sessionId: string }
@@ -953,6 +963,7 @@ export type OutgoingMessage =
   | { type: 'auth_register'; username: string; password: string; email?: string }
   | { type: 'auth_login'; username: string; password: string }
   | { type: 'auth_resume'; sessionToken: string }
+  | { type: 'auth_reconnect'; reconnectToken: string }
   | { type: 'auth_logout' }
   | { type: 'welcome_ready' }
   | { type: 'livekit_token_request' }

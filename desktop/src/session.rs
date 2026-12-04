@@ -114,6 +114,16 @@ impl Session {
         self.send(packet)
     }
 
+    /// Explicitly end the authenticated session on the grid. The server revokes
+    /// the token before closing this transport; reconnect must not resume it.
+    pub fn logout(&self) -> Result<(), String> {
+        self.send(json!({"type":"auth_logout"}))
+    }
+
+    pub fn reconnect(&self, token: &str) -> Result<(), String> {
+        self.send(json!({"type":"auth_reconnect", "reconnectToken": token}))
+    }
+
     /// Request a step from the server's canonical position, without local prediction.
     pub fn move_by(&self, dx: i32, dy: i32, dz: i32, state: &SessionState) -> Result<(), String> {
         self.walk(dx, dy, dz, false, state)
@@ -147,15 +157,24 @@ impl Session {
 
     /// Submit literal compose input for server-owned public/private command handling.
     pub fn chat(&self, message: &str) -> Result<String, String> {
-        self.submit_chat(message, None)
+        self.submit_chat(message, None, false)
+    }
+
+    pub fn private_chat(&self, message: &str) -> Result<String, String> {
+        self.submit_chat(message, None, true)
     }
 
     /// The user menu targets a live connection, so its message body remains literal.
     pub fn chat_to(&self, message: &str, target_id: &str) -> Result<String, String> {
-        self.submit_chat(message, Some(target_id))
+        self.submit_chat(message, Some(target_id), false)
     }
 
-    fn submit_chat(&self, message: &str, target_id: Option<&str>) -> Result<String, String> {
+    fn submit_chat(
+        &self,
+        message: &str,
+        target_id: Option<&str>,
+        private_only: bool,
+    ) -> Result<String, String> {
         if !self.chat_submit_supported.load(Ordering::Acquire) {
             return Err(
                 "This grid needs an update to support chat submission. Your message was not sent."
@@ -168,6 +187,9 @@ impl Session {
             NEXT_REQUEST.fetch_add(1, Ordering::Relaxed)
         );
         let mut packet = json!({"type":"chat_submit", "requestId":request_id, "message":message});
+        if private_only {
+            packet["privateOnly"] = json!(true);
+        }
         if let Some(target_id) = target_id {
             packet["targetId"] = json!(target_id);
         }

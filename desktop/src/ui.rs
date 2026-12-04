@@ -18,6 +18,7 @@ mod item_fields;
 mod listen;
 mod locate;
 mod mic_gain;
+mod native_menus;
 mod navigation;
 mod piano;
 mod pin_entry;
@@ -43,14 +44,10 @@ use std::{cell::RefCell, path::PathBuf, rc::Rc, sync::mpsc};
 use wxdragon::prelude::*;
 
 const CONNECT: i32 = 6010;
-const LOGIN: i32 = 6011;
-const REGISTER: i32 = 6012;
 const DISCONNECT: i32 = 6013;
 const SETTINGS: i32 = 6014;
-const ADMIN: i32 = 6090;
-const CHOOSE_FLOOR: i32 = 6016;
+const GRID_COMMANDS: i32 = 6024;
 const QUIT: i32 = 6015;
-const BUILDER: i32 = 6017;
 const ABOUT: i32 = 6020;
 const COMMANDS: i32 = 6021;
 const CHANGELOG: i32 = 6022;
@@ -62,6 +59,7 @@ struct App {
     monitor: Option<crate::input_audio::Monitor>,
     frame: Frame,
     panel: Panel,
+    account_button: Button,
     menu_label: StaticText,
     menu: Rc<QuietList<String>>,
     screen: Screen,
@@ -74,17 +72,19 @@ struct App {
     walking_keys: BTreeSet<i32>,
     last_move_at: Option<Instant>,
     grid: TextCtrl,
+    grid_label: StaticText,
     map: Panel,
-    chat: TextCtrl,
     chat_composer: ChatComposer,
-    chat_target: Option<String>,
     pending_dialog: Option<dialogs::Pending>,
     dialog_active: bool,
     world_generation: u64,
     builder: builder::Builder,
     item_action_request: Option<item_actions::Request>,
     grid_command_request: Option<commands::PendingMenu>,
+    command_text_request: Option<commands::PendingText>,
+    command_text_retry: Option<commands::RetryText>,
     grid_commands: Vec<Value>,
+    native_menus: native_menus::Menus,
     readout_request: Option<readouts::Pending>,
     entity_builder: entity_builder::Editor,
     region_builder: region_builder::RegionBuilder,
@@ -96,6 +96,9 @@ struct App {
     status: StaticText,
     session: Option<Session>,
     reconnect: reconnect::Reconnect,
+    pending_credentials: Option<(bool, forms::Credentials)>,
+    pending_manual_claim: bool,
+    saved_reconnect: BTreeMap<String, String>,
     disconnect_armed: bool,
     state: SessionState,
     world_audio: WorldAudioRuntime,
@@ -173,7 +176,10 @@ impl App {
                     self.say(&error, true);
                 }
             }
-            Err(error) => self.say(&error, true),
+            Err(error) => {
+                self.pending_credentials = None;
+                self.say(&error, true);
+            }
         }
     }
 
@@ -248,22 +254,38 @@ impl App {
     }
 
     fn connect(&mut self) {
-        self.request_dialog(dialogs::Request::Server);
+        self.request_dialog(dialogs::Request::Server(false));
     }
 
-    fn connect_to(&mut self, url: &str) {
-        self.connect_to_mode(url, false);
+    fn account_action(&mut self) {
+        if self.session.is_none() {
+            self.connect();
+        } else if self.state.authenticated {
+            self.logout();
+        } else {
+            self.authenticate(false);
+        }
     }
 
-    fn connect_to_mode(&mut self, url: &str, login_required: bool) {
+    fn connect_to_with_credentials(
+        &mut self,
+        url: &str,
+        register: bool,
+        credentials: forms::Credentials,
+    ) {
+        self.pending_credentials = None;
+        self.pending_manual_claim = false;
+        if self.connect_to_mode(url) {
+            self.pending_credentials = Some((register, credentials));
+        }
+    }
+
+    fn connect_to_mode(&mut self, url: &str) -> bool {
         match Session::connect(url) {
             Ok(session) => {
                 self.help_request = None;
                 self.frame.set_title("ChatGrid");
-                self.reconnect = Default::default();
-                if login_required {
-                    self.reconnect.replaced();
-                }
+                self.reconnect.clear();
                 self.voice = None;
                 self.stop_piano(true, false);
                 if let Some(previous) = self.session.take() {
@@ -291,8 +313,7 @@ impl App {
 
                 self.update_audio_scene();
 
-                self.chat_composer.reset();
-                self.chat_target = None;
+                self.reset_command_text();
                 self.session = Some(session);
                 if let Err(error) = self
                     .servers
@@ -302,29 +323,32 @@ impl App {
                     self.say(&format!("Could not save this grid. {error}"), true);
                 }
                 self.status.set_label(&format!("Connecting to {url}"));
-                if !login_required {
-                    self.say("Connecting.", false);
-                }
+                self.say("Connecting.", false);
+                true
             }
-            Err(error) => self.say(&error, true),
+            Err(error) => {
+                self.say(&error, true);
+                false
+            }
         }
     }
 
     fn authenticate(&mut self, register: bool) {
-        if self.session.is_none() {
-            self.say("Connect to a grid first.", true);
-            return;
-        }
-        // An explicit login also satisfies a pending replacement prompt.
-        self.reconnect.take_login_request(true, self.dialog_active);
-        self.request_dialog(dialogs::Request::Credentials(register));
+        self.request_dialog(dialogs::Request::Server(register));
     }
 
-    fn submit_credentials(&self, register: bool, credentials: forms::Credentials) {
+    fn submit_credentials(&mut self, register: bool, credentials: forms::Credentials) {
         let Some(session) = &self.session else {
             self.say("Connect to a grid first.", true);
             return;
         };
+        if let Err(error) = self
+            .servers
+            .remember_username(&session.server_url, &credentials.username)
+            .and_then(|()| self.servers.save(&self.servers_path))
+        {
+            self.say(&error, true);
+        }
         let result = if register {
             session.register(
                 &credentials.username,
@@ -344,13 +368,32 @@ impl App {
         self.say("Disconnected.", true);
     }
 
+    fn logout(&mut self) {
+        let Some(session) = &self.session else {
+            self.say("Connect to a grid first.", true);
+            return;
+        };
+        if let Err(error) = session.logout() {
+            self.say(&error, true);
+            return;
+        }
+        self.saved_reconnect.remove(&session.server_url);
+        // The server sends auth_result before closing the transport. Forget the
+        // in-memory resume hint immediately so a delayed disconnect cannot log
+        // the user straight back in.
+        self.reconnect.clear();
+        self.say("Logging out.", false);
+    }
+
     fn clear_connection(&mut self) {
+        self.pending_credentials = None;
+        self.pending_manual_claim = false;
         self.help_request = None;
         self.frame.set_title("ChatGrid");
         self.stop_piano(true, false);
         self.monitor = None;
         self.calibration = None;
-        self.reconnect = Default::default();
+        self.reconnect.clear();
         self.voice = None;
         if let Some(session) = self.session.take() {
             session.disconnect();
@@ -367,7 +410,7 @@ impl App {
         self.state = SessionState::default();
         self.reset_door_context();
         self.preferences.listen.clear_sessions();
-        self.chat_composer.reset();
+        self.reset_command_text();
         self.reset_teleport();
         self.property_requests.clear();
         self.property_drafts.clear();
@@ -375,10 +418,10 @@ impl App {
         self.walking_keys.clear();
         self.close_screen();
 
-        self.chat_composer.reset();
-        self.chat_target = None;
         self.update_audio_scene();
         self.status.set_label("Disconnected");
+        self.grid.set_name("ChatGrid");
+        self.grid_label.set_label("ChatGrid");
         self.grid.change_value("Connect to a grid to begin.");
     }
 
@@ -389,10 +432,6 @@ impl App {
         self.world_audio = WorldAudioRuntime::default();
         self.disconnect_armed = false;
         self.pressed_audio_keys.clear();
-        let url = self
-            .session
-            .as_ref()
-            .map(|session| session.server_url.clone());
         if let Some(sounds) = &self.sounds {
             sounds.reset_world();
         }
@@ -402,9 +441,8 @@ impl App {
             self.dialog_active = false;
         }
         self.clear_connection();
-        if let Some(url) = url {
-            self.connect_to_mode(&url, true);
-        }
+        self.status
+            .set_label("Disconnected. Choose Connect to sign in again.");
         let reason = packet["message"]
             .as_str()
             .map(str::trim)
@@ -434,6 +472,16 @@ impl App {
     }
 
     fn poll(&mut self) {
+        let account_label = if self.state.authenticated {
+            "Log out"
+        } else if self.session.is_some() {
+            "Log in"
+        } else {
+            "Connect"
+        };
+        if self.account_button.get_label() != account_label {
+            self.account_button.set_label(account_label);
+        }
         if let Some(sounds) = &self.sounds {
             sounds.recover_output();
         }
@@ -461,14 +509,11 @@ impl App {
                         );
                         continue;
                     }
-                    if self.reconnect.needs_login() {
-                        self.status.set_label("Connected. Log in again.");
-                    } else {
-                        self.status.set_label("Connected. Log in or register.");
-                        self.say("Connected. Choose Log in or Register.", true);
-                    }
+                    self.status.set_label("Signing in…");
                 }
                 SessionEvent::Disconnected(reason) => {
+                    self.pending_credentials = None;
+                    self.pending_manual_claim = false;
                     self.stop_piano(false, false);
                     self.monitor = None;
                     self.calibration = None;
@@ -485,9 +530,8 @@ impl App {
                     self.clear_history();
                     self.state = SessionState::default();
                     self.preferences.listen.clear_sessions();
-                    self.chat_composer.reset();
+                    self.reset_command_text();
                     self.reset_teleport();
-                    self.chat_target = None;
                     self.session = None;
                     self.reset_door_context();
                     self.walking_keys.clear();
@@ -508,6 +552,7 @@ impl App {
                         Some("welcome" | "world_restored" | "auth_required")
                     ) {
                         self.world_generation = self.world_generation.wrapping_add(1);
+                        self.reset_command_text();
                         self.checkpoint_world_restored();
                         self.interaction = interactions::State::default();
                         self.builder = builder::Builder::default();
@@ -515,6 +560,22 @@ impl App {
                         self.region_builder = region_builder::RegionBuilder::default();
                         self.travelator_builder = travelator_builder::TravelatorBuilder::default();
                         self.builder_option_parent = None;
+                    }
+                    if packet["type"] == "auth_required"
+                        && let Some((register, credentials)) = self.pending_credentials.take()
+                    {
+                        if !register && credentials.password.is_empty() {
+                            if let Some(session) = &self.session
+                                && let Some(token) = self.saved_reconnect.get(&session.server_url)
+                            {
+                                match session.reconnect(token) {
+                                    Ok(()) => self.pending_manual_claim = true,
+                                    Err(error) => self.say(&error, true),
+                                }
+                            }
+                        } else {
+                            self.submit_credentials(register, credentials);
+                        }
                     }
                     if matches!(
                         packet["type"].as_str(),
@@ -616,22 +677,23 @@ impl App {
                 }
             }
         }
-        if self.reconnect.take_login_request(
-            self.session.is_some() && self.state.auth_policy.is_some(),
-            self.dialog_active,
-        ) {
-            self.status.set_label("Connected. Log in again.");
-            self.authenticate(false);
-        }
         self.tick_teleport();
         self.tick_builder_pin();
 
         if let Some(sounds) = &self.sounds {
             sounds.tick_world();
         }
-        if let Some(error) = self.chat_composer.expire(&self.chat.get_value()) {
+        let draft = self
+            .command_text_retry
+            .as_ref()
+            .map_or("", |retry| retry.draft.as_str());
+        if let Some(error) = self.chat_composer.expire(draft) {
             self.say(&error, true);
+            if let Some(retry) = &mut self.command_text_retry {
+                retry.failed = true;
+            }
         }
+        self.retry_command_text();
         self.finish_calibration();
         if let Some(result) = self
             .update_install
@@ -693,7 +755,7 @@ impl App {
                 true,
             );
         } else {
-            self.reconnect = Default::default();
+            self.reconnect.clear();
             self.say(&format!("Disconnected. {reason}"), true);
             self.frame.set_title("ChatGrid");
         }
@@ -701,7 +763,18 @@ impl App {
 
     fn present(&mut self, packet: &Value) {
         if packet["type"] == "command_menu_result" {
-            self.command_menu_result(packet);
+            if !self.native_menu_result(packet) {
+                self.command_menu_result(packet);
+            }
+        }
+        if matches!(
+            packet["type"].as_str(),
+            Some("welcome" | "auth_permissions" | "command_access")
+        ) {
+            self.sync_native_menus();
+        }
+        if packet["type"] == "command_text_result" {
+            self.command_text_result(packet);
         }
         self.admin_packet(packet);
         if packet["type"] == "item_elevator_status"
@@ -735,6 +808,7 @@ impl App {
             "auth_required" => {
                 self.voice = None;
                 self.reset_teleport();
+                self.set_grid_accessible_label(packet["gridName"].as_str());
                 if let Some(name) = packet["gridName"]
                     .as_str()
                     .map(str::trim)
@@ -743,7 +817,6 @@ impl App {
                     self.frame.set_title(&format!("{name} | ChatGrid"));
                 }
                 if self.reconnect.attempts == 0
-                    && !self.reconnect.needs_login()
                     && let Some(greeting) = packet["welcomeMessage"]
                         .as_str()
                         .map(str::trim)
@@ -775,25 +848,23 @@ impl App {
                 }
                 self.ui_cue(crate::sound::UiCue::Cancel);
             }
-            "chat_submit_result" => match self
-                .chat_composer
-                .acknowledge(packet, &self.chat.get_value())
-            {
-                ChatAcknowledgement::Confirmed => {
-                    self.chat.change_value("");
-                    self.chat_target = None;
-                    self.chat.set_max_length(chatgrid::chat::text_control_limit(
-                        &self.state,
-                        "composeMaxLength",
-                    ));
-                    self.chat.set_name("Chat");
-                    if self.chat.has_focus() {
-                        self.grid.set_focus();
+            "chat_submit_result" => {
+                let draft = self
+                    .command_text_retry
+                    .as_ref()
+                    .map_or("", |retry| retry.draft.as_str());
+                match self.chat_composer.acknowledge(packet, draft) {
+                    ChatAcknowledgement::Confirmed => self.command_text_retry = None,
+                    ChatAcknowledgement::Failed(message) => {
+                        self.say(&message, true);
+                        if let Some(retry) = &mut self.command_text_retry {
+                            retry.failed = true;
+                        }
+                        self.retry_command_text();
                     }
+                    ChatAcknowledgement::Ignored => {}
                 }
-                ChatAcknowledgement::Failed(message) => self.say(&message, true),
-                ChatAcknowledgement::Ignored => {}
-            },
+            }
             "livekit_token" => {
                 if self.state.player.is_some()
                     && self.voice.is_none()
@@ -863,6 +934,30 @@ impl App {
                 }
             }
             "auth_result" => {
+                let manual_claim = std::mem::take(&mut self.pending_manual_claim);
+                if packet["ok"] == true
+                    && let (Some(token), Some(session)) =
+                        (packet["reconnectToken"].as_str(), self.session.as_ref())
+                {
+                    self.saved_reconnect
+                        .insert(session.server_url.clone(), token.to_owned());
+                }
+                if manual_claim
+                    && packet["clearResumeHint"] == true
+                    && let Some(session) = &self.session
+                {
+                    self.saved_reconnect.remove(&session.server_url);
+                }
+                if packet["ok"] == true
+                    && let (Some(username), Some(session)) =
+                        (packet["username"].as_str(), self.session.as_ref())
+                    && let Err(error) = self
+                        .servers
+                        .remember_username(&session.server_url, username)
+                        .and_then(|()| self.servers.save(&self.servers_path))
+                {
+                    self.say(&error, true);
+                }
                 let was_reconnecting = self.reconnect.attempts > 0;
                 let cleared_resume_hint = self.reconnect.auth_result(
                     packet["ok"].as_bool().unwrap_or(false),
@@ -880,12 +975,10 @@ impl App {
                 }
             }
             "welcome" => {
+                self.set_grid_accessible_label(packet["serverInfo"]["gridName"].as_str());
+                self.grid.change_value("");
                 self.chat_composer
                     .set_policy(chatgrid::chat::delivery_policy(&self.state));
-                self.chat.set_max_length(chatgrid::chat::text_control_limit(
-                    &self.state,
-                    "composeMaxLength",
-                ));
                 let resumed = self.reconnect.attempts > 0;
                 self.reconnect.joined();
                 self.send(json!({ "type": "welcome_ready" }));
@@ -906,16 +999,26 @@ impl App {
                 }
             }
         }
-        if let Some(player) = &self.state.player {
-            self.grid
-                .change_value(&format!("{}, {}, {}", player.x, player.y, player.z));
-        }
     }
 
     fn settings(&mut self) {
         self.cancel_builder_pin();
         self.cancel_door_context();
         self.request_dialog(dialogs::Request::Settings);
+    }
+
+    /// Keep the native control name aligned with the web canvas label.  The
+    /// control value is intentionally never replaced with coordinates: C is
+    /// the sole coordinate readout command.
+    fn set_grid_accessible_label(&self, grid_name: Option<&str>) {
+        let name = grid_name
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .unwrap_or("Chat Grid");
+        let label = format!("{name}, press question mark for help.");
+        // Win32 UI Automation takes an edit's accessible name from its preceding static label.
+        self.grid_label.set_label(&label);
+        self.grid.set_name(&label);
     }
 
     fn install_update(&mut self, release: crate::updates::Release) {
@@ -1090,9 +1193,9 @@ impl App {
             return;
         }
         if !key.shift_down() && navigation::is_walking_key(code) {
-            self.walking_keys.insert(code);
-            self.advance_movement();
-
+            if self.walking_keys.insert(code) {
+                self.advance_movement();
+            }
             return;
         }
         if let Some(command) = commands::resolve(code, letter, key.shift_down()) {
@@ -1118,50 +1221,13 @@ pub fn run() {
             .with_title("ChatGrid")
             .with_size(Size::new(900, 700))
             .build();
-        let grid_menu = wxdragon::menus::Menu::builder()
-            .append_item(CONNECT, "&Connect to server...", "Choose a ChatGrid server")
-            .append_item(LOGIN, "&Log in...", "Log in to this grid")
-            .append_item(REGISTER, "&Register...", "Create an account on this grid")
-            .append_item(DISCONNECT, "&Disconnect", "Leave this grid")
-            .append_separator()
-            .append_item(SETTINGS, "&Settings", "Open settings")
-            .append_item(BUILDER, "World &Builder", "Build and edit the world")
-            .append_item(
-                ADMIN,
-                "User administration",
-                "Manage registered accounts and roles",
-            )
-            .append_item(
-                CHOOSE_FLOOR,
-                "Choose &floor",
-                "Choose a stop in the elevator you are riding",
-            )
-            .append_item(QUIT, "E&xit", "Close ChatGrid")
-            .build();
-        grid_menu.enable_item(CHOOSE_FLOOR, false);
-        grid_menu.enable_item(BUILDER, false);
-        grid_menu.enable_item(ADMIN, false);
-        let help_menu = wxdragon::menus::Menu::builder()
-            .append_item(ABOUT, "&About", "About ChatGrid")
-            .append_item(COMMANDS, "&Commands", "Read keyboard commands")
-            .append_item(UPDATES, "Check for &updates", "Check for Windows updates")
-            .append_item(CHANGELOG, "&Changelog", "Read recent changes")
-            .build();
-        frame.set_menu_bar(
-            wxdragon::menus::MenuBar::builder()
-                .append(grid_menu, "&Grid")
-                .append(help_menu, "&Help")
-                .build(),
-        );
+        let native_menus = native_menus::Menus::default();
+        frame.set_menu_bar(native_menus::bar(&native_menus));
         let panel = Panel::builder(&frame).build();
         let layout = BoxSizer::builder(Orientation::Vertical).build();
-        let connect = Button::builder(&panel)
-            .with_label("Connect to server...")
-            .build();
-        let settings_button = Button::builder(&panel).with_label("Settings").build();
+        let connect = Button::builder(&panel).with_label("Connect").build();
         let buttons = BoxSizer::builder(Orientation::Horizontal).build();
         buttons.add(&connect, 0, SizerFlag::All, 8);
-        buttons.add(&settings_button, 0, SizerFlag::All, 8);
         layout.add_sizer(&buttons, 0, SizerFlag::All, 0);
         let status = StaticText::builder(&panel)
             .with_label("Disconnected")
@@ -1196,14 +1262,10 @@ pub fn run() {
             .with_style(TextCtrlStyle::ReadOnly | TextCtrlStyle::MultiLine)
             .build();
         history.set_name("History");
+        // History is available through the chat review commands, but should not
+        // steal the primary grid focus while tabbing through the connected UI.
+        history.disable_focus_from_keyboard();
         layout.add(&history, 1, SizerFlag::Expand | SizerFlag::All, 8);
-        let chat_label = StaticText::builder(&panel).with_label("Chat").build();
-        layout.add(&chat_label, 0, SizerFlag::All, 8);
-        let chat = TextCtrl::builder(&panel)
-            .with_style(TextCtrlStyle::ProcessEnter)
-            .build();
-        chat.set_name("Chat");
-        layout.add(&chat, 0, SizerFlag::Expand | SizerFlag::All, 8);
         panel.set_sizer(layout, true);
         let outer = BoxSizer::builder(Orientation::Vertical).build();
         outer.add(&panel, 1, SizerFlag::Expand, 0);
@@ -1227,6 +1289,7 @@ pub fn run() {
             monitor: None,
             frame,
             panel,
+            account_button: connect.clone(),
             menu_label,
             menu: menu.clone(),
             screen: Screen::Grid,
@@ -1239,17 +1302,19 @@ pub fn run() {
             walking_keys: BTreeSet::new(),
             last_move_at: None,
             grid,
+            grid_label,
             map,
-            chat,
             chat_composer: ChatComposer::default(),
-            chat_target: None,
             pending_dialog: None,
             dialog_active: false,
             world_generation: 0,
             builder: builder::Builder::default(),
             item_action_request: None,
             grid_command_request: None,
+            command_text_request: None,
+            command_text_retry: None,
             grid_commands: Vec::new(),
+            native_menus,
             readout_request: None,
             entity_builder: entity_builder::Editor::default(),
             region_builder: region_builder::RegionBuilder::default(),
@@ -1261,6 +1326,9 @@ pub fn run() {
             status,
             session: None,
             reconnect: Default::default(),
+            pending_credentials: None,
+            pending_manual_claim: false,
+            saved_reconnect: BTreeMap::new(),
             disconnect_armed: false,
             state: SessionState::default(),
             world_audio: WorldAudioRuntime::default(),
@@ -1282,9 +1350,7 @@ pub fn run() {
             update_install: None,
         }));
         let state = app.clone();
-        connect.on_click(move |_| state.borrow_mut().connect());
-        let state = app.clone();
-        settings_button.on_click(move |_| state.borrow_mut().settings());
+        connect.on_click(move |_| state.borrow_mut().account_action());
         let state = app.clone();
         menu.on_key_down(move |event| {
             state
@@ -1330,6 +1396,16 @@ pub fn run() {
             },
         );
         let state = app.clone();
+        grid.on_set_focus(move |event| {
+            if let Ok(mut app) = state.try_borrow_mut() {
+                // A fresh focus entry is a new movement session. Do not carry
+                // the previous server cadence window across a menu/map return.
+                app.last_move_at = None;
+                app.walking_keys.clear();
+            }
+            event.skip(true);
+        });
+        let state = app.clone();
         grid.on_key_down(move |event| {
             if let Ok(mut app) = state.try_borrow_mut() {
                 app.grid_key(&event);
@@ -1361,28 +1437,13 @@ pub fn run() {
             event.skip(true);
         });
         let state = app.clone();
-        chat.on_key_down(move |event| {
+        history.on_key_down(move |event| {
             let WindowEventData::Keyboard(key) = &event else {
                 return;
             };
-            if key.get_key_code() == Some(WXK_RETURN) && !key.shift_down() {
-                let mut app = state.borrow_mut();
-                let message = app.chat.get_value();
-                if !message.trim().is_empty() && !app.chat_composer.is_pending(&message) {
-                    if let Some(session) = &app.session {
-                        match app.chat_target.as_deref().map_or_else(
-                            || session.chat(&message),
-                            |target| session.chat_to(&message, target),
-                        ) {
-                            Ok(request_id) => app.chat_composer.submitted(request_id, message),
-                            Err(error) => app.say(&error, true),
-                        }
-                    } else {
-                        app.say("Connect to a grid first.", true);
-                    }
-                }
-            } else if key.get_key_code() == Some(WXK_ESCAPE) {
+            if key.get_key_code() == Some(WXK_TAB) {
                 state.borrow().grid.set_focus();
+                event.skip(false);
             } else {
                 event.skip(true);
             }
@@ -1392,38 +1453,54 @@ pub fn run() {
             let WindowEventData::Keyboard(key) = &event else {
                 return;
             };
-            if key.alt_down() && !key.control_down() && !key.shift_down() {
-                match key.get_key_code() {
-                    Some(49) => {
-                        let app = state.borrow();
-                        if app.screen == Screen::Grid {
-                            app.grid.set_focus();
-                        } else {
-                            app.menu.set_focus();
-                        }
-                    }
-                    Some(83) => settings_button.set_focus(),
-                    _ => event.skip(true),
-                }
-            } else {
-                event.skip(true);
+            let unmodified =
+                !key.alt_down() && !key.control_down() && !key.meta_down() && !key.shift_down();
+            if key.get_key_code() == Some(WXK_TAB)
+                && !key.alt_down()
+                && !key.control_down()
+                && !key.meta_down()
+                && let Ok(app) = state.try_borrow()
+                && app.state.authenticated
+                && !app.dialog_active
+                && app.screen == Screen::Grid
+                && (app.grid.has_focus() || app.history.has_focus())
+            {
+                app.grid.set_focus();
+                event.skip(false);
+                return;
             }
+            if unmodified
+                && navigation::is_walking_key(key.get_key_code().unwrap_or_default())
+                && let Ok(mut app) = state.try_borrow_mut()
+                && app.grid.has_focus()
+                && !app.dialog_active
+                && app.screen == Screen::Grid
+            {
+                // The read-only edit control normally handles arrows as caret navigation.
+                // Capture the physical press before that control processes it.
+                app.grid_key(&event);
+                return;
+            }
+            if key.alt_down()
+                && !key.control_down()
+                && !key.shift_down()
+                && key.get_key_code() == Some(49)
+            {
+                let app = state.borrow();
+                if app.screen == Screen::Grid {
+                    app.grid.set_focus();
+                } else {
+                    app.menu.set_focus();
+                }
+                return;
+            }
+            event.skip(true);
         });
         let state = app.clone();
         frame.on_menu_opened(move |_| {
-            if let Ok(app) = state.try_borrow()
-                && let Some(menu) = app.frame.get_menu_bar()
-            {
-                menu.enable_item(
-                    BUILDER,
-                    app.state.command_denial("openWorldBuilder").is_none(),
-                );
-                menu.enable_item(ADMIN, app.state.command_denial("openAdminMenu").is_none());
-                menu.enable_item(
-                    CHOOSE_FLOOR,
-                    app.state.command_denial("chooseElevatorFloor").is_none()
-                        && browser::occupied_elevator(&app.state).is_some(),
-                );
+            if let Ok(mut app) = state.try_borrow_mut() {
+                app.sync_native_menus();
+                app.request_native_menu(None);
             }
         });
         let state = app.clone();
@@ -1438,16 +1515,14 @@ pub fn run() {
                 command => {
                     let mut app = state.borrow_mut();
                     match command {
-                        CONNECT => app.connect(), LOGIN => app.authenticate(false), REGISTER => app.authenticate(true),
+                        CONNECT => app.account_action(),
                         DISCONNECT => app.disconnect(), SETTINGS => app.settings(),
-                        BUILDER => app.execute_grid_command("openWorldBuilder"),
-                        ADMIN => app.execute_grid_command("openAdminMenu"),
-                        CHOOSE_FLOOR => app.execute_grid_command("chooseElevatorFloor"),
+                        GRID_COMMANDS if app.state.authenticated && app.screen == Screen::Grid => app.grid_context(),
                         UPDATES if app.update_install.is_none() => {
                             app.update_check.get_or_insert_with(|| crate::updates::UpdateCheck::start(true)).manual = true;
                             app.say("Checking for updates.", false);
                         }
-                        _ => {}
+                        command => { app.activate_native_command(command); }
                     }
                 }
             }

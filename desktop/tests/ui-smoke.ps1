@@ -52,6 +52,13 @@ public sealed class ChatGridTestDesktop : IDisposable {
         if (state==0xffffffff) throw new InvalidOperationException("Menu command not found");
         return (state & 3)==0;
     }
+    public static bool MenuChecked(IntPtr window, IntPtr menu, uint item) {
+        IntPtr result;
+        if (SendMessageTimeout(window,0x117,menu,IntPtr.Zero,2,3000,out result)==IntPtr.Zero) throw new Win32Exception();
+        uint state=GetMenuState(menu,item,0);
+        if (state==0xffffffff) throw new InvalidOperationException("Menu command not found");
+        return (state & 8)!=0;
+    }
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetMenuString(IntPtr menu, uint item, StringBuilder text, int maximum, uint flags);
     [DllImport("user32.dll", SetLastError=true)] public static extern bool PostMessage(IntPtr window, uint message, IntPtr wparam, IntPtr lparam);
     [StructLayout(LayoutKind.Sequential)] struct ClientRect { public int left,top,right,bottom; }
@@ -98,7 +105,7 @@ public sealed class ChatGridTestDesktop : IDisposable {
     public static void ShiftKey(IntPtr window, int key) {
         Key(window, key, true);
     }
-    public static void Key(IntPtr window, int key, bool shift = false) {
+    public static void Key(IntPtr window, int key, bool shift = false, bool control = false) {
         uint current = GetCurrentThreadId(), target = GetWindowThreadProcessId(window, IntPtr.Zero);
         if (!AttachThreadInput(current,target,true)) throw new Win32Exception();
         byte[] original = new byte[256];
@@ -107,9 +114,17 @@ public sealed class ChatGridTestDesktop : IDisposable {
             byte[] shifted = (byte[])original.Clone();
             foreach (int modifier in new [] { 0x10, 0x11, 0x12, 0x5B, 0x5C, 0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5 }) shifted[modifier] = 0;
             if (shift) shifted[0x10] = shifted[0xA0] = 128;
+            if (control) shifted[0x11] = shifted[0xA2] = 128;
             if (!SetKeyboardState(shifted)) throw new Win32Exception();
             IntPtr result;
             int keyInfo=1 | ((int)MapVirtualKey((uint)key,0) << 16);
+            if (control) {
+                // Accelerators run in the application's message loop.
+                if (!PostMessage(window,0x100,(IntPtr)key,(IntPtr)keyInfo)) throw new Win32Exception();
+                System.Threading.Thread.Sleep(250);
+                PostMessage(window,0x101,(IntPtr)key,(IntPtr)(keyInfo | unchecked((int)0xC0000000)));
+                return;
+            }
             if (SendMessageTimeout(window,0x100,(IntPtr)key,(IntPtr)keyInfo,2,3000,out result)==IntPtr.Zero)
                 throw new Win32Exception();
             SendMessageTimeout(window,0x101,(IntPtr)key,(IntPtr)(keyInfo | unchecked((int)0xC0000000)),2,3000,out result);
@@ -179,6 +194,18 @@ $start.UseShellExecute = $false
 $start.EnvironmentVariables['APPDATA'] = $profilePath
 $start.EnvironmentVariables['CHGRID_SILENT_UI_TEST'] = '1'
 $process = [Diagnostics.Process]::Start($start)
+
+function Find-TopMenu([IntPtr]$Window,[string]$Label) {
+    $bar=[ChatGridTestDesktop]::GetMenu($Window)
+    for($index=0;$index -lt [ChatGridTestDesktop]::GetMenuItemCount($bar);$index++) {
+        $text=New-Object Text.StringBuilder 256
+        [void][ChatGridTestDesktop]::GetMenuString($bar,$index,$text,$text.Capacity,0x0400)
+        if ($text.ToString().Replace('&','') -eq $Label) {
+            return [ChatGridTestDesktop]::GetSubMenu($bar,$index)
+        }
+    }
+    throw "Top-level menu '$Label' was not found."
+}
 
 function Find-MenuCommand([IntPtr]$Menu,[string]$Label) {
     for($index=0;$index -lt [ChatGridTestDesktop]::GetMenuItemCount($Menu);$index++) {
@@ -290,6 +317,18 @@ function Invoke-Element($Element) {
     }
 }
 
+function Toggle-Element($Element) {
+    $handle = [IntPtr]$Element.Current.NativeWindowHandle
+    if ($handle -ne [IntPtr]::Zero -and [ChatGridTestDesktop]::PostMessage($handle, 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero)) {
+        return
+    }
+    $pattern = $null
+    if (-not $Element.TryGetCurrentPattern([Windows.Automation.TogglePattern]::Pattern, [ref]$pattern)) {
+        throw "Accessible element '$($Element.Current.Name)' does not expose Toggle."
+    }
+    $pattern.Toggle()
+}
+
 try {
     # Discover the frame through Win32 first. A WM_NULL roundtrip waits for the
     # startup callback to finish before UIA can cache fallback HWND proxies.
@@ -336,19 +375,18 @@ try {
     if ($window.Current.Name -ne 'ChatGrid') { throw 'Unexpected application title.' }
     Find-NamedElement $window 'ChatGrid' | Out-Null
     Find-NamedElement $window 'History' | Out-Null
-    Find-NamedElement $window 'Chat' | Out-Null
-    Invoke-Element (Find-NamedElement $window 'Connect to server...' -ControlType ([Windows.Automation.ControlType]::Button))
-    $dialog = Find-NamedElement $root 'Connect to server'
+    Invoke-Element (Find-NamedElement $window 'Connect' -ControlType ([Windows.Automation.ControlType]::Button))
+    $dialog = Find-NamedElement $root 'Connect to ChatGrid'
     $address = Find-NamedElement $dialog 'Grid URL' -ControlType ([Windows.Automation.ControlType]::ComboBox)
     $value = Editable-Value $address
     if ($value.Current.Value -ne '') { throw 'First launch must have an empty server address.' }
     Invoke-Element (Find-NamedElement $dialog 'Connect')
-    Find-NamedElement $dialog 'Enter a grid URL.' | Out-Null
+    Find-NamedElement $dialog 'Enter a full grid URL, such as https://example.com/grid/.' | Out-Null
     Invoke-Element (Find-NamedElement $dialog 'Cancel')
-    Wait-DialogClosed 'Connect to server'
+    Wait-DialogClosed 'Connect to ChatGrid'
     Wait-MainReady $window
     $mainHandle = [IntPtr]$window.Current.NativeWindowHandle
-    $helpMenu = [ChatGridTestDesktop]::GetSubMenu([ChatGridTestDesktop]::GetMenu($mainHandle), 1)
+    $helpMenu = Find-TopMenu $mainHandle 'Help'
     if ([ChatGridTestDesktop]::GetMenuItemCount($helpMenu) -ne 4) { throw 'Help must have exactly four commands.' }
     $expectedHelp = @('About', 'Commands', 'Check for updates', 'Changelog')
     $dialogTitles = @('About ChatGrid', 'Commands', '', 'Changelog')
@@ -395,11 +433,29 @@ try {
         $preferences = Get-Content -LiteralPath $preferencesFile -Raw | ConvertFrom-Json
     } while ($preferences.media_enabled -and [DateTime]::UtcNow -lt $deadline)
     if ($preferences.media_enabled) { throw 'Holding the media key must toggle only once.' }
-    $gridMenu = [ChatGridTestDesktop]::GetSubMenu([ChatGridTestDesktop]::GetMenu($mainHandle), 0)
-    $settingsId = [ChatGridTestDesktop]::GetMenuItemID($gridMenu, 5)
-    [void][ChatGridTestDesktop]::PostMessage($mainHandle, 0x0111, [IntPtr]$settingsId, [IntPtr]::Zero)
+    $gridMenu = Find-TopMenu $mainHandle 'Grid'
+    $settingsId = Find-MenuCommand $gridMenu 'Settings...'
+    $audioMenu = Find-TopMenu $mainHandle 'Audio'
+    $hrtfCommand = Find-MenuCommand $audioMenu 'Toggle HRTF mode'
+    if (-not [ChatGridTestDesktop]::MenuEnabled($mainHandle,$audioMenu,$hrtfCommand)) { throw 'Offline HRTF playback preference must remain available.' }
+    if ([ChatGridTestDesktop]::MenuChecked($mainHandle,$audioMenu,$hrtfCommand)) { throw 'HRTF must begin unchecked.' }
+    [void][ChatGridTestDesktop]::PostMessage($mainHandle,0x0111,[IntPtr]$hrtfCommand,[IntPtr]::Zero)
+    $deadline=[DateTime]::UtcNow.AddSeconds(5)
+    do {
+        Start-Sleep -Milliseconds 50
+        $preferences=Get-Content -LiteralPath $preferencesFile -Raw | ConvertFrom-Json
+    } while (-not $preferences.hrtf -and [DateTime]::UtcNow -lt $deadline)
+    if (-not $preferences.hrtf -or -not [ChatGridTestDesktop]::MenuChecked($mainHandle,$audioMenu,$hrtfCommand)) { throw 'Audio menu did not check the saved HRTF preference.' }
+    [void][ChatGridTestDesktop]::PostMessage($mainHandle,0x0111,[IntPtr]$hrtfCommand,[IntPtr]::Zero)
+    $deadline=[DateTime]::UtcNow.AddSeconds(5)
+    do {
+        Start-Sleep -Milliseconds 50
+        $preferences=Get-Content -LiteralPath $preferencesFile -Raw | ConvertFrom-Json
+    } while ($preferences.hrtf -and [DateTime]::UtcNow -lt $deadline)
+    if ($preferences.hrtf -or [ChatGridTestDesktop]::MenuChecked($mainHandle,$audioMenu,$hrtfCommand)) { throw 'Audio menu did not uncheck HRTF.' }
+    [ChatGridTestDesktop]::Key($gridHandle, 0xBC, $false, $true)
     $settings = Find-NamedElement $root 'Settings' -ControlType ([Windows.Automation.ControlType]::Window)
-    foreach ($name in @('World sounds', 'Item sounds', 'Media', 'Voice', 'HRTF directional audio', 'Mono output')) {
+    foreach ($name in @('Speak world events with screen reader', 'Play interface sounds')) {
         Find-NamedElement $settings $name -ControlType ([Windows.Automation.ControlType]::CheckBox) | Out-Null
     }
     Find-NamedElement $settings 'Microphone' -ControlType ([Windows.Automation.ControlType]::ComboBox) | Out-Null
@@ -412,13 +468,18 @@ try {
     Wait-DialogClosed 'Settings'
     Wait-MainReady $window
     if ($ServerUrl) {
-        Invoke-Element (Find-NamedElement $window 'Connect to server...' -ControlType ([Windows.Automation.ControlType]::Button))
-        $connection = Find-NamedElement $root 'Connect to server'
+        Invoke-Element (Find-NamedElement $window 'Connect' -ControlType ([Windows.Automation.ControlType]::Button))
+        $connection = Find-NamedElement $root 'Connect to ChatGrid'
         $address = Find-NamedElement $connection 'Grid URL' -ControlType ([Windows.Automation.ControlType]::ComboBox)
         (Editable-Value $address).SetValue($ServerUrl)
+        (Editable-Value (Find-NamedElement $connection 'Username' -ControlType ([Windows.Automation.ControlType]::Edit))).SetValue('RegistrationTest')
+        $firstPassword=Find-NamedElement $connection 'Password' -ControlType ([Windows.Automation.ControlType]::Edit)
+        Toggle-Element (Find-NamedElement $connection 'Register a new account' -ControlType ([Windows.Automation.ControlType]::CheckBox))
+        $confirmation=Find-NamedElement $connection 'Confirm password' -ControlType ([Windows.Automation.ControlType]::Edit)
+        (Editable-Value $firstPassword).SetValue('Native-Test-Password')
+        (Editable-Value $confirmation).SetValue('Native-Test-Password')
         Invoke-Element (Find-NamedElement $connection 'Connect' -ControlType ([Windows.Automation.ControlType]::Button))
-        Wait-DialogClosed 'Connect to server'
-        Find-NamedElement $window 'Connected. Log in or register.' | Out-Null
+        Wait-DialogClosed 'Connect to ChatGrid'
         $deadline = [DateTime]::UtcNow.AddSeconds(8)
         $history = Find-NamedElement $window 'History' -ControlType ([Windows.Automation.ControlType]::Document)
         $transcript = $history.GetCurrentPattern([Windows.Automation.TextPattern]::Pattern)
@@ -426,52 +487,45 @@ try {
             if ([DateTime]::UtcNow -ge $deadline) { throw 'The grid name or welcome message did not reach the native window.' }
             Start-Sleep -Milliseconds 50
         }
-        $registerId=[ChatGridTestDesktop]::GetMenuItemID($gridMenu,2)
-        [void][ChatGridTestDesktop]::PostMessage($mainHandle,0x0111,[IntPtr]$registerId,[IntPtr]::Zero)
-        $registration=Find-NamedElement $root 'Register' -ControlType ([Windows.Automation.ControlType]::Window)
-        (Editable-Value (Find-NamedElement $registration 'Username' -ControlType ([Windows.Automation.ControlType]::Edit))).SetValue('RegistrationTest')
-        $firstPassword=Find-NamedElement $registration 'Password' -ControlType ([Windows.Automation.ControlType]::Edit)
-        $confirmation=Find-NamedElement $registration 'Confirm password' -ControlType ([Windows.Automation.ControlType]::Edit)
-        if (-not $firstPassword.Current.IsPassword -or -not $confirmation.Current.IsPassword) {throw 'Both registration password fields must be protected.'}
-        $register=Find-NamedElement $registration 'Register' -ControlType ([Windows.Automation.ControlType]::Button)
-        (Editable-Value $firstPassword).SetValue('short')
-        (Editable-Value $confirmation).SetValue('short')
-        Invoke-Element $register
-        Find-NamedElement $registration 'Password must be 8 to 32 characters.' | Out-Null
-        (Editable-Value $firstPassword).SetValue('Native-Test-Password')
-        Invoke-Element $register
-        Find-NamedElement $registration 'Passwords do not match.' | Out-Null
-        (Editable-Value $confirmation).SetValue('Native-Test-Password')
-        Invoke-Element $register
-        Wait-DialogClosed 'Register'
+        Find-NamedElement $window 'Studio grid, press question mark for help.' -ControlType ([Windows.Automation.ControlType]::Edit) | Out-Null
+        Wait-DialogClosed 'Connect to ChatGrid'
         Find-NamedElement $window 'Logged in' -ControlType ([Windows.Automation.ControlType]::Text) | Out-Null
-        $builderCommand=Find-MenuCommand $gridMenu 'World Builder'
-        $adminCommand=Find-MenuCommand $gridMenu 'User administration'
-        if ([ChatGridTestDesktop]::MenuEnabled($mainHandle,$gridMenu,$builderCommand)) {throw 'World Builder must be disabled for the ordinary registered account.'}
-        if (-not [ChatGridTestDesktop]::MenuEnabled($mainHandle,$gridMenu,$adminCommand)) {throw 'The ordinary account should retain its permitted registered-user actions.'}
+        $builderMenu=Find-TopMenu $mainHandle 'World Builder'
+        $usersMenu=Find-TopMenu $mainHandle 'Users'
+        $builderCommand=Find-MenuCommand $builderMenu 'Open World Builder'
+        $adminCommand=Find-MenuCommand $usersMenu 'Open users'
+        if ([ChatGridTestDesktop]::MenuEnabled($mainHandle,$builderMenu,$builderCommand)) {throw 'World Builder must be disabled for the ordinary registered account.'}
+        if (-not [ChatGridTestDesktop]::MenuEnabled($mainHandle,$usersMenu,$adminCommand)) {throw 'The ordinary account should retain its permitted registered-user actions.'}
         Write-Output 'PASS: Grid menu actions follow the registered account permissions.'
-        $disconnectId=[ChatGridTestDesktop]::GetMenuItemID($gridMenu,3)
+        $disconnectId=Find-MenuCommand $gridMenu 'Disconnect'
         [void][ChatGridTestDesktop]::PostMessage($mainHandle,0x0111,[IntPtr]$disconnectId,[IntPtr]::Zero)
         Find-NamedElement $window 'Disconnected' -ControlType ([Windows.Automation.ControlType]::Text) | Out-Null
         if ($window.Current.Name -ne 'ChatGrid') { throw 'Disconnected window retained the previous grid name.' }
-        Invoke-Element (Find-NamedElement $window 'Connect to server...' -ControlType ([Windows.Automation.ControlType]::Button))
-        $connection=Find-NamedElement $root 'Connect to server'
+        Invoke-Element (Find-NamedElement $window 'Connect' -ControlType ([Windows.Automation.ControlType]::Button))
+        $connection=Find-NamedElement $root 'Connect to ChatGrid'
         $savedAddress=Find-NamedElement $connection 'Grid URL' -ControlType ([Windows.Automation.ControlType]::ComboBox)
         if ((Editable-Value $savedAddress).Current.Value -ne $ServerUrl) {throw 'The registered grid URL was not remembered.'}
+        $rememberedName=Find-NamedElement $connection 'Username' -ControlType ([Windows.Automation.ControlType]::Edit)
+        if ((Editable-Value $rememberedName).Current.Value -ne 'registrationtest') { throw 'The registered username was not remembered.' }
         Invoke-Element (Find-NamedElement $connection 'Connect' -ControlType ([Windows.Automation.ControlType]::Button))
-        Wait-DialogClosed 'Connect to server'
-        Find-NamedElement $window 'Connected. Log in or register.' | Out-Null
-        Write-Output 'PASS: the registration form enforces grid policy and matching protected passwords, creates an account and remembers the grid.'
-        $loginId = [ChatGridTestDesktop]::GetMenuItemID($gridMenu, 1)
-        [void][ChatGridTestDesktop]::PostMessage($mainHandle, 0x0111, [IntPtr]$loginId, [IntPtr]::Zero)
-        $login = Find-NamedElement $root 'Log in' -ControlType ([Windows.Automation.ControlType]::Window)
-        (Editable-Value (Find-NamedElement $login 'Username' -ControlType ([Windows.Automation.ControlType]::Edit))).SetValue('NativeUi')
-        $password = Find-NamedElement $login 'Password' -ControlType ([Windows.Automation.ControlType]::Edit)
+        Wait-DialogClosed 'Connect to ChatGrid'
+        Find-NamedElement $window 'Logged in' -ControlType ([Windows.Automation.ControlType]::Text) | Out-Null
+        Invoke-Element (Find-NamedElement $window 'Log out' -ControlType ([Windows.Automation.ControlType]::Button))
+        Find-NamedElement $window 'Disconnected' -ControlType ([Windows.Automation.ControlType]::Text) | Out-Null
+        Invoke-Element (Find-NamedElement $window 'Connect' -ControlType ([Windows.Automation.ControlType]::Button))
+        $connection=Find-NamedElement $root 'Connect to ChatGrid'
+        $rememberedName=Find-NamedElement $connection 'Username' -ControlType ([Windows.Automation.ControlType]::Edit)
+        if ((Editable-Value $rememberedName).Current.Value -ne 'registrationtest') { throw 'Logout forgot the saved username.' }
+        Invoke-Element (Find-NamedElement $connection 'Connect' -ControlType ([Windows.Automation.ControlType]::Button))
+        Find-NamedElement $connection 'Enter a password.' | Out-Null
+        (Editable-Value $rememberedName).SetValue('NativeUi')
+        $password=Find-NamedElement $connection 'Password' -ControlType ([Windows.Automation.ControlType]::Edit)
         if (-not $password.Current.IsPassword) { throw 'Password entry must be protected.' }
         (Editable-Value $password).SetValue('Native-Test-Password')
-        Invoke-Element (Find-NamedElement $login 'Log in' -ControlType ([Windows.Automation.ControlType]::Button))
-        Wait-DialogClosed 'Log in'
+        Invoke-Element (Find-NamedElement $connection 'Connect' -ControlType ([Windows.Automation.ControlType]::Button))
+        Wait-DialogClosed 'Connect to ChatGrid'
         Find-NamedElement $window 'Logged in' -ControlType ([Windows.Automation.ControlType]::Text) | Out-Null
+        Write-Output 'PASS: the combined registration/login form creates an account and remembers its grid and username.'
         [ChatGridTestDesktop]::ShiftKey($gridHandle, 69)
         $effectsMenu=Find-NamedElement $window 'Menu' -ControlType ([Windows.Automation.ControlType]::List)
         Find-NamedElement $effectsMenu 'Off' | Out-Null
@@ -576,9 +630,20 @@ try {
         $preferences = Get-Content -LiteralPath $preferencesFile -Raw | ConvertFrom-Json
         if ([Math]::Abs($preferences.microphone_gain - 1.3) -gt 0.0001) { throw 'Microphone gain did not persist.' }
         Write-Output 'PASS: microphone gain keeps validation and live tuning with shared Up/Down/Page keys, caret at the end, and normalized save.'
-        $chat = Find-NamedElement $window 'Chat' -ControlType ([Windows.Automation.ControlType]::Edit)
-        $chatHandle = [IntPtr]$chat.Current.NativeWindowHandle
+        $grid.SetFocus()
+        [ChatGridTestDesktop]::Key($gridHandle, 9)
+        if (-not [ChatGridTestDesktop]::HasThreadFocus($gridHandle)) {
+            throw 'Tab moved focus away from the connected grid.'
+        }
+        # History remains available for explicit review outside ordinary Tab traversal.
         $history = Find-NamedElement $window 'History' -ControlType ([Windows.Automation.ControlType]::Document)
+        $historyHandle = [IntPtr]$history.Current.NativeWindowHandle
+        $history.SetFocus()
+        [ChatGridTestDesktop]::Key($historyHandle, 9)
+        if (-not [ChatGridTestDesktop]::HasThreadFocus($gridHandle)) {
+            throw 'Tab from History did not return focus to the grid.'
+        }
+        Write-Output 'PASS: Tab traversal returns from History to the primary grid control.'
         $transcript = $history.GetCurrentPattern([Windows.Automation.TextPattern]::Pattern)
         foreach ($turn in @(@(69, 'northeast'), @(81, 'north'), @(70, 'Facing north.'))) {
             [void][ChatGridTestDesktop]::PostMessage($gridHandle, 0x0100, [IntPtr]$turn[0], [IntPtr]::Zero)
@@ -599,7 +664,7 @@ try {
         }
         Find-NamedElement $window 'Logged in' -ControlType ([Windows.Automation.ControlType]::Text) | Out-Null
         if ($TestBuilder -or $TestRegions -or $TestTravelators -or $TestWorldBuilders -or $env:CHATGRID_TEST_ADMIN -eq '1') {
-            if (-not [ChatGridTestDesktop]::MenuEnabled($mainHandle,$gridMenu,$builderCommand)) {throw 'World Builder must be enabled after login with builder permissions.'}
+            if (-not [ChatGridTestDesktop]::MenuEnabled($mainHandle,$builderMenu,$builderCommand)) {throw 'World Builder must be enabled after login with builder permissions.'}
         }
         Write-Output 'PASS: U includes yourself and the user count; Shift+Escape leaves the connection active.'
         foreach ($readout in @(@(67, $(if ($TestDoors) {'0, 0, 40, Second floor. Structures: Door, north, closed, locked.'} else {'0, 0, 40, Second floor.'})),@(72,'You are holding nothing.'))) {
@@ -612,16 +677,42 @@ try {
         }
         Write-Output 'PASS: C reads the current location and adjacent structure state; H uses the shared held-item wording.'
 
-
-        foreach ($line in @('First review line', 'Second review line')) {
-            (Editable-Value $chat).SetValue($line)
-            [void][ChatGridTestDesktop]::PostMessage($chatHandle, 0x0100, [IntPtr]13, [IntPtr]::Zero)
-            $deadline = [DateTime]::UtcNow.AddSeconds(10)
-            while (-not $transcript.DocumentRange.GetText(-1).Contains("nativeui: $line")) {
-                if ([DateTime]::UtcNow -ge $deadline) { throw "Missing public chat echo for $line. Transcript: $($transcript.DocumentRange.GetText(-1))" }
-                Start-Sleep -Milliseconds 50
-            }
+        [ChatGridTestDesktop]::Key($gridHandle, 0xBF)
+        $chatDialog = Find-NamedElement $root 'Chat' -ControlType ([Windows.Automation.ControlType]::Window)
+        $chatField = Find-NamedElement $chatDialog 'Message' -ControlType ([Windows.Automation.ControlType]::Edit)
+        (Editable-Value $chatField).SetValue('First review line')
+        Invoke-Element (Find-NamedElement $chatDialog 'Send' -ControlType ([Windows.Automation.ControlType]::Button))
+        $deadline = [DateTime]::UtcNow.AddSeconds(10)
+        while (-not $transcript.DocumentRange.GetText(-1).Contains('nativeui: First review line')) {
+            if ([DateTime]::UtcNow -ge $deadline) { throw "Missing public chat echo. Transcript: $($transcript.DocumentRange.GetText(-1))" }
+            Start-Sleep -Milliseconds 50
         }
+        [ChatGridTestDesktop]::Key($gridHandle, 0xBF)
+        $chatDialog = Find-NamedElement $root 'Chat' -ControlType ([Windows.Automation.ControlType]::Window)
+        (Editable-Value (Find-NamedElement $chatDialog 'Message' -ControlType ([Windows.Automation.ControlType]::Edit))).SetValue('Second review line')
+        Invoke-Element (Find-NamedElement $chatDialog 'Send' -ControlType ([Windows.Automation.ControlType]::Button))
+        $deadline = [DateTime]::UtcNow.AddSeconds(10)
+        while (-not $transcript.DocumentRange.GetText(-1).Contains('nativeui: Second review line')) {
+            if ([DateTime]::UtcNow -ge $deadline) { throw 'Second modal public chat echo was not received.' }
+            Start-Sleep -Milliseconds 50
+        }
+        [ChatGridTestDesktop]::Key($gridHandle, 0x4E)
+        $nicknameDialog = Find-NamedElement $root 'Nickname' -ControlType ([Windows.Automation.ControlType]::Window)
+        Invoke-Element (Find-NamedElement $nicknameDialog 'Cancel' -ControlType ([Windows.Automation.ControlType]::Button))
+        Wait-DialogClosed 'Nickname'
+        Wait-MainReady $window
+        $nicknameCommand = Find-MenuCommand $usersMenu 'Edit nickname'
+        [void][ChatGridTestDesktop]::PostMessage($mainHandle, 0x0111, [IntPtr]$nicknameCommand, [IntPtr]::Zero)
+        $nicknameDialog = Find-NamedElement $root 'Nickname' -ControlType ([Windows.Automation.ControlType]::Window)
+        $beforeName = $transcript.DocumentRange.GetText(-1).Length
+        (Editable-Value (Find-NamedElement $nicknameDialog 'Nickname' -ControlType ([Windows.Automation.ControlType]::Edit))).SetValue('nativeui')
+        Invoke-Element (Find-NamedElement $nicknameDialog 'Save' -ControlType ([Windows.Automation.ControlType]::Button))
+        $deadline = [DateTime]::UtcNow.AddSeconds(10)
+        while (-not $transcript.DocumentRange.GetText(-1).Substring($beforeName).Contains('nativeui')) {
+            if ([DateTime]::UtcNow -ge $deadline) { throw 'Nickname modal submission was not acknowledged.' }
+            Start-Sleep -Milliseconds 50
+        }
+        Write-Output 'PASS: slash opens/submits the modal chat prompt; N supports cancel and confirmed nickname editing.'
         foreach ($review in @(@(188, 'First review line'), @(190, 'Second review line'))) {
             [void][ChatGridTestDesktop]::PostMessage($gridHandle, 0x0100, [IntPtr]$review[0], [IntPtr]::Zero)
             Find-NamedElement $window "nativeui: $($review[1])" -ControlType ([Windows.Automation.ControlType]::Text) | Out-Null
@@ -632,7 +723,29 @@ try {
             if ([DateTime]::UtcNow -ge $deadline) { throw 'The P shortcut did not report the signaling round-trip time.' }
             Start-Sleep -Milliseconds 50
         }
-        Write-Output 'PASS: two public chat echoes, previous and next history shortcuts, and a server round-trip ping.'
+        Write-Output 'PASS: modal public chat, history review, and a server round-trip ping.'
+        [ChatGridTestDesktop]::Key($gridHandle, 0xDE)
+        $privateDialog = Find-NamedElement $root 'Private message' -ControlType ([Windows.Automation.ControlType]::Window)
+        $recipientLabel = 'Enter the full nickname, then your message.'
+        $draft = 'MissingRecipient private draft'
+        (Editable-Value (Find-NamedElement $privateDialog $recipientLabel -ControlType ([Windows.Automation.ControlType]::Edit))).SetValue($draft)
+        Invoke-Element (Find-NamedElement $privateDialog 'Send' -ControlType ([Windows.Automation.ControlType]::Button))
+        $deadline = [DateTime]::UtcNow.AddSeconds(10)
+        while (-not $transcript.DocumentRange.GetText(-1).Contains('That user is not online.')) {
+            if ([DateTime]::UtcNow -ge $deadline) { throw 'Missing delivery denial for a private recipient.' }
+            Start-Sleep -Milliseconds 50
+        }
+        $privateDialog = Find-NamedElement $root 'Private message' -ControlType ([Windows.Automation.ControlType]::Window)
+        $privateField = Editable-Value (Find-NamedElement $privateDialog $recipientLabel -ControlType ([Windows.Automation.ControlType]::Edit))
+        if ($privateField.Current.Value -cne $draft) { throw 'Private message denial lost the original draft.' }
+        $privateField.SetValue('Scout private delivery')
+        Invoke-Element (Find-NamedElement $privateDialog 'Send' -ControlType ([Windows.Automation.ControlType]::Button))
+        $deadline = [DateTime]::UtcNow.AddSeconds(10)
+        while ($transcript.DocumentRange.GetText(-1) -notmatch '(?im)^Private to scout: private delivery\s*$') {
+            if ([DateTime]::UtcNow -ge $deadline) { throw "Edited private draft did not reach Scout. History: $($transcript.DocumentRange.GetText(-1))" }
+            Start-Sleep -Milliseconds 50
+        }
+        Write-Output 'PASS: a private message denial preserves the draft for correction and private delivery.'
         foreach ($lookup in @(@(73, 'Beacon \(widget\), here, 0, 0, 40, Second floor'), @(76, 'Scout, 2 squares directly east, 2, 0, 40, Second floor, carrying Satchel'))) {
             [void][ChatGridTestDesktop]::PostMessage($gridHandle, 0x0100, [IntPtr]$lookup[0], [IntPtr]::Zero)
             $deadline = [DateTime]::UtcNow.AddSeconds(10)
@@ -694,16 +807,7 @@ try {
         }
         if ($TestWorldBuilders) { . (Join-Path $PSScriptRoot 'world-builders-scenario.ps1') }
         if ($env:CHATGRID_TEST_ADMIN -eq '1') {
-            $adminId = 0
-            for ($index=0; $index -lt [ChatGridTestDesktop]::GetMenuItemCount($gridMenu); $index++) {
-                $name = New-Object Text.StringBuilder 256
-                [void][ChatGridTestDesktop]::GetMenuString($gridMenu,$index,$name,$name.Capacity,0x0400)
-                if ($name.ToString().Replace('&','') -eq 'User administration') {
-                    $adminId = [ChatGridTestDesktop]::GetMenuItemID($gridMenu,$index)
-                    break
-                }
-            }
-            if (!$adminId) { throw 'Grid menu is missing User administration.' }
+            $adminId=Find-MenuCommand $usersMenu 'Open users'
             function Open-AdminAction([string]$label) {
                 [void][ChatGridTestDesktop]::PostMessage($mainHandle, 0x0111, [IntPtr]$adminId, [IntPtr]::Zero)
                 Invoke-Element (Find-NamedElement $editor $label)
@@ -743,7 +847,65 @@ try {
             Write-Output 'PASS: create role, assign role, ban and unban a fixture account, and cancel account deletion.'
         }
         if ($env:CHGRID_UI_RESTART_DIR) { . (Join-Path $PSScriptRoot 'reconnect-scenario.ps1') }
-        if ($TestMap) { . (Join-Path $PSScriptRoot 'map-scenario.ps1') }
+        if ($TestMap) {
+            . (Join-Path $PSScriptRoot 'map-scenario.ps1')
+            # The map fixture leaves the player on a known walkable square.
+            # C is the coordinate oracle; the grid edit value must remain a
+            # stable accessible label while one isolated keydown is held.
+            function Read-Location {
+                $before = $transcript.DocumentRange.GetText(-1)
+                [void][ChatGridTestDesktop]::PostMessage($gridHandle,0x0100,[IntPtr]67,[IntPtr]0x00000001)
+                [void][ChatGridTestDesktop]::PostMessage($gridHandle,0x0101,[IntPtr]67,[IntPtr]0xC0000001)
+                $deadline=[DateTime]::UtcNow.AddSeconds(8)
+                do {
+                    $text=$transcript.DocumentRange.GetText(-1)
+                    $line=($text.TrimEnd() -split '[\r\n]')[-1]
+                    if ($text -ne $before -and $line -match '(-?\d+), (-?\d+), (-?\d+)') {
+                        return [int[]]@($Matches[1],$Matches[2],$Matches[3])
+                    }
+                    if ([DateTime]::UtcNow -ge $deadline) { throw "C did not produce a location readout: $text" }
+                    Start-Sleep -Milliseconds 50
+                } while ($true)
+            }
+            $grid.SetFocus()
+            $focusDeadline=[DateTime]::UtcNow.AddSeconds(2)
+            while (-not [ChatGridTestDesktop]::HasThreadFocus($gridHandle)) {
+                if ([DateTime]::UtcNow -ge $focusDeadline) { throw 'Grid did not regain native focus before held-arrow regression.' }
+                Start-Sleep -Milliseconds 25
+            }
+            $gridValue=Editable-Value $grid
+            $heldValueBefore=$gridValue.Current.Value
+            $locationBefore=Read-Location
+            # One WM_KEYDOWN, no repeat messages: app polling must issue at
+            # least two server-cadenced steps before this release.
+            [void][ChatGridTestDesktop]::PostMessage($gridHandle,0x0100,[IntPtr]39,[IntPtr]::Zero)
+            Start-Sleep -Milliseconds 1100
+            $heldValueDuring=$gridValue.Current.Value
+            [void][ChatGridTestDesktop]::PostMessage($gridHandle,0x0101,[IntPtr]39,[IntPtr]::Zero)
+            Start-Sleep -Milliseconds 500
+            $locationAfter=Read-Location
+            $steps=[Math]::Abs($locationAfter[0]-$locationBefore[0])+[Math]::Abs($locationAfter[1]-$locationBefore[1])
+            if ($steps -lt 2) { throw "Held ArrowRight moved only $steps step(s): before=$($locationBefore -join ', '), after=$($locationAfter -join ', ')." }
+            if ($heldValueDuring -ne $heldValueBefore -or $gridValue.Current.Value -ne $heldValueBefore) {
+                throw "Movement replaced the grid UIA value with coordinates: before='$heldValueBefore', during='$heldValueDuring', after='$($gridValue.Current.Value)'."
+            }
+            $locationStopped=Read-Location
+            if (($locationStopped -join ',') -ne ($locationAfter -join ',')) {
+                throw "Movement continued after ArrowRight release: after=$($locationAfter -join ', '), stopped=$($locationStopped -join ', ')."
+            }
+            # Restore the map fixture's canonical origin before later scenarios
+            # (notably the elevator check) inspect their expected landing.
+            foreach ($unused in 1..$steps) {
+                [void][ChatGridTestDesktop]::PostMessage($gridHandle,0x0100,[IntPtr]37,[IntPtr]::Zero)
+                [void][ChatGridTestDesktop]::PostMessage($gridHandle,0x0101,[IntPtr]37,[IntPtr]::Zero)
+                Start-Sleep -Milliseconds 225
+            }
+            $restored=Read-Location
+            if (($restored -join ',') -ne '0,0,40') {
+                throw "Held-input regression did not restore the map fixture origin: $($restored -join ', ')."
+            }
+            Write-Output 'PASS: isolated held ArrowRight moves at least two cadence steps, stops on release, leaves grid UIA value stable, and C confirms location.'
+        }
         if ($PianoScenario -or $WritingScenario) {
             . (Join-Path $PSScriptRoot 'item-scenario.ps1')
             if ($WritingScenario) { . (Join-Path $PSScriptRoot 'writing-scenario.ps1') }
@@ -813,7 +975,7 @@ try {
             }
         }
         if ($TestBuilder) {
-            $builderId=Find-MenuCommand $gridMenu 'World Builder'
+            $builderId=Find-MenuCommand $builderMenu 'Open World Builder'
             [void][ChatGridTestDesktop]::PostMessage($mainHandle,0x0111,[IntPtr]$builderId,[IntPtr]::Zero)
             $list=Find-NamedElement $window 'Menu' -ControlType ([Windows.Automation.ControlType]::List)
             Invoke-Element (Find-NamedElement $list 'World checkpoints')
@@ -921,7 +1083,7 @@ try {
                     Start-Sleep -Milliseconds 50
                 } while($true)
             }
-            $builderId=Find-MenuCommand $gridMenu 'World Builder'
+            $builderId=Find-MenuCommand $builderMenu 'Open World Builder'
             [void][ChatGridTestDesktop]::PostMessage($mainHandle,0x0111,[IntPtr]$builderId,[IntPtr]::Zero)
             $list=Find-NamedElement $window 'Menu' -ControlType ([Windows.Automation.ControlType]::List)
             Invoke-Element (Find-NamedElement $list 'Travelators')
@@ -976,7 +1138,7 @@ try {
                     Start-Sleep -Milliseconds 50
                 } while($true)
             }
-            $builderId=Find-MenuCommand $gridMenu 'World Builder'
+            $builderId=Find-MenuCommand $builderMenu 'Open World Builder'
             [void][ChatGridTestDesktop]::PostMessage($mainHandle,0x0111,[IntPtr]$builderId,[IntPtr]::Zero)
             $list=Find-NamedElement $window 'Menu' -ControlType ([Windows.Automation.ControlType]::List)
             Invoke-Element (Find-NamedElement $list 'Regions')

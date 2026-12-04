@@ -173,16 +173,93 @@ fn real_server_registration_login_movement_and_chat() {
 }
 
 fn register(url: &str, username: &str) -> (Session, SessionState) {
+    let (session, state, _) = register_with_reconnect(url, username);
+    (session, state)
+}
+
+fn register_with_reconnect(url: &str, username: &str) -> (Session, SessionState, String) {
     let session = Session::connect(url).unwrap();
     let mut state = SessionState::default();
     wait_for(&session, &mut state, "auth_required");
     session
         .register(username, "Native-Test-Password", None)
         .unwrap();
-    assert_eq!(wait_for(&session, &mut state, "auth_result")["ok"], true);
+    let result = wait_for(&session, &mut state, "auth_result");
+    assert_eq!(result["ok"], true);
+    let reconnect_token = result["reconnectToken"]
+        .as_str()
+        .expect("registration must return a reconnect token")
+        .to_owned();
     wait_for(&session, &mut state, "welcome");
     session.send(json!({"type":"welcome_ready"})).unwrap();
-    (session, state)
+    (session, state, reconnect_token)
+}
+
+#[test]
+#[ignore = "requires isolated server from scripts/test_session.py"]
+fn reconnect_tokens_allow_manual_takeover_across_independent_devices() {
+    let url = std::env::var("CHGRID_TEST_SERVER").unwrap();
+    let (first, mut first_state, first_token) = register_with_reconnect(&url, "manual_takeover");
+
+    let second = Session::connect(&url).unwrap();
+    let mut second_state = SessionState::default();
+    wait_for(&second, &mut second_state, "auth_required");
+    second
+        .login("manual_takeover", "Native-Test-Password")
+        .unwrap();
+    let second_result = wait_for(&second, &mut second_state, "auth_result");
+    assert_eq!(second_result["ok"], true);
+    let second_token = second_result["reconnectToken"]
+        .as_str()
+        .expect("password login must return a reconnect token")
+        .to_owned();
+    assert_ne!(first_token, second_token);
+    wait_for(&second, &mut second_state, "welcome");
+    second.send(json!({"type":"welcome_ready"})).unwrap();
+    assert_eq!(
+        wait_for(&first, &mut first_state, "session_replaced")["message"],
+        "You were signed out because this account logged in elsewhere."
+    );
+
+    // The displaced device can use its own reconnect credential to take the
+    // account back, replacing the independently authenticated second device.
+    let takeover = Session::connect(&url).unwrap();
+    let mut takeover_state = SessionState::default();
+    wait_for(&takeover, &mut takeover_state, "auth_required");
+    takeover.reconnect(&first_token).unwrap();
+    assert_eq!(
+        wait_for(&takeover, &mut takeover_state, "auth_result")["ok"],
+        true
+    );
+    wait_for(&takeover, &mut takeover_state, "welcome");
+    takeover.send(json!({"type":"welcome_ready"})).unwrap();
+    assert_eq!(
+        wait_for(&second, &mut second_state, "session_replaced")["message"],
+        "You were signed out because this account logged in elsewhere."
+    );
+
+    // The second device's independent reconnect credential remains usable for
+    // the same manual takeover flow and replaces the first device in turn.
+    let second_takeover = Session::connect(&url).unwrap();
+    let mut second_takeover_state = SessionState::default();
+    wait_for(
+        &second_takeover,
+        &mut second_takeover_state,
+        "auth_required",
+    );
+    second_takeover.reconnect(&second_token).unwrap();
+    assert_eq!(
+        wait_for(&second_takeover, &mut second_takeover_state, "auth_result")["ok"],
+        true
+    );
+    wait_for(&second_takeover, &mut second_takeover_state, "welcome");
+    second_takeover
+        .send(json!({"type":"welcome_ready"}))
+        .unwrap();
+    assert_eq!(
+        wait_for(&takeover, &mut takeover_state, "session_replaced")["message"],
+        "You were signed out because this account logged in elsewhere."
+    );
 }
 
 #[test]

@@ -203,6 +203,50 @@ it.each([false, true])('ends a replaced session once without clearing another ta
   }
 });
 
+it('uses the rotated device credential only for deliberate Connect and remembers the name after logout', async () => {
+  const dom = createAuthDom();
+  const signalingSend = vi.fn();
+  const auth = createAuthController({
+    dom, authPolicyStorageKey: 'switch-policy', authSessionCookieSetUrl: '/switch/session/set',
+    authSessionCookieClearUrl: '/switch/session/clear', authSessionCookieClientHeader: 'test',
+    initialAuthUsername: '', isRunning: () => false, isMuted: () => true,
+    isConnecting: () => false, setConnecting: vi.fn(), applyMuteToTrack: vi.fn(),
+    signalingSend, disconnect: vi.fn(), saveAuthUsername: vi.fn(),
+    setConnectionStatus: vi.fn(), updateStatus: vi.fn(), pushChatMessage: vi.fn(),
+    onServerAdminMenuActions: vi.fn(),
+  });
+  const fetch = vi.fn().mockResolvedValue({ ok: true });
+  vi.stubGlobal('fetch', fetch);
+  try {
+    auth.initializeUi();
+    await auth.handleAuthResult({ type: 'auth_result', ok: true, message: 'Welcome', username: 'alice', reconnectToken: 'first' });
+    auth.handleSessionReplaced({ type: 'session_replaced', message: 'Signed in elsewhere.' });
+    expect(dom.connectButton.textContent).toBe('Connect');
+    expect(auth.beginConnection(false)).toBe(false);
+    auth.handleAuthRequired({ type: 'auth_required', message: 'Please log in.' });
+    expect(signalingSend).not.toHaveBeenCalled();
+    for (const token of ['first', 'rotated']) {
+      expect(auth.beginConnection(true)).toBe(true);
+      auth.sendAuthRequest();
+      expect(signalingSend).toHaveBeenLastCalledWith({ type: 'auth_reconnect', reconnectToken: token });
+      await auth.handleAuthResult({ type: 'auth_result', ok: true, message: 'Welcome', username: 'alice', reconnectToken: 'rotated' });
+    }
+    auth.logOutAccount();
+    const clearCall = fetch.mock.calls.find(([url]) => url === '/switch/session/clear');
+    expect(clearCall?.[1]).toMatchObject({ headers: expect.objectContaining({ Authorization: 'Bearer rotated' }) });
+    expect(dom.authUsername.value).toBe('alice');
+    expect(dom.loginView.classList.contains('hidden')).toBe(false);
+    expect(dom.connectButton.disabled).toBe(true);
+    expect(auth.beginConnection(true)).toBe(false);
+    dom.authPassword.value = 'new password';
+    expect(auth.beginConnection(true)).toBe(true);
+    auth.sendAuthRequest();
+    expect(signalingSend).toHaveBeenLastCalledWith({ type: 'auth_login', username: 'alice', password: 'new password' });
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 it('reveals deliberate login after denied passive resume without changing the winning saved hint', () => {
   const dom = createAuthDom();
   const settings = new SettingsStore();

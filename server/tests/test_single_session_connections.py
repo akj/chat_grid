@@ -156,6 +156,69 @@ async def test_same_winning_token_cannot_displace_live_socket_but_password_can(
 
 
 @pytest.mark.asyncio
+async def test_manual_reconnect_switches_devices_and_rotates_one_time_tokens(
+    grid: World,
+):
+    service = grid.server.auth_service
+    web = grid.connect("visitor", websocket=cast(ServerConnection, Socket()))
+    await packet(
+        grid, web, type="auth_register", username="cross_device", password="password99"
+    )
+    web_result = grid.transport.last_packet_of_type(web, AuthResultPacket)
+    web_token = web_result.reconnectToken
+    assert web_token
+
+    windows = await login(grid, "cross_device")
+    windows_result = grid.transport.last_packet_of_type(windows, AuthResultPacket)
+    windows_token = windows_result.reconnectToken
+    assert windows.authenticated and windows_token and web.revoked
+
+    web_again = grid.connect("visitor", websocket=cast(ServerConnection, Socket()))
+    await packet(grid, web_again, type="auth_reconnect", reconnectToken=web_token)
+    web_again_result = grid.transport.last_packet_of_type(web_again, AuthResultPacket)
+    web_again_token = web_again_result.reconnectToken
+    assert web_again.authenticated and web_again_token and windows.revoked
+    replay = grid.connect("visitor", websocket=cast(ServerConnection, Socket()))
+    await packet(grid, replay, type="auth_reconnect", reconnectToken=web_token)
+    assert not replay.authenticated and not web_again.revoked
+    assert grid.transport.last_packet_of_type(replay, AuthResultPacket).clearResumeHint
+
+    windows_again = grid.connect("visitor", websocket=cast(ServerConnection, Socket()))
+    await packet(
+        grid, windows_again, type="auth_reconnect", reconnectToken=windows_token
+    )
+    assert windows_again.authenticated and web_again.revoked
+
+    resume = grid.connect("visitor", websocket=cast(ServerConnection, Socket()))
+    await packet(
+        grid, resume, type="auth_resume", sessionToken=windows_again.session_token
+    )
+    assert not resume.authenticated
+    assert grid.transport.last_packet_of_type(resume, AuthResultPacket).clearResumeHint
+
+    current = grid.transport.last_packet_of_type(windows_again, AuthResultPacket)
+    await packet(grid, windows_again, type="auth_logout")
+    after_logout = grid.connect("visitor", websocket=cast(ServerConnection, Socket()))
+    await packet(
+        grid, after_logout, type="auth_reconnect", reconnectToken=current.reconnectToken
+    )
+    assert not after_logout.authenticated
+
+    fresh = await login(grid, "cross_device")
+    fresh_result = grid.transport.last_packet_of_type(fresh, AuthResultPacket)
+    service._db_execute(
+        "UPDATE reconnect_tokens SET expires_at_ms = 0 WHERE token_hash = ?",
+        (service._hash_token(fresh_result.reconnectToken),),
+    )
+    service._db_commit()
+    expired = grid.connect("visitor", websocket=cast(ServerConnection, Socket()))
+    await packet(
+        grid, expired, type="auth_reconnect", reconnectToken=fresh_result.reconnectToken
+    )
+    assert not expired.authenticated
+
+
+@pytest.mark.asyncio
 async def test_disabled_account_resume_clears_hint_to_allow_deliberate_login(
     grid: World,
 ):

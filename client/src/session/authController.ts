@@ -81,6 +81,11 @@ export function createAuthController(deps: AuthControllerDeps): {
 } {
   let authMode: AuthMode = 'login';
   let authUsername = deps.initialAuthUsername;
+  // Only the account name survives an explicit logout. The manual credential
+  // belongs to this open grid tab and never goes into browser storage.
+  const rememberedNameKey = `chatGridLoginName:${deps.authSessionCookieSetUrl}`;
+  let reconnectToken = '';
+  let submittingReconnect = false;
   let authUserId = '';
   let historyOwnerId = '';
   let authPolicy: AuthPolicy | null = null;
@@ -165,13 +170,13 @@ export function createAuthController(deps: AuthControllerDeps): {
   function resetLocalSessionHint(): void {
     authUserId = '';
     authUsername = '';
-    deps.dom.authUsername.value = '';
+    deps.dom.authUsername.value = localStorage.getItem(rememberedNameKey) || deps.dom.authUsername.value;
     deps.dom.registerUsername.value = '';
   }
 
   function updateConnectAvailability(): void {
     const hasSavedSessionHint = sanitizeAuthUsername(authUsername).length > 0;
-    const showLogout = deps.isRunning() || hasSavedSessionHint;
+    const showLogout = deps.isRunning() || (hasSavedSessionHint && !sessionReplaced);
     deps.dom.logoutButton.classList.toggle('hidden', !showLogout);
     deps.dom.logoutButton.disabled = !showLogout;
     if (deps.isRunning()) {
@@ -183,7 +188,7 @@ export function createAuthController(deps: AuthControllerDeps): {
       return;
     }
     if (hasSavedSessionHint) {
-      deps.dom.authSessionText.textContent = `Logged in as ${sanitizeAuthUsername(authUsername)}.`;
+      deps.dom.authSessionText.textContent = `Connect as ${sanitizeAuthUsername(authUsername)}.`;
       deps.dom.showRegisterButton.classList.add('hidden');
       deps.dom.authModeSeparator.classList.add('hidden');
       deps.dom.loginView.classList.add('hidden');
@@ -207,7 +212,9 @@ export function createAuthController(deps: AuthControllerDeps): {
     const hasRegisterCredentials =
       credentialsFit(deps.dom.registerUsername.value, deps.dom.registerPassword.value) &&
       deps.dom.registerPassword.value === deps.dom.registerPasswordConfirm.value;
-    const authReady = authMode === 'login' ? true : hasRegisterCredentials;
+    const authReady = authMode === 'login'
+      ? hasSavedSessionHint || hasLoginCredentials || !localStorage.getItem(rememberedNameKey)
+      : hasRegisterCredentials;
     deps.dom.connectButton.textContent = hasSavedSessionHint
       ? 'Connect'
       : authMode === 'register'
@@ -226,6 +233,9 @@ export function createAuthController(deps: AuthControllerDeps): {
   }
 
   function buildAuthRequestPacket(): OutgoingMessage | null {
+    if (authMode === 'login' && authUsername && reconnectToken) {
+      return { type: 'auth_reconnect', reconnectToken };
+    }
     if (authMode === 'register') {
       const username = deps.dom.registerUsername.value;
       const password = deps.dom.registerPassword.value;
@@ -240,6 +250,7 @@ export function createAuthController(deps: AuthControllerDeps): {
   }
 
   function sendAuthRequest(): void {
+    if (pendingAuthRequest) return;
     const packet = credentialsAllowed ? buildAuthRequestPacket() : null;
     if (!packet) {
       pendingAuthRequest = false;
@@ -249,13 +260,13 @@ export function createAuthController(deps: AuthControllerDeps): {
       return;
     }
     pendingAuthRequest = true;
+    submittingReconnect = packet.type === 'auth_reconnect';
     deps.setConnectionStatus('Authenticating...');
     deps.signalingSend(packet);
   }
 
   function handleAuthRequired(message: Extract<IncomingMessage, { type: 'auth_required' }>): void {
     const hadPendingRequest = pendingAuthRequest;
-    pendingAuthRequest = false;
     authUserId = '';
     applyAuthPolicy(message.authPolicy);
     applyVoiceGrant(false);
@@ -263,14 +274,11 @@ export function createAuthController(deps: AuthControllerDeps): {
     deps.setConnectionStatus('Authentication required.');
     deps.updateStatus(message.message);
     if (!hadPendingRequest) {
-      const packet = credentialsAllowed ? buildAuthRequestPacket() : null;
-      if (packet) {
-        pendingAuthRequest = true;
-        deps.setConnectionStatus('Authenticating...');
-        deps.signalingSend(packet);
+      if (credentialsAllowed && buildAuthRequestPacket()) {
+        sendAuthRequest();
         return;
       }
-      if (sanitizeAuthUsername(authUsername).length > 0) {
+      if (!reconnectToken && sanitizeAuthUsername(authUsername).length > 0) {
         resetLocalSessionHint();
         setAuthMode('login');
       }
@@ -301,13 +309,15 @@ export function createAuthController(deps: AuthControllerDeps): {
     }
   }
 
-  async function clearHttpOnlySessionCookie(): Promise<void> {
+  async function clearHttpOnlySessionCookie(deviceReconnectToken?: string): Promise<void> {
     try {
+      const token = deviceReconnectToken?.trim();
       const response = await fetch(deps.authSessionCookieClearUrl, {
         method: 'GET',
         credentials: 'include',
         headers: {
           [deps.authSessionCookieClientHeader]: '1',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
         cache: 'no-store',
       });
@@ -328,7 +338,8 @@ export function createAuthController(deps: AuthControllerDeps): {
       deps.dom.authPassword.value = '';
       deps.dom.registerPassword.value = '';
       deps.dom.registerPasswordConfirm.value = '';
-      if (message.clearResumeHint) {
+      if (submittingReconnect && message.clearResumeHint) reconnectToken = '';
+      if (message.clearResumeHint && !reconnectToken) {
         resetLocalSessionHint();
         // Another tab may already own the shared cookie. Failed resume only
         // forgets this tab's hint; it must never erase that tab's newer login.
@@ -339,12 +350,16 @@ export function createAuthController(deps: AuthControllerDeps): {
       return;
     }
 
+    submittingReconnect = false;
+    if (message.username && message.username !== authUsername) reconnectToken = '';
+    if (message.reconnectToken) reconnectToken = message.reconnectToken;
     if (message.sessionToken) {
       void persistHttpOnlySessionCookie(message.sessionToken);
     }
     if (message.username) {
       authUsername = message.username;
       deps.saveAuthUsername(message.username);
+      localStorage.setItem(rememberedNameKey, message.username);
       deps.dom.authUsername.value = message.username;
       deps.dom.registerUsername.value = message.username;
     }
@@ -377,7 +392,8 @@ export function createAuthController(deps: AuthControllerDeps): {
     sessionReplaced = true;
     credentialsAllowed = false;
     pendingAuthRequest = false;
-    resetLocalSessionHint();
+    authUserId = '';
+    if (!reconnectToken) resetLocalSessionHint();
     deps.dom.authPassword.value = '';
     deps.dom.registerPassword.value = '';
     deps.dom.registerPasswordConfirm.value = '';
@@ -389,7 +405,7 @@ export function createAuthController(deps: AuthControllerDeps): {
     // closes signaling, stops local media and clears the world and remote voice.
     deps.disconnect(message.message);
     setAuthMode('login');
-    deps.dom.authUsername.focus();
+    (reconnectToken ? deps.dom.connectButton : deps.dom.authUsername).focus();
   }
 
   function applyWelcomeAuth(
@@ -407,11 +423,16 @@ export function createAuthController(deps: AuthControllerDeps): {
   function logOutAccount(): void {
     // A queued click from the displaced tab must not clear the winner's cookie.
     if (sessionReplaced) return;
+    const deviceReconnectToken = reconnectToken;
+    reconnectToken = '';
+    if (authUsername) localStorage.setItem(rememberedNameKey, authUsername);
     deps.clearChatHistory?.();
     historyOwnerId = '';
     authUserId = '';
     authUsername = '';
-    void clearHttpOnlySessionCookie();
+    deps.dom.authUsername.value = localStorage.getItem(rememberedNameKey) || '';
+    deps.dom.authPassword.value = '';
+    void clearHttpOnlySessionCookie(deviceReconnectToken);
     deps.saveAuthUsername('');
     applyVoiceGrant(false);
     deps.onServerAdminMenuActions([]);
@@ -471,7 +492,7 @@ export function createAuthController(deps: AuthControllerDeps): {
   }
 
   function initializeUi(): void {
-    deps.dom.authUsername.value = sanitizeAuthUsername(authUsername);
+    deps.dom.authUsername.value = sanitizeAuthUsername(authUsername || localStorage.getItem(rememberedNameKey) || '');
     deps.dom.registerUsername.value = sanitizeAuthUsername(authUsername);
     loadPersistedAuthPolicy();
     setAuthMode('login');
@@ -486,6 +507,7 @@ export function createAuthController(deps: AuthControllerDeps): {
     applyVoiceSendPermission,
     getAuthUserId: () => authUserId,
     beginConnection: (allowCredentials) => {
+      submittingReconnect = false;
       sessionReplaced = false;
       pendingAuthRequest = false;
       credentialsAllowed = allowCredentials;

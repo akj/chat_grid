@@ -6,6 +6,7 @@ import argparse
 import asyncio
 from collections import deque
 from contextlib import suppress
+from dataclasses import replace
 from getpass import getpass
 import ipaddress
 import json
@@ -111,6 +112,7 @@ from .models import (
     AuthRequiredPacket,
     AuthResultPacket,
     AuthResumePacket,
+    AuthReconnectPacket,
     AdminActionResultPacket,
     RolePermissionValue,
     AdminRoleCreatePacket,
@@ -148,6 +150,7 @@ from .models import (
     ChatSubmitPacket,
     ChatSubmitResultPacket,
     CommandMenuRequestPacket,
+    CommandTextRequestPacket,
     CommandAccessPacket,
     PrivateMessagePacket,
     PrivateMessageDeliveryPacket,
@@ -885,7 +888,20 @@ class SignalingServer:
             return HttpResponse(204, "No Content", headers, b"")
 
         if path == self.auth_session_cookie_clear_path:
-            headers["Set-Cookie"] = self._clear_session_cookie_header(request=request)
+            authorization = str(request.headers.get("Authorization", "")).strip()
+            clear_cookie = True
+            if authorization.lower().startswith("bearer "):
+                cookie_header = str(request.headers.get("Cookie", "")).strip()
+                cookie_token = self._cookie_value(
+                    cookie_header, self.auth_session_cookie_name
+                )
+                clear_cookie = self.auth_service.revoke_reconnect(
+                    authorization[7:].strip(), cookie_token=cookie_token
+                )
+            if clear_cookie:
+                headers["Set-Cookie"] = self._clear_session_cookie_header(
+                    request=request
+                )
             return HttpResponse(200, "OK", headers, b"cleared")
 
         authorization = str(request.headers.get("Authorization", "")).strip()
@@ -1176,6 +1192,8 @@ class SignalingServer:
             username = normalize_username(packet.username)
         elif isinstance(packet, AuthResumePacket):
             username = "resume"
+        elif isinstance(packet, AuthReconnectPacket):
+            username = "reconnect"
         else:
             username = "unknown"
         return f"{self._client_ip(client)}::{username}"
@@ -1675,6 +1693,7 @@ class SignalingServer:
         capabilities = [
             "chat_submit",
             "command_menu",
+            "command_text_request",
             "move",
             "teleport_to",
             "travelator_motion",
@@ -1921,6 +1940,7 @@ class SignalingServer:
         session: AuthSession | None,
         proof: VerifiedLogin | None,
         resume_token: str | None = None,
+        reconnect_token: str | None = None,
     ) -> AuthSession:
         """Serialize session claims with world operations and fully retire old presence."""
 
@@ -1929,10 +1949,15 @@ class SignalingServer:
                 raise AuthError("Connection closed before authentication completed.")
             if proof is not None:
                 session = self.auth_service.create_login_session(proof)
-            elif session is not None or resume_token:
-                session = self.auth_service.resume(
-                    session.token if session is not None else resume_token or ""
+            elif reconnect_token:
+                session = self.auth_service.claim_reconnect(reconnect_token)
+            elif session is not None:
+                session = replace(
+                    self.auth_service.resume(session.token),
+                    reconnect_token=session.reconnect_token,
                 )
+            elif resume_token:
+                session = self.auth_service.resume(resume_token)
             else:
                 raise AuthError("Missing authentication result.")
             previous = [
@@ -1940,8 +1965,10 @@ class SignalingServer:
                 for old in self._connections_for_user(session.user.id)
                 if old is not client
             ]
-            if proof is None and any(
-                not old.revoked and self._socket_open(old) for old in previous
+            if (
+                proof is None
+                and not reconnect_token
+                and any(not old.revoked and self._socket_open(old) for old in previous)
             ):
                 raise AuthError(
                     "This account is already signed in. Use password login to replace it.",
@@ -1951,11 +1978,11 @@ class SignalingServer:
             for old in previous:
                 old.revoked = True
                 old.permissions = set()
-                if proof is not None:
+                if proof is not None or reconnect_token:
                     old.session_replaced = True
             for old in previous:
                 await self._disconnect_client(old)
-                if proof is not None:
+                if proof is not None or reconnect_token:
                     self._schedule_session_close(old)
             # Cleanup can restore an elevator landing and drop carried items. Load
             # the final canonical position only after that state has been persisted.
@@ -1963,10 +1990,18 @@ class SignalingServer:
                 user = self.auth_service.get_user_by_id(session.user.id)
                 if user is None or user.status != "active":
                     raise AuthError("Account is disabled.")
-                session = AuthSession(session.session_id, session.token, user)
+                session = AuthSession(
+                    session.session_id,
+                    session.token,
+                    user,
+                    session.reconnect_token,
+                )
             if client.revoked or not self._socket_open(client):
-                if proof is not None:
-                    self.auth_service.revoke(session.token)
+                if proof is not None or reconnect_token:
+                    if reconnect_token:
+                        self.auth_service.revoke_session_and_reconnect(session.token)
+                    else:
+                        self.auth_service.revoke(session.token)
                 raise AuthError("Connection closed before authentication completed.")
             client.authenticated = True
             self.authenticated_clients[client.websocket] = client
@@ -1993,7 +2028,13 @@ class SignalingServer:
         """Handle pre-auth packets; returns True when packet was an auth command."""
 
         if client.authenticated and isinstance(
-            packet, (AuthLoginPacket, AuthRegisterPacket, AuthResumePacket)
+            packet,
+            (
+                AuthLoginPacket,
+                AuthRegisterPacket,
+                AuthResumePacket,
+                AuthReconnectPacket,
+            ),
         ):
             await self.delivery.send(
                 client,
@@ -2007,7 +2048,13 @@ class SignalingServer:
             return True
 
         if isinstance(
-            packet, (AuthLoginPacket, AuthRegisterPacket, AuthResumePacket)
+            packet,
+            (
+                AuthLoginPacket,
+                AuthRegisterPacket,
+                AuthResumePacket,
+                AuthReconnectPacket,
+            ),
         ) and self._is_auth_rate_limited(client, packet):
             LOGGER.warning(
                 "auth rate limited id=%s ip=%s packet=%s",
@@ -2031,6 +2078,7 @@ class SignalingServer:
             session: AuthSession | None = None
             proof: VerifiedLogin | None = None
             resume_token: str | None = None
+            reconnect_token: str | None = None
             if isinstance(packet, AuthRegisterPacket):
                 session = await self._run_auth_hash_task(
                     self.auth_service.register,
@@ -2044,12 +2092,14 @@ class SignalingServer:
                 )
             elif isinstance(packet, AuthResumePacket):
                 resume_token = packet.sessionToken
+            elif isinstance(packet, AuthReconnectPacket):
+                reconnect_token = packet.reconnectToken
             elif isinstance(packet, AuthLogoutPacket):
                 self.media_authorization.change(
                     client.id, None, client.media_token_expires_at
                 )
                 if client.session_token:
-                    self.auth_service.revoke(client.session_token)
+                    self.auth_service.revoke_session_and_reconnect(client.session_token)
                     client.session_token = None
                 client.permissions = set()
                 LOGGER.info(
@@ -2074,7 +2124,9 @@ class SignalingServer:
             # Once issuance starts, finish canonical cleanup even if this websocket
             # disappears. Cancelled Argon verification never reaches this operation.
             admission = asyncio.create_task(
-                self._admit_authentication(client, session, proof, resume_token)
+                self._admit_authentication(
+                    client, session, proof, resume_token, reconnect_token
+                )
             )
             interrupted = False
             while not admission.done():
@@ -2095,7 +2147,13 @@ class SignalingServer:
             )
         except AuthError as exc:
             if isinstance(
-                packet, (AuthLoginPacket, AuthRegisterPacket, AuthResumePacket)
+                packet,
+                (
+                    AuthLoginPacket,
+                    AuthRegisterPacket,
+                    AuthResumePacket,
+                    AuthReconnectPacket,
+                ),
             ):
                 self._record_auth_failure(client, packet)
                 await self._sleep_auth_failure_jitter()
@@ -2108,6 +2166,8 @@ class SignalingServer:
                     if exc.clear_resume_hint
                     else "We couldn't restore your session. Please try connecting again."
                 )
+            elif isinstance(packet, AuthReconnectPacket) and exc.clear_resume_hint:
+                response_message = "That reconnect token is invalid or expired."
             LOGGER.warning(
                 "auth failure id=%s ip=%s packet=%s reason=%s",
                 client.id,
@@ -2122,7 +2182,8 @@ class SignalingServer:
                     ok=False,
                     message=response_message,
                     clearResumeHint=(
-                        isinstance(packet, AuthResumePacket) and exc.clear_resume_hint
+                        isinstance(packet, (AuthResumePacket, AuthReconnectPacket))
+                        and exc.clear_resume_hint
                     ),
                     authPolicy=self._auth_policy(),
                 ),
@@ -2132,7 +2193,13 @@ class SignalingServer:
             return True
         except Exception:
             if isinstance(
-                packet, (AuthLoginPacket, AuthRegisterPacket, AuthResumePacket)
+                packet,
+                (
+                    AuthLoginPacket,
+                    AuthRegisterPacket,
+                    AuthResumePacket,
+                    AuthReconnectPacket,
+                ),
             ):
                 self._record_auth_failure(client, packet)
                 await self._sleep_auth_failure_jitter()
@@ -2155,7 +2222,15 @@ class SignalingServer:
                 await self._send_auth_required(client)
             return True
 
-        if isinstance(packet, (AuthLoginPacket, AuthRegisterPacket, AuthResumePacket)):
+        if isinstance(
+            packet,
+            (
+                AuthLoginPacket,
+                AuthRegisterPacket,
+                AuthResumePacket,
+                AuthReconnectPacket,
+            ),
+        ):
             self._clear_auth_failures(client, packet)
 
         if client.revoked:
@@ -2167,6 +2242,7 @@ class SignalingServer:
                 ok=True,
                 message="Authenticated.",
                 sessionToken=session.token,
+                reconnectToken=session.reconnect_token,
                 username=session.user.username,
                 role=session.user.role,
                 voiceSendAllowed=self._client_has_permission(client, "voice.send"),
@@ -3219,24 +3295,30 @@ class SignalingServer:
         )
         return True
 
-    async def _handle_private_message(
-        self, client: ClientConnection, packet: PrivateMessagePacket
-    ) -> str | None:
-        """Deliver privately, returning any rejection to the caller."""
-
-        recipient = self._find_by_id(packet.targetId)
-        if not packet.message.strip():
-            rejection = "A private message cannot be empty."
-        elif recipient is client:
-            rejection = "Choose another person to send a private message."
-        elif (
+    def private_recipient(
+        self, client: ClientConnection, target_id: str
+    ) -> tuple[ClientConnection | None, str | None]:
+        """Resolve a live direct-message target on opening and sending."""
+        recipient = self._find_by_id(target_id)
+        if recipient is client:
+            return None, "Choose another person to send a private message."
+        if (
             recipient is None
             or not recipient.authenticated
             or not recipient.world_ready
             or recipient.revoked
         ):
-            rejection = "That person is no longer connected."
-        else:
+            return None, "That person is no longer connected."
+        return recipient, None
+
+    async def _handle_private_message(
+        self, client: ClientConnection, packet: PrivateMessagePacket
+    ) -> str | None:
+        """Deliver privately, returning any rejection to the caller."""
+        recipient, rejection = self.private_recipient(client, packet.targetId)
+        if not packet.message.strip():
+            rejection = "A private message cannot be empty."
+        elif recipient is not None:
             delivered = await self.delivery.try_send(
                 recipient,
                 PrivateMessageDeliveryPacket(
@@ -3993,6 +4075,12 @@ class SignalingServer:
         """Serialize gameplay mutations with checkpoint publication and restore."""
 
         if client.revoked:
+            return
+
+        if isinstance(packet, CommandTextRequestPacket):
+            await self.delivery.send(
+                client, command_palette.text_prompt(self, client, packet)
+            )
             return
 
         if isinstance(packet, CommandMenuRequestPacket):

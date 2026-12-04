@@ -21,6 +21,7 @@ from .names import ROLE_NAME_MAX_LENGTH, normalize_nickname, normalize_username
 
 
 SESSION_TTL_MS = 14 * 24 * 60 * 60 * 1000
+RECONNECT_TOKEN_TTL_MS = SESSION_TTL_MS
 ARGON2_TIME_COST = 3
 ARGON2_MEMORY_COST = 65536
 ARGON2_PARALLELISM = 1
@@ -158,6 +159,7 @@ class AuthSession:
     session_id: str
     token: str
     user: AuthUser
+    reconnect_token: str | None = field(default=None, repr=False)
 
 
 @dataclass(frozen=True)
@@ -224,6 +226,27 @@ class AuthService:
 
         with self._conn_lock:
             self._conn.close()
+
+    def _insert_reconnect_token(
+        self,
+        connection: sqlite3.Connection,
+        user_id: str | int,
+        session_id: str,
+        token: str,
+        now_ms: int,
+    ) -> None:
+        """Persist one hashed reconnect bearer in the caller's transaction."""
+
+        connection.execute(
+            "INSERT INTO reconnect_tokens (user_id, session_id, token_hash, created_at_ms, expires_at_ms) VALUES (?, ?, ?, ?, ?)",
+            (
+                user_id,
+                session_id,
+                self._hash_token(token),
+                now_ms,
+                now_ms + RECONNECT_TOKEN_TTL_MS,
+            ),
+        )
 
     def bootstrap_admin(
         self, username: str, password: str, email: str | None = None
@@ -540,6 +563,10 @@ class AuthService:
             "UPDATE users SET status = ?, updated_at_ms = ? WHERE id = ?",
             (normalized_status, self.now_ms(), int(user_row["id"])),
         )
+        if normalized_status != "active":
+            self._db_execute(
+                "DELETE FROM reconnect_tokens WHERE user_id = ?", (int(user_row["id"]),)
+            )
         self._db_commit()
         return normalized_username
 
@@ -566,6 +593,7 @@ class AuthService:
         ):
             raise AuthError("Cannot delete the last active admin.")
         self._db_execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
+        self._db_execute("DELETE FROM reconnect_tokens WHERE user_id = ?", (user_id,))
         self._db_execute("DELETE FROM user_state WHERE user_id = ?", (user_id,))
         self._db_execute("DELETE FROM users WHERE id = ?", (user_id,))
         self._db_commit()
@@ -780,6 +808,9 @@ class AuthService:
         with closing(sqlite3.connect(self.db_path)) as connection, connection:
             connection.row_factory = sqlite3.Row
             connection.execute("BEGIN IMMEDIATE")
+            connection.execute(
+                "DELETE FROM reconnect_tokens WHERE expires_at_ms <= ?", (now_ms,)
+            )
             current = connection.execute(
                 "SELECT password_hash, status FROM users WHERE id = ?", (proof.user_id,)
             ).fetchone()
@@ -804,6 +835,10 @@ class AuthService:
                 ),
             )
             session_id = str(cursor.lastrowid)
+            reconnect_token = secrets.token_urlsafe(48)
+            self._insert_reconnect_token(
+                connection, proof.user_id, session_id, reconnect_token, now_ms
+            )
             connection.execute(
                 "UPDATE users SET password_hash = ?, last_login_at_ms = ?, updated_at_ms = ? WHERE id = ?",
                 (
@@ -817,7 +852,12 @@ class AuthService:
         if user is None or user.status != "active":
             self.revoke(token)
             raise AuthError("Account is disabled.")
-        return AuthSession(session_id=session_id, token=token, user=user)
+        return AuthSession(
+            session_id=session_id,
+            token=token,
+            user=user,
+            reconnect_token=reconnect_token,
+        )
 
     def login(self, username: str, password: str) -> AuthSession:
         """Authenticate credentials and atomically replace the account's prior tokens."""
@@ -917,6 +957,118 @@ class AuthService:
             (self.now_ms(), token_hash),
         )
         self._db_commit()
+
+    def revoke_session_and_reconnect(self, token: str) -> None:
+        """Revoke a session and the reconnect credential issued with it."""
+        cleaned = token.strip()
+        if not cleaned:
+            return
+        token_hash = self._hash_token(cleaned)
+        now_ms = self.now_ms()
+        self._db_execute(
+            "UPDATE sessions SET revoked_at_ms = ? WHERE token_hash = ? AND revoked_at_ms IS NULL",
+            (now_ms, token_hash),
+        )
+        self._db_execute(
+            "UPDATE reconnect_tokens SET revoked_at_ms = ? WHERE session_id IN (SELECT id FROM sessions WHERE token_hash = ?) AND revoked_at_ms IS NULL",
+            (now_ms, token_hash),
+        )
+        self._db_commit()
+
+    def revoke_reconnect(self, token: str, *, cookie_token: str = "") -> bool:
+        """Revoke one device bearer and report whether its cookie is still bound."""
+        cleaned = token.strip()
+        if not cleaned:
+            return False
+        token_hash = self._hash_token(cleaned)
+        now_ms = self.now_ms()
+        row = self._db_fetchone(
+            "SELECT session_id FROM reconnect_tokens WHERE token_hash = ?",
+            (token_hash,),
+        )
+        if row is None:
+            return False
+        bound = self._db_fetchone(
+            "SELECT token_hash FROM sessions WHERE id = ?", (row["session_id"],)
+        )
+        cookie_matches = not cookie_token or (
+            bound is not None
+            and hmac.compare_digest(
+                str(bound["token_hash"]), self._hash_token(cookie_token)
+            )
+        )
+        self._db_execute(
+            "UPDATE reconnect_tokens SET revoked_at_ms = ? WHERE token_hash = ? AND revoked_at_ms IS NULL",
+            (now_ms, token_hash),
+        )
+        self._db_execute(
+            "UPDATE sessions SET revoked_at_ms = ? WHERE id = ? AND revoked_at_ms IS NULL",
+            (now_ms, row["session_id"]),
+        )
+        self._db_commit()
+        return cookie_matches
+
+    def claim_reconnect(self, token: str) -> AuthSession:
+        """Atomically consume a manual reconnect token and issue its replacement."""
+        cleaned = token.strip()
+        if not cleaned:
+            raise AuthError("Missing reconnect token.", clear_resume_hint=True)
+        now_ms = self.now_ms()
+        new_session_token = secrets.token_urlsafe(48)
+        new_reconnect_token = secrets.token_urlsafe(48)
+        with closing(sqlite3.connect(self.db_path)) as connection, connection:
+            connection.row_factory = sqlite3.Row
+            connection.execute("BEGIN IMMEDIATE")
+            connection.execute(
+                "DELETE FROM reconnect_tokens WHERE expires_at_ms <= ?",
+                (now_ms,),
+            )
+            row = connection.execute(
+                "SELECT id, user_id, session_id, expires_at_ms, revoked_at_ms FROM reconnect_tokens WHERE token_hash = ?",
+                (self._hash_token(cleaned),),
+            ).fetchone()
+            if (
+                row is None
+                or row["revoked_at_ms"] is not None
+                or int(row["expires_at_ms"]) <= now_ms
+            ):
+                raise AuthError("Invalid reconnect token.", clear_resume_hint=True)
+            user = connection.execute(
+                "SELECT status FROM users WHERE id = ?", (row["user_id"],)
+            ).fetchone()
+            if user is None or user["status"] != "active":
+                raise AuthError("Account is disabled.", clear_resume_hint=True)
+            connection.execute(
+                "UPDATE sessions SET revoked_at_ms = ? WHERE user_id = ? AND revoked_at_ms IS NULL",
+                (now_ms, row["user_id"]),
+            )
+            cursor = connection.execute(
+                "INSERT INTO sessions (user_id, token_hash, created_at_ms, last_seen_at_ms, expires_at_ms) VALUES (?, ?, ?, ?, ?)",
+                (
+                    row["user_id"],
+                    self._hash_token(new_session_token),
+                    now_ms,
+                    now_ms,
+                    now_ms + SESSION_TTL_MS,
+                ),
+            )
+            session_id = str(cursor.lastrowid)
+            connection.execute(
+                "UPDATE reconnect_tokens SET revoked_at_ms = ? WHERE id = ?",
+                (now_ms, row["id"]),
+            )
+            self._insert_reconnect_token(
+                connection, row["user_id"], session_id, new_reconnect_token, now_ms
+            )
+        user = self.get_user_by_id(str(row["user_id"]))
+        if user is None or user.status != "active":
+            raise AuthError("Account is disabled.")
+        return AuthSession(
+            session_id=session_id,
+            token=new_session_token,
+            user=user,
+            reconnect_token=new_reconnect_token,
+        )
 
     def set_last_nickname(self, user_id: str, nickname: str) -> None:
         """Persist a canonical display nickname, rejecting invalid names before writing."""
@@ -1098,6 +1250,24 @@ class AuthService:
         )
         self._db_execute(
             """
+            CREATE TABLE IF NOT EXISTS reconnect_tokens (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL,
+                session_id INTEGER NOT NULL,
+                token_hash TEXT NOT NULL UNIQUE,
+                created_at_ms INTEGER NOT NULL,
+                expires_at_ms INTEGER NOT NULL,
+                revoked_at_ms INTEGER,
+                FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE,
+                FOREIGN KEY(session_id) REFERENCES sessions(id) ON DELETE CASCADE
+            )
+            """
+        )
+        self._db_execute(
+            "DELETE FROM reconnect_tokens WHERE expires_at_ms <= ?", (self.now_ms(),)
+        )
+        self._db_execute(
+            """
             CREATE TABLE IF NOT EXISTS user_state (
                 user_id INTEGER PRIMARY KEY,
                 last_nickname TEXT,
@@ -1153,6 +1323,12 @@ class AuthService:
         )
         self._db_execute(
             "CREATE INDEX IF NOT EXISTS idx_sessions_token_hash ON sessions(token_hash)"
+        )
+        self._db_execute(
+            "CREATE INDEX IF NOT EXISTS idx_reconnect_tokens_user_id ON reconnect_tokens(user_id)"
+        )
+        self._db_execute(
+            "CREATE INDEX IF NOT EXISTS idx_reconnect_tokens_expires ON reconnect_tokens(expires_at_ms)"
         )
         self._db_execute(
             "CREATE INDEX IF NOT EXISTS idx_user_state_updated ON user_state(updated_at_ms)"
@@ -1287,8 +1463,20 @@ class AuthService:
         if row is None:
             raise AuthError("Failed to create session.")
         session_id = str(row["id"])
+        reconnect_token = secrets.token_urlsafe(48)
+        self._db_execute(
+            "DELETE FROM reconnect_tokens WHERE expires_at_ms <= ?", (now_ms,)
+        )
+        self._insert_reconnect_token(
+            self._conn, user.id, session_id, reconnect_token, now_ms
+        )
         self._db_commit()
-        return AuthSession(session_id=session_id, token=token, user=user)
+        return AuthSession(
+            session_id=session_id,
+            token=token,
+            user=user,
+            reconnect_token=reconnect_token,
+        )
 
     def _get_user_by_username(self, username: str) -> AuthUser | None:
         """Fetch one user by normalized username."""

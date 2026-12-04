@@ -1,0 +1,31 @@
+import { expect, it, vi } from 'vitest';
+import { createCommandText } from './commandText';
+import type { OutgoingMessage } from '../network/protocol';
+
+it('renders only the current grid prompt and honors a denial on reopening', () => {
+  const send = vi.fn((_packet: Extract<OutgoingMessage, {type: 'command_text_request'}>) => true);
+  const present = vi.fn();
+  const denied = vi.fn();
+  const editor = createCommandText(send, present, denied);
+  editor.open('editNickname');
+  const first = send.mock.calls[0][0];
+  editor.open('openChat');
+  const second = send.mock.calls[1][0];
+  const prompt = {title: 'Grid title', label: 'Grid label', initial: 'Draft', maxLength: 17, submitLabel: 'Send'};
+  editor.result({...first, type: 'command_text_result', ok: true, prompt});
+  expect(present).not.toHaveBeenCalled();
+  editor.result({...second, type: 'command_text_result', ok: true, prompt});
+  expect(present).toHaveBeenCalledExactlyOnceWith('openChat', prompt, undefined);
+  editor.open('openChat');
+  editor.result({...send.mock.calls[2][0], type: 'command_text_result', ok: false, message: 'Permission changed.'});
+  expect(denied).toHaveBeenCalledExactlyOnceWith('Permission changed.');
+  editor.open('openChat');
+  editor.cancel();
+  editor.result({...send.mock.calls[3][0], type: 'command_text_result', ok: true, prompt});
+  expect(present).toHaveBeenCalledTimes(1);
+  editor.open('openPrivateChat', 'recipient');
+  const direct = send.mock.calls[4][0];
+  expect(direct.targetId).toBe('recipient');
+  editor.result({...direct, type: 'command_text_result', ok: true, prompt});
+  expect(present).toHaveBeenLastCalledWith('openPrivateChat', prompt, 'recipient');
+});

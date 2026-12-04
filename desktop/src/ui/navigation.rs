@@ -108,10 +108,10 @@ impl App {
             .as_ref()
             .and_then(|welcome| welcome["worldConfig"]["movementTickMs"].as_u64())
             .unwrap_or(200);
-        if self
-            .last_move_at
-            .is_some_and(|last| last.elapsed() < Duration::from_millis(tick))
-        {
+        if !movement_tick_due(
+            self.last_move_at.map(|last| last.elapsed()),
+            Duration::from_millis(tick),
+        ) {
             return;
         }
         if self.state.player.is_none() {
@@ -247,6 +247,7 @@ impl App {
     }
 
     pub(super) fn close_screen(&mut self) {
+        self.command_text_request = None;
         self.item_action_request = None;
         self.abandon_admin();
         self.screen = Screen::Grid;
@@ -652,18 +653,9 @@ impl App {
                 "teleport" => self.teleport_to("user", &user_id),
                 "message" => {
                     if let Some(user) = self.state.users.get(&user_id) {
-                        let name = browser::text(user, "nickname").to_owned();
-                        self.chat_composer.reset();
-                        self.chat_target = Some(user_id.clone());
-                        self.chat.set_max_length(chatgrid::chat::text_control_limit(
-                            &self.state,
-                            "messageMaxLength",
-                        ));
-                        self.chat.set_name(&format!("Private message to {name}"));
-                        self.chat.change_value("");
+                        let _name = browser::text(user, "nickname");
                         self.close_screen();
-                        self.chat.set_focus();
-                        self.chat.set_insertion_point_end();
+                        self.request_command_text("openPrivateChat", Some(&user_id));
                         self.ui_cue(crate::sound::UiCue::Blip);
                     }
                 }
@@ -1096,6 +1088,10 @@ fn walking_delta(keys: &BTreeSet<i32>) -> (i32, i32) {
     )
 }
 
+fn movement_tick_due(elapsed: Option<Duration>, tick: Duration) -> bool {
+    elapsed.map_or(true, |elapsed| elapsed >= tick)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1130,5 +1126,23 @@ mod tests {
                 .collect();
             assert_eq!(walking_delta(&keys), (case.dx, case.dy));
         }
+    }
+
+    #[test]
+    fn first_keydown_is_immediate_and_held_input_uses_server_cadence() {
+        let tick = Duration::from_millis(200);
+        // A single keydown must move immediately, before the first timer tick.
+        assert!(movement_tick_due(None, tick));
+        // Once sent, held input waits for the server movement cadence even when
+        // the OS emits no further keydown/repeat messages.
+        assert!(!movement_tick_due(Some(Duration::from_millis(199)), tick));
+        assert!(movement_tick_due(Some(Duration::from_millis(200)), tick));
+        // Releasing one side of an opposite pair resumes movement on the next
+        // cadence rather than inheriting a stale blocked direction.
+        assert_eq!(
+            walking_delta(&[WXK_DOWN, WXK_UP].into_iter().collect()),
+            (0, 0)
+        );
+        assert_eq!(walking_delta(&[WXK_DOWN].into_iter().collect()), (0, -1));
     }
 }

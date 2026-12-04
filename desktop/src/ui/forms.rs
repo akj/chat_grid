@@ -9,27 +9,78 @@ pub(super) struct Credentials {
     pub email: Option<String>,
 }
 
-pub(super) fn server(parent: &Frame, servers: &SavedServers) -> Option<String> {
-    let dialog = Dialog::builder(parent, "Connect to server")
-        .with_size(580, 230)
+pub(super) struct Connection {
+    pub url: String,
+    pub register: bool,
+    pub credentials: Credentials,
+}
+
+/// Collect the grid address and account choice in one dialog.
+pub(super) fn connection(
+    parent: &Frame,
+    servers: &SavedServers,
+    reconnect_urls: &[String],
+    initial_url: Option<&str>,
+    register_initially: bool,
+    policy: Option<(String, chatgrid::session::AuthPolicy)>,
+) -> Option<Connection> {
+    let dialog = Dialog::builder(parent, "Connect to ChatGrid")
+        .with_size(580, 500)
         .build();
     let layout = BoxSizer::builder(Orientation::Vertical).build();
-    let label = StaticText::builder(&dialog).with_label("Grid URL").build();
-    layout.add(&label, 0, SizerFlag::All, 8);
+    let url_label = StaticText::builder(&dialog).with_label("Grid URL").build();
+    layout.add(&url_label, 0, SizerFlag::All, 8);
     let address = ComboBox::builder(&dialog).build();
     address.set_name("Grid URL");
     for server in &servers.entries {
         address.append(&server.url);
     }
-    if !servers.entries.is_empty() {
-        address.set_selection(0);
-    }
+    let initial_url = initial_url
+        .or_else(|| servers.entries.first().map(|entry| entry.url.as_str()))
+        .unwrap_or("");
+    address.set_value(initial_url);
     layout.add(&address, 0, SizerFlag::Expand | SizerFlag::All, 8);
-    let help = StaticText::builder(&dialog)
-        .with_label("Enter the grid's web address, including its path.")
+    let username = input(&dialog, &layout, "Username", false);
+    username.change_value(servers.username(initial_url).unwrap_or(""));
+    let password = input(&dialog, &layout, "Password", true);
+    let register = CheckBox::builder(&dialog)
+        .with_label("Register a new account")
         .build();
-    layout.add(&help, 0, SizerFlag::All, 8);
-    let feedback = StaticText::builder(&dialog).with_label("").build();
+    register.set_name("Register a new account");
+    register.set_value(register_initially);
+    layout.add(&register, 0, SizerFlag::All, 8);
+    let confirmation_label = StaticText::builder(&dialog)
+        .with_label("Confirm password")
+        .build();
+    layout.add(&confirmation_label, 0, SizerFlag::All, 8);
+    let confirmation = TextCtrl::builder(&dialog)
+        .with_style(TextCtrlStyle::Password)
+        .build();
+    confirmation.set_name("Confirm password");
+    layout.add(&confirmation, 0, SizerFlag::Expand | SizerFlag::All, 8);
+    let email_label = StaticText::builder(&dialog)
+        .with_label("Email (optional)")
+        .build();
+    layout.add(&email_label, 0, SizerFlag::All, 8);
+    let email = TextCtrl::builder(&dialog).build();
+    email.set_name("Email (optional)");
+    layout.add(&email, 0, SizerFlag::Expand | SizerFlag::All, 8);
+    confirmation.show(register_initially);
+    confirmation_label.show(register_initially);
+    email.show(register_initially);
+    email_label.show(register_initially);
+    register.on_toggled(move |_| {
+        let visible = register.get_value();
+        confirmation.show(visible);
+        confirmation_label.show(visible);
+        email.show(visible);
+        email_label.show(visible);
+        dialog.layout();
+        dialog.fit();
+    });
+    let feedback = StaticText::builder(&dialog)
+        .with_label("Enter your account details, or choose Connect for a remembered sign-in.")
+        .build();
     layout.add(&feedback, 0, SizerFlag::All, 8);
     let buttons = BoxSizer::builder(Orientation::Horizontal).build();
     let connect = Button::builder(&dialog)
@@ -40,20 +91,107 @@ pub(super) fn server(parent: &Frame, servers: &SavedServers) -> Option<String> {
         .with_id(ID_CANCEL)
         .with_label("Cancel")
         .build();
+    let changed_url = Rc::new(RefCell::new(initial_url.to_owned()));
+    let known_servers = servers.clone();
+    wxdragon::event::WxEvtHandler::bind_internal(
+        &address,
+        wxdragon::event::EventType::TEXT,
+        move |event| {
+            let value = address.get_value();
+            if *changed_url.borrow() != value {
+                *changed_url.borrow_mut() = value.clone();
+                username.change_value(known_servers.username(&value).unwrap_or(""));
+                password.change_value("");
+                confirmation.change_value("");
+                email.change_value("");
+            }
+            event.skip(true);
+        },
+    );
     let result = Rc::new(RefCell::new(None));
     let submitted = result.clone();
+    let reconnect_urls = reconnect_urls.to_vec();
+    let known_servers = servers.clone();
     connect.on_click(move |event| {
         event.event.skip(false);
-        let value = address.get_value().trim().to_owned();
-        if value.is_empty() {
-            feedback.set_label("Enter a grid URL.");
-            feedback.set_name("Enter a grid URL.");
+        let url = match chatgrid::session::normalize_server_url(&address.get_value()) {
+            Ok(value) => value,
+            Err(message) => {
+                feedback.set_label(&message);
+                feedback.set_name(&message);
+                address.set_focus();
+                return;
+            }
+        };
+        let name = username.get_value().trim().to_owned();
+        let secret = password.get_value();
+        let is_register = register.get_value();
+        let saved = !is_register
+            && secret.is_empty()
+            && reconnect_urls.contains(&url)
+            && known_servers
+                .username(&url)
+                .is_some_and(|saved| saved == name);
+        let current_policy = policy
+            .as_ref()
+            .filter(|(grid, _)| grid == &url)
+            .map(|(_, value)| value);
+        let invalid = if !saved && name.is_empty() {
+            Some("Enter a username.".to_owned())
+        } else if !saved && secret.is_empty() {
+            Some("Enter a password.".to_owned())
+        } else if is_register && confirmation.get_value() != secret {
+            Some("Passwords do not match.".to_owned())
+        } else if is_register
+            && current_policy.is_some_and(|p| {
+                !(p.username_min_length..=p.username_max_length).contains(&name.chars().count())
+            })
+        {
+            let p = current_policy.unwrap();
+            Some(format!(
+                "Username must be {} to {} characters.",
+                p.username_min_length, p.username_max_length
+            ))
+        } else if is_register
+            && current_policy.is_some_and(|p| {
+                !(p.password_min_length..=p.password_max_length).contains(&secret.chars().count())
+            })
+        {
+            let p = current_policy.unwrap();
+            Some(format!(
+                "Password must be {} to {} characters.",
+                p.password_min_length, p.password_max_length
+            ))
+        } else {
+            None
+        };
+        if let Some(message) = invalid {
+            feedback.set_label(&message);
+            feedback.set_name(&message);
             dialog.layout();
             dialog.fit();
-            address.set_focus();
+            if name.is_empty() {
+                username.set_focus();
+            } else if secret.is_empty() {
+                password.set_focus();
+            } else {
+                confirmation.set_focus();
+            }
             return;
         }
-        *submitted.borrow_mut() = Some(value);
+        password.change_value("");
+        confirmation.change_value("");
+        *submitted.borrow_mut() = Some(Connection {
+            url,
+            register: is_register,
+            credentials: Credentials {
+                username: name,
+                password: secret,
+                email: is_register
+                    .then(|| email.get_value().trim().to_owned())
+                    .filter(|value| !value.is_empty()),
+            },
+        });
         dialog.end_modal(ID_OK);
     });
     cancel.on_click(move |_| dialog.end_modal(ID_CANCEL));
@@ -62,113 +200,11 @@ pub(super) fn server(parent: &Frame, servers: &SavedServers) -> Option<String> {
     layout.add_sizer(&buttons, 0, SizerFlag::All, 0);
     dialog.set_sizer_and_fit(layout, true);
     connect.set_default();
-    address.set_focus();
-    let accepted = dialog.show_modal() == ID_OK;
-    dialog.destroy();
-    if accepted {
-        result.borrow_mut().take()
+    if initial_url.is_empty() {
+        address.set_focus();
     } else {
-        None
+        password.set_focus();
     }
-}
-
-pub(super) fn credentials(
-    parent: &Frame,
-    register: bool,
-    policy: Option<chatgrid::session::AuthPolicy>,
-) -> Option<Credentials> {
-    let title = if register { "Register" } else { "Log in" };
-    let dialog = Dialog::builder(parent, title).with_size(520, 320).build();
-    let layout = BoxSizer::builder(Orientation::Vertical).build();
-    let username = input(&dialog, &layout, "Username", false);
-    let password = input(&dialog, &layout, "Password", true);
-    let confirmation = register.then(|| input(&dialog, &layout, "Confirm password", true));
-    let email = register.then(|| input(&dialog, &layout, "Email (optional)", false));
-    let feedback = StaticText::builder(&dialog).with_label("").build();
-    layout.add(&feedback, 0, SizerFlag::All, 8);
-    if register && let Some(policy) = policy {
-        feedback.set_label(&format!(
-            "Usernames may have {} to {} characters. Passwords may have {} to {} characters.",
-            policy.username_min_length,
-            policy.username_max_length,
-            policy.password_min_length,
-            policy.password_max_length
-        ));
-    }
-    let buttons = BoxSizer::builder(Orientation::Horizontal).build();
-    let submit = Button::builder(&dialog).with_label(title).build();
-    let cancel = Button::builder(&dialog)
-        .with_id(ID_CANCEL)
-        .with_label("Cancel")
-        .build();
-    let result = Rc::new(RefCell::new(None));
-    let submitted = result.clone();
-    submit.on_click(move |event| {
-        event.event.skip(false);
-        let name = username.get_value().trim().to_owned();
-        let secret = password.get_value();
-        let invalid = if name.is_empty() {
-            Some(("Enter a username.".to_owned(), username))
-        } else if secret.is_empty() {
-            Some(("Enter a password.".to_owned(), password))
-        } else if let Some(policy) = policy.filter(|_| register)
-            && !(policy.username_min_length..=policy.username_max_length)
-                .contains(&name.chars().count())
-        {
-            Some((
-                format!(
-                    "Username must be {} to {} characters.",
-                    policy.username_min_length, policy.username_max_length
-                ),
-                username,
-            ))
-        } else if let Some(policy) = policy.filter(|_| register)
-            && !(policy.password_min_length..=policy.password_max_length)
-                .contains(&secret.chars().count())
-        {
-            Some((
-                format!(
-                    "Password must be {} to {} characters.",
-                    policy.password_min_length, policy.password_max_length
-                ),
-                password,
-            ))
-        } else if let Some(confirm) = confirmation
-            && confirm.get_value() != secret
-        {
-            Some(("Passwords do not match.".to_owned(), confirm))
-        } else {
-            None
-        };
-        if let Some((message, field)) = invalid {
-            feedback.set_label(&message);
-            feedback.set_name(&message);
-            dialog.layout();
-            dialog.fit();
-            field.set_focus();
-            return;
-        }
-        let email = email
-            .map(|value| value.get_value().trim().to_owned())
-            .filter(|value| !value.is_empty());
-        password.change_value("");
-        if let Some(confirm) = confirmation {
-            confirm.change_value("");
-        }
-        *submitted.borrow_mut() = Some(Credentials {
-            username: name,
-            password: secret,
-            email,
-        });
-        dialog.end_modal(ID_OK);
-    });
-    cancel.on_click(move |_| dialog.end_modal(ID_CANCEL));
-    buttons.add(&submit, 0, SizerFlag::All, 8);
-    buttons.add(&cancel, 0, SizerFlag::All, 8);
-    layout.add_sizer(&buttons, 0, SizerFlag::All, 0);
-    dialog.set_sizer_and_fit(layout, true);
-    submit.set_default();
-    username.set_focus();
     let accepted = dialog.show_modal() == ID_OK;
     dialog.destroy();
     if accepted {
@@ -270,28 +306,6 @@ pub(super) fn settings(parent: &Frame, current: &super::Preferences) -> Option<s
         .build();
     sounds.set_value(current.sounds_enabled);
     layout.add(&sounds, 0, SizerFlag::All, 8);
-    let hrtf = CheckBox::builder(&dialog)
-        .with_label("HRTF directional audio")
-        .build();
-    hrtf.set_value(current.hrtf);
-    layout.add(&hrtf, 0, SizerFlag::All, 8);
-    let mono = CheckBox::builder(&dialog).with_label("Mono output").build();
-    mono.set_value(current.mono);
-    layout.add(&mono, 0, SizerFlag::All, 8);
-    let world = CheckBox::builder(&dialog)
-        .with_label("World sounds")
-        .build();
-    world.set_value(current.world_enabled);
-    layout.add(&world, 0, SizerFlag::All, 8);
-    let item = CheckBox::builder(&dialog).with_label("Item sounds").build();
-    item.set_value(current.item_enabled);
-    layout.add(&item, 0, SizerFlag::All, 8);
-    let media = CheckBox::builder(&dialog).with_label("Media").build();
-    media.set_value(current.media_enabled);
-    layout.add(&media, 0, SizerFlag::All, 8);
-    let voice = CheckBox::builder(&dialog).with_label("Voice").build();
-    voice.set_value(current.voice_enabled);
-    layout.add(&voice, 0, SizerFlag::All, 8);
     let volume_label = StaticText::builder(&dialog)
         .with_label("Master volume")
         .build();
@@ -331,14 +345,14 @@ pub(super) fn settings(parent: &Frame, current: &super::Preferences) -> Option<s
             .and_then(|choice| choice.id.clone()),
         listen: current.listen.clone(),
         microphone_gain: current.microphone_gain,
-        hrtf: hrtf.get_value(),
-        mono: mono.get_value(),
+        hrtf: current.hrtf,
+        mono: current.mono,
         speech_enabled: speech.get_value(),
         sounds_enabled: sounds.get_value(),
-        world_enabled: world.get_value(),
-        item_enabled: item.get_value(),
-        media_enabled: media.get_value(),
-        voice_enabled: voice.get_value(),
+        world_enabled: current.world_enabled,
+        item_enabled: current.item_enabled,
+        media_enabled: current.media_enabled,
+        voice_enabled: current.voice_enabled,
         master_gain: volume.get_value() as f32 / 100.0,
     });
     dialog.destroy();
@@ -360,6 +374,7 @@ pub(super) fn text(
         label,
         initial,
         max_length,
+        "Save",
         move |field| {
             if let Some(controls) = controls {
                 let fallback = controls.fallback.clone();
@@ -411,6 +426,7 @@ pub(super) fn text_input(
     label: &str,
     initial: &str,
     max_length: usize,
+    submit_label: &str,
     configure: impl FnOnce(TextCtrl),
     validate: impl Fn(&str) -> bool + 'static,
 ) -> Option<String> {
@@ -422,7 +438,7 @@ pub(super) fn text_input(
     let buttons = BoxSizer::builder(Orientation::Horizontal).build();
     // A stock OK button can close the dialog through wx's default handler
     // even when validation keeps the field active.
-    let save = Button::builder(&dialog).with_label("Save").build();
+    let save = Button::builder(&dialog).with_label(submit_label).build();
     let cancel = Button::builder(&dialog)
         .with_id(ID_CANCEL)
         .with_label("Cancel")

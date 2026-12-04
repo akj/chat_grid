@@ -52,6 +52,7 @@ pub(super) fn edit(state: &Rc<RefCell<App>>, generation: u64) {
         "Gain",
         &initial.to_string(),
         8,
+        "Save",
         move |field| {
             let controls =
                 chatgrid::property_controls::NumericEntry::from_field(&metadata(), json!(initial))
