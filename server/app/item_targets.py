@@ -20,19 +20,27 @@ def items_at_position(
 
 
 def nearby_items(
-    items: Iterable[WorldItem], actor: ClientConnection
+    items: Iterable[WorldItem], actor: ClientConnection, *, on_incline: bool
 ) -> list[WorldItem]:
-    """Order held items first and suppress floor interactions from inside a cabin."""
+    """Order held items first and suppress floor interactions from a cabin or incline.
+
+    An incline interior can share coordinates with the floor below a shallow
+    ramp, so, as in an elevator cabin, only carried items are within reach.
+    """
     held = []
     placed = []
     for item in items:
         if item.carrierId == actor.id:
             held.append(item)
-        elif item.carrierId is None and (
-            item.id == actor.elevator_id
-            if actor.elevator_id
-            else nearest_item_cell(item, actor.x, actor.y, actor.z)
-            == (actor.x, actor.y)
+        elif (
+            item.carrierId is None
+            and not on_incline
+            and (
+                item.id == actor.elevator_id
+                if actor.elevator_id
+                else nearest_item_cell(item, actor.x, actor.y, actor.z)
+                == (actor.x, actor.y)
+            )
         ):
             placed.append(item)
     return held + placed

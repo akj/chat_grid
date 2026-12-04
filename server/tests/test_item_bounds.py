@@ -141,7 +141,8 @@ async def test_carried_widget_preserves_size_and_disconnect_uses_fitting_positio
     restored = ItemService()
     restored.restore_state(service.dump_state())
     assert item_bounds(restored.items[item.id]) == (10, 10, 0, 12, 11, 2)
-    await world.server.item_runtime.finish_client_disconnect(actor)
+    runtime = world.server.item_runtime
+    await runtime.finish_client_disconnect(runtime.release_carried_items(actor))
     assert item_bounds(item) == (10, 10, 0, 12, 11, 2)
     assert item.carrierId is None
 

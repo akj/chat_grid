@@ -78,7 +78,7 @@ async def test_arrival_combines_item_and_door_once_and_suppresses_same_widget(
         actor, preset_id="brick", direction="north"
     )
     wall.doors.append(WallDoor(id="door", title="Studio", offset=0))
-    actor.discovery_position = (0, 1, 0, "floor:0")
+    actor.discovery_position = (0, 1, 0, "floor:0", None)
     packet = BroadcastPositionPacket(
         type="update_position",
         id=actor.id,
@@ -123,7 +123,7 @@ async def test_nearby_targets_prioritize_held_items_and_keep_other_cabins_privat
     assert result.defaultUseItemId == "car"
     assert list(result.items) == ["held", "car"]
     outsider = world.join("Outside", x=1, y=1)
-    actor.discovery_position = (0, 1, 0, "elevator:car")
+    actor.discovery_position = (0, 1, 0, "elevator:car", None)
     arrival = project_arrival(
         world.server,
         actor,
@@ -145,7 +145,7 @@ async def test_delivery_targets_arrival_to_actor_and_keeps_other_motion_cheap(
 ):
     world, actor = setup_world(make_world)
     observer = world.join("Observer", x=0, y=0)
-    actor.discovery_position = (0, 1, 0, "floor:0")
+    actor.discovery_position = (0, 1, 0, "floor:0", None)
     await world.server.delivery.broadcast(
         BroadcastPositionPacket(
             type="update_position",
@@ -166,7 +166,7 @@ async def test_item_upsert_updates_identity_without_reannouncing_inside_widget(
     make_world,
 ):
     world, actor = setup_world(make_world)
-    actor.discovery_position = (1, 1, 0, "floor:0")
+    actor.discovery_position = (1, 1, 0, "floor:0", None)
     item = world.server.items["box"]
     await world.server.delivery.broadcast(
         ItemUpsertPacket(type="item_upsert", item=item)

@@ -21,7 +21,7 @@ import {
 } from './propertyControls';
 import { createCheckpointController } from './checkpointController';
 import { createRegionBuilderController } from './regionBuilderController';
-import { createTravelatorBuilderController } from './travelatorBuilderController';
+import { createDraftEntityBuilderController, inclineBuilder, travelatorBuilder } from './draftEntityBuilderController';
 import { createPlatformBuilderController } from './platformBuilderController';
 import { createAmbianceBuilderController } from './ambianceBuilderController';
 import type { AmbianceType } from '../state/gameState';
@@ -46,7 +46,7 @@ export type WorldBuilderDeps = {
   closeBuilderDoorSettings?: () => void;
 };
 
-const supportedRoots = new Set(['wall', 'ambiance', 'region', 'checkpoints', 'travelator', 'platform']);
+const supportedRoots = new Set(['wall', 'ambiance', 'region', 'checkpoints', 'travelator', 'incline', 'platform']);
 type WallAction = 'type' | 'orientation' | 'setStart' | 'setEnd' | 'slide' | 'properties' | 'doors' | 'delete';
 type PropertyId = 'soundTransmission' | 'occlusionLowpassHz' | 'contactSound';
 
@@ -94,7 +94,9 @@ export function createWorldBuilderController(deps: WorldBuilderDeps) {
   }
   const checkpointController = createCheckpointController(childDeps, open);
   const regionBuilderController = createRegionBuilderController(childDeps, open);
-  const travelatorBuilderController = createTravelatorBuilderController(childDeps, open);
+  const travelators = createDraftEntityBuilderController(childDeps, open, travelatorBuilder);
+  const inclines = createDraftEntityBuilderController(childDeps, open, inclineBuilder);
+  const draftBuilders = [travelators, inclines];
   const platformBuilderController = createPlatformBuilderController(childDeps, open);
   const ambianceBuilderController = createAmbianceBuilderController({
     ...childDeps,
@@ -139,7 +141,8 @@ export function createWorldBuilderController(deps: WorldBuilderDeps) {
         break;
       case 'ambiance': ambianceBuilderController.reset(); break;
       case 'region': regionBuilderController.reset(); break;
-      case 'travelator': travelatorBuilderController.reset(); break;
+      case 'travelator': travelators.reset(); break;
+      case 'incline': inclines.reset(); break;
       case 'platform': platformBuilderController.reset(); break;
       case 'checkpoints': checkpointController.reset(); break;
     }
@@ -241,7 +244,8 @@ export function createWorldBuilderController(deps: WorldBuilderDeps) {
     handleList(code, key, rootActions(), (entry) => {
       activeCategory = entry;
       if (entry === 'checkpoints') { checkpointController.open(); return; }
-      if (entry === 'travelator') { travelatorBuilderController.openList(); return; }
+      if (entry === 'travelator') { travelators.openList(); return; }
+      if (entry === 'incline') { inclines.openList(); return; }
       if (entry === 'platform') { platformBuilderController.openList(); return; }
       if (entry === 'region') regionBuilderController.openList();
       if (entry === 'ambiance') ambianceBuilderController.openList();
@@ -485,15 +489,12 @@ export function createWorldBuilderController(deps: WorldBuilderDeps) {
     handlePropertyList,
     handlePropertyEdit,
     handleRegionList: regionBuilderController.handleList,
-    handleTravelatorList: travelatorBuilderController.handleList,
-    handleTravelatorActions: travelatorBuilderController.handleActions,
-    handleTravelatorEdit: travelatorBuilderController.handleEdit,
-    handleTravelatorActionResult: travelatorBuilderController.handleActionResult,
-    handleTravelatorAuthoringResult: (message: Extract<import('../network/protocol').IncomingMessage, { type: 'travelator_authoring_result' }>) => travelatorBuilderController.handleAuthoringResult(message),
-    resetTravelatorEditor: travelatorBuilderController.reset,
-    reconcileTravelators: travelatorBuilderController.reconcileWorld,
-    getEditingTravelatorMaxLength: travelatorBuilderController.getEditingMaxLength,
-    getTravelatorTextEntry: travelatorBuilderController.getTextEntry,
+    travelators,
+    inclines,
+    /** The travelator or incline builder whose text editor owns this mode, if any. */
+    draftTextEditor: (mode: GameState['mode']) => draftBuilders.find((builder) => builder.ownsTextEntry(mode)),
+    resetDraftEditors: () => { for (const builder of draftBuilders) builder.reset(); },
+    reconcileDraftEditors: () => { for (const builder of draftBuilders) builder.reconcileWorld(); },
     handlePlatformList: platformBuilderController.handleList,
     handlePlatformActions: platformBuilderController.handleActions,
     handlePlatformEdit: platformBuilderController.handleEdit,

@@ -1,0 +1,126 @@
+[
+  {
+    "id": "add",
+    "label": "Add incline",
+    "tooltip": "Start a new incline at your position. Set its direction, length and rise, then create it.",
+    "context": "list"
+  },
+  {
+    "id": "name",
+    "minLength": 1,
+    "label": "Name",
+    "tooltip": "Name this incline, such as West stairs or Loading ramp.",
+    "valueType": "text",
+    "maxLength": 100,
+    "default": "Incline"
+  },
+  {
+    "id": "lowerX",
+    "label": "Lower X",
+    "tooltip": "Set the x coordinate of the lower endpoint. It needs a platform at the lower elevation.",
+    "valueType": "number",
+    "range": {
+      "min": -1000000,
+      "max": 1000000,
+      "step": 1,
+      "anchor": 0
+    },
+    "maxLength": 8
+  },
+  {
+    "id": "lowerY",
+    "label": "Lower Y",
+    "tooltip": "Set the y coordinate of the lower endpoint. It needs a platform at the lower elevation.",
+    "valueType": "number",
+    "range": {
+      "min": -1000000,
+      "max": 1000000,
+      "step": 1,
+      "anchor": 0
+    },
+    "maxLength": 8
+  },
+  {
+    "id": "lowerZ",
+    "label": "Lower elevation",
+    "tooltip": "Set the elevation of the lower endpoint. A platform must be at this elevation.",
+    "valueType": "number",
+    "range": {
+      "min": -1000000,
+      "max": 1000000,
+      "step": 1,
+      "anchor": 0
+    },
+    "maxLength": 8
+  },
+  {
+    "id": "direction",
+    "label": "Uphill direction",
+    "tooltip": "Choose the direction you walk from the lower endpoint to go up.",
+    "valueType": "list",
+    "options": [
+      {
+        "id": "north",
+        "label": "North"
+      },
+      {
+        "id": "east",
+        "label": "East"
+      },
+      {
+        "id": "south",
+        "label": "South"
+      },
+      {
+        "id": "west",
+        "label": "West"
+      }
+    ]
+  },
+  {
+    "id": "length",
+    "label": "Length (squares)",
+    "tooltip": "Set the number of squares from the lower endpoint to the upper endpoint, from 1 to 1000.",
+    "valueType": "number",
+    "range": {
+      "min": 1,
+      "max": 1000,
+      "step": 1,
+      "anchor": 0
+    },
+    "default": 10,
+    "maxLength": 4
+  },
+  {
+    "id": "rise",
+    "label": "Rise per square",
+    "tooltip": "Set how much the elevation rises on each square, in tenths from 0.1 to 100. For example, 10 squares at 0.1 rise one elevation.",
+    "valueType": "number",
+    "range": {
+      "min": 0.1,
+      "max": 100,
+      "step": 0.1,
+      "anchor": 0
+    },
+    "default": 1,
+    "maxLength": 5
+  },
+  {
+    "id": "upperEndpoint",
+    "label": "Upper endpoint",
+    "tooltip": "Calculated from the lower endpoint, direction, length and rise. It must meet a platform at a whole elevation.",
+    "valueType": "readonly"
+  },
+  {
+    "id": "create",
+    "label": "Create incline",
+    "tooltip": "Check that both endpoints meet platforms and add the incline.",
+    "context": "draft"
+  },
+  {
+    "id": "delete",
+    "label": "Delete incline",
+    "tooltip": "Delete this incline after confirmation. The platforms it joins stay in place.",
+    "context": "existing"
+  }
+]

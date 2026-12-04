@@ -49,7 +49,9 @@ class DoorRuntime:
         now_ms: Callable[[], int],
         publish: Callable[[WallStructure], Awaitable[None]],
         notify: Callable[[ClientConnection, DoorActionResultPacket], Awaitable[None]],
-        sound: Callable[[WallStructure, WallDoor, bool], Awaitable[None]],
+        sound: Callable[
+            [WallStructure, WallDoor, bool, ClientConnection], Awaitable[None]
+        ],
     ) -> None:
         """Bind wall storage and existing delivery without owning a transport."""
 
@@ -245,14 +247,14 @@ class DoorRuntime:
                 door.isOpen = True
                 door.revision += 1
                 await self.publish(wall)
-                await self.sound(wall, door, True)
+                await self.sound(wall, door, True, client)
             return self._result(packet, f"{door.title} open.")
         if packet.action == "close":
             if door.isOpen:
                 door.isOpen = False
                 door.revision += 1
                 await self.publish(wall)
-                await self.sound(wall, door, False)
+                await self.sound(wall, door, False, client)
             return self._result(packet, f"{door.title} closed.")
         if packet.action not in {"lock", "unlock", "keypad_begin"}:
             raise StructureError("Unknown door action.")

@@ -6,7 +6,8 @@
     {"id": "wall", "label": "Walls", "tooltip": "Add a wall or edit walls at any elevation."},
     {"id": "ambiance", "label": "Ambiances", "tooltip": "Add an ambiance or edit ambiances at any elevation."},
     {"id": "region", "label": "Regions", "tooltip": "Add a named region or edit regions at any elevation."},
-    {"id": "travelator", "label": "Travelators", "tooltip": "Create or edit a moving sidewalk."}
+    {"id": "travelator", "label": "Travelators", "tooltip": "Create or edit a moving sidewalk."},
+    {"id": "incline", "label": "Inclines", "tooltip": "Create or edit stairs and ramps between platforms."}
   ],
   "revoked": []
 }

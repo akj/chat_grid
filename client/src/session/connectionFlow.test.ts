@@ -2,7 +2,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createInitialState } from '../state/gameState';
-import { runConnectFlow, type ConnectFlowDeps } from './connectionFlow';
+import { runConnectFlow, runDisconnectFlow, type ConnectFlowDeps } from './connectionFlow';
 
 type SignalingMessageHandler = Parameters<ConnectFlowDeps['signalingConnect']>[0];
 type SignalingDisconnectHandler = Parameters<ConnectFlowDeps['signalingConnect']>[1];
@@ -244,5 +244,22 @@ describe('runConnectFlow', () => {
 
     releaseMessage();
     await messageResult;
+  });
+});
+
+describe('runDisconnectFlow', () => {
+  it('forgets the authored world, including inclines', () => {
+    const harness = setupHarness();
+    const { state } = harness;
+    state.running = true;
+    const area = { name: 'Hall', floorZ: 0, startX: 0, startY: 0, endX: 4, endY: 4 };
+    state.regions.set('hall', { id: 'hall', ...area });
+    state.travelators.set('belt', { id: 'belt', ...area, name: 'Belt', endY: 0 });
+    state.platforms.set('floor', { id: 'floor', name: 'Floor', startX: 0, startY: 0, endX: 9, endY: 0, z: 0, teleportable: true });
+    state.inclines.set('stairs', { id: 'stairs', name: 'Stairs', lowerX: 0, lowerY: 0, lowerZ: 0, direction: 'east', length: 10, riseTenths: 5 });
+    runDisconnectFlow(harness.deps);
+    expect(harness.signalingDisconnect).toHaveBeenCalledOnce();
+    expect([state.regions.size, state.travelators.size, state.platforms.size, state.inclines.size]).toEqual([0, 0, 0, 0]);
+    expect(state.running).toBe(false);
   });
 });

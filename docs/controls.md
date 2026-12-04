@@ -34,7 +34,7 @@ For saved platforms and items, you can press adjustment keys again or move to an
 - `Q` / `E`: Turn facing left/right by 45 degrees in standard or HRTF mode; confirmed turns announce the new compass direction
 - `Shift+K`, `Applications`, or `Shift+F10`: Open the command palette in supported modes
 - `?`: Open help viewer
-- `C`: Speak coordinates and any walls bordering the current square
+- `C`: Speak coordinates and any walls bordering the current square. On an incline, it names the incline in place of the platform and reports the regions of its lower floor. Walls and doors are reported only on the squares next to either end, for the edge toward that end.
 - `F`: Announce your facing direction, one of eight compass directions
 - `Escape`: Press once for disconnect prompt, press again to disconnect
 
@@ -113,7 +113,7 @@ Open **World Builder** with Shift+W or through Commands. **World checkpoints** s
 - Selecting a door opens its settings. The grid includes the removal action and its confirmation with the other available settings. Door settings uses the World Builder controls. Up/Down selects a property, Left/Right adjusts an option or timeout, Enter edits a value or opens its option list, and Escape goes back. Choosing Keypad and confirming its PIN arms the lock. An open door stays open and requires the PIN on its protected side after it closes. Keypad mode adds a PIN you enter and confirm, keypad side(s), Require PIN for (Unlock by default, Lock, or Both), and an unlock timeout of 0 to 300 seconds. A newly configured keypad defaults to 10 seconds. Zero keeps the door unlocked until manually locked. Expiry arms the lock even if the door is open; passage remains possible until it closes.
 - Walls are edited live. Other connected clients receive and render changes immediately.
 - In **Regions**, **Add region** creates a one-square region at your current tile. Edit its name with Enter, adjust Start X/Y and End X/Y with Left/Right, or slide its complete rectangle with Slide X/Y. Deletion uses the default-No confirmation. Regions may overlap and have no audio settings.
-- `C` reads coordinates first, then every containing named region from smallest inclusive area to largest, then the platform name. For example, inside a closet within a studio on the Main floor it reads `x, y, z, Closet, Studio, Main floor`. Adjacent wall information follows the location when present. Other location readouts use the same coordinates, regions, then platform order.
+- `C` reads coordinates first, then every containing named region from smallest inclusive area to largest, then the platform name. For example, inside a closet within a studio on the Main floor it reads `x, y, z, Closet, Studio, Main floor`. On an incline the incline name replaces the platform name and regions come from the incline's lower floor. The only walls on an incline are at the edges where it meets its two landings, so `C` reports a wall or door only on the square next to a landing. Adjacent wall information follows the location when present. Other location readouts use the same coordinates, regions, then platform order.
 - Wall deletion uses the same default-No confirmation flow as item deletion; confirmation choices do not have tooltips.
 - Brick, glass, and fence walls block movement. Curtains may be crossed; wall impacts and curtain crossings play the structure's contact sound locally and spatially for nearby users.
 - New curtain, glass, and fence walls use their matching contact sounds; brick uses the standard wall sound. Builders may edit any wall's sound URL.
@@ -260,6 +260,14 @@ Focus loss releases held notes while retaining the active piano mode.
 - **Speed (seconds per square)** defaults to 0.10. Left/Right adjusts by 0.01, or press Enter to type a value from 0.05 to 1.00. Smaller values move riders faster. Changing the setting also affects anyone already riding.
 - During play, the entrance has its own step sound. Walk one square toward the exit to board. Landing farther along the belt starts the ride immediately. Use the normal movement keys to step off or walk against the belt. Doors, keypads and teleporters still work while riding.
 - Nearby players hear the boarding sound and the slide following the rider. Walking on the belt plays the platform's usual footsteps. Standing still while the belt carries you produces only the slide.
+
+### Inclines (World Builder)
+
+- In World Builder, choose **Inclines**, then **Add incline** or an existing incline. A new draft starts at your square as its lower endpoint. Use the shared property controls for **Name**, **Lower X**, **Lower Y**, **Lower elevation**, **Uphill direction**, **Length (squares)** and **Rise per square**. Space reads help for the selected row.
+- **Rise per square** accepts tenths from 0.1 to 100. Left/Right adjusts by 0.1 and the page keys by 1, or press Enter to type a value such as 0.5.
+- **Upper endpoint** shows the calculated `x, y, z` and is not editable. Enter and the adjustment keys say “Upper endpoint is not editable.” and play the cancel cue. Space reads help.
+- Choose **Create incline** to save a draft. Both endpoints need platforms at their elevations, and the upper elevation must be whole. Edits to existing inclines save as the server accepts them. **Delete incline** asks for confirmation. Geometry changes and deletion are rejected while someone is on the incline; renaming is allowed.
+- During play, walk from either end along the incline. Sideways and diagonal steps are blocked with the platform-edge sound. Entering announces the incline name and arriving announces the landing platform. Stepping onto either end of an incline announces it as an entrance, for example “West stairs, up east” at the bottom or “West stairs, down west” at the top. Arriving at an end from the incline itself announces only the landing, followed by any other incline that starts there. A door where the incline meets a landing is announced and can be opened from the incline square next to it; other doors, and items on the floor below, cannot be reached from an incline. Drop and place items after stepping off.
 
 ### Ambiance editor (World Builder)
 

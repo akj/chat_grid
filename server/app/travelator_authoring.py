@@ -1,18 +1,23 @@
 """Server-owned travelator field projections and stateless authoring previews."""
 
 from copy import deepcopy
-import hashlib
-import json
 from typing import Mapping
 
 from pydantic import ValidationError
 
 from .builder_catalog import builder_catalog
-from .models import COORDINATE_LIMIT, Travelator
+from .entity_authoring import AuthoredKind, draft_values
+from .models import (
+    CARDINAL_VECTORS as _DIRECTIONS,
+    COORDINATE_LIMIT,
+    Travelator,
+    TravelatorActionResultPacket,
+    TravelatorAuthoringResultPacket,
+    TravelatorRemovePacket,
+    TravelatorUpsertPacket,
+)
 from .property_controls import resolve_adjustment
-from .travelator_service import TravelatorError
-
-_DIRECTIONS = {"north": (0, 1), "east": (1, 0), "south": (0, -1), "west": (-1, 0)}
+from .travelator_service import TravelatorError, TravelatorService
 
 
 def candidate(values: Mapping[str, object]) -> Travelator:
@@ -32,21 +37,6 @@ def candidate(values: Mapping[str, object]) -> Travelator:
             "Travelators need at least two squares in a straight horizontal or vertical line."
         )
     return belt
-
-
-def draft_values(belt: Travelator) -> dict[str, object]:
-    """Share the live schema with previews, excluding the persisted identity."""
-    return belt.model_dump(exclude={"id", "editor", "sortKey", "listEntry"})
-
-
-def revision(belt: Travelator) -> str:
-    """Bind axis-dependent edits to the exact canonical projection the actor saw."""
-    encoded = json.dumps(
-        belt.model_dump(exclude={"editor", "sortKey", "listEntry"}),
-        sort_keys=True,
-        separators=(",", ":"),
-    ).encode()
-    return hashlib.sha256(encoded).hexdigest()
 
 
 def new_draft(x: int, y: int, z: int) -> Travelator:
@@ -168,3 +158,31 @@ def set_field(
     else:
         values[str(field)] = value
     return candidate(values)
+
+
+def authored_kind(service: TravelatorService) -> AuthoredKind[Travelator]:
+    """Bind travelator projections and packets to the shared authoring flow."""
+    return AuthoredKind(
+        noun="travelator",
+        error=TravelatorError,
+        entities=lambda: service.travelators,
+        add=service.add,
+        update=service.update,
+        remove=service.remove,
+        candidate=candidate,
+        new_draft=new_draft,
+        project=project,
+        set_field=set_field,
+        upsert=lambda belt: TravelatorUpsertPacket(
+            type="travelator_upsert", travelator=belt
+        ),
+        removed=lambda belt_id: TravelatorRemovePacket(
+            type="travelator_remove", travelatorId=belt_id
+        ),
+        result=lambda entity_id, **values: TravelatorAuthoringResultPacket(
+            type="travelator_authoring_result", travelatorId=entity_id, **values
+        ),
+        action_result=lambda entity_id, **values: TravelatorActionResultPacket(
+            type="travelator_action_result", travelatorId=entity_id, **values
+        ),
+    )

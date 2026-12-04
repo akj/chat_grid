@@ -188,7 +188,8 @@ This is a behavior guide for packet semantics beyond raw schemas.
 - `auth_result.sessionToken` is used by the client to call the instance-scoped HTTP endpoint `GET <base_path>auth/session/set` (`Authorization: Bearer <sessionToken>`, `X-Chgrid-Auth-Client: 1`) so the server can issue an instance-scoped `HttpOnly` session cookie.
 - `welcome.platforms` and `world_restored.platforms` carry the complete set of walkable rectangles. Records have a stable `id`, `name`, signed inclusive `startX`, `startY`, `endX`, `endY`, and one elevation `z`. The server sends `platform_upsert` and `platform_remove` for live changes.
 - `welcome.travelators` and `world_restored.travelators` contain each belt's `id`, `name`, ordered inclusive `startX/Y` and `endX/Y`, and `floorZ`. Builders submit drafts and edit saved fields through `travelator_authoring`. Deleting a saved belt uses `travelator_delete` with its observed revision. The server broadcasts `travelator_upsert` and `travelator_remove`.
-- `move` requests one walking step with signed `dx` and `dy` in -1..1. With `relativeToFacing: true`, the server rotates that input by the current canonical heading. Otherwise input is compass-aligned. Each packet starts from the current server position and retains its elevation. The existing platform, wall, elevator, teleport, and walking-budget checks apply. The caller receives `update_position` for both accepted steps and corrections; accepted steps are also broadcast to peers. Zero input is a no-op. The grid sends the wall impact or crossing sound to the mover and observers. `update_position` travels only from the server to clients.
+- `welcome.inclines` and `world_restored.inclines` contain each incline's `id`, `name`, lower endpoint `lowerX`, `lowerY`, `lowerZ`, uphill `direction` (`north`, `east`, `south` or `west`), `length` in squares and `riseTenths` (rise per square in tenths), plus `sortKey` and `listEntry`. Builders use `incline_authoring` and `incline_delete`. The server broadcasts `incline_upsert` (`incline`) and `incline_remove` (`inclineId`).
+- `move` requests one walking step with signed `dx` and `dy` in -1..1. With `relativeToFacing: true`, the server rotates that input by the current canonical heading. Otherwise input is compass-aligned. Each packet starts from the current server position and retains its elevation, except on an incline, where the server recalculates the elevation from the incline. The existing platform, wall, elevator, teleport, and walking-budget checks apply. The caller receives `update_position` for both accepted steps and corrections; accepted steps are also broadcast to peers. Zero input is a no-op. The grid sends the wall impact or crossing sound to the mover and observers. `update_position` travels only from the server to clients.
 - The browser client sends relative `move` intents for walking. The server advances travelators on their own cadence.
 - A belt-driven `update_position` includes `travelatorId`. The server checks the belt beneath the rider, the one-square move towards the exit, the belt cadence and ordinary passage rules. Walking uses its own movement budget.
 - A travelator's `secondsPerSquare` field sets its movement interval. The speed field accepts 0.05 through 1.00 in 0.01-second steps. Older saved records and new belts use 0.10 by default.
@@ -208,7 +209,7 @@ This is a behavior guide for packet semantics beyond raw schemas.
   - `gridName`: server-owned user-facing grid name
   - `welcomeMessage`: server-owned pre-login welcome string
 - `welcome.uiDefinitions` supplies shared editor definitions.
-  - `builderCatalog` supplies ordered World Builder rows for platforms, regions and travelators. Each row provides its label, tooltip and value type. Fields may include a range, choices, a default or a text length limit. A contextual action appears only in the object list, new draft or existing object editor. Platform footstep choices come from the connected grid.
+  - `builderCatalog` supplies ordered World Builder rows for platforms, regions, travelators and inclines. Each row provides its label, tooltip and value type. Fields may include a range, choices, a default or a text length limit. A contextual action appears only in the object list, new draft or existing object editor. Platform footstep choices come from the connected grid. A row with `valueType: "readonly"` shows its `displayValue` with Space help. Clients answer Enter and adjustment keys on it with "<label> is not editable." and the cancel cue, never send `set` for it, and the server rejects one.
   - `itemTypeOrder`: add-item menu order, alphabetical by displayed type label
   - `itemTypes[].tooltip`: item-level tooltip/help text
   - `itemTypes[].capabilities`: server-declared actions supported by the type
@@ -344,6 +345,27 @@ Preview drafts are stateless, private to the requesting client, and may temporar
 lack platform support; create/persist validate full platform coverage and overlap.
 Preview and inspect do not consume mutation budgets. Deletion sends `travelator_delete` with the revision shown at confirmation. Saved edits use the server's field projection.
 
+### Inclines
+
+Servers advertise `incline_authoring`. `incline_authoring` takes the same `action`, `requestId`, `draft`, `field`, `value`, `operation` and `expectedRevision` as `travelator_authoring`, with `inclineId` for a saved incline. `incline_authoring_result` has the same shape as `travelator_authoring_result`, with `inclineId`. The same server code path handles both kinds. `incline_delete` carries `inclineId`, `expectedRevision` and an optional `requestId`, and is answered by `incline_action_result` (`action: "delete"`). There are no `incline_add` or `incline_update` packets.
+
+A new draft reply looks like this:
+
+```json
+{"type": "incline_authoring_result", "action": "new", "requestId": "r1", "ok": true, "message": "",
+ "draft": {"name": "Incline", "lowerX": 5, "lowerY": 5, "lowerZ": 0, "direction": "east", "length": 10, "riseTenths": 10},
+ "fields": [{"id": "name", "valueType": "text", "value": "Incline", "...": "..."},
+            {"id": "rise", "valueType": "number", "range": {"min": 0.1, "max": 100, "step": 0.1, "anchor": 0}, "value": 1, "...": "..."},
+            {"id": "upperEndpoint", "valueType": "readonly", "displayValue": "15, 5, 10", "...": "..."},
+            {"id": "create", "...": "..."}]}
+```
+
+The draft and saved record store `riseTenths`. The editor's `rise` row shows and accepts a decimal with at most one decimal place; the server stores `value × 10`. Relative operations step the shown decimal and round to tenths, so repeated `next` from 0.1 gives exactly 0.2, 0.3 and so on. `upperEndpoint` is read-only and may show a fractional elevation in a draft, such as `15, 5, 1.5`; `create` then reports that the upper endpoint must reach a whole elevation. `create` and saved edits also require platforms under both endpoints and reject an endpoint entry already used by another incline in the same direction. Geometry edits and deletion are rejected while anyone stands on the incline's interior, for example `Alex is on West stairs.`; renames are allowed.
+
+`move` needs no new fields. A step from an endpoint in the incline's direction (uphill from the lower end, downhill from the upper end) enters it, taking precedence over ordinary platform movement in that direction. On the interior, only steps along the incline are accepted; others get the platform-edge contact sound and a position correction. Each accepted step publishes `update_position` with the recalculated integer `z`, the `floor:<z>` acoustic zone and `movement: "walk"`. The arrival projection sends `location_arrival` with the incline name on entry and the landing platform name on the step that lands on an endpoint, including a one-square incline. Arriving on an endpoint square at its elevation also names each incline that can be entered from there, as `<name>, up <direction>` for a lower end (the uphill direction) or `<name>, down <direction>` for an upper end (the downhill direction), with lowercase compass words. The incline just left is not repeated as an entrance. Entrances are discovery features keyed by their spoken label, so an entrance is announced once per arrival, not while standing or turning there, and a wide staircase built from parallel one-square-wide inclines with the same name and direction reads once along its foot. The order is the landing, then entrances, then item, door and user labels. Walls apply only on the edge between an incline square and an endpoint, on the endpoint's floor; a one-square incline's edge is walled on both floors, and `C` and doors on either endpoint include the other floor's wall on that edge, naming a door and a wall that share the edge separately. The mover receives the wall's `world_sound` at their own `z` and acoustic zone, and everyone else receives it with the wall's floor `z` and zone. A door on such an edge is offered, discovered and operable from the adjacent incline square; other doors are not, and `door_action` is rejected with "Step off the incline to use doors." Floor items are not reachable from an incline interior. Drop stays offered so its refusal is spoken, and `item_drop`, `item_add` and `item_duplicate` are rejected with "Step off the incline to drop items." or "Step off the incline to place items." Placement is refused only when applied; command grants such as `addItem` do not change as a player walks on or off an incline, though the item action list omits Duplicate there. Creating, editing or removing an incline refreshes `door_actions` for players whose reachable doors change. A door's open and close `world_sound` reaches everyone else on the wall's floor and reaches the actor at their own `z` and acoustic zone, so a door operated from an incline is heard.
+
+A person's place is their square plus the incline they stand on. A ramp square can share `x, y, z` with the floor below, so being in the same place, handing items over and arrival discovery compare places, not coordinates. Readout directions keep `here` for a shared place. Someone at the same `x, y` and the same whole-number elevation, but in a different place, is `same square` at the same exact height (for example where two ramps cross), otherwise `directly above` or `directly below`. At a different whole-number elevation the readout says `different floor`. A disconnecting player's carried items are dropped before any other cleanup, so a save during disconnect never records them under a ramp. Items carried on an incline are saved, captured in checkpoints and dropped at its nearest endpoint. A `teleport_to` a person on an incline's interior targets that incline's nearest endpoint, and the usual destination checks apply there. From an incline interior, a person on the floor directly below is a valid target rather than "Already here." A list teleport may start from an incline interior.
+
 The `builder_action_ids` capability explicitly advertises correlated results for the geometry editors. A catalog row alone does not imply request-ID support. Clients that depend on correlated results should require this capability before opening wall, ambiance or region editors.
 
 ### Shared wall, door and ambiance authoring projections
@@ -436,7 +458,7 @@ success, the next adjustment uses the accepted revision. A platform adjustment
 announces the accepted field value. If moving a corner swaps the endpoints of
 that axis, the server supplies the resulting range for the announcement.
 
-Public platform, region, wall, ambiance and travelator records include a
+Public platform, region, wall, ambiance, travelator and incline records include a
 server-generated `sortKey`. The browser client uses it for builder lists, including live
 renames and elevation changes. It is excluded from saved world data and revisions.
 Platform creation begins with a correlated `platform_new` request. Its
@@ -516,6 +538,8 @@ private `location_arrival` follow-up with feature labels and item/door/user cue
 flags. Unchanged positions and repeated squares inside the same item footprint
 retain feature identities. Other recipients' movement does not recompute this
 actor's discovery. Welcome and world restore seed fresh baselines silently.
-Arrival people are filtered by acoustic zone so a cabin and landing remain
-separate. Clients play the existing indicator tones and render these labels,
+Arrival people are filtered by acoustic zone and incline so a cabin and
+landing, or a ramp and the floor below it, remain separate; stepping between a
+ramp square and the floor square with the same coordinates is a new arrival. Incline names, landings and incline entrances come before item, door
+and user labels. Clients play the existing indicator tones and render these labels,
 without inferring a second discovery from their local geometry.

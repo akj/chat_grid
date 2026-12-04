@@ -23,7 +23,7 @@ export type BuilderField = z.infer<typeof builderFieldSchema>;
 export type BuilderListEntry = { id: string; label: string; tooltip?: string };
 export type BuilderCatalog = Record<string, BuilderField[]>;
 
-const supportedControls = new Set(['text', 'number', 'boolean', 'list', 'action']);
+const supportedControls = new Set(['text', 'number', 'boolean', 'list', 'action', 'readonly']);
 
 /** Ignore unfamiliar optional controls before validating the supported field contracts. */
 export const builderFieldsSchema = z.preprocess(value => Array.isArray(value)

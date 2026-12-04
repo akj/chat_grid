@@ -37,6 +37,7 @@ from .item_geometry import (
 )
 from .elevator_geometry import parse_stops, validate_shaft_support
 from .platform_service import PlatformService
+from .incline_service import InclineService
 from .item_type_handlers import get_item_type_handler
 from .items.types.clock.runtime import ClockRuntime
 from .items.types.elevator.runtime import ElevatorRuntime, ElevatorRuntimeCallbacks
@@ -105,6 +106,7 @@ class ItemRuntimeHost(Protocol):
     max_carried_items: int
     max_items_per_user: int
     platform_service: PlatformService
+    incline_service: InclineService
 
     def _client_has_permission(self, client: ClientConnection, key: str) -> bool: ...
 
@@ -244,24 +246,52 @@ class ItemRuntime:
         await self.item_sessions.close(client, notify=False)
         await self.teleport.client_disconnected(client)
         await self.piano.client_disconnected(client)
-        self.elevator.restore_rider_to_landing(client)
 
-    async def finish_client_disconnect(self, client: ClientConnection) -> None:
-        """Drop carried items after final client position persistence."""
+    def release_carried_items(self, client: ClientConnection) -> list[WorldItem]:
+        """Land an elevator rider and drop everything they carry, without awaiting.
 
-        for item in self.item_service.drop_carried_items_for_disconnect(
+        Run before the disconnect's first await: once the client leaves the
+        roster, a save would otherwise record carried items at their last
+        carried square, which can be under a ramp or inside a cabin.
+        """
+
+        try:
+            self.elevator.restore_rider_to_landing(client)
+        except Exception:
+            # The drop below must still release the items from this carrier.
+            LOGGER.exception("disconnect elevator landing failed id=%s", client.id)
+        return self.item_service.drop_carried_items_for_disconnect(
             client, lambda item: self._disconnect_drop_position(item, client)
-        ):
-            await self.broadcast_item(item)
+        )
+
+    async def finish_client_disconnect(self, dropped: list[WorldItem]) -> None:
+        """Publish the items a disconnecting client dropped and schedule a save.
+
+        Items deleted while the disconnect awaited cleanup are skipped, so
+        clients never receive an upsert after the removal.
+        """
+
+        for item in dropped:
+            if item.id in self.items:
+                await self.broadcast_item(item)
         self.request_state_save()
 
     def _disconnect_drop_position(
         self, item: WorldItem, client: ClientConnection | None
     ) -> tuple[int, int, int]:
-        """Prefer the last cell, then the resting anchor, then a fitting platform."""
+        """Prefer the last cell, then the resting anchor, then a fitting platform.
+
+        A carrier on an incline is placed at its nearest endpoint, as when they
+        disconnect there.
+        """
 
         previous = self.item_service.resting_positions.get(item.id)
-        current = (client.x, client.y, client.z) if client else (item.x, item.y, item.z)
+        current = (
+            (item.x, item.y, item.z)
+            if client is None
+            else self.host.incline_service.nearest_endpoint(client)
+            or (client.x, client.y, client.z)
+        )
         for position in (current, previous):
             if position is None:
                 continue
@@ -361,7 +391,9 @@ class ItemRuntime:
             candidates = (
                 items_at_position(self.items.values(), packet.position)
                 if packet.position is not None
-                else nearby_items(self.items.values(), client)
+                else nearby_items(
+                    self.items.values(), client, on_incline=self.on_incline(client)
+                )
                 if packet.nearby
                 else list(self.items.values())
             )
@@ -507,7 +539,10 @@ class ItemRuntime:
                     and "carryable" in item.capabilities
                 )
             elif action == "duplicate":
-                allowed = self.creation_error(client) is None
+                allowed = (
+                    self.creation_error(client) is None
+                    and self._placement_error(client) is None
+                )
             if allowed:
                 actions.append(
                     ItemActionDescriptor(
@@ -537,7 +572,7 @@ class ItemRuntime:
     ) -> None:
         """Handle one add item packet."""
 
-        if error := self.creation_error(client):
+        if error := self.creation_error(client) or self._placement_error(client):
             await self.send_result(client, False, "add", error)
             return
         if not is_known_item_type(packet.itemType):
@@ -603,7 +638,7 @@ class ItemRuntime:
         if source is None:
             await self.send_result(client, False, "duplicate", "Item not found.")
             return
-        if error := self.creation_error(client):
+        if error := self.creation_error(client) or self._placement_error(client):
             await self.send_result(client, False, "duplicate", error)
             return
         if source.carrierId not in (None, client.id):
@@ -787,6 +822,15 @@ class ItemRuntime:
                 False,
                 "drop",
                 "You are not carrying that item.",
+                drop_item.id,
+            )
+            return
+        if self.on_incline(client):
+            await self.send_result(
+                client,
+                False,
+                "drop",
+                "Step off the incline to drop items.",
                 drop_item.id,
             )
             return
@@ -1190,7 +1234,8 @@ class ItemRuntime:
             return False
         if target.id == client.id or target.user_id == client.user_id:
             return False
-        if target.z != client.z:
+        places = self.host.incline_service
+        if places.place(target).level != places.place(client).level:
             return False
         if max(abs(target.x - client.x), abs(target.y - client.y)) > 5:
             return False
@@ -1933,6 +1978,16 @@ class ItemRuntime:
             return f"You already own the maximum of {limit} items. Delete one before placing another."
         return None
 
+    def _placement_error(self, client: ClientConnection) -> str | None:
+        """Refuse to place a new item at the client's square from an incline.
+
+        Checked only when placing, so command offers don't depend on where the
+        player is standing.
+        """
+        if self.on_incline(client):
+            return "Step off the incline to place items."
+        return None
+
     def _owned_item_count(self, user_id: str) -> int:
         """Count items owned by one account, for `items.max_items_per_user`."""
 
@@ -2034,6 +2089,11 @@ class ItemRuntime:
                 )
         return item.x, item.y, item.z, floor_acoustic_zone_id(item.z)
 
+    def on_incline(self, client: ClientConnection) -> bool:
+        """Return whether the client stands on an incline interior, off any floor."""
+
+        return self.host.incline_service.position(client) is not None
+
     def item_is_on_client_square(
         self, item: WorldItem, client: ClientConnection
     ) -> bool:
@@ -2041,6 +2101,8 @@ class ItemRuntime:
 
         if client.elevator_id == item.id:
             return True
+        if self.on_incline(client):
+            return False
         return self.item_service.item_occupies_position(
             item,
             x=client.x,

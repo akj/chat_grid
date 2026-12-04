@@ -27,16 +27,21 @@ def landing_sounds(
     """Return only confirmed landing events, keeping ordinary forced moves silent."""
     sounds: list[tuple[str, bool]] = []
     changed = origin != (client.x, client.y, client.z)
+    on_incline = server.incline_service.position(client) is not None
     belt = (
         server.travelator_service.at(client.x, client.y, client.z)
-        if client.elevator_id is None
+        if client.elevator_id is None and not on_incline
         else None
     )
     entrance = belt is not None and (client.x, client.y) == (belt.startX, belt.startY)
     if changed and entrance:
         sounds.append(("/sounds/travelator_entrance.ogg", False))
     elif changed and walking:
-        platform = server.platform_service.platform_at(client.x, client.y, client.z)
+        platform = (
+            None
+            if on_incline
+            else server.platform_service.platform_at(client.x, client.y, client.z)
+        )
         selected = platform.footstepSet if platform is not None else "default"
         sets = server.platform_service.footstep_sets
         urls = next(

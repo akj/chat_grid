@@ -13,4 +13,5 @@ def test_builder_menu_selects_categories_in_canonical_order():
         "ambiance",
         "region",
         "travelator",
+        "incline",
     ]

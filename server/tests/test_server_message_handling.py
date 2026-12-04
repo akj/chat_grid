@@ -1135,7 +1135,9 @@ async def test_disconnect_drops_all_carried_items(
     monkeypatch.setattr(server.item_runtime, "broadcast_item", fake_broadcast_item)
     monkeypatch.setattr(server.item_runtime, "request_state_save", lambda: None)
 
-    await server.item_runtime.finish_client_disconnect(client)
+    await server.item_runtime.finish_client_disconnect(
+        server.item_runtime.release_carried_items(client)
+    )
 
     assert [item.carrierId for item in items] == [None, None]
     assert [(item.x, item.y, item.z) for item in items] == [(8, 9, 40), (8, 9, 40)]

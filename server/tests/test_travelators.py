@@ -7,7 +7,7 @@ from pydantic import ValidationError
 
 from app.config import RateLimitsConfigSection
 from app.builder_list import sort_key
-from app.travelator_authoring import revision
+from app.builder_authoring import revision
 from app.models import (
     Travelator,
     TravelatorActionResultPacket,

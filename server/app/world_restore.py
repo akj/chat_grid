@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import TYPE_CHECKING, TypedDict
 
 from .acoustic_zones import client_position_packet
@@ -22,6 +23,7 @@ class PublicWorld(TypedDict):
     ambiances: list[dict]
     platforms: list[dict]
     travelators: list[dict]
+    inclines: list[dict]
 
 
 def public_world(server: SignalingServer) -> PublicWorld:
@@ -34,6 +36,10 @@ def public_world(server: SignalingServer) -> PublicWorld:
         travelators=[
             with_sort_key(value).model_dump(exclude_none=True)
             for value in server.travelator_service.travelators.values()
+        ],
+        inclines=[
+            with_sort_key(value).model_dump(exclude_none=True)
+            for value in server.incline_service.inclines.values()
         ],
         items=[
             server.item_runtime.outbound_item(item).model_dump(exclude_none=True)
@@ -54,8 +60,23 @@ def public_world(server: SignalingServer) -> PublicWorld:
     )
 
 
-async def reconcile_world_restore(server: SignalingServer) -> None:
-    """Retire old tasks before yielding, then publish the restored public world."""
+def incline_landings(server: SignalingServer) -> dict[str, tuple[int, int, int]]:
+    """Capture each incline rider's nearest endpoint before the world is replaced."""
+    return {
+        client.id: landing
+        for client in server.clients.values()
+        if (landing := server.incline_service.nearest_endpoint(client)) is not None
+    }
+
+
+async def reconcile_world_restore(
+    server: SignalingServer, landings: Mapping[str, tuple[int, int, int]]
+) -> None:
+    """Retire old tasks before yielding, then publish the restored public world.
+
+    `landings` holds the pre-restore endpoint for each incline rider, captured
+    with `incline_landings`, so a rider never stays mid-flight on a replaced incline.
+    """
     items_running = server.item_runtime.running
     doors_running = server.door_runtime.running
     previous_riders = {
@@ -75,6 +96,9 @@ async def reconcile_world_restore(server: SignalingServer) -> None:
             prior = (client.x, client.y, client.z, client.elevator_id)
             client.elevator_id = None
             client.motion_generation += 1
+            client.incline_id = None
+            if client.id in landings:
+                client.x, client.y, client.z = landings[client.id]
             # Walls occupy edges. A valid tile remains a valid standing position.
             if not server.platform_service.contains(client.x, client.y, client.z):
                 landing = (

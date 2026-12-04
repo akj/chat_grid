@@ -110,7 +110,7 @@ def project(
 ) -> CommandMenuResultPacket:
     """Trust only local help/history facts, and filter to the client's supported actions."""
     items = tuple(server.items.values())
-    near = nearby_items(items, actor)
+    near = nearby_items(items, actor, on_incline=server.item_runtime.on_incline(actor))
     near_actions = {
         action.id
         for item in near

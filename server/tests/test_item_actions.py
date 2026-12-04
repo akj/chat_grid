@@ -30,9 +30,13 @@ def test_nearby_items_owns_held_order_footprints_and_cabin_selection(world: Worl
     wrong_floor.z, wrong_floor.endZ = 0, 0
     carried_other = item("other-held", other.id)
     candidates = [floor, held, elsewhere, wrong_floor, carried_other]
-    assert [entry.id for entry in nearby_items(candidates, actor)] == ["held", "floor"]
+    assert [
+        entry.id for entry in nearby_items(candidates, actor, on_incline=False)
+    ] == ["held", "floor"]
     actor.elevator_id = "cabin"
-    assert [entry.id for entry in nearby_items(candidates, actor)] == ["held"]
+    assert [
+        entry.id for entry in nearby_items(candidates, actor, on_incline=False)
+    ] == ["held"]
 
 
 async def test_map_cells_share_canonical_item_geometry_and_order(world: World):

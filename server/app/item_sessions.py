@@ -38,7 +38,9 @@ class ItemSessions:
             return "You are no longer allowed to use items."
         if item is None or item.carrierId not in (None, client.id):
             return "The item is no longer available."
-        if requires_proximity and not nearby_items([item], client):
+        if requires_proximity and not nearby_items(
+            [item], client, on_incline=self.runtime.on_incline(client)
+        ):
             return "The item is no longer available here."
         if self.runtime.is_teleporting(client):
             return "The item is unavailable during teleport travel."

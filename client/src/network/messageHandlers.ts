@@ -4,7 +4,7 @@ import { setGridHearingRadius } from '../state/gameState';
 import type { BuilderCatalog } from '../state/builderCatalog';
 import type { DoorActionTarget } from '../state/doorActions';
 import { legacyPlatforms, type Platform } from '../state/platformGeometry';
-import { type NamedRegion, type Travelator, type AmbianceRegion, type AmbianceType, type StructurePreset, type WallStructure, type WorldItem } from '../state/gameState';
+import { type NamedRegion, type Travelator, type Incline, type AmbianceRegion, type AmbianceType, type StructurePreset, type WallStructure, type WorldItem } from '../state/gameState';
 import { type WorldSoundSource } from '../audio/worldAudio';
 import { announcePropertyValue } from '../input/propertyControls';
 import { resolveWorldItemSourcePosition } from '../audio/worldItemPosition';
@@ -49,6 +49,7 @@ type MessageHandlerDeps = {
     ambiances: Map<string, AmbianceRegion>;
     regions: Map<string, NamedRegion>;
     travelators: Map<string, Travelator>;
+    inclines: Map<string, Incline>;
     mode: string;
     selectedItemId: string | null;
     itemPropertyKeys: string[];
@@ -118,6 +119,8 @@ type MessageHandlerDeps = {
   handleTravelatorAuthoringResult?: (message: Extract<IncomingMessage, { type: 'travelator_authoring_result' }>) => void;
   handleTravelatorActionResult?: (message: Extract<IncomingMessage, { type: 'travelator_action_result' }>) => void;
   handleTravelatorGeometryChanged?: () => void;
+  handleInclineAuthoringResult?: (message: Extract<IncomingMessage, { type: 'incline_authoring_result' }>) => void;
+  handleInclineActionResult?: (message: Extract<IncomingMessage, { type: 'incline_action_result' }>) => void;
   handleRegionActionResult?: (message: Extract<IncomingMessage, { type: 'region_action_result' }>) => void;
   handlePlatformActionResult?: (message: Extract<IncomingMessage, { type: 'platform_action_result' }>) => void;
   handlePlatformGeometryChanged?: () => void;
@@ -217,6 +220,7 @@ export function createOnMessageHandler(deps: MessageHandlerDeps): (message: Inco
         deps.state.regions = new Map(message.regions.map((region) => [region.id, region]));
         deps.state.travelators = new Map((message.travelators ?? []).map((travelator) => [travelator.id, travelator]));
         deps.handleTravelatorGeometryChanged?.();
+        deps.state.inclines = new Map((message.inclines ?? []).map((incline) => [incline.id, incline]));
         deps.state.selectedItemId = null;
         deps.state.itemPropertyKeys = [];
         deps.state.itemPropertyIndex = 0;
@@ -253,6 +257,18 @@ export function createOnMessageHandler(deps: MessageHandlerDeps): (message: Inco
       case 'travelator_remove':
         deps.state.travelators.delete(message.travelatorId);
         deps.handleTravelatorGeometryChanged?.();
+        break;
+      case 'incline_authoring_result':
+        deps.handleInclineAuthoringResult?.(message);
+        break;
+      case 'incline_action_result':
+        deps.handleInclineActionResult?.(message);
+        break;
+      case 'incline_upsert':
+        deps.state.inclines.set(message.incline.id, message.incline);
+        break;
+      case 'incline_remove':
+        deps.state.inclines.delete(message.inclineId);
         break;
       case 'region_action_result':
         deps.handleRegionActionResult?.(message);
@@ -347,6 +363,8 @@ export function createOnMessageHandler(deps: MessageHandlerDeps): (message: Inco
         deps.state.travelators.clear();
         for (const travelator of message.travelators ?? []) deps.state.travelators.set(travelator.id, travelator);
         deps.handleTravelatorGeometryChanged?.();
+        deps.state.inclines.clear();
+        for (const incline of message.inclines ?? []) deps.state.inclines.set(incline.id, incline);
         deps.state.regions.clear();
         for (const region of message.regions ?? []) deps.state.regions.set(region.id, region);
         deps.state.ambiances.clear();

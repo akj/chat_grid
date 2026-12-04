@@ -11,11 +11,13 @@ from .client import ClientConnection
 from .door_actions import available_actions
 from .item_catalog import ITEM_TYPE_LABELS
 from .item_geometry import nearest_item_cell
+from .incline_service import Place
 from .item_targets import nearby_items
 from .models import (
     BroadcastPositionPacket,
     ItemRemovePacket,
     ItemUpsertPacket,
+    Incline,
     LocationArrivalPacket,
     WelcomePacket,
     WorldItem,
@@ -29,12 +31,19 @@ if TYPE_CHECKING:
     from .server import SignalingServer
 
 
-def location(server: SignalingServer, x: int, y: int, z: int) -> str:
-    """Name containing regions smallest first, then the platform after coordinates."""
+def location(
+    server: SignalingServer, x: int, y: int, z: int, incline: Incline | None = None
+) -> str:
+    """Name containing regions smallest first, then the platform after coordinates.
+
+    A traveler on an incline's interior belongs to its lower floor for regions,
+    and the incline name takes the place of the platform name.
+    """
+    floor = z if incline is None else incline.lowerZ
     regions = [
         region
         for region in server.region_service.regions.values()
-        if region.floorZ == z
+        if region.floorZ == floor
         and region.startX <= x <= region.endX
         and region.startY <= y <= region.endY
     ]
@@ -46,19 +55,36 @@ def location(server: SignalingServer, x: int, y: int, z: int) -> str:
         )
     )
     parts = [str(x), str(y), str(z), *(region.name for region in regions)]
-    platform = server.platform_service.platform_at(x, y, z)
+    platform = (
+        incline if incline is not None else server.platform_service.platform_at(x, y, z)
+    )
     if platform:
         parts.append(platform.name)
     return ", ".join(parts)
 
 
-def relative(actor: ClientConnection, x: int, y: int, z: int) -> str:
-    """Describe horizontal direction on this elevation using the shared compass."""
-    if actor.z != z:
+def incline_of(server: SignalingServer, person: ClientConnection) -> Incline | None:
+    """Return the incline whose interior this person stands on."""
+    riding = server.incline_service.position(person)
+    return riding[0] if riding is not None else None
+
+
+def relative(actor: Place, target: Place) -> str:
+    """Describe horizontal direction on this elevation using the shared compass.
+
+    "here" is reserved for a shared place. A different surface at the same
+    square and exact height is the "same square"; otherwise a ramp square over
+    a floor square with the same coordinates is directly above it.
+    """
+    if actor.z != target.z:
         return "different floor"
-    dx, dy = x - actor.x, y - actor.y
+    dx, dy = target.x - actor.x, target.y - actor.y
     if not dx and not dy:
-        return "here"
+        if target == actor:
+            return "here"
+        if target.tenths == actor.tenths:
+            return "same square"
+        return "directly above" if target.tenths > actor.tenths else "directly below"
     if dx == 0:
         direction = "directly north" if dy > 0 else "directly south"
     elif dy == 0:
@@ -95,16 +121,20 @@ def entry(
 ) -> WorldReadoutEntry:
     """Resolve identity, naming and carried titles against the current world."""
     carrying = ""
+    incline = None
+    target = Place.square(x, y, z)
     if kind == "item":
         label = item_label(server.items[key])
     else:
         person = next(peer for peer in server.clients.values() if peer.id == key)
         label = person.nickname
+        target = server.incline_service.place(person)
+        incline = server.incline_service.inclines.get(target.incline_id or "")
         titles = [item.title for item in server.item_service.find_carried_items(key)]
         if titles:
             carrying = ", carrying " + format_titles(titles)
-    place = location(server, x, y, z)
-    direction = relative(actor, x, y, z)
+    place = location(server, x, y, z, incline)
+    direction = relative(server.incline_service.place(actor), target)
     return WorldReadoutEntry(
         id=key,
         label=label,
@@ -175,8 +205,11 @@ def readout(
         )
     else:
         structures = []
+        incline = incline_of(server, actor)
+        edges = server.structure_service.reachable_edges(actor)
+        # One edge can hold a wall on each floor of a one-square incline.
         doors = {
-            target["direction"]: target
+            target["structureId"]: target
             for target in available_actions(server.structure_service, actor)
         }
         for direction, dx, dy in (
@@ -185,15 +218,20 @@ def readout(
             ("east", 1, 0),
             ("west", -1, 0),
         ):
-            walls = server.structure_service.walls_crossed_for_move(
-                x=actor.x,
-                y=actor.y,
-                z=actor.z,
-                next_x=actor.x + dx,
-                next_y=actor.y + dy,
-            )
+            walls = [
+                wall
+                for edge_dx, edge_dy, floor in edges
+                if (edge_dx, edge_dy) == (dx, dy)
+                for wall in server.structure_service.walls_crossed_for_move(
+                    x=actor.x,
+                    y=actor.y,
+                    z=floor,
+                    next_x=actor.x + dx,
+                    next_y=actor.y + dy,
+                )
+            ]
             for wall in walls:
-                target = doors.get(direction)
+                target = doors.get(wall.id)
                 if target:
                     original = server.structure_service.structures[
                         target["structureId"]
@@ -205,7 +243,7 @@ def readout(
                 else:
                     structures.append(f"{wall.title} {direction}")
         result.hasStructures = bool(structures)
-        result.text = location(server, actor.x, actor.y, actor.z) + "."
+        result.text = location(server, actor.x, actor.y, actor.z, incline) + "."
         if structures:
             result.text += " Structures: " + ", ".join(structures) + "."
     return result
@@ -220,27 +258,45 @@ def project_arrival(
         feature = f"item/{key}"
         current = set(actor.discovery_features)
         item = server.items.get(key)
-        if item is not None and item.carrierId is None and nearby_items([item], actor):
+        if (
+            item is not None
+            and item.carrierId is None
+            and nearby_items(
+                [item], actor, on_incline=server.item_runtime.on_incline(actor)
+            )
+        ):
             current.add(feature)
         else:
             current.discard(feature)
         actor.discovery_features = frozenset(current)
         return None
+    # A ramp square can share coordinates with the floor below it, so being on
+    # an incline is part of where the actor is.
+    here = server.incline_service.place(actor)
+    on = here.incline_id
     if isinstance(event, (WelcomePacket, WorldRestoredPacket)):
-        position = (actor.x, actor.y, actor.z, client_acoustic_zone_id(actor))
+        position = (actor.x, actor.y, actor.z, client_acoustic_zone_id(actor), on)
         baseline = True
     elif isinstance(event, BroadcastPositionPacket) and event.id == actor.id:
-        position = (event.x, event.y, event.z, event.acousticZoneId)
+        position = (event.x, event.y, event.z, event.acousticZoneId, on)
         baseline = actor.discovery_position is None
     else:
         return None
+    landed_from, actor.landed_from_incline_id = actor.landed_from_incline_id, None
     if actor.discovery_position == position and not baseline:
         return None
-    features = {
-        f"item/{item.id}": ("item", item_label(item))
-        for item in nearby_items(server.items.values(), actor)
-        if not item.carrierId
-    }
+    features = _incline_features(server, actor, landed_from)
+    features.update(
+        {
+            f"item/{item.id}": ("item", item_label(item))
+            for item in nearby_items(
+                server.items.values(),
+                actor,
+                on_incline=server.item_runtime.on_incline(actor),
+            )
+            if not item.carrierId
+        }
+    )
     for target in available_actions(server.structure_service, actor):
         features[
             f"door/{target['doorId']}/{target['direction']}/{target['discoveryLabel']}"
@@ -251,7 +307,8 @@ def project_arrival(
             and peer.authenticated
             and peer.world_ready
             and not peer.revoked
-            and (peer.x, peer.y, peer.z, client_acoustic_zone_id(peer)) == position
+            and server.incline_service.place(peer) == here
+            and client_acoustic_zone_id(peer) == position[3]
         ):
             features[f"user/{peer.id}"] = ("user", peer.nickname)
     previous = actor.discovery_features
@@ -272,3 +329,30 @@ def project_arrival(
         hasDoor=any(kind == "door" for kind, _ in fresh),
         hasUser=any(kind == "user" for kind, _ in fresh),
     )
+
+
+def _incline_features(
+    server: SignalingServer, actor: ClientConnection, landed_from: str | None
+) -> dict[str, tuple[str, str]]:
+    """Name the incline while on it; on an endpoint, the landing and its entrances.
+
+    The landing platform is named only on the step that arrives from an
+    incline, and that incline's own entrance here is left out.
+    """
+    incline = incline_of(server, actor)
+    if incline is not None:
+        return {f"incline/{incline.id}": ("incline", incline.name)}
+    features: dict[str, tuple[str, str]] = {}
+    platform = server.platform_service.platform_at(actor.x, actor.y, actor.z)
+    if landed_from is not None and platform is not None:
+        features[f"landing/{platform.id}"] = ("landing", platform.name)
+    if actor.elevator_id is None:
+        for entrance in server.incline_service.entrances_at(actor.x, actor.y, actor.z):
+            if entrance.incline.id != landed_from:
+                # Keyed by what is said, so a wide staircase built from
+                # parallel one-square inclines reads once along its foot.
+                features[f"entrance/{entrance.label}"] = (
+                    "entrance",
+                    entrance.label,
+                )
+    return features

@@ -398,7 +398,7 @@ async def test_restore_clears_a_rider_when_the_restored_entrance_is_under_them(
     await runtime.tick()
     assert rider.riding_travelator_id == belt.id
     world.server.travelator_service.update(belt.id, {"startX": 21})
-    await reconcile_world_restore(world.server)
+    await reconcile_world_restore(world.server, {})
     assert rider.riding_travelator_id is None
     assert (
         world.transport.last_packet_of_type(

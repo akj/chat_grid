@@ -4,9 +4,10 @@ import json
 
 import pytest
 
-from app import builder_authoring, travelator_authoring
+from app import builder_authoring
 from app.models import (
     AmbianceActionResultPacket,
+    InclineActionResultPacket,
     PlatformActionResultPacket,
     RegionActionResultPacket,
     StructureActionResultPacket,
@@ -41,6 +42,17 @@ def authored(make_world, tmp_path):
                 floorZ=0,
             )
         ),
+        "incline": server.incline_service.add(
+            dict(
+                name="Stairs",
+                lowerX=10,
+                lowerY=12,
+                lowerZ=0,
+                direction="north",
+                length=20,
+                riseTenths=20,
+            )
+        ),
         "platform": server.platform_service.mutate(
             None,
             dict(
@@ -61,6 +73,7 @@ RESULTS = {
     "ambiance": AmbianceActionResultPacket,
     "region": RegionActionResultPacket,
     "travelator": TravelatorActionResultPacket,
+    "incline": InclineActionResultPacket,
     "platform": PlatformActionResultPacket,
 }
 
@@ -111,12 +124,7 @@ async def test_delete_requires_the_exact_state_reviewed_at_confirmation(authored
     world, actor, entities = authored
     server = world.server
     entity = entities[kind]
-    revision = (
-        travelator_authoring.revision
-        if kind == "travelator"
-        else builder_authoring.revision
-    )
-    reviewed = revision(entity)
+    reviewed = builder_authoring.revision(entity)
     if kind == "structure":
         changed = server.structure_service.update_wall(
             entity.id,
@@ -129,11 +137,11 @@ async def test_delete_requires_the_exact_state_reviewed_at_confirmation(authored
         changed = server.ambiance_service.update_ambiance(entity.id, name="Changed")
     elif kind == "region":
         changed = server.region_service.update_region(entity.id, name="Changed")
-    elif kind == "travelator":
-        changed = server.travelator_service.update(entity.id, {"name": "Changed"})
+    elif kind in ("travelator", "incline"):
+        changed = service(server, kind).update(entity.id, {"name": "Changed"})
     else:
         changed = server.platform_service.mutate(entity.id, {"name": "Changed"})
-    current = revision(changed)
+    current = builder_authoring.revision(changed)
     assert reviewed != current
     for expected in (None, reviewed, current):
         packet = dict(

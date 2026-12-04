@@ -103,6 +103,7 @@ export function runDisconnectFlow(deps: ConnectFlowDeps, terminalReason?: string
   deps.state.ambiances.clear();
   deps.state.regions.clear();
   deps.state.travelators.clear();
+  deps.state.inclines.clear();
   deps.state.elevatorItemId = null;
   deps.state.mode = 'normal';
   deps.state.sortedItemIds = [];

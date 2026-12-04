@@ -12,11 +12,11 @@ def available_actions(
         return []
     targets = []
     seen = set()
-    for dx, dy in ((0, 1), (1, 0), (0, -1), (-1, 0)):
+    for dx, dy, floor in structures.reachable_edges(client):
         for edge_wall in structures.walls_crossed_for_move(
             x=client.x,
             y=client.y,
-            z=client.z,
+            z=floor,
             next_x=client.x + dx,
             next_y=client.y + dy,
         ):

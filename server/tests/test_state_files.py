@@ -20,6 +20,7 @@ STATE_FILES = [
     "piano_songs.json",
     "platforms.json",
     "travelators.json",
+    "inclines.json",
 ]
 # A save cut off partway through, well-formed JSON of the wrong shape, and the
 # right shape holding an invalid entry.
@@ -82,6 +83,17 @@ def change_everything(world: World) -> None:
             "floorZ": builder.z,
         }
     )
+    server.incline_service.add(
+        {
+            "name": "Stairs",
+            "lowerX": builder.x,
+            "lowerY": builder.y,
+            "lowerZ": builder.z,
+            "direction": "north",
+            "length": 20,
+            "riseTenths": 20,
+        }
+    )
     server.item_service.piano_songs[f"song-{uuid.uuid4().hex}"] = {"notes": []}
 
 
@@ -129,6 +141,7 @@ def test_readable_state_files_are_not_set_aside(
     assert len(reloaded.server.structure_service.structures) == 2
     assert len(reloaded.server.ambiance_service.ambiances) == 2
     assert len(reloaded.server.travelator_service.travelators) == 2
+    assert len(reloaded.server.incline_service.inclines) == 2
     assert len(reloaded.server.item_service.piano_songs) == 2
 
 
@@ -260,6 +273,7 @@ def test_symlinked_state_file_keeps_its_link(
     assert len(reloaded.server.structure_service.structures) == 1
     assert len(reloaded.server.ambiance_service.ambiances) == 1
     assert len(reloaded.server.travelator_service.travelators) == 1
+    assert len(reloaded.server.incline_service.inclines) == 1
     assert len(reloaded.server.item_service.piano_songs) == 1
 
 

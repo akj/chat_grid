@@ -222,10 +222,10 @@ async def test_restore_finishes_before_gate_reopens_when_requester_is_cancelled(
     release = asyncio.Event()
     reconcile = server_module.reconcile_world_restore
 
-    async def pause_reconcile(server):
+    async def pause_reconcile(server, landings):
         entered.set()
         await release.wait()
-        await reconcile(server)
+        await reconcile(server, landings)
 
     monkeypatch.setattr(server_module, "reconcile_world_restore", pause_reconcile)
     restore = asyncio.create_task(

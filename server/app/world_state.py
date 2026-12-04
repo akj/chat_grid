@@ -24,6 +24,7 @@ from .ambiance_service import AmbianceService
 from .item_service import ItemService
 from .region_service import RegionService
 from .travelator_service import TravelatorService
+from .incline_service import InclineService
 from .platform_service import PlatformService
 from .state_files import _sync_directory, write_json_atomic
 from .structure_service import StructureService
@@ -189,6 +190,7 @@ class WorldStateStore:
         regions: RegionService,
         platforms: PlatformService | None = None,
         travelators: TravelatorService | None = None,
+        inclines: InclineService | None = None,
     ) -> None:
         """Register the same codecs used by each service's ordinary persistence."""
 
@@ -247,6 +249,13 @@ class WorldStateStore:
                 travelators,
                 TravelatorService(state_file=None, geometry=platform_copy),
             )
+        if inclines is not None and platform_copy is not None:
+            self._register_service(
+                "inclines",
+                "inclines.json",
+                inclines,
+                InclineService(state_file=None, geometry=platform_copy),
+            )
 
         def songs(value: object) -> object:
             item_copy.restore_piano_songs(value)
@@ -284,14 +293,15 @@ class WorldStateStore:
                 write_json_atomic(
                     self.active_directory / "platforms.json", platforms.dump_state()
                 )
-            if (
-                travelators is not None
-                and not (self.active_directory / "travelators.json").exists()
-                and "travelators" not in manifest.get("checksums", {})
-            ):
-                write_json_atomic(
-                    self.active_directory / "travelators.json", travelators.dump_state()
-                )
+            for name, added in (("travelators", travelators), ("inclines", inclines)):
+                if (
+                    added is not None
+                    and not (self.active_directory / f"{name}.json").exists()
+                    and name not in manifest.get("checksums", {})
+                ):
+                    write_json_atomic(
+                        self.active_directory / f"{name}.json", added.dump_state()
+                    )
             if any(
                 not dataset.writable()
                 or not (self.active_directory / dataset.filename).is_file()
@@ -514,8 +524,9 @@ class WorldStateStore:
                 data["platforms"] = PlatformService(
                     state_file=None, grid_size=int(self.world_config["gridSize"])
                 ).dump_state()
-            if "travelators" in self.datasets and "travelators" not in data:
-                data["travelators"] = []
+            for name in ("travelators", "inclines"):
+                if name in self.datasets and name not in data:
+                    data[name] = []
             return manifest, self._validate(data)
         except (OSError, ValueError, KeyError, TypeError) as exc:
             raise CheckpointError(

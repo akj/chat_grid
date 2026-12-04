@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 import json
 import logging
 from pathlib import Path
@@ -15,6 +15,11 @@ from .platform_service import PlatformService
 from .state_files import read_state_text, set_aside_unreadable, write_json_atomic
 
 LOGGER = logging.getLogger("chgrid.server.structures")
+
+
+def own_floor_edges(client: ClientConnection) -> list[tuple[int, int, int]]:
+    """Return (dx, dy, floor) for the four edges of a square on its own floor."""
+    return [(dx, dy, client.z) for dx, dy in ((0, 1), (1, 0), (0, -1), (-1, 0))]
 
 
 class StructureError(ValueError):
@@ -31,10 +36,20 @@ class StructureService:
         grid_size: int,
         presets: Mapping[str, Mapping[str, object]],
         geometry: PlatformService | None = None,
+        reachable_edges: Callable[
+            [ClientConnection], list[tuple[int, int, int]]
+        ] = own_floor_edges,
     ) -> None:
-        """Load structures and normalize editable server preset definitions."""
+        """Load structures and normalize editable server preset definitions.
+
+        `reachable_edges` returns (dx, dy, floor) for every wall edge bordering
+        a player's square. A player on a platform reaches the four edges on
+        their floor, plus the other floor's edge at a one-square incline they
+        stand on; an incline rider reaches only an endpoint edge.
+        """
 
         self.state_file = state_file
+        self.reachable_edges = reachable_edges
         self.grid_size = max(1, int(grid_size))
         self.geometry = geometry
         self.presets = {str(key): dict(value) for key, value in presets.items()}
@@ -542,17 +557,25 @@ class StructureService:
 
         self._validate_wall(wall, exclude_id=wall.id)
 
-    @staticmethod
-    def door_side(wall: WallStructure, door: WallDoor, client: ClientConnection) -> str:
-        """Resolve the approach side, rejecting nonadjacent players."""
+    def door_side(
+        self, wall: WallStructure, door: WallDoor, client: ClientConnection
+    ) -> str:
+        """Resolve the approach side, rejecting players who cannot reach the edge."""
 
         x = wall.startX + (door.offset if wall.orientation == "horizontal" else 0)
         y = wall.startY + (door.offset if wall.orientation == "vertical" else 0)
-        if client.z != wall.floorZ or client.elevator_id is not None:
-            raise StructureError("Stand beside the door to use it.")
-        negative = (x, y - 1) if wall.orientation == "horizontal" else (x - 1, y)
+        horizontal = wall.orientation == "horizontal"
+        negative = (x, y - 1) if horizontal else (x - 1, y)
         if (client.x, client.y) == negative:
-            return "negative"
-        if (client.x, client.y) == (x, y):
-            return "positive"
+            side, step = "negative", ((0, 1) if horizontal else (1, 0))
+        elif (client.x, client.y) == (x, y):
+            side, step = "positive", ((0, -1) if horizontal else (-1, 0))
+        else:
+            side, step = "", (0, 0)
+        reachable = self.reachable_edges(client)
+        if side and client.elevator_id is None and (*step, wall.floorZ) in reachable:
+            return side
+        # Only an incline rider lacks the ordinary edges of their own floor.
+        if not set(own_floor_edges(client)) <= set(reachable):
+            raise StructureError("Step off the incline to use doors.")
         raise StructureError("Stand beside the door to use it.")

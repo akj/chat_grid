@@ -7,6 +7,7 @@ from .builder_catalog import builder_catalog
 from .models import (
     AmbianceRegion,
     COORDINATE_LIMIT,
+    Incline,
     NamedRegion,
     Platform,
     Travelator,
@@ -14,7 +15,7 @@ from .models import (
 )
 
 Entity = TypeVar(
-    "Entity", Platform, NamedRegion, WallStructure, AmbianceRegion, Travelator
+    "Entity", Platform, NamedRegion, WallStructure, AmbianceRegion, Travelator, Incline
 )
 
 if TYPE_CHECKING:
@@ -44,9 +45,21 @@ def sort_key(floor: int, name: str, entity_id: str) -> str:
 
 def with_sort_key(entity: Entity) -> Entity:
     """Attach canonical list text and order without changing authored fields."""
-    floor = entity.z if isinstance(entity, Platform) else entity.floorZ
+    floor = (
+        entity.z
+        if isinstance(entity, Platform)
+        else entity.lowerZ
+        if isinstance(entity, Incline)
+        else entity.floorZ
+    )
     name = entity.title if isinstance(entity, WallStructure) else entity.name
-    if isinstance(entity, WallStructure):
+    if isinstance(entity, Incline):
+        label = (
+            f"{name}, {entity.lowerX}, {entity.lowerY} to "
+            f"{entity.upperX}, {entity.upperY}, elevation {floor} to {entity.upperZ}"
+        )
+        kind = "incline"
+    elif isinstance(entity, WallStructure):
         label = (
             f"{name}, {entity.length} squares, {entity.orientation}, "
             f"start {entity.startX}, {entity.startY}, elevation {floor}"

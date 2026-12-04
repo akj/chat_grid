@@ -86,12 +86,18 @@ export function applyNumericPropertyKey(
   return adjustment;
 }
 
+/** Whether the grid projected a calculated value that no key or editor may change. */
+export function isReadonlyProperty(metadata: PropertyControlMetadata | undefined): boolean {
+  return metadata?.valueType === 'readonly';
+}
+
 /** Describe a property using shared type, range, option, and editability metadata. */
 export function describePropertyHelp(
   label: string,
   metadata: PropertyControlMetadata | undefined,
   editable: boolean,
 ): string {
+  if (isReadonlyProperty(metadata)) return `${metadata?.tooltip ?? `${label}.`} Read only.`;
   const parts = [metadata?.tooltip ?? `${label}.`];
   if (metadata?.valueType) parts.push(`Type: ${metadata.valueType}.`);
   if (metadata?.range) {

@@ -4,5 +4,6 @@
   {"id":"region","label":"Regions","tooltip":"Add a named region or edit regions at any elevation.","permissions":["world.structure.edit"]},
   {"id":"checkpoints","label":"World checkpoints","tooltip":"Save the authored world, preview checkpoints, or restore one.","permissions":["world.checkpoint.capture","world.checkpoint.view"]},
   {"id":"travelator","label":"Travelators","tooltip":"Create or edit a moving sidewalk.","permissions":["world.structure.edit"]},
+  {"id":"incline","label":"Inclines","tooltip":"Create or edit stairs and ramps between platforms.","permissions":["world.structure.edit"]},
   {"id":"platform","label":"Platforms","tooltip":"Create or edit flat platforms, including disconnected islands.","permissions":["world.platform.edit"]}
 ]

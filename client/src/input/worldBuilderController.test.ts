@@ -117,6 +117,29 @@ describe('wall field projections', () => {
     expect(test.state.mode).toBe('normal');
   });
 
+  it('offers Inclines only when the grid projects the incline category', () => {
+    const test = setup();
+    test.state.serverCapabilities.push('incline_authoring');
+    test.state.builderCatalog.incline = [
+      { id: 'add', label: 'Add incline', tooltip: 'Create stairs or a ramp.', context: 'list' },
+      { id: 'name', label: 'Name', tooltip: 'Name this incline.', valueType: 'text', maxLength: 100 },
+    ];
+    test.controller.open();
+    test.controller.handleRoot('KeyI', 'i');
+    expect(test.status).toHaveBeenLastCalledWith('Inclines');
+    test.controller.handleRoot('Enter', 'Enter');
+    expect(test.state.mode).toBe('worldBuilderInclineList');
+    expect(test.announce).toHaveBeenLastCalledWith('Inclines', 'Add incline');
+    test.controller.inclines.handleList('Escape', 'Escape');
+    expect(test.state.mode).toBe('worldBuilder');
+
+    test.state.builderCatalog.root = access.structure.filter((entry) => entry.id !== 'incline');
+    test.controller.open();
+    test.status.mockClear();
+    test.controller.handleRoot('KeyI', 'i');
+    expect(test.status).not.toHaveBeenCalled();
+  });
+
   it('keeps Add wall first, lists every elevation, and preserves list focus', () => {
     const test = setup();
     test.controller.handleWallActions('Escape', 'Escape');

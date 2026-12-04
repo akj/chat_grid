@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from app import travelator_authoring as authoring
+from app import builder_authoring, travelator_authoring as authoring
 from app.models import TravelatorAuthoringResultPacket, TravelatorUpsertPacket
 from app.travelator_service import TravelatorError
 
@@ -334,4 +334,4 @@ async def test_reply_refreshes_an_edit_that_changed_during_public_broadcast(
     assert result.ok
     assert result.draft["name"] == "Concurrent edit"
     canonical = world.server.travelator_service.travelators[created.travelatorId]
-    assert result.revision == authoring.revision(canonical)
+    assert result.revision == builder_authoring.revision(canonical)

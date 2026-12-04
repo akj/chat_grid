@@ -12,7 +12,7 @@ from app.world_restore import reconcile_world_restore
 async def test_restore_releases_midair_rider_to_highest_platform_below(world):
     rider = world.join("Rider", x=5, y=6, z=63, elevator_id="old-car", facing_deg=135)
 
-    await reconcile_world_restore(world.server)
+    await reconcile_world_restore(world.server, {})
 
     assert rider.elevator_id is None
     assert (rider.x, rider.y, rider.z, rider.facing_deg) == (5, 6, 40, 135)
@@ -40,7 +40,7 @@ async def test_restore_cancels_old_work_before_it_runs_and_releases_riders(world
     server.door_runtime.start()
     server.item_runtime.start()
     try:
-        await reconcile_world_restore(server)
+        await reconcile_world_restore(server, {})
         assert old_task.cancelled() and not ran
         assert not server.item_runtime.piano.active_keys_by_client
         assert rider.elevator_id is None

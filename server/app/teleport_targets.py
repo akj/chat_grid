@@ -25,6 +25,7 @@ class TeleportTargetCallbacks:
     teleport: TeleportRuntime
     get_user: Callable[[str], ClientConnection | None]
     get_item: Callable[[str], WorldItem | None]
+    incline_landing: Callable[[ClientConnection], TeleportDestination | None]
 
 
 class TeleportTargetRuntime:
@@ -51,7 +52,12 @@ class TeleportTargetRuntime:
                 target = self.callbacks.get_user(packet.targetId)
                 if target is None:
                     raise ValueError("That user is no longer connected.")
-                destination = (target.x, target.y, target.z)
+                # A person mid-incline is reached at its nearest endpoint.
+                destination = self.callbacks.incline_landing(target) or (
+                    target.x,
+                    target.y,
+                    target.z,
+                )
                 label = target.nickname
             else:
                 elevation = actor.z
@@ -69,11 +75,15 @@ class TeleportTargetRuntime:
             origin = (actor.x, actor.y, actor.z)
 
             def arrival_check() -> str | None:
-                if not self.callbacks.platforms.contains(*origin):
+                if (
+                    not self.callbacks.platforms.contains(*origin)
+                    and self.callbacks.incline_landing(actor) is None
+                ):
                     return "The starting square no longer has a platform."
                 return target_check()
 
-            if destination == origin:
+            # A rider mid-ramp can share coordinates with the floor below.
+            if destination == origin and self.callbacks.incline_landing(actor) is None:
                 raise ValueError("Already here.")
             error = self.callbacks.teleport.destination_error(destination)
             if error is not None:
