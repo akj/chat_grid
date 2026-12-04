@@ -10,7 +10,7 @@ A wall lives on grid edges and does not consume either neighboring cell. Its can
 
 The server expands each run into canonical unit edges for collision checks. The editor reports the first and last occupied edge anchors inclusively: the last anchor is `start + length - 1` along the run axis, so a one-edge wall has matching start and end coordinates. This editor contract is deliberately distinct from the geometric boundary immediately after the final edge. Overlapping edges are rejected. Each wall edge needs a platform on at least one side. A door needs playable cells on both sides. Resizing changes one end of the complete run; editing only a middle portion requires splitting/replacing the wall in a later workflow.
 
-Cardinal movement is rejected when its crossed edge has a movement-blocking wall. For a diagonal, the server considers both possible two-step routes around the shared corner and rejects the move when each route contains a blocking wall. This makes collision direction-independent while still allowing movement past a single wall endpoint. Both clients send the intended step and present the server's result.
+Cardinal movement is rejected when its crossed edge has a movement-blocking wall. For a diagonal, the server considers both possible two-step routes around the shared corner and rejects the move when each route contains a blocking wall. This makes collision direction-independent while still allowing movement past a single wall endpoint. The browser client sends the intended step and presents the server's result.
 
 ## Presets
 

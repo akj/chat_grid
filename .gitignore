@@ -17,6 +17,10 @@ server/coverage.xml
 client/node_modules/
 client/dist/
 
+# Build outputs left by the retired Windows client
+/desktop/target/
+/desktop/dist/
+
 # OS/editor/log noise
 .DS_Store
 *.log

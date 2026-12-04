@@ -1,4 +1,4 @@
-"""Server demo playback and release cleanup are shared across client types."""
+"""Test server-driven piano demo playback and note release."""
 
 import asyncio
 import json

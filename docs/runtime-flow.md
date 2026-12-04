@@ -8,20 +8,20 @@ of each world edit. Use the same server operation for a keyboard shortcut, menu,
 Recheck permission and world state when applying the operation because either can change while a
 menu is open.
 
-The grid sends each connected player's normal command grants at welcome and replaces them when eligibility changes. A shortcut or touch button can therefore give the grid's denial immediately. Opening a target menu asks the grid for current choices. Windows also exposes its playback preferences and bundled help before connection.
+The grid sends each connected player's normal command grants at welcome and replaces them when eligibility changes. A shortcut or touch button can therefore give the grid's denial immediately. Opening a target menu asks the grid for current choices. The browser exposes playback preferences and help before connection.
 
 | Client responsibility | Reason it belongs on the device |
 | --- | --- |
-| Physical keys, touch, focus, and screen-reader output | Browser events and Windows accessibility events use different APIs. Both dispatch the selected action and present its result. |
+| Physical keys, touch, focus, and screen-reader output | Browser input and accessibility APIs dispatch the selected action and present its result. |
 | Draft text, selection, and error focus | A user can keep typing while a request is in flight and can correct an entry after a rejection. A draft becomes world state only when the server accepts it. |
 | Audio devices, HRTF, panning, fades, and piano synthesis | Playback uses the device clock, listener preferences, and audio buffers. The grid supplies sources, geometry, hearing range, and instrument state. |
-| Saved server addresses and connection recovery | The client must be able to choose a grid before connecting and recover when it cannot reach the server. |
+| Device preferences and connection recovery | The browser stores local audio and control preferences and recovers when it cannot reach the grid. |
 
-### Testing a grid rule across clients
+### Testing a grid rule from the browser
 
 Consider a player who has room for one more item. The grid offers **Add item**. Once the player places that item, the grid withdraws the offer and supplies a reason. A shortcut pressed afterward should announce that reason. A request sent from a menu opened before the quota changed must also be rejected by the server.
 
-The [server test](../server/tests/test_command_palette.py) places the item, checks the updated menu and grant, then submits another placement. The [browser test](../client/src/network/messageHandlers.test.ts) and [Windows test](../desktop/src/session/state.rs) consume the [same grant and denial](../client/src/input/commandAccess.fixture.json). A new client can replay those cases through its own controls. It needs no item-counting rule.
+The [server test](../server/tests/test_command_palette.py) places the item, checks the updated menu and grant, then submits another placement. The [browser test](../client/src/network/messageHandlers.test.ts) consumes the [grant and denial](../client/src/input/commandAccess.fixture.json). The grid remains responsible for item-counting rules.
 
 Use this pattern when reviewing a shared feature. Change what the server offers while keeping the client input the same. Check what the player can select, what intent the client sends, and what the player hears or sees if the world changes before submission. Include each shortcut, menu or touch control that can reach the action. A client may skip controls it cannot render. An empty server offer stays empty.
 
@@ -38,7 +38,7 @@ World Builder follows the same rule at the submenu level. The grid sends availab
 | Assign a role, toggle a permission or delete an account | The account service filters the live roster, replacement roles and protected accounts. A permission toggle checks the value shown to the administrator. | The stable target ID, request ID and the field value observed before an edit. |
 | Capture voice | Session packets carry the effective capture grant. The server also enforces publishing rights when issuing media credentials. | Device choice and local mute. |
 
-Regression cases for these boundaries live in the [movement protocol tests](../server/tests/test_models.py), [item action tests](../server/tests/test_item_actions.py), [checkpoint tests](../server/tests/test_checkpoints.py) and [role editor tests](../server/tests/test_role_permission_edits.py). The browser and Windows tests also consume the same [checkpoint](../client/src/input/checkpointUi.fixture.json), [builder](../client/src/input/builderPresentation.fixture.json) and [map](../client/src/items/fixtures/map-items.json) examples.
+Regression cases for these boundaries live in the [movement protocol tests](../server/tests/test_models.py), [item action tests](../server/tests/test_item_actions.py), [checkpoint tests](../server/tests/test_checkpoints.py) and [role editor tests](../server/tests/test_role_permission_edits.py). Browser tests also consume the same [checkpoint](../client/src/input/checkpointUi.fixture.json), [builder](../client/src/input/builderPresentation.fixture.json) and [map](../client/src/items/fixtures/map-items.json) examples.
 
 ## Walkable platforms
 
@@ -65,7 +65,7 @@ Each travelator sets its own time per square, from 0.05 to 1.00 seconds in incre
 3. Client connects signaling websocket from the configured app origin.
 4. The server checks the grid's websocket path and browser origin. When the user submits credentials, the browser opens the socket with `?auth=credentials`. Other connections can resume using the grid's cookie if the account has no live connection.
 5. If resume does not authenticate, server sends `auth_required`.
-   - includes `gridName` and the configured `server.welcome_message` for pre-login branding. The web page reads the greeting from the selected grid's published `client_branding.json`. Windows receives it when connecting. An omitted or blank setting leaves the greeting empty.
+   - includes `gridName` and the configured `server.welcome_message` for pre-login branding. The web page reads the greeting from the selected grid's published `client_branding.json`. An omitted or blank setting leaves the greeting empty.
    - includes `serverVersion` and `expectedClientRevision` for stale-client detection before login.
    - includes `authPolicy` limits for username/password.
 6. Login and registration send `auth_login` or `auth_register`. A deliberate Connect may submit `auth_reconnect` with the grid's single-use reconnect credential. Automatic resume uses the ordinary session cookie or `auth_resume`.
@@ -96,10 +96,6 @@ Each travelator sets its own time per square, from 0.05 to 1.00 seconds in incre
    - starts signaling heartbeat monitor
    - starts game loop
 
-### Windows session replacement
-
-`session_replaced` is terminal for the native signaling worker. It revokes the old HTTP credential scope before delivering the notice, disables chat submission and closes the socket. The GUI clears voice, world state, pending actions and automatic-resume credentials. It speaks the supplied reason once and waits for the user to choose Connect. Stale world forms cannot submit into the new session.
-
 ## Main Loop
 
 Each frame:
@@ -123,10 +119,10 @@ Radio metadata polling is limited to stations near a listener, deduplicated by s
 
 - Voice, world samples and locate tones, radios, item emitters, elevator ambience, and piano notes use the same positional renderer in `audio/spatial.ts`.
 - Voice tracks remain connected for the shared 200 ms spatial fade when a listener or speaker leaves hearing range or cabin connectivity. Returning during the fade cancels the pending unsubscribe. A departed track cannot finish attaching stale audio after its peer leaves.
-- Web and Windows use the same near-field gain for voice. Adjacent speakers retain full distance gain before the listener's volume and environmental effects apply.
+- The browser uses the same near-field gain for voice across audio modes. Adjacent speakers retain full distance gain before the listener's volume and environmental effects apply.
 - Both standard and HRTF modes use a browser `PannerNode`, with the `equalpower` and `HRTF` panning models respectively. Standard mode preserves range-based stereo panning: the horizontal offset divided by the sound range feeds a sine curve, so nearby lateral steps produce small pan changes. HRTF uses the actual 3D source bearing. The application owns distance gain, source directionality, wall filtering, and acoustic-zone transmission. Browser distance attenuation is disabled to avoid applying a second distance curve.
 - In stereo, an ambiance or item plays with its original channel balance when the listener is inside its footprint. Stepping outside restores directional rendering, including HRTF when enabled. Volume, falloff and acoustic filtering still apply.
-- Positions use listener-relative world coordinates, mapping grid north (`+y`) to audio forward (`-z`) and world height to audio up. Standard-mode arrows retain compass movement; HRTF-mode arrows move relative to facing without changing it. `Q` and `E` turn facing left or right by 45 degrees in either audio mode and announce the confirmed compass direction without a prefix; `F` announces the current facing. Only HRTF uses facing to rotate audio; standard audio remains north-aligned. The shared renderer rotates source coordinates into the listener frame and smooths their positions over roughly 200 ms, keeping the native listener fixed for consistent turning across browsers. Co-located sounds remain directly centered throughout a turn.
+- Positions use listener-relative world coordinates, mapping grid north (`+y`) to audio forward (`-z`) and world height to audio up. Standard-mode arrows retain compass movement; HRTF-mode arrows move relative to facing without changing it. `Q` and `E` turn facing left or right by 45 degrees in either audio mode and announce the confirmed compass direction without a prefix; `F` announces the current facing. Only HRTF uses facing to rotate audio; standard audio remains north-aligned. The shared renderer rotates source coordinates into the listener frame and smooths their positions over roughly 200 ms, keeping the listener fixed for consistent turning. Co-located sounds remain directly centered throughout a turn.
 - `Shift+4` switches active and future sources immediately and saves the listener's preference in browser storage. Standard mode is the default. Mono centers and downmixes positional sources while preserving the HRTF preference for a return to stereo.
 - `Shift+E` opens effect selection in both standard and HRTF modes.
 - Sustained piano notes and release tails update their source position and transmission as the listener or item moves. The shared world transmission resolver also serves voice, sampled world sounds, radio, and emit audio.
@@ -199,7 +195,7 @@ Core incoming message effects:
 
 - Server enforces item/chat/nickname/voice/admin/World Builder permissions for each packet.
 - Role and permission changes apply live to connected users without reconnect.
-- `voice.send` changes queue a LiveKit participant grant update and are pushed through `auth_permissions`. Both clients mute locally on revocation and request fresh credentials when grants change. Current permissions and the user’s mute setting are reapplied after microphone setup or replacement.
+- `voice.send` changes queue a LiveKit participant grant update and are pushed through `auth_permissions`. The browser mutes locally on revocation and requests fresh credentials when grants change. Current permissions and the user’s mute setting are reapplied after microphone setup or replacement.
 - The server retires a connection's LiveKit identity on logout, ban, account deletion, takeover through password login or an explicit saved-device reconnect and signaling disconnect. A resumed signaling connection receives its own media identity. Media administration runs outside the world gate, with eight operations per batch, a three-second request timeout and bounded retry backoff. Failures and recovery are logged without credentials.
 - Self-hosted LiveKit can accept an earlier JWT until its 15-minute expiry. Changed restrictive grants and retired identities are therefore reconciled every 30 seconds through that expiry, including after an initial participant-not-found result. A stale-token reconnect may pass media before the next reconciliation. Administration outages extend that interval. The retry queue is in memory, so a signaling restart clears the queue and previously issued credentials remain bounded by their expiry. Healthy authorized participants require no periodic administration calls.
 - Successful role creation/deletion triggers a fresh `admin_roles_list` request so menus reflect the server’s current roles.
@@ -269,21 +265,20 @@ An item plugin can return `ItemUseResult.teleport_destination`. Shared server or
 
 The world-audio transition bus tracks its scheduled gain using the audio clock, including when no source is active. Arrival pins this bus to silence before starting the destination fade, so newly loaded radio streams follow the same fade as existing sources.
 
-Door controls send an interaction intent instead of choosing a lock or door operation from a client snapshot. DoorRuntime resolves the operation after side/revision checks. Its private keypad sessions carry opaque IDs used by web and native input. Native keypad audio uses the shared UI sample queue, while door open/close recordings continue through positional world audio. World replacement and disconnect clear temporary PIN input.
+Door controls send an interaction intent instead of choosing a lock or door operation from a client snapshot. DoorRuntime resolves the operation after side/revision checks. Its private keypad sessions carry opaque IDs for correlating browser input. World replacement and disconnect clear temporary PIN input.
 
-Native Windows forms are dispatched after the initiating UI callback returns. The network/audio polling timer remains active while a form is open; no application state borrow spans a nested dialog event loop. Connection changes and world restores invalidate pending world edits and confirmations, so submitting an old form cannot mutate a newly connected or restored world.
+Connection changes and world restores invalidate pending world edits and confirmations, so a stale editor cannot mutate a newly connected or restored world.
 
 Travelator transport uses a server task rather than the render loop. The task and packet-driven walking share platform validation, wall/door collision, canonical position delivery, saved position updates and carried-item synchronization. Automatic transport is separate from held-arrow timing, but both mutate the same confirmed player position. The world mutation gate prevents a belt tick from racing an exclusive checkpoint restore; shutdown and restore drain the task before replacing transient boarding state.
 
 Revision-bound World Builder projections adapt the existing wall, door and ambiance catalogs to live entities. The grid applies geometry changes through the current inspection and checks the displayed revision before an absolute edit or deletion. Permission checks precede inspection, mutations consume their normal world-edit budget, and post-broadcast replies refresh from current canonical state. Door PIN writes continue through DoorRuntime, with hashing and final permission/parent checks before publication.
 
-Piano item use enters a dedicated keyboard mode in web and Windows clients. Shared
-presentation bindings map physical keys to base notes and command IDs. The grid applies the piano's current octave and remembers the accepted pitch until release. Both clients use its pitch map for immediate local synthesis. Held-key ordering and mono fallback use the device clock. Peer and playback packets carry the accepted pitch and instrument settings. The
+Piano item use enters a dedicated keyboard mode in the browser client. Shared
+presentation bindings map physical keys to base notes and command IDs. The grid applies the piano's current octave and remembers the accepted pitch until release. The browser uses its pitch map for immediate local synthesis. Held-key ordering and mono fallback use the device clock. Peer and playback packets carry the accepted pitch and instrument settings. The
 server owns recording, saved playback and bundled demo scheduling. Runtime cleanup
 emits final note-offs even if the item was removed; canonical source removal also
-terminates native voices.
-Travelator authoring uses server-projected fields for both browsers and native
-clients. Draft edits are validated stateless previews; persisted edits include the
+terminates local voices.
+Travelator authoring uses server-projected fields for the browser. Draft edits are validated stateless previews; persisted edits include the
 last opaque revision so concurrent turns cannot reinterpret an endpoint on a new
 axis. Only canonical upserts update the world's travelator collection. Editor
 responses update the active projection and value announcements, using the shared
@@ -301,7 +296,7 @@ session cannot announce, preview, or consume a newer session's pending change.
 Elevator door phases begin on the server before their state and sounds are
 published. Outbound items sample that phase's elapsed and total duration, so a
 listener joining or reconnecting during a phase renders the remaining fade.
-Both clients interpolate locally for continuous playback. Cabin and landing
+The browser interpolates locally for continuous playback. Cabin and landing
 passenger notices are targeted by the server when boarding or leaving succeeds,
 including an exit that falls to a lower platform. Chimes and door recordings
 continue to use the existing server sound packets and direction selection.
@@ -326,7 +321,7 @@ ordinary interaction into remote use. Property editors are separate remote
 sessions and keep their unsaved drafts.
 
 Closures and explicit exits carry the exact session ID, so old messages and late
-native dialog responses cannot close or submit against a reopened view. Close,
+dialog responses cannot close or submit against a reopened view. Close,
 reset, replacement and disconnect clear identity before piano note/recording
 cleanup awaits. Cleanup releases accepted notes even after permission revocation,
 without recursively closing the session when finalizing a recording updates its
@@ -341,7 +336,7 @@ field. The server checks that revision before applying canonical geometry and
 returns fresh controls on rejection. Typed edits and confirmations retain their
 original revision while incoming world packets continue to be processed.
 
-Browser walking follows the same intent path as Windows. Held arrows and WASD
+Browser walking sends server-validated intents. Held arrows and WASD
 encode compass input plus the local facing-relative preference. The server uses
 its current player position and heading after earlier turns and belt pushes,
 validates the step, and tags accepted position packets with the movement cause.

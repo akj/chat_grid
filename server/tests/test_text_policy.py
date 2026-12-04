@@ -1,4 +1,4 @@
-"""Canonical names and compose limits reach both clients from one grid policy."""
+"""Canonical names and compose limits come from the published grid policy."""
 
 import json
 

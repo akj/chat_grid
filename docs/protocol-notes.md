@@ -3,11 +3,11 @@
 Clients check incoming world data for a usable shape. The server validates builder policy, including
 name length, fade distance, lock timeout, and travelator interval increments. Grids can adjust those
 limits while existing clients continue to read their snapshots.
-The `command_menu` request contains `requestId`, `supportedIds` and `localFacts`. The server returns ordered `command_menu_result.actions` with IDs, labels, shortcuts, tooltips and sections. It accepts only local help/history facts, computes permissions and world availability from canonical item, door, builder and presence rules, and filters to the supplied supported semantic IDs. A client supports new server presentation independently of its local keyboard dispatch. An explicitly empty action list stays empty. Both clients correlate the result with the open menu and discard stale replies. Normal command metadata in welcome remains under `uiDefinitions.commandMetadata.mainModeActions`.
+The `command_menu` request contains `requestId`, `supportedIds` and `localFacts`. The server returns ordered `command_menu_result.actions` with IDs, labels, shortcuts, tooltips and sections. It accepts only local help/history facts, computes permissions and world availability from canonical item, door, builder and presence rules, and filters to the supplied supported semantic IDs. A client supports new server presentation independently of its local keyboard dispatch. An explicitly empty action list stays empty. The browser client correlates the result with the open menu and discards stale replies. Normal command metadata in welcome remains under `uiDefinitions.commandMetadata.mainModeActions`.
 
 Shortcut labels describe the existing client bindings. Changing a physical shortcut requires the corresponding client update alongside the server's displayed label. Supported semantic IDs let a server omit actions that an installed client cannot execute.
 
-`welcome.uiDefinitions.commandAccess` maps each normal command ID to `true` or a denial message for this player. An absent ID is unavailable. Shortcuts, native menus, touch controls and palette selections consult the current map before dispatch. `auth_permissions.commandAccess` replaces it on permission changes. A `command_access` packet replaces it after an ownership quota crossing or a world restore. Target-specific commands still resolve their current targets on the grid. The normal Edit and Manage commands use the held items and items on the player's square. The item list can request actions for a particular remote item.
+`welcome.uiDefinitions.commandAccess` maps each normal command ID to `true` or a denial message for this player. An absent ID is unavailable. Shortcuts, touch controls and palette selections consult the current map before dispatch. `auth_permissions.commandAccess` replaces it on permission changes. A `command_access` packet replaces it after an ownership quota crossing or a world restore. Target-specific commands still resolve their current targets on the grid. The normal Edit and Manage commands use the held items and items on the player's square. The item list can request actions for a particular remote item.
 
 Admin user and role list requests can carry a `requestId`. The grid echoes it on both a list reply and a denial so a client can discard replies to a menu the user left or reopened.
 
@@ -15,8 +15,8 @@ Admin user and role list requests can carry a `requestId`. The grid echoes it on
 
 `item_actions` accepts a correlated `requestId`, an optional `itemId`, and `nearby` to select held items and items on the caller's square. The grid replies with `item_actions_result`, containing an `items` map from item ID to ordered action rows with stable `id`, `label` and `tooltip` values. A missing item produces an empty map. A present item with no applicable actions has an empty list.
 
-The web and Windows clients request this projection for item menus and keyboard selection, then refresh the selected item's eligibility when an action is activated. Remote edit, duplication and transfer follow the current grants. Pickup requires proximity. Delete is omitted for a moving elevator or one occupied by any player. Inspection remains available locally. Existing mutation packets validate the live state again when executed, including after a confirmation or target-selection screen.
-Normal-mode chat, private chat and nickname commands use `command_text_request` with a request ID and semantic command ID. Choosing a private recipient from the users list also sends the connection's `targetId`. The grid checks the grant and recipient and returns `command_text_result` with a denial or a prompt containing the title, field label, initial value, maximum length in Unicode code points and submit-button label. Both clients correlate the reply with the current command. Submissions use `chat_submit` or `update_nickname`, which recheck permission at submission. Windows presents the prompt in a standard modal dialog.
+The browser client requests this projection for item menus and keyboard selection, then refreshes the selected item's eligibility when an action is activated. Remote edit, duplication and transfer follow the current grants. Pickup requires proximity. Delete is omitted for a moving elevator or one occupied by any player. Inspection remains available locally. Existing mutation packets validate the live state again when executed, including after a confirmation or target-selection screen.
+Normal-mode chat, private chat and nickname commands use `command_text_request` with a request ID and semantic command ID. Choosing a private recipient from the users list also sends the connection's `targetId`. The grid checks the grant and recipient and returns `command_text_result` with a denial or a prompt containing the title, field label, initial value, maximum length in Unicode code points and submit-button label. The browser client correlates the reply with the current command. Submissions use `chat_submit` or `update_nickname`, which recheck permission at submission.
 
 ## Browser World Builder field sessions
 
@@ -24,13 +24,13 @@ The browser uses `builder_authoring` inspections and revision-bound `set` reques
 
 Wall and ambiance creation start with their create packets. A saved delete sends the revision shown when confirmation opened. The server returns each wall's available door rows, including Add when an edge is available. Door placement uses `builder_authoring`. Door removal identifies the confirmed door revision. PIN entry stays private, confirms the new PIN, and plays digit beeps. The confirmed PIN is sent through the authoring request's `pin` field and is excluded from public field values.
 
-Builder list rows carry the server's `listEntry` summary and help. An inspection supplies the field sections and delete prompt. Both clients present those rows directly.
+Builder list rows carry the server's `listEntry` summary and help. An inspection supplies the field sections and delete prompt. The browser client presents those rows directly.
 
 Admin list and mutation requests carry a `requestId`, echoed on success and denial. Role assignment requests the catalog for the selected account's `userId`. Role changes target `roleId` and deletion also names `replacementRoleId`. Roster mutations use that stable ID so a reopened username cannot inherit an old confirmation. Each manageable role carries its permitted replacements and any edit restriction. Permission toggles send `expectedEnabled` and receive the current value if another editor changed it. A user row includes its display label. Eligible account deletion rows include their named confirmation and ordered choices.
 
 ## Replaced login sessions
 
-`session_replaced` carries the grid's sign-out message. Both clients retire the old connection and clear its world, media and private history. A displaced browser tab leaves the shared HttpOnly cookie available to the winning tab. Pressing Connect can claim the account again using the device's separate reconnect credential.
+`session_replaced` carries the grid's sign-out message. The browser client retires the old connection and clears its world, media and private history. A displaced browser tab leaves the shared HttpOnly cookie available to the winning tab. Pressing Connect can claim the account again using the device's separate reconnect credential.
 
 A successful password login, registration or manual claim returns `auth_result.reconnectToken`. The client keeps it in memory for its grid and sends `auth_reconnect { reconnectToken }` only on a deliberate Connect. The grid atomically consumes and replaces that credential and issues a fresh ordinary session. Explicit logout revokes the current device's credential. The next login requires the password with the username prefilled. The browser opens deliberate credential submissions with `?auth=credentials`. Background retries use the ordinary cookie or session token and cannot displace an active connection.
 
@@ -73,7 +73,7 @@ This is a behavior guide for packet semantics beyond raw schemas.
 - `teleport_to` sends `targetKind` (`user` or `item`) and `targetId`, with optional `requestId`. The server resolves a target snapshot, selects a permitted landing, and owns timing. Users can be on another elevation. Item targets use the nearest teleportable platform cell in their occupied footprint at the actor's elevation; elevator targets are eligible only at configured stops, and sparse footprints never include gaps. The actor must leave an elevator first. Travel uses 3D distance at 20 squares per second, capped at three seconds.
 - Deploy the matching client and server together through the normal deploy scripts for this protocol update. Reload older cached browser clients. `teleport_complete` is now a server-to-client landing cue.
 - `update_nickname`: nickname change request (server enforces uniqueness).
-- `welcome.serverInfo.capabilities` optionally advertises supported intent packets, currently `chat_submit` and `move`. Native chat submission requires the advertised capability before transmitting compose text.
+- `welcome.serverInfo.capabilities` optionally advertises supported intent packets, currently `chat_submit` and `move`. Chat submission requires the advertised capability before transmitting compose text.
 - `chat_submit` carries a unique `requestId` and raw compose `message`. The server parses `/msg` and the apostrophe alias, quoted names and escapes, validates the 500-character body, resolves full nicknames using the shared canonical name key, and delivers in one operation. `privateOnly: true` supports the apostrophe compose shortcut. `targetId` sends literal text to the connection selected in the user menu. Public slash commands retain their existing server behavior.
 - `ping`: latency measurement.
 - `item_add`, `item_pickup`, `item_drop`, `item_delete`, `item_use`, `item_update`: item actions.
@@ -101,7 +101,7 @@ This is a behavior guide for packet semantics beyond raw schemas.
 - `auth_result` supplies the login outcome and its user-facing message. On a failed resume, `clearResumeHint: true` tells the client to forget that credential locally. Other denials preserve the resume hint. Browser tabs leave the shared login cookie intact on a failed resume.
 - `auth_permissions`: server-pushed live role/permission refresh for current session.
 - `admin_roles_list` supplies the labels and help for Add role and replacement-role selection in `roleActions`. Each role includes its Delete action label, tooltip, and an `unavailableMessage` when protected. Both menus keep the row visible and read that reason on activation.
-- `welcome.uiDefinitions.userActions` and `auth_permissions.userActions` carry the ordered user Actions rows with stable IDs, labels and tooltips. The grid includes private messaging for listeners with chat permission. Both clients select the mute or unmute row from the listener's device preference and bind actions to the selected connection ID. Teleport uses the same grid operation as Enter in the user list.
+- `welcome.uiDefinitions.userActions` and `auth_permissions.userActions` carry the ordered user Actions rows with stable IDs, labels and tooltips. The grid includes private messaging for listeners with chat permission. The browser client selects the mute or unmute row from the listener's device preference and binds actions to the selected connection ID. Teleport uses the same grid operation as Enter in the user list.
 - `admin_users_list`: user list response payload, including `online` and the
   server-owned `lastSeenAt` Unix timestamp in milliseconds.
 - `admin_action_result`: structured result for user-list authorization and admin actions.
@@ -119,7 +119,7 @@ This is a behavior guide for packet semantics beyond raw schemas.
 - `teleport_target_result` reports acceptance or an error for one list intent. A successful reply adds no status announcement. `teleport_transition` then drives the actor's presentation. `style: "fade"` retains item teleporters' 2000 ms fade and midpoint move. `style: "travel"` carries the frozen `origin`, destination, total `durationMs`, and start/arrive/complete phases for list animation. The actor relocates at the end of list travel. The web client animates its listener and plays its existing loop and landing cues, sending no intermediate coordinates or completion packet. Before arrival the server rechecks source support, target eligibility and destination platform permission. A moving target keeps its requested snapshot location. Cancellation carries an error message and the actor's current authoritative endpoint. The complete phase can carry the canonical landing announcement.
 
 - `chat_submit_result` acknowledges one draft by `requestId` with `ok`, `message`, `private` and `action`. The client retains a failed draft, ignores stale acknowledgements and closes the current compose view only after success. Acknowledgements add no chat-history echo.
-- The grid supplies `worldConfig.chatDeliveryPolicy` in the welcome packet. Both clients wait `acknowledgementTimeoutMs` (currently 10 seconds) before showing `acknowledgementTimeoutMessage` for the pending draft. The draft stays available for manual retry. Check chat history first because delivery may have succeeded.
+- The grid supplies `worldConfig.chatDeliveryPolicy` in the welcome packet. The browser client waits `acknowledgementTimeoutMs` (currently 10 seconds) before showing `acknowledgementTimeoutMessage` for the pending draft. The draft stays available for manual retry. Check chat history first because delivery may have succeeded.
 - `chat_message`: system and user chat stream.
 - `private_message` carries `direction`, `peerNickname` and `message`. Only the recipient gets the incoming copy. The sender gets an outgoing copy after the recipient's socket write succeeds, or a private error if delivery fails.
 - `pong`: ping response.
@@ -188,7 +188,7 @@ This is a behavior guide for packet semantics beyond raw schemas.
 - `welcome.platforms` and `world_restored.platforms` carry the complete set of walkable rectangles. Records have a stable `id`, `name`, signed inclusive `startX`, `startY`, `endX`, `endY`, and one elevation `z`. The server sends `platform_upsert` and `platform_remove` for live changes.
 - `welcome.travelators` and `world_restored.travelators` contain each belt's `id`, `name`, ordered inclusive `startX/Y` and `endX/Y`, and `floorZ`. Builders submit drafts and edit saved fields through `travelator_authoring`. Deleting a saved belt uses `travelator_delete` with its observed revision. The server broadcasts `travelator_upsert` and `travelator_remove`.
 - `move` requests one walking step with signed `dx` and `dy` in -1..1. With `relativeToFacing: true`, the server rotates that input by the current canonical heading. Otherwise input is compass-aligned. Each packet starts from the current server position and retains its elevation. The existing platform, wall, elevator, teleport, and walking-budget checks apply. The caller receives `update_position` for both accepted steps and corrections; accepted steps are also broadcast to peers. Zero input is a no-op. The grid sends the wall impact or crossing sound to the mover and observers. `update_position` travels only from the server to clients.
-- Both clients send relative `move` intents for walking. The server advances travelators on their own cadence.
+- The browser client sends relative `move` intents for walking. The server advances travelators on their own cadence.
 - A belt-driven `update_position` includes `travelatorId`. The server checks the belt beneath the rider, the one-square move towards the exit, the belt cadence and ordinary passage rules. Walking uses its own movement budget.
 - A travelator's `secondsPerSquare` field sets its movement interval. The speed field accepts 0.05 through 1.00 in 0.01-second steps. Older saved records and new belts use 0.10 by default.
 - Platforms include `footstepSet`, defaulting to `default` for existing worlds and checkpoints. `welcome.worldConfig.footstepSets` publishes installed set IDs, titles and sample URLs discovered from `client/public/sounds/steps/<set>/`. Platform add/update accepts an installed ID. An unavailable saved choice remains editable and uses the grid's default footsteps until its assets are installed again. If the sound index contains no default samples, the grid sends the bundled default recording.
@@ -241,7 +241,7 @@ This is a behavior guide for packet semantics beyond raw schemas.
 - Server applies auth hardening before accepting login/register/resume:
   - login/register PBKDF2 work runs off the event loop in bounded worker concurrency
   - Authentication failures are limited to 8 per identity at an IP and 20 in total at that IP in a 30-second window. Separate accounts may be online at the same address. Successful sign-ins do not consume these budgets.
-  - Authentication logs and throttling use the same client address. Native loopback proxies can forward the nearest client address. For a public Compose installation, configure the upstream proxy as described in the [Docker guide](../deploy/docker/README.md#client-addresses-behind-a-host-proxy).
+  - Authentication logs and throttling use the same client address. Loopback proxies can forward the nearest client address. For a public Compose installation, configure the upstream proxy as described in the [Docker guide](../deploy/docker/README.md#client-addresses-behind-a-host-proxy).
   - auth failures include small randomized response jitter to reduce high-resolution probing
 - Server rate-limits each connection in fixed windows configured under `[rate_limits]`:
   - Public, private and command submissions use `chat_submit` with a shared quota of 5 per 5 seconds by default, including chat commands. When the quota is exhausted, only the sender receives the rate-limit message.
@@ -295,7 +295,7 @@ Live piano note and recording requests identify the active `sessionId`. A key or
 
 ### Manual world checkpoints
 
-The grid sends `checkpointUi` at welcome, on permission changes and in checkpoint results. Both clients render its ordered operations, field metadata, confirmation choices and help. A client sends `checkpoint_action` with `capture`, `list`, `preview`, or `restore`. The server checks the caller's permissions and returns a private `checkpoint_result`. Listings and previews expose summary counts and warnings. Restore requires both view and restore permissions, the checkpoint ID, and the world revision from preview. The server rejects a stale comparison and returns a refreshed preview.
+The grid sends `checkpointUi` at welcome, on permission changes and in checkpoint results. The browser client renders its ordered operations, field metadata, confirmation choices and help. A client sends `checkpoint_action` with `capture`, `list`, `preview`, or `restore`. The server checks the caller's permissions and returns a private `checkpoint_result`. Listings and previews expose summary counts and warnings. Restore requires both view and restore permissions, the checkpoint ID, and the world revision from preview. The server rejects a stale comparison and returns a refreshed preview.
 
 After durable publication, `world_restored` replaces each connected client's items, structures (including doors), ambiances, and regions using the public welcome representation. Position updates reconcile affected players. Door PIN verification data and recorded song data stay server-side.
 
@@ -307,7 +307,7 @@ Door activation uses `door_action` with `action: "interact"` and optional `manua
 
 Wall, ambiance and region authoring packets echo an optional `requestId` in their action result, including permission and validation failures. Editors match the result to the originating editor session and entity. Concurrent arrow input remains ordered; a newer canonical result retires older previews, while an earlier rejection preserves newer input. The server publishes the complete canonical entity before a successful result.
 
-`builderCatalog.wall.type.options` and `builderCatalog.ambiance.type.options` come from this grid's configured wall presets and discovered ambiance sounds. The ordered field rows provide the labels, property help, limits and controls shared by web and native editors.
+`builderCatalog.wall.type.options` and `builderCatalog.ambiance.type.options` come from this grid's configured wall presets and discovered ambiance sounds. The ordered field rows provide the labels, property help, limits and controls used by the browser editor.
 
 ### Server-owned travelator movement
 
@@ -356,7 +356,7 @@ Wall endpoint and slide fields use absolute coordinates. The server owns the axi
 
 A wall inspection also returns `placement`, sourced from the door catalog, describing the absolute coordinate for a new door along that wall. To add it, send `kind: "door"`, `action: "create"`, `parentId`, the wall's `expectedRevision`, and the chosen scalar position as `value`. The server resolves the offset and validates both walkable sides. If creation is rejected, inspect the wall again before retrying a retained typed position.
 
-Door fields hide keypad-only controls until keypad mode is enabled. `field: "pin"` carries the confirmed PIN in the dedicated private `pin` field, never in `value`; `field: "clearPin"` removes it. Projections expose only `hasPin`, never a PIN or verifier. PIN writes reuse the existing policy, hashing, permission/revision recheck, keypad-session cleanup and lock defaults. Malformed builder packets receive secret-safe diagnostics. Both clients read labels, help, limits and option IDs from the same door catalog, and only open private PIN confirmation when the server requests it.
+Door fields hide keypad-only controls until keypad mode is enabled. `field: "pin"` carries the confirmed PIN in the dedicated private `pin` field, never in `value`; `field: "clearPin"` removes it. Projections expose only `hasPin`, never a PIN or verifier. PIN writes reuse the existing policy, hashing, permission/revision recheck, keypad-session cleanup and lock defaults. Malformed builder packets receive secret-safe diagnostics. The browser client reads labels, help, limits and option IDs from the same door catalog, and opens private PIN confirmation when the server requests it.
 
 Door names are trimmed and must remain nonblank in DoorRuntime for every editing route, matching the existing browser rule.
 
@@ -370,7 +370,7 @@ item's `songId` or durable recorded song. The server Docker image includes this
 shared resource. Deploy the matching browser and server together.
 
 Demo and saved playback are rejected during recording or paused recording. The
-shared browser/native keyboard definition supplies the same command availability
+shared piano keyboard definition supplies the same command availability
 hints. Entering a piano returns the actual recording/playback state. Demo stop is
 restricted to the actor who started that run and remains available after movement
 or a permission change. Exiting piano mode stops only that actor's demo; C retains
@@ -381,11 +381,11 @@ so delayed cleanup cannot release the replacement run's same-named notes.
 Live keys are tracked by actor, item and key identity. Accepted note releases are
 not subject to placement, permission or note-rate restrictions, preventing stuck
 notes after forced movement. New recording/playback/demo runs consume the existing
-piano rate budget; cleanup actions remain available. Browser and native clients
+piano rate budget; cleanup actions remain available. The browser client
 release held notes on focus loss and exit and preserve the MIDI captured at key
 press even if the octave subsequently changes.
 An installed client skips editable item fields whose optional control type it does not recognize. Known controls and required world state retain their normal validation.
-World Builder categories are ordered by the server in `uiDefinitions.builderCatalog.root`. Each row has a stable ID, label and tooltip. A live role change replaces the rows using `auth_permissions.builderMenu`. Each client opens supported categories through its native controls. The server rechecks permissions for every builder mutation.
+World Builder categories are ordered by the server in `uiDefinitions.builderCatalog.root`. Each row has a stable ID, label and tooltip. A live role change replaces the rows using `auth_permissions.builderMenu`. Each client opens supported categories through its browser controls. The server rechecks permissions for every builder mutation.
 
 
 ### Elevator acoustic phases and passengers
@@ -397,7 +397,7 @@ identifies its direction, `elapsedMs` is sampled when the snapshot is built, and
 representation in item upserts and full world snapshots, including reconnects.
 Clients advance the sampled elapsed time on their local monotonic clock and
 interpolate transmission from zero to one while opening or one to zero while
-closing. Repeated local audio updates preserve that clock. Both clients receive
+closing. Repeated local audio updates preserve that clock. The browser client receives
 the door fade duration from the server. A fully open door transmits fully and a
 closed or moving cabin remains isolated.
 
@@ -439,16 +439,16 @@ announces the accepted field value. If moving a corner swaps the endpoints of
 that axis, the server supplies the resulting range for the announcement.
 
 Public platform, region, wall, ambiance and travelator records include a
-server-generated `sortKey`. Both clients use it for builder lists, including live
+server-generated `sortKey`. The browser client uses it for builder lists, including live
 renames and elevation changes. It is excluded from saved world data and revisions.
 Platform creation begins with a correlated `platform_new` request. Its
 `platform_action_result` supplies the server-positioned `draft` and ordered
-`fields`. The clients edit that draft through the shared controls and submit
+`fields`. The browser client edits that draft through the shared controls and submits
 `platform_add` for complete server validation. Region creation keeps the
 existing one-square placement behavior.
 Public item snapshots carry ordered `inspectFields` and `editorFields` with current values and their display text. Editor snapshots supply current field visibility and values. The welcome catalog supplies control metadata. A write must select one projected field. To edit, send `item_update.fieldEdit` with a field and operation. Absolute `set` requests include the observed item version and a value. Relative `next`, `previous`, `pageUp`, and `pageDown` operations adjust the current authoritative value. The server checks edit permission, field visibility and validation again when applying the change.
 
-Both clients send walking as `move` intents without predicting coordinates or
+The browser client sends walking as `move` intents without predicting coordinates or
 rotating against a locally cached heading. Accepted presence updates include
 `movement: "walk" | "travelator"` only when the server actually changes placement
 through its walking/belt path. Rejections, unchanged placement, elevator travel,
@@ -460,14 +460,13 @@ presentation. Wall and platform-edge contact sounds come from the server. Held
 contact repeats are suppressed until the contact changes, movement succeeds, or
 input pauses for more than two walking ticks.
 Wall inspection supplies available absolute door positions in `placement.options`.
-Both clients submit door creation through `builder_authoring` with the inspected
+The browser client submits door creation through `builder_authoring` with the inspected
 parent wall revision. The server checks current wall and platform support again.
 An unsupported optional builder control is skipped before its value is decoded.
 Supported controls and required world state retain their ordinary validation.
 The welcome `worldConfig.textPolicy` supplies nickname, message-body and raw
-compose limits to both clients. Lengths count Unicode code points. Browser typing,
-paste and mobile input preserve supplementary characters at these limits; native
-UTF-16 controls reserve twice the limit so every valid code point can be entered.
+compose limits to the browser client. Lengths count Unicode code points. Browser typing,
+paste and mobile input preserve supplementary characters at these limits.
 The server checks submitted content and reports rejections through the existing
 nickname/chat result packets. Public and private bodies remain limited to 500
 code points independently of command prefixes or quoted recipients.

@@ -1,4 +1,4 @@
-"""Read the demo resource shared with browser and native piano presentation."""
+"""Read the piano demo resource shared with the web app."""
 
 import json
 from functools import lru_cache

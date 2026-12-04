@@ -24,7 +24,7 @@ This is behavior-focused documentation for item types and their defaults.
 
 ## Shared Item Behavior
 
-The grid chooses inspection rows, editable fields and available actions for each item instance. Both clients use the returned order and display values. A map selection asks the grid which items occupy the selected cell, including overlapping items and multi-cell footprints.
+The grid chooses inspection rows, editable fields and available actions for each item instance. The browser client uses the returned order and display values. A map selection asks the grid which items occupy the selected cell, including overlapping items and multi-cell footprints.
 
 - Items are server-authoritative.
 - A user may carry up to `items.max_carried_items` items (default `2`, positive integer in server config). Pickup permissions still apply; reaching the limit rejects further pickups without changing held items.
@@ -270,7 +270,7 @@ The server supplies each player's available piano actions and settings shortcuts
 
 ## `elevator`
 
-The server projects the destination selector from the current car state. Both clients use its stop ordering, labels, direction descriptions and automatic opening decision, then submit the selected height for validation.
+The server projects the destination selector from the current car state. The browser client uses its stop ordering, labels, direction descriptions and automatic opening decision, then submits the selected height for validation.
 
 ### Defaults
 
