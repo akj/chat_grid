@@ -1,7 +1,6 @@
 //! Shared grid command metadata and one native semantic action dispatcher.
 use super::{App, ItemPurpose, Screen, browser, dialogs, epoch_millis};
 use serde_json::json;
-use wxdragon::WxWidget;
 use wxdragon::prelude::{WXK_ESCAPE, WXK_F10, WXK_MENU, WXK_RETURN, WXK_WINDOWS_MENU};
 
 pub(super) fn resolve(code: i32, letter: char, shift: bool) -> Option<&'static str> {
@@ -72,6 +71,9 @@ impl App {
         }
         match command {
             "chooseElevatorFloor" => self.choose_floor(),
+            "editNickname" | "openChat" | "openPrivateChat" => {
+                self.request_command_text(command, None)
+            }
             "openEffectSelect" => self.open_screen(Screen::VoiceEffects),
             "effectValueUp" | "effectValueDown" => {
                 let mut effect = self.input.effect();
@@ -170,21 +172,6 @@ impl App {
                 }
             }
             "speakUsers" => self.request_readout("people"),
-            "editNickname" => {
-                if let Some(player) = &self.state.player {
-                    self.request_dialog(dialogs::Request::Text {
-                        title: "Nickname".into(),
-                        label: "Nickname".into(),
-                        initial: player.nickname.clone(),
-                        maximum: chatgrid::chat::text_control_limit(
-                            &self.state,
-                            "nicknameInputMaxLength",
-                        ),
-                        controls: None,
-                        action: dialogs::TextAction::Nickname,
-                    });
-                }
-            }
             "turnLeft" | "turnRight" => {
                 if let Some(session) = &self.session
                     && let Err(error) = session.turn(if command == "turnLeft" {
@@ -195,22 +182,6 @@ impl App {
                 {
                     self.say(&error, true);
                 }
-            }
-            "openChat" | "openPrivateChat" => {
-                self.chat_composer.reset();
-                self.chat_target = None;
-                self.chat.set_max_length(chatgrid::chat::text_control_limit(
-                    &self.state,
-                    "composeMaxLength",
-                ));
-                self.chat.set_name("Chat");
-                self.chat.change_value(if command == "openPrivateChat" {
-                    "/msg "
-                } else {
-                    ""
-                });
-                self.chat.set_focus();
-                self.chat.set_insertion_point_end();
             }
             "openHelp" => self.show_help(crate::resources::HelpDocument::Commands),
             "escape" => {
@@ -227,6 +198,143 @@ impl App {
         if let Some(cue) = command_cue(command, self.preferences.master_gain) {
             self.ui_cue(cue);
         }
+    }
+}
+
+pub(super) struct RetryText {
+    pub action: dialogs::TextAction,
+    pub draft: String,
+    pub generation: u64,
+    pub failed: bool,
+}
+
+impl App {
+    pub(super) fn reset_command_text(&mut self) {
+        self.chat_composer.reset();
+        self.command_text_request = None;
+        self.command_text_retry = None;
+    }
+
+    pub(super) fn retry_command_text(&mut self) {
+        if self
+            .command_text_retry
+            .as_ref()
+            .is_some_and(|retry| retry.generation != self.world_generation)
+        {
+            self.reset_command_text();
+            return;
+        }
+        if self.dialog_active
+            || self.command_text_request.is_some()
+            || !self
+                .command_text_retry
+                .as_ref()
+                .is_some_and(|retry| retry.failed)
+        {
+            return;
+        }
+        let retry = self
+            .command_text_retry
+            .take()
+            .expect("failed command draft");
+        let dialogs::TextAction::CommandText {
+            title,
+            label,
+            maximum,
+            ..
+        } = &retry.action
+        else {
+            return;
+        };
+        self.request_dialog(dialogs::Request::Text {
+            title: title.clone(),
+            label: label.clone(),
+            maximum: *maximum,
+            initial: retry.draft,
+            controls: None,
+            action: retry.action,
+        });
+    }
+
+    pub(super) fn request_command_text(&mut self, command_id: &str, target_id: Option<&str>) {
+        if !browser::server_supports(&self.state, "command_text_request") {
+            self.say("This grid needs an update to support text commands.", true);
+            return;
+        }
+        let request_id = self.next_request_id("command-text");
+        self.command_text_request = Some(PendingText {
+            id: request_id.clone(),
+            command_id: command_id.into(),
+            generation: self.world_generation,
+            target_id: target_id.map(str::to_owned),
+            screen: self.screen.clone(),
+        });
+        let mut packet = json!({
+            "type": "command_text_request",
+            "requestId": request_id,
+            "commandId": command_id,
+        });
+        if let Some(target_id) = target_id {
+            packet["targetId"] = json!(target_id);
+        }
+        if !self.send(packet) {
+            self.command_text_request = None;
+            self.say("The text prompt could not be requested.", true);
+        }
+    }
+
+    pub(super) fn command_text_result(&mut self, packet: &serde_json::Value) {
+        let Some(command_id) = packet["commandId"].as_str() else {
+            return;
+        };
+        let Some(pending) = self.command_text_request.as_ref() else {
+            return;
+        };
+        if packet["requestId"] != pending.id
+            || command_id != pending.command_id
+            || pending.generation != self.world_generation
+            || self.screen != pending.screen
+        {
+            return;
+        }
+        let target_id = self
+            .command_text_request
+            .take()
+            .and_then(|pending| pending.target_id);
+        if packet["ok"] != true {
+            if let Some(message) = packet["message"].as_str() {
+                self.say(message, true);
+            }
+            return;
+        }
+        let prompt = &packet["prompt"];
+        let (Some(title), Some(label), Some(initial), Some(maximum), Some(submit_label)) = (
+            prompt["title"].as_str(),
+            prompt["label"].as_str(),
+            prompt["initial"].as_str(),
+            prompt["maxLength"]
+                .as_u64()
+                .and_then(|n| usize::try_from(n).ok()),
+            prompt["submitLabel"].as_str(),
+        ) else {
+            self.say("The grid sent an incomplete text prompt.", true);
+            return;
+        };
+        self.request_dialog(dialogs::Request::Text {
+            title: title.into(),
+            label: label.into(),
+            initial: initial.into(),
+            maximum,
+            controls: None,
+            action: dialogs::TextAction::CommandText {
+                command_id: command_id.into(),
+                title: title.into(),
+                label: label.into(),
+                maximum,
+                submit_label: submit_label.into(),
+                target_id,
+            },
+        });
     }
 }
 
@@ -287,7 +395,7 @@ impl App {
     }
 }
 
-fn catalog() -> &'static [String] {
+pub(super) fn catalog() -> &'static [String] {
     static CATALOG: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
     CATALOG.get_or_init(|| {
         serde_json::from_str(include_str!("../../../client/src/input/mainCommands.json"))
@@ -295,9 +403,21 @@ fn catalog() -> &'static [String] {
     })
 }
 
+pub(super) fn supported(command: &str) -> bool {
+    catalog().iter().any(|id| id == command)
+}
+
 pub(super) struct PendingMenu {
     id: String,
     generation: u64,
+}
+
+pub(super) struct PendingText {
+    pub id: String,
+    pub command_id: String,
+    pub generation: u64,
+    pub target_id: Option<String>,
+    pub screen: Screen,
 }
 
 impl App {

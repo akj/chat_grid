@@ -8,6 +8,7 @@ from app.models import (
     CommandAccessPacket,
     CommandMenuRequestPacket,
     CommandMenuResultPacket,
+    CommandTextResultPacket,
     ItemActionResultPacket,
     WallDoor,
     WorldRestoredPacket,
@@ -22,6 +23,51 @@ def request(ids=None, **facts):
         supportedIds=ids if ids is not None else [row["id"] for row in COMMANDS],
         localFacts=facts,
     )
+
+
+async def test_text_editors_use_live_grants_and_recheck_the_submitted_edit(world):
+    actor = world.join("Editor", permissions={"profile.update_nickname", "chat.send"})
+
+    async def prompt(command, **target):
+        await world.server._handle_message(
+            actor,
+            json.dumps(
+                {
+                    "type": "command_text_request",
+                    "commandId": command,
+                    "requestId": "prompt-test",
+                    **target,
+                }
+            ),
+        )
+        return world.transport.last_packet_of_type(actor, CommandTextResultPacket)
+
+    for command in ("openChat", "openPrivateChat", "editNickname"):
+        result = await prompt(command)
+        assert result.ok and result.prompt
+        assert result.commandId == command and result.requestId == "prompt-test"
+        assert result.prompt.initial == (
+            actor.nickname if command == "editNickname" else ""
+        )
+        assert result.prompt.maxLength > 0
+    peer = world.join("Recipient")
+    direct = await prompt("openPrivateChat", targetId=peer.id)
+    assert (
+        direct.prompt and direct.prompt.title == f"Private message to {peer.nickname}"
+    )
+    assert direct.prompt.maxLength < result.prompt.maxLength
+    peer.world_ready = False
+    closed = await prompt("openPrivateChat", targetId=peer.id)
+    assert not closed.ok and closed.prompt is None
+    previous = actor.nickname
+    actor.permissions.clear()
+    await world.server._handle_message(
+        actor, json.dumps({"type": "update_nickname", "nickname": "stale"})
+    )
+    assert actor.nickname == previous
+    result = await prompt("editNickname")
+    assert not result.ok and result.prompt is None
+    assert result.message == command_access(world.server, actor)["editNickname"]
 
 
 def ids(world, actor, **facts):

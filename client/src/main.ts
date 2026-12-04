@@ -35,6 +35,7 @@ import {
 } from './input/textInput';
 import { formatCommandMenuLabel, type CommandDescriptor, type ModeInput } from './input/commandTypes';
 import { createMainCommandMenu, runGridCommand, type MainPaletteCommand } from './input/mainModeCommands';
+import { createCommandText, type CommandPrompt } from './input/commandText';
 import { resolveMainModeCommand, type MainModeCommand } from './input/mainCommandRouter';
 import { dispatchModeInput } from './input/modeDispatcher';
 import { handleListControlKey, handleMenuRowKey, restoreMenuRowIndex } from './input/listController';
@@ -54,7 +55,7 @@ import { createElevatorControls } from './items/types/elevator/controls';
 import { createConfirmationController } from './input/confirmationController';
 import { formatSteppedNumber, snapNumberToStep } from './input/numeric';
 import { adjustPropertyValue, applyNumericPropertyKey, announcePropertyValue } from './input/propertyControls';
-import { type IncomingMessage, type OutgoingMessage } from './network/protocol';
+import { type IncomingMessage, type OutgoingMessage, type TextCommand } from './network/protocol';
 import { createOnMessageHandler } from './network/messageHandlers';
 import { SignalingClient } from './network/signalingClient';
 import { nextHeartbeatState } from './network/reconnectPolicy';
@@ -336,7 +337,7 @@ let outputMode = settings.loadOutputMode();
 let activeGridName = DEFAULT_GRID_NAME;
 const messageBuffer: string[] = [];
 let messageCursor = -1;
-let privateChatTarget: { id: string; nickname: string } | null = null;
+let privateChatTarget: string | null = null;
 let privateNicknameCompose = false;
 const acousticZoneRuntime = new AcousticZoneRuntime();
 let audioLayers: AudioLayerState = {
@@ -439,6 +440,23 @@ let commandPaletteReturnMode: GameMode = 'normal';
 let commandPalettePeerId: string | undefined;
 let mainCommandRows: Array<CommandDescriptor<MainPaletteCommand>> = [];
 const mainCommandMenu = createMainCommandMenu(packet => signaling.send(packet));
+let activeCommandPrompt: CommandPrompt | null = null;
+const commandText = createCommandText(packet => signaling.send(packet), (id, prompt, targetId) => {
+  if (state.mode !== (targetId ? 'listUsers' : 'normal')) return;
+  if (id === 'editNickname') {
+    state.mode = 'nickname';
+    replaceTextOnNextType = true;
+    updateStatus(`${prompt.label}: ${prompt.initial}`);
+    audio.sfxUiBlip();
+  } else {
+    startChat(prompt.title === prompt.label ? prompt.title : `${prompt.title}. ${prompt.label}`);
+    privateChatTarget = targetId ?? null;
+    privateNicknameCompose = id === 'openPrivateChat' && !targetId;
+  }
+  activeCommandPrompt = prompt;
+  state.nicknameInput = prompt.initial;
+  state.cursorPos = prompt.initial.length;
+}, reason => { updateStatus(reason); audio.sfxUiCancel(); });
 
 function requestNormalCommands(ready: () => void): boolean {
   const owner = state.player.id;
@@ -1311,6 +1329,7 @@ function textInputMaxLengthForMode(mode: typeof state.mode): number | null {
   const itemTextEntry = itemBehaviorRegistry.getTextEntry();
   if (itemTextEntry && mode === state.mode) return itemTextEntry.maxLength;
   if (mode === 'doorSettingsEdit' && !doorControls.isSecretSettingsEdit()) return doorControls.getSettingsTextEntry()?.maxLength ?? null;
+  if ((mode === 'nickname' || mode === 'chat') && activeCommandPrompt) return activeCommandPrompt.maxLength;
   if (mode === 'nickname') return state.textPolicy?.nicknameInputMaxLength ?? 0;
   if (mode === 'chat') return (privateChatTarget ? state.textPolicy?.messageMaxLength : state.textPolicy?.composeMaxLength) ?? 0;
   if (mode === 'itemPropertyEdit') {
@@ -1752,6 +1771,8 @@ function disconnect(terminalReason?: string): void {
   state.commandAccess = undefined;
   state.serverCapabilities = [];
   mainCommandMenu.cancel();
+  commandText.cancel();
+  activeCommandPrompt = null;
   mainCommandRows = [];
   chatSubmission.reset();
   itemActionRequests.reset();
@@ -1892,11 +1913,14 @@ const onAppMessage = createOnMessageHandler({
   handleItemHandTargets,
   handleItemActions: itemActionRequests.handle,
   handleCommandMenu: mainCommandMenu.result,
+  handleCommandText: commandText.result,
   handleDoorResult: doorControls.result,
   handleCheckpointResult: (message) => worldBuilderController.handleCheckpointResult(message),
   handleElevatorStatus: (message) => elevatorControls.handleStatus(message),
   handlePeerTeleport: () => {},
   handleWorldRestored: () => {
+    commandText.cancel();
+    activeCommandPrompt = null;
     travelatorPresentation.cleanup();
     peerTravelatorAudio.cleanup();
     itemPropertyEditor.reset();
@@ -2028,15 +2052,6 @@ function getUsableInteractionItems(secondary = false): WorldItem[] {
   }
   return getCurrentInteractionItems().filter(item => itemActionRequests.get(item.id).some(action =>
     action.id === (secondary ? 'secondary_use' : 'use')));
-}
-
-function openNicknameEditor(): void {
-  state.mode = 'nickname';
-  state.nicknameInput = state.player.nickname;
-  state.cursorPos = state.player.nickname.length;
-  replaceTextOnNextType = true;
-  updateStatus(`Nickname edit: ${state.nicknameInput}`);
-  audio.sfxUiBlip();
 }
 
 function toggleOutputModeCommand(): void {
@@ -2336,6 +2351,7 @@ function openHelpCommand(): void {
 }
 
 function startChat(label: string): void {
+  activeCommandPrompt = null;
   chatSubmission.reset();
   privateChatTarget = null;
   privateNicknameCompose = false;
@@ -2347,18 +2363,17 @@ function startChat(label: string): void {
   audio.sfxUiBlip();
 }
 
-function openChatCommand(): void {
-  startChat('Chat.');
-}
-
-function openPrivateChatCommand(): void {
-  startChat('Private message. Enter the full nickname, then your message.');
-  privateNicknameCompose = true;
-}
-
 function openPrivateChat(peer: PeerState): void {
-  startChat(`Private message to ${peer.nickname}.`);
-  privateChatTarget = { id: peer.id, nickname: peer.nickname };
+  requestTextCommand('openPrivateChat', peer.id);
+}
+
+function requestTextCommand(id: TextCommand, targetId?: string): void {
+  if (!state.serverCapabilities.includes('command_text_request')) {
+    updateStatus('This grid needs an update to support text commands.');
+    audio.sfxUiCancel();
+    return;
+  }
+  commandText.open(id, targetId);
 }
 
 function escapeCommand(): void {
@@ -2373,7 +2388,7 @@ function escapeCommand(): void {
 }
 
 const mainModeCommandHandlers: Record<MainModeCommand, () => void> = {
-  editNickname: openNicknameEditor,
+  editNickname: () => requestTextCommand('editNickname'),
   toggleMute,
   toggleOutputMode: toggleOutputModeCommand,
   toggleHrtf: toggleHrtfCommand,
@@ -2408,8 +2423,8 @@ const mainModeCommandHandlers: Record<MainModeCommand, () => void> = {
   locateNearestUser: () => signaling.send({ type: 'locate', kind: 'user' }),
   listUsers: listUsersCommand,
   openHelp: openHelpCommand,
-  openChat: openChatCommand,
-  openPrivateChat: openPrivateChatCommand,
+  openChat: () => requestTextCommand('openChat'),
+  openPrivateChat: () => requestTextCommand('openPrivateChat'),
   openAdminMenu: openAdminMenuCommand,
   openWorldBuilder: openWorldBuilderCommand,
   chatPrev: () => navigateChatBuffer('prev'),
@@ -2440,6 +2455,7 @@ function itemContextActions(itemId: string) {
 }
 
 function openItemContext(itemId: string): void {
+  commandText.cancel();
   mainCommandMenu.cancel();
   itemActionRequests.request(itemId, false, () => {
     const commands = itemContextActions(itemId);
@@ -2498,6 +2514,7 @@ function refreshCommandPalette(): void {
 }
 
 function openCommandPalette(): void {
+  commandText.cancel();
   if (state.mode === 'listItems') { openItemContext(state.sortedItemIds[state.itemListIndex]); return; }
   const sourceMode = state.mode;
   if (sourceMode === 'commandPalette') {
@@ -2538,6 +2555,7 @@ function executeCommandPaletteSelection(): void {
 
 /** Handles command-mode keybindings while in main gameplay mode. */
 function executeGridCommand(command: MainPaletteCommand): void {
+  commandText.cancel();
   runGridCommand(state.commandAccess, command,
     command === 'chooseElevatorFloor' ? elevatorControls.open : mainModeCommandHandlers[command],
     reason => { updateStatus(reason); audio.sfxUiCancel(); },
@@ -2640,7 +2658,7 @@ function handleChatModeInput(code: string, key: string, ctrlKey: boolean): void 
     const rawMessage = state.nicknameInput;
     if (rawMessage.trim().length > 0 || privateChatTarget || privateNicknameCompose) {
       chatSubmission.begin(rawMessage, {
-        ...(privateChatTarget ? { targetId: privateChatTarget.id } : {}),
+        ...(privateChatTarget ? { targetId: privateChatTarget } : {}),
         ...(privateNicknameCompose ? { privateOnly: true } : {}),
       });
     } else {
@@ -3092,11 +3110,11 @@ function getMobileTextEntry(): MobileTextEntry | null {
   const maxLength = textInputMaxLengthForMode(state.mode);
   if (maxLength === null) return null;
   if (state.mode === 'chat') {
-    const label = privateChatTarget ? `Private message to ${privateChatTarget.nickname}` : privateNicknameCompose ? 'Private message. Full nickname then message' : 'Chat message';
-    return { label, value: state.nicknameInput, maxLength, inputMode: 'text', submitLabel: 'Send' };
+    const label = (privateChatTarget ? activeCommandPrompt?.title : activeCommandPrompt?.label) ?? 'Chat message';
+    return { label, value: state.nicknameInput, maxLength, inputMode: 'text', submitLabel: activeCommandPrompt?.submitLabel ?? 'Send' };
   }
   if (state.mode === 'nickname') {
-    return { label: 'Nickname', value: state.nicknameInput, maxLength, inputMode: 'text', submitLabel: 'Save' };
+    return { label: activeCommandPrompt?.label ?? 'Nickname', value: state.nicknameInput, maxLength, inputMode: 'text', submitLabel: activeCommandPrompt?.submitLabel ?? 'Save' };
   }
   if (state.mode === 'itemPropertyEdit') {
     const key = state.editingPropertyKey;

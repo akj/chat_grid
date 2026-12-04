@@ -16,6 +16,8 @@ Admin user and role list requests can carry a `requestId`. The grid echoes it on
 `item_actions` accepts a correlated `requestId`, an optional `itemId`, and `nearby` to select held items and items on the caller's square. The grid replies with `item_actions_result`, containing an `items` map from item ID to ordered action rows with stable `id`, `label` and `tooltip` values. A missing item produces an empty map. A present item with no applicable actions has an empty list.
 
 The web and Windows clients request this projection for item menus and keyboard selection, then refresh the selected item's eligibility when an action is activated. Remote edit, duplication and transfer follow the current grants. Pickup requires proximity. Delete is omitted for a moving elevator or one occupied by any player. Inspection remains available locally. Existing mutation packets validate the live state again when executed, including after a confirmation or target-selection screen.
+Normal-mode chat, private chat and nickname commands use `command_text_request` with a request ID and semantic command ID. Choosing a private recipient from the users list also sends the connection's `targetId`. The grid checks the grant and recipient and returns `command_text_result` with a denial or a prompt containing the title, field label, initial value, maximum length in Unicode code points and submit-button label. Both clients correlate the reply with the current command. Submissions use `chat_submit` or `update_nickname`, which recheck permission at submission. Windows presents the prompt in a standard modal dialog.
+
 ## Browser World Builder field sessions
 
 The browser uses `builder_authoring` inspections and revision-bound `set` requests for wall, door and ambiance properties. It presents the returned fields, current values, display values, limits, choices and help through the existing global controls. Repeated arrow and Page keys queue behind the previous reply and adjust the latest accepted value. Rejected changes preserve canonical world state and refresh the available fields.
@@ -28,9 +30,9 @@ Admin list and mutation requests carry a `requestId`, echoed on success and deni
 
 ## Replaced login sessions
 
-`session_replaced` carries the server's sign-out `message`. The browser stops automatic reconnect and any pending connection, clears this tab's account and private history, tears down local/remote media and the world, and returns focus to login. It announces the reason once. Replacement and failed resume do not clear the shared HttpOnly cookie: another tab may already have stored a newer login. A later login requires deliberately entered credentials.
+`session_replaced` carries the grid's sign-out message. Both clients retire the old connection and clear its world, media and private history. A displaced browser tab leaves the shared HttpOnly cookie available to the winning tab. Pressing Connect can claim the account again using the device's separate reconnect credential.
 
-A deliberately submitted login/register opens signaling with `auth=credentials` in the WebSocket query, bypassing automatic cookie resume for that handshake. Automatic reconnect omits this flag and never resubmits password fields. Ordinary socket generation checks discard a late `session_replaced` from an older socket after a newer connection starts.
+A successful password login, registration or manual claim returns `auth_result.reconnectToken`. The client keeps it in memory for its grid and sends `auth_reconnect { reconnectToken }` only on a deliberate Connect. The grid atomically consumes and replaces that credential and issues a fresh ordinary session. Explicit logout revokes the current device's credential. The next login requires the password with the username prefilled. The browser opens deliberate credential submissions with `?auth=credentials`. Background retries use the ordinary cookie or session token and cannot displace an active connection.
 
 ## Item duplication
 

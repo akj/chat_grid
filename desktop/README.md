@@ -2,9 +2,9 @@
 
 On connection, the window title identifies the grid and the client reads its welcome message. You can review the message in History.
 
-The native x64 Windows client is in development. Open **Connect to server** and enter the same grid URL you would visit in your browser, including its path. Each new installation starts with an empty list. After connecting, choose **Register** for a new account or **Log in** for an existing account on that grid. Registration shows the grid's username and password limits and asks you to enter your password twice.
+The native x64 Windows client is in development. Choose **Grid → Connect** to open the connection dialog and enter the same grid URL you would visit in your browser, including its path. Enter your account details there to log in, or choose registration and confirm your new password. The same account menu action changes to **Log in** while awaiting authentication and **Log out** when signed in. **Disconnect** leaves the grid and keeps its remembered sign-in available for Connect. Each new installation starts with an empty list of grid addresses.
 
-Run the ChatGrid Windows x64 installer, then open ChatGrid from the Start menu. Connect to your grid, log in, and use the same keyboard commands as the browser: arrows or WASD to walk, Enter to use, / to chat, and Shift+K for available commands. Alt+1 returns focus to the grid or current menu; Alt+S focuses Settings. Help provides the shared command reference, changelog, About and update checks.
+Run the ChatGrid Windows x64 installer and open ChatGrid from the Start menu. On the grid, arrows or WASD walk, Enter uses an item, and C reads your location. Use slash to compose chat, Escape to return to the grid, and comma or period to review history. Shift+K and **Grid → Grid commands** open the available commands. Alt+1 returns focus to the grid or current menu. The Users, Items, Chat and Audio menus group commands from the same grid palette. Open Settings from the Grid menu or with Ctrl+comma.
 
 Use `/msg Alex Hello` or `'Alex Hello` in chat. Quote full names containing spaces, for example `/msg "Alex Lee" Hello`. The server owns command syntax and recipient matching. Sending keeps the compose draft until the server confirms delivery. Validation or delivery errors keep it for correction, and changing focus while waiting does not redirect focus when the result arrives. The connected server must advertise `chat_submit` support before the native client transmits compose text.
 
@@ -43,13 +43,13 @@ Press I for the closest item or L for the closest other user on your level. Wind
 
 After a network interruption, Windows retries your last authenticated grid up to eight times. A successful reconnect restores the session using an in-memory token. Choosing Disconnect cancels retries. When the server has revoked the session, log in again.
 
-If the account signs in elsewhere, the old window stops voice and world playback, forgets its sign-in token, and reads the server's signed-out reason once. It opens a fresh login for the same grid without automatically resuming the displaced session. If a form is already open, close it to continue to login; its old world edits cannot be submitted.
+If the account signs in elsewhere, the displaced window stops voice and world playback and announces the reason. Choose Connect for that grid to switch back while its manual reconnect credential is valid. Choosing Log out forgets that credential and asks for the password at the next login. The username is remembered.
 
 ## World sound
 
 In the user list (Shift+L), Left and Right adjust the selected person's voice from 0.5 to 4 in steps of 0.05. Press Applications or Shift+F10 and choose **Mute voice for me** to silence their voice. You can still hear the world sounds they make. Unmuting restores the volume you set.
 
-Press Enter on an elevator to call it, board, or exit. A car with more than two stops opens the floor list when you board. Use Up and Down to browse, Enter to request a floor, and Escape to stay aboard. **Grid → Choose floor** reopens the list while riding. Shift+Enter reports the elevator's status.
+Press Enter on an elevator to call it, board, or exit. A car with more than two stops opens the floor list when you board. Use Up and Down to browse, Enter to request a floor, and Escape to stay aboard. While riding, **Choose floor** in the command palette reopens the list. Shift+Enter reports the elevator's status.
 
 Walking sends a direction to the grid. The grid confirms the pose and supplies the footstep, travelator entrance or boarding recording for that landing. Windows renders the local step centered and positions other players' sounds in the world. Nearby users' footsteps and canonical world sounds use the web client's three-dimensional distance falloff, stereo positioning, wall filtering, and elevator cabin transmission. Opening and closing cabin doors fade cross-zone sound from the server-provided timeline, including when joining or reconnecting partway through a door phase. The grid sends passenger enter and leave notices to riders and people near that doorway.
 
@@ -59,7 +59,7 @@ Using a clock plays its recorded time from the clock's position on world audio l
 
 The shared renderer also exposes canonical per-user gain, pan, and filtering for native voice tracks. Sound settings apply to active sources as well as new recordings.
 
-Press Shift+4 to toggle headphone HRTF. In this mode Q and E turn, movement follows your facing direction, and positional sounds use measured ear responses for direction and height. When you stand on an item's sound source, you hear its original stereo recording. Shift+M toggles mono. Both preferences are also available in Settings and persist between sessions.
+Press Shift+4 to toggle headphone HRTF. In this mode Q and E turn, movement follows your facing direction, and positional sounds use measured ear responses for direction and height. When you stand on an item's sound source, you hear its original stereo recording. Shift+M toggles mono. Both preferences appear as checked items in the Audio menu and persist between sessions.
 
 ## Installer and updates
 
@@ -77,7 +77,7 @@ World Builder → World checkpoints lets authorized users save a named checkpoin
 
 Web and Windows use the same grid actions for items, World Builder, travelators, and elevators. Both send walking intents and report the grid's confirmed movement. Each client handles its audio devices, HRTF, and playback timing.
 
-The native window routes world and item one-shot cues through the shared positional renderer. The listener and acoustic scene follow confirmed server updates, including platform footsteps and elevator zones. Settings contains master volume and separate interface, world, item, media and voice switches. The grid uses the web commands `1`, `2`, `3`, `4`, `-` and `=` for these layers and master volume. Number toggles act once per keypress.
+The native window routes world and item one-shot cues through the shared positional renderer. The listener and acoustic scene follow confirmed server updates, including platform footsteps and elevator zones. Settings contains master volume, interface feedback, speech and device selection. The Audio menu shows checkmarks for world, item, media and voice playback. The grid uses the web commands `1`, `2`, `3`, `4`, `-` and `=` for these layers and master volume. Number toggles act once per keypress.
 
 ### Media loading boundary
 

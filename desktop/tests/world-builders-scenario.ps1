@@ -61,7 +61,7 @@ function World-Delete([string]$Label) {
     Invoke-Element (Find-NamedElement $dialog 'Yes')
 }
 foreach($i in 1..2) { World-Key 27 }
-$builderId=Find-MenuCommand $gridMenu 'World Builder'
+$builderId=Find-MenuCommand $builderMenu 'Open World Builder'
 [void][ChatGridTestDesktop]::PostMessage($mainHandle,0x0111,[IntPtr]$builderId,[IntPtr]::Zero)
 World-Use 'Walls'
 World-Use 'Add wall'

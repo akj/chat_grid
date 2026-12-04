@@ -108,6 +108,7 @@ type MessageHandlerDeps = {
   handleItemHandTargets: (message: Extract<IncomingMessage, { type: 'item_hand_targets' }>) => void;
   handleItemActions?: (message: Extract<IncomingMessage, { type: 'item_actions_result' }>) => void;
   handleCommandMenu?: (message: Extract<IncomingMessage, { type: 'command_menu_result' }>) => void;
+  handleCommandText?: (message: Extract<IncomingMessage, { type: 'command_text_result' }>) => void;
   handleCheckpointResult?: (message: Extract<IncomingMessage, { type: 'checkpoint_result' }>) => void;
   handleWorldRestored?: () => void;
   handleDoorResult?: (message: Extract<IncomingMessage, {type: 'door_action_result'}>) => void;
@@ -148,6 +149,9 @@ export function createOnMessageHandler(deps: MessageHandlerDeps): (message: Inco
         break;
       case 'command_menu_result':
         deps.handleCommandMenu?.(message);
+        break;
+      case 'command_text_result':
+        deps.handleCommandText?.(message);
         break;
       case 'command_access':
         applyCommandAccess(message.commandAccess);

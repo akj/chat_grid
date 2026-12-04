@@ -7,7 +7,6 @@ pub(super) struct Reconnect {
     pub token: String,
     pub attempts: u8,
     next: Option<Instant>,
-    login_requested: bool,
 }
 
 impl Reconnect {
@@ -19,7 +18,6 @@ impl Reconnect {
     pub fn joined(&mut self) {
         self.attempts = 0;
         self.next = None;
-        self.login_requested = false;
     }
 
     pub fn auth_result(
@@ -41,25 +39,9 @@ impl Reconnect {
         true
     }
 
-    /// A replacement may open a new visitor connection, but never resume its old identity.
-    pub fn replaced(&mut self) {
-        *self = Self {
-            login_requested: true,
-            ..Self::default()
-        };
-    }
-
-    pub fn needs_login(&self) -> bool {
-        self.login_requested
-    }
-
-    /// Keep the accessible login request until policy is available and no modal is open.
-    pub fn take_login_request(&mut self, auth_ready: bool, modal_open: bool) -> bool {
-        if !self.login_requested || !auth_ready || modal_open {
-            return false;
-        }
-        self.login_requested = false;
-        true
+    /// Cancel automatic retries and forget the retired session's ordinary token.
+    pub fn clear(&mut self) {
+        *self = Self::default();
     }
 
     pub fn schedule(&mut self, now: Instant) -> bool {
@@ -96,17 +78,12 @@ mod tests {
         let now = Instant::now();
         state.remember("https://example.invalid/grid/", "old-token");
         assert!(state.schedule(now));
-        state.replaced();
+        state.clear();
         assert!(state.token.is_empty());
         assert!(state.url.is_empty());
         assert_eq!(state.attempts, 0);
         assert!(!state.due(now + Duration::from_secs(300)));
         assert!(!state.schedule(now));
-        assert!(state.needs_login());
-        assert!(!state.take_login_request(false, false));
-        assert!(!state.take_login_request(true, true));
-        assert!(state.take_login_request(true, false));
-        assert!(!state.take_login_request(true, false));
     }
 
     #[test]

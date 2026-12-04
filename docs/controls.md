@@ -5,7 +5,7 @@ This document is the authoritative keymap for the client.
 ## Page focus
 
 - `Alt+1` moves focus to the Chat Grid when connected.
-- `Alt+S` moves focus to the Settings button. Press `Enter` to open Settings.
+- In the browser, `Alt+S` moves focus to the Settings button. Press `Enter` to open it. In Windows, use `Ctrl+,` or **Grid → Settings**.
 - Close an open dialog to use either shortcut.
 
 ## Property editors
@@ -278,7 +278,9 @@ Once editable properties are open, you can continue changing that item if the pl
 
 ## Windows client
 
-In the native client, `Alt+1` focuses the current grid or menu, and `Alt+S` focuses the Settings button. Hold multiple arrow/WASD movement keys for diagonals. Movement repeats at the server's configured tick interval.
+In Windows, **Grid → Settings** or `Ctrl+,` opens Settings. `Alt+1` focuses the grid or current menu. On the grid, press an arrow or WASD to walk immediately and hold it to continue at the grid's movement interval. Hold two directions to walk diagonally. Press `C` for coordinates. Chat and History are outside the ordinary Tab order. Press `/` for a public message, apostrophe for a private message or `N` to edit your nickname. Each opens a standard text dialog with the grid's field label and character limit. Escape returns to the grid. Use comma or period to review messages.
+
+**Grid → Grid commands** opens the same available actions as the grid's context menu. In piano mode it opens piano commands. The Windows menu bar uses the same command sections, labels and permissions. The Audio menu shows the current HRTF, mono and playback-layer settings as checkmarks. Choose floor appears in the contextual palette while riding.
 
 `Shift+L`, `Shift+I` and `Shift+A` open the shared native list for users, items and item types. The Applications key, Shift+F10 or right-click opens actions from a selected user or item. Item editors use the server's property labels, visibility rules, value ranges, options and Space help. Left/Right adjusts a value, Enter opens text/number entry or an option list, and Escape backs out. Successful adjustments announce the value alone.
 
@@ -295,7 +297,7 @@ On the Windows floor map, right-click any occupied square to open the item's act
 If items overlap there, select one first. Editing follows the item's permissions.
 Pick up appears when your character stands on a square the item occupies.
 
-In Windows, U includes your own nickname and announces the connected-user count. Shift+Escape has no disconnect action. World Builder and user administration in the Grid menu are disabled when your current server permissions provide no actions.
+In Windows, U includes your own nickname and announces the connected-user count. Shift+Escape has no disconnect action. The World Builder and Users menus follow your current grid permissions.
 
 Windows C reads nearby wall titles and door direction/open/lock state after your current location. Its higher blip indicates an adjacent structure. Command feedback uses interface audio independently of voice, item, media and world layers; master-volume feedback uses the newly selected volume.
 

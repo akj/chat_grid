@@ -13,7 +13,11 @@ from .models import (
     CommandAccess,
     CommandMenuRequestPacket,
     CommandMenuResultPacket,
+    CommandTextPrompt,
+    CommandTextRequestPacket,
+    CommandTextResultPacket,
 )
+from .names import CHAT_COMPOSE_MAX_LENGTH, CHAT_MESSAGE_MAX_LENGTH
 
 if TYPE_CHECKING:
     from .client import ClientConnection
@@ -50,6 +54,53 @@ def command_access(
         else:
             access[command] = True
     return access
+
+
+def text_prompt(
+    server: "SignalingServer",
+    actor: "ClientConnection",
+    request: CommandTextRequestPacket,
+) -> CommandTextResultPacket:
+    """Open a text editor with the actor's live grant and current nickname."""
+    command = request.commandId
+    grant = command_access(server, actor)[command]
+    if grant is not True:
+        return CommandTextResultPacket(
+            requestId=request.requestId, commandId=command, ok=False, message=grant
+        )
+    title, label = {
+        "editNickname": ("Nickname", "Nickname"),
+        "openChat": ("Chat", "Message"),
+        "openPrivateChat": (
+            "Private message",
+            "Enter the full nickname, then your message.",
+        ),
+    }[command]
+    is_name = command == "editNickname"
+    maximum = CHAT_COMPOSE_MAX_LENGTH
+    if request.targetId is not None:
+        peer, denial = server.private_recipient(actor, request.targetId)
+        if command != "openPrivateChat" or peer is None:
+            return CommandTextResultPacket(
+                requestId=request.requestId,
+                commandId=command,
+                ok=False,
+                message=denial or "This command does not accept a recipient.",
+            )
+        title, label = f"Private message to {peer.nickname}", "Message"
+        maximum = CHAT_MESSAGE_MAX_LENGTH
+    return CommandTextResultPacket(
+        requestId=request.requestId,
+        commandId=command,
+        ok=True,
+        prompt=CommandTextPrompt(
+            title=title,
+            label=label,
+            initial=actor.nickname if is_name else "",
+            maxLength=maximum,
+            submitLabel="Save" if is_name else "Send",
+        ),
+    )
 
 
 def project(

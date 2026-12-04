@@ -74,6 +74,12 @@ impl App {
 // These fields are managed outside Settings and can change while its form is open.
 fn preserve_live_settings(draft: &mut Preferences, current: &Preferences) {
     draft.microphone_gain = current.microphone_gain;
+    draft.hrtf = current.hrtf;
+    draft.mono = current.mono;
+    draft.world_enabled = current.world_enabled;
+    draft.item_enabled = current.item_enabled;
+    draft.media_enabled = current.media_enabled;
+    draft.voice_enabled = current.voice_enabled;
     draft.listen = current.listen.clone();
     draft.effect_levels.clone_from(&current.effect_levels);
 }
@@ -104,12 +110,18 @@ mod tests {
         let mut draft = current.clone();
         draft.master_gain = 0.2;
         current.microphone_gain = 2.0;
+        current.hrtf = true;
+        current.world_enabled = false;
+        current.media_enabled = false;
         let peer = serde_json::json!({"id":"peer","userId":"42","nickname":"Alice"});
         current.listen.adjust(&peer, 1);
         current.listen.toggle("grid", "listener", &peer);
         preserve_live_settings(&mut draft, &current);
         assert_eq!(draft.master_gain, 0.2);
         assert_eq!(draft.microphone_gain, 2.0);
+        assert!(draft.hrtf);
+        assert!(!draft.world_enabled);
+        assert!(!draft.media_enabled);
         assert_eq!(draft.listen.gain(&peer), 1.05);
         assert!(draft.listen.muted("grid", "listener", &peer));
     }

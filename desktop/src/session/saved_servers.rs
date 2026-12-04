@@ -8,6 +8,8 @@ use url::Url;
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SavedServer {
     pub url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub username: Option<String>,
 }
 
 #[derive(Clone, Default, Debug, Serialize, Deserialize)]
@@ -29,6 +31,7 @@ impl SavedServers {
         let mut clean = Self::default();
         for entry in saved.entries.into_iter().rev() {
             clean.remember(&entry.url)?;
+            clean.entries[0].username = entry.username;
         }
         Ok(clean)
     }
@@ -36,9 +39,30 @@ impl SavedServers {
     /// Canonical addresses prevent separate entries for equivalent grid URLs.
     pub fn remember(&mut self, url: &str) -> Result<(), String> {
         let url = normalize_server_url(url)?;
+        let username = self
+            .entries
+            .iter()
+            .find(|entry| entry.url == url)
+            .and_then(|entry| entry.username.clone());
         self.entries.retain(|entry| entry.url != url);
-        self.entries.insert(0, SavedServer { url });
+        self.entries.insert(0, SavedServer { url, username });
         Ok(())
+    }
+
+    /// Remember a non-secret login name for this grid without persisting credentials.
+    pub fn remember_username(&mut self, url: &str, username: &str) -> Result<(), String> {
+        self.remember(url)?;
+        self.entries[0].username = Some(username.to_owned());
+        Ok(())
+    }
+
+    pub fn username(&self, url: &str) -> Option<&str> {
+        let url = normalize_server_url(url).ok()?;
+        self.entries
+            .iter()
+            .find(|entry| entry.url == url)?
+            .username
+            .as_deref()
     }
 
     pub fn save(&self, path: &Path) -> Result<(), String> {
@@ -141,5 +165,28 @@ mod tests {
         loaded.remember("https://example.com/third").unwrap();
         loaded.save(&path).unwrap();
         assert_eq!(SavedServers::load(&path).unwrap().entries, loaded.entries);
+    }
+
+    #[test]
+    fn login_names_survive_reordering_and_restart_with_grid_scoping() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("servers.json");
+        let mut servers = SavedServers::default();
+        servers
+            .remember_username("https://example.com/first", "alice")
+            .unwrap();
+        servers
+            .remember_username("https://example.com/second", "bob")
+            .unwrap();
+        servers.remember("https://EXAMPLE.com/first/").unwrap();
+        servers.save(&path).unwrap();
+        let loaded = SavedServers::load(&path).unwrap();
+        assert_eq!(loaded.username("https://example.com/first"), Some("alice"));
+        assert_eq!(loaded.username("https://example.com/second"), Some("bob"));
+        assert_eq!(loaded.username("https://example.com/third"), None);
+        assert_eq!(loaded.entries[0].url, "https://example.com/first/");
+        let contents = fs::read_to_string(&path).unwrap();
+        assert!(!contents.contains("password"));
+        assert!(!contents.contains("token"));
     }
 }

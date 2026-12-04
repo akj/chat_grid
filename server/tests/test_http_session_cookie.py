@@ -11,6 +11,7 @@ from app.server import (
     AUTH_SESSION_COOKIE_CLIENT_HEADER,
     SignalingServer,
 )
+from app.auth_service import AuthError
 
 
 def _request(path: str, headers: dict[str, str] | None = None) -> Request:
@@ -70,6 +71,63 @@ async def test_session_cookie_clear_endpoint_expires_cookie(server) -> None:
     assert f"{server.auth_session_cookie_name}=" in set_cookie
     assert "Max-Age=0" in set_cookie
     assert "HttpOnly" in set_cookie
+
+
+@pytest.mark.asyncio
+async def test_clear_endpoint_with_device_credential_revokes_only_bound_session(
+    server,
+) -> None:
+    first = server.auth_service.register(f"clear_{uuid.uuid4().hex[:8]}", "password99")
+    request = _request(
+        server.auth_session_cookie_clear_path,
+        headers={
+            AUTH_SESSION_COOKIE_CLIENT_HEADER: "1",
+            "Authorization": f"Bearer {first.reconnect_token}",
+            "Origin": "https://example.com",
+        },
+    )
+
+    response = await server._process_http_request(SimpleNamespace(), request)
+
+    assert response is not None and response.status_code == 200
+    with pytest.raises(AuthError):
+        server.auth_service.resume(first.token)
+    second = server.auth_service.login(first.user.username, "password99")
+    assert server.auth_service.resume(second.token).user.id == second.user.id
+
+
+@pytest.mark.asyncio
+async def test_clear_endpoint_keeps_newer_cookie_for_displaced_device(server) -> None:
+    first = server.auth_service.register(f"cookie_{uuid.uuid4().hex[:8]}", "password99")
+    second = server.auth_service.login(first.user.username, "password99")
+    stale = _request(
+        server.auth_session_cookie_clear_path,
+        headers={
+            AUTH_SESSION_COOKIE_CLIENT_HEADER: "1",
+            "Authorization": f"Bearer {first.reconnect_token}",
+            "Cookie": f"{server.auth_session_cookie_name}={second.token}",
+            "Origin": "https://example.com",
+        },
+    )
+
+    stale_response = await server._process_http_request(SimpleNamespace(), stale)
+
+    assert stale_response is not None and stale_response.status_code == 200
+    assert stale_response.headers.get("Set-Cookie") is None
+    assert server.auth_service.resume(second.token).user.id == second.user.id
+
+    current = _request(
+        server.auth_session_cookie_clear_path,
+        headers={
+            AUTH_SESSION_COOKIE_CLIENT_HEADER: "1",
+            "Authorization": f"Bearer {second.reconnect_token}",
+            "Cookie": f"{server.auth_session_cookie_name}={second.token}",
+            "Origin": "https://example.com",
+        },
+    )
+    current_response = await server._process_http_request(SimpleNamespace(), current)
+    assert current_response is not None
+    assert "Max-Age=0" in current_response.headers.get("Set-Cookie", "")
 
 
 @pytest.mark.asyncio
