@@ -3,7 +3,7 @@
 
 Chat Grid is one of those projects that started with a random idea, and then grew to be many things, but most with spacial audio as its core. Briefly put, Chat Grid allows users to move around a grid and interact with each other, or with items placed on the grid. Your voice, as well as items are shared as positional audio. Item types currently range from dice and a wheel to a fully-playable toy piano and media players with directional audio. New item types can be added as plugins.
 
-The web client and the native Windows client connect to the same grid. The server decides which actions each player can take and what happens when they act. Each client presents those choices and handles local input, accessibility, and playback. The web client is most thoroughly tested in Windows browsers. The native client is in development. See the [Windows client guide](desktop/README.md) for build instructions and feature coverage.
+The web app is the supported player interface. It connects to the grid, where the server decides which actions each player can take and what happens when they act. The web client presents those choices and handles local input, accessibility, and playback. It is most thoroughly tested in Windows browsers.
 
 ## Local Run
 
@@ -71,7 +71,7 @@ Summary:
 ## Contributing
 Contributions and ideas are welcome. The grid is already home to several rather absurd ideas, and yours may fit right in. Please look over the docs and other files for guidance, or ask for help.
 
-When adding a client or changing a grid rule, start with the [worked example of testing shared behavior](docs/runtime-flow.md#testing-a-grid-rule-across-clients).
+When changing a grid rule, start with the [worked example of testing shared behavior](docs/runtime-flow.md#testing-a-grid-rule-from-the-browser).
 
 ## Notes on AI Coding
 This project has been largely coded using AI tools, with a lot of human prompting and hand-holding to enforce best practices. All ideas for improving the project or its design are welcome.

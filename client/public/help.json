@@ -8,8 +8,8 @@
           "description": "Move focus to the Chat Grid when connected"
         },
         {
-          "keys": "Alt+S (web), Ctrl+comma (Windows)",
-          "description": "In the browser, focus Settings and press Enter. In Windows, open Settings directly."
+          "keys": "Alt+S",
+          "description": "Focus Settings and press Enter"
         },
         {
           "keys": "Arrow keys or W/A/S/D",

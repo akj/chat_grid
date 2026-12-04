@@ -5,7 +5,7 @@ This document is the authoritative keymap for the client.
 ## Page focus
 
 - `Alt+1` moves focus to the Chat Grid when connected.
-- In the browser, `Alt+S` moves focus to the Settings button. Press `Enter` to open it. In Windows, use `Ctrl+,` or **Grid → Settings**.
+- In the browser, `Alt+S` moves focus to the Settings button. Press `Enter` to open it.
 - Close an open dialog to use either shortcut.
 
 ## Property editors
@@ -47,7 +47,7 @@ For saved platforms and items, you can press adjustment keys again or move to an
 - `/`: Start chat
 - Each regular chat message plays a sound, including your own when it arrives.
 - To message one online user, type `/msg Alex Hello` in chat, or press the apostrophe key during play and type `Alex Hello`. In chat, `'Alex Hello` works too. Match the full displayed nickname, ignoring case. Quote a name with spaces, for example `/msg "Alex Lee" Hello`. Inside a quoted name, use `\"` for a literal quote and `\\` for a literal backslash. Unquoted names are read literally.
-- The user's **Actions** menu offers **Mute voice for me** (or **Unmute voice for me**), **Teleport**, and, when you have chat permission, **Send private message** on web and Windows. In the message field, Enter sends and Escape cancels. On touch, use the same action and the native text field.
+- The user's **Actions** menu offers **Mute voice for me** (or **Unmute voice for me**), **Teleport**, and, when you have chat permission, **Send private message**. In the message field, Enter sends and Escape cancels. On touch, use the same action and the native text field.
 - A delivered private message plays a distinct sound. The sender hears “Private to” and the recipient hears “Private from.” Use the ordinary chat history keys to review either line.
 - In chat, commands are supported when `/` is the first character:
   - `/me <action>`: Send action text without `name:`
@@ -85,8 +85,8 @@ Landing on a square beside a door plays an A6 tone and announces its compass dir
 The keypad beeps once per digit. The success or failure sound plays after the fourth beep and a 0.3-second pause.
 
 - Press Enter (touch Use) beside a door to open or close it. When a door shares a square with a usable item, choose the target. C includes each adjacent door's direction and state.
-- From a keypad-protected side, Enter at a locked door requests unlock. If a PIN is required, type four digits directly. The fourth digit submits automatically. Escape cancels entry. After a successful unlock the door is still closed and anyone can open it with Enter. The free side of a one-sided door can open without a PIN.
-- Shift+Enter (or the secondary action under Commands) requests manual Lock or Unlock. Closing an unlocked door leaves it unlocked. Only one person can enter digits on a door at once. Cancel or ten seconds without input releases the keypad.
+- From a keypad-protected side, Enter at a locked door requests unlock. If a PIN is required, enter the grid-published number of digits; the last digit submits automatically. Escape cancels entry. After a successful unlock the door is still closed and anyone can open it with Enter. The free side of a one-sided door can open without a PIN.
+- Shift+Enter (or the secondary action under Commands) requests manual Lock or Unlock. Closing an unlocked door leaves it unlocked. Only one person can enter digits on a door at once. Cancel or the grid-reported inactivity timeout releases the keypad.
 
 ### World Builder
 
@@ -156,7 +156,6 @@ The number-key audio toggles act once per press; holding a key does not toggle r
 - `ArrowUp` / `ArrowDown`: Step value
 - `PageUp` / `PageDown`: Step by 10 increments
 
-These controls also apply to Windows numeric forms, including microphone gain.
 Stepping places the caret at the end; subsequent typing appends. Left/Right keep
 ordinary caret movement, and Escape cancels the draft.
 
@@ -176,7 +175,6 @@ Applies to effect select, user/item list modes, item selection, item property li
 ## Command Palette
 
 Opening the normal grid command list requests current rows from the server. The grid supplies their ordering, labels, shortcuts and Space help using current permissions and world targets. Clients report their supported commands and local help/history availability. Escape can dismiss a pending menu, and a late response cannot reopen it. Actions continue to recheck their world rules when selected.
-The Windows command list stays open while its current server result is pending, including when other grid packets refresh the view before that result arrives.
 
 - Available in `normal` mode and `pianoUse` mode
 - With the grid focused, `Shift+K`, `Applications`, or `Shift+F10` opens the ChatGrid palette without showing the browser's context menu.
@@ -225,11 +223,11 @@ The Windows command list stays open while its current server result is pending, 
 - `C`: Stop demo, recording playback, and active recording
 - `Escape`: Exit piano mode
 
-Piano keyboard and command bindings are shared by browser and Windows clients.
+Piano keyboard and command bindings use the same server-projected actions as the browser command palette.
 Shift+K, Applications, Shift+F10 or right-click opens the piano command list.
 The grid supplies the available actions, their labels and help. Opening the list refreshes recording ownership, saved recording and edit permissions. Keyboard shortcuts use the same accepted actions. Live note presses and releases remain responsive while the grid processes commands.
 
-Windows property editors open after the grid confirms the edit action and render the server's projected fields. A live permission change refreshes that action from the grid and closes an editor that has lost access. Rejected writes retain their draft and announce the server's reason. If someone changes the item while you are editing text, review the current value alongside your draft before submitting again. Numeric piano previews operate within the active piano or selected editor.
+Property editors open after the grid confirms the edit action and render the server's projected fields. A live permission change refreshes that action from the grid and closes an editor that has lost access. Rejected writes retain their draft and announce the server's reason. If someone changes the item while you are editing text, review the current value alongside your draft before submitting again. Numeric piano previews operate within the active piano or selected editor.
 Enter requests the server's demo; X requests the saved recording. Neither starts
 while recording or paused. Z starts, pauses or resumes recording; C stops playback
 and recording. Session commands act once per held key, while Minus and Equals can
@@ -276,59 +274,11 @@ Right-click an item on the map to open its actions. In the item list (Shift+I), 
 
 Once editable properties are open, you can continue changing that item if the player moves off it. Closing the editor ends that access. Permissions and ownership are checked for every edit.
 
-## Windows client
 
-In Windows, **Grid → Settings** or `Ctrl+,` opens Settings. `Alt+1` focuses the grid or current menu. On the grid, press an arrow or WASD to walk immediately and hold it to continue at the grid's movement interval. Hold two directions to walk diagonally. Press `C` for coordinates. Chat and History are outside the ordinary Tab order. Press `/` for a public message, apostrophe for a private message or `N` to edit your nickname. Each opens a standard text dialog with the grid's field label and character limit. Escape returns to the grid. Use comma or period to review messages.
+### Interactive item menus
 
-**Grid → Grid commands** opens the same available actions as the grid's context menu. In piano mode it opens piano commands. The Windows menu bar uses the same command sections, labels and permissions. The Audio menu shows the current HRTF, mono and playback-layer settings as checkmarks. Choose floor appears in the contextual palette while riding.
+The grid describes item interactions as lists, text entry, and default-No confirmations. Use Up/Down to browse, Enter to choose, Space to hear the selected row's help, and Escape to return to the parent view or grid. The grid supplies action IDs, text labels, and character limits; rejected edits keep the draft for correction. Whiteboard navigation and actions are covered under [Items](#items).
 
-`Shift+L`, `Shift+I` and `Shift+A` open the shared native list for users, items and item types. The Applications key, Shift+F10 or right-click opens actions from a selected user or item. Item editors use the server's property labels, visibility rules, value ranges, options and Space help. Left/Right adjusts a value, Enter opens text/number entry or an option list, and Escape backs out. Successful adjustments announce the value alone.
+### Platform and region editors
 
-In the Windows grid, Enter includes adjacent doors alongside usable items. Shift+Enter requests the door's lock/unlock action. PIN entry stays on the grid and plays one beep per digit, then waits 0.3 seconds after the fourth beep before the result tone. Escape cancels entry. The server owns keypad exclusivity, inactivity expiry and unlock deadlines.
-
-Moving sidewalks use the server's belt clock in web and Windows clients. The entrance waits for one walking step onto the path; other belt squares board automatically, including teleport arrivals. Arrows/WASD remain normal walking controls, so walking against the belt is possible and a sideways step leaves it. A wall or closed door keeps the belt running underneath the rider until passage opens.
-
-Door property labels, options, limits and Space help come from the shared server builder catalog. The private four-digit PIN entry and confirmation interaction remains separate from ordinary text properties; existing PINs are never displayed.
-
-In Windows, nearby elevator entry and exit notices share chat history, so the chat review keys can repeat them without adding another history line.
-In the native grid, `Shift+K`, `Applications`, `Shift+F10` or right-clicking the focused grid control opens the grid command palette outside piano mode. It uses the shared command labels, shortcuts and Space help, and shows actions available in the current context. Selecting a command runs the same action as its keyboard shortcut. Escape returns focus to the grid. User and item list context menus and the piano command list keep their own actions.
-
-On the Windows floor map, right-click any occupied square to open the item's actions.
-If items overlap there, select one first. Editing follows the item's permissions.
-Pick up appears when your character stands on a square the item occupies.
-
-In Windows, U includes your own nickname and announces the connected-user count. Shift+Escape has no disconnect action. The World Builder and Users menus follow your current grid permissions.
-
-Windows C reads nearby wall titles and door direction/open/lock state after your current location. Its higher blip indicates an adjacent structure. Command feedback uses interface audio independently of voice, item, media and world layers; master-volume feedback uses the newly selected volume.
-
-Windows user-list rows include current listen volume, distance/direction (or different floor), named regions/platform and carried items. Item-list rows include the item type and nearest occupied-square location; both lists retain stable entity selection through updates.
-
-Ordinary item interactions are described by the server and use the same list,
-text-entry and default-No confirmation controls in web and Windows. Up/Down
-browse, Enter chooses, Space reads the selected row's help, and Escape returns
-to the server-provided parent or the grid. The server supplies shortcut commands,
-text labels and character limits. On a whiteboard, Enter lists messages,
-Shift+Enter writes when there is room, and selecting a message offers Replace
-message and Erase message. Rejected edits keep their typed text.
-
-Platform and named-region property rows use the grid's current editor projection
-for row order, labels, help, values, choices and numeric limits. Arrow and Page
-adjustments read the accepted server value once. Region Page adjustments submit
-one canonical field change. If another builder changes the object while a text
-edit or delete confirmation is open, the server rejects the stale operation and
-refreshes its controls. Review the refreshed value before trying again.
-
-In platform and region property lists, Enter opens a typed coordinate using the
-row's server-provided numeric bounds. Escape returns to the selected row.
-
-Add platform requests its initial position, defaults and property rows from the
-grid. Enter on a boolean toggles its value. Enter on a choice opens the shared
-option list, and text and numeric fields use their declared entry controls.
-Arrow and Page adjustments announce the value once.
-Add door uses the available positions published by the grid. Creation checks
-the wall revision shown when placement began.
-Door keypad entry uses the grid's PIN length and prompts, with one beep per
-digit and the existing pause before the result sound. Inactivity ends when the
-grid reports that the private entry session expired. Builder PIN entry uses the
-same policy and asks for confirmation. Shift+Enter offers lock or unlock only
-for nearby doors where the grid currently makes that action available.
+Platform and region editors use the same [property editor controls](#property-editors). Up/Down browses fields; Left/Right and Page keys adjust values; Enter opens text or coordinate entry or an option list; Space reads field help. The grid validates each edit against current world state and returns the accepted value. If another builder changes the object while an editor or delete confirmation is open, review the refreshed values after a stale edit is rejected. Platform creation starts from a grid-provided draft; region creation starts at the current tile.

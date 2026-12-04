@@ -1,4 +1,4 @@
-"""Exercise authoring through the same packet route used by both clients."""
+"""Exercise authoring through the grid packet handler."""
 
 import json
 from pathlib import Path

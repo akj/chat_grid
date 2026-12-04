@@ -123,7 +123,7 @@ def test_client_facts_cannot_invent_world_permissions_or_targets(world):
 
 
 def test_microphone_gain_uses_the_servers_grant_and_the_installed_action(world):
-    actor = world.join("NativeUi", permissions={"voice.send"})
+    actor = world.join("listener", permissions={"voice.send"})
     request = CommandMenuRequestPacket(
         type="command_menu",
         requestId="gain",

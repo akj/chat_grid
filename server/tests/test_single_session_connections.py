@@ -168,36 +168,34 @@ async def test_manual_reconnect_switches_devices_and_rotates_one_time_tokens(
     web_token = web_result.reconnectToken
     assert web_token
 
-    windows = await login(grid, "cross_device")
-    windows_result = grid.transport.last_packet_of_type(windows, AuthResultPacket)
-    windows_token = windows_result.reconnectToken
-    assert windows.authenticated and windows_token and web.revoked
+    phone = await login(grid, "cross_device")
+    phone_result = grid.transport.last_packet_of_type(phone, AuthResultPacket)
+    phone_token = phone_result.reconnectToken
+    assert phone.authenticated and phone_token and web.revoked
 
     web_again = grid.connect("visitor", websocket=cast(ServerConnection, Socket()))
     await packet(grid, web_again, type="auth_reconnect", reconnectToken=web_token)
     web_again_result = grid.transport.last_packet_of_type(web_again, AuthResultPacket)
     web_again_token = web_again_result.reconnectToken
-    assert web_again.authenticated and web_again_token and windows.revoked
+    assert web_again.authenticated and web_again_token and phone.revoked
     replay = grid.connect("visitor", websocket=cast(ServerConnection, Socket()))
     await packet(grid, replay, type="auth_reconnect", reconnectToken=web_token)
     assert not replay.authenticated and not web_again.revoked
     assert grid.transport.last_packet_of_type(replay, AuthResultPacket).clearResumeHint
 
-    windows_again = grid.connect("visitor", websocket=cast(ServerConnection, Socket()))
-    await packet(
-        grid, windows_again, type="auth_reconnect", reconnectToken=windows_token
-    )
-    assert windows_again.authenticated and web_again.revoked
+    phone_again = grid.connect("visitor", websocket=cast(ServerConnection, Socket()))
+    await packet(grid, phone_again, type="auth_reconnect", reconnectToken=phone_token)
+    assert phone_again.authenticated and web_again.revoked
 
     resume = grid.connect("visitor", websocket=cast(ServerConnection, Socket()))
     await packet(
-        grid, resume, type="auth_resume", sessionToken=windows_again.session_token
+        grid, resume, type="auth_resume", sessionToken=phone_again.session_token
     )
     assert not resume.authenticated
     assert grid.transport.last_packet_of_type(resume, AuthResultPacket).clearResumeHint
 
-    current = grid.transport.last_packet_of_type(windows_again, AuthResultPacket)
-    await packet(grid, windows_again, type="auth_logout")
+    current = grid.transport.last_packet_of_type(phone_again, AuthResultPacket)
+    await packet(grid, phone_again, type="auth_logout")
     after_logout = grid.connect("visitor", websocket=cast(ServerConnection, Socket()))
     await packet(
         grid, after_logout, type="auth_reconnect", reconnectToken=current.reconnectToken

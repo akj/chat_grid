@@ -11,7 +11,7 @@ from app.models import Platform
 def test_platform_builder_catalog_matches_validation_and_installed_sounds(
     world,
 ) -> None:
-    """Both clients receive the same controls and the running grid's footstep options."""
+    """Check the published controls against validation and the running grid's footstep options."""
     rows = world.server._build_ui_definitions()["builderCatalog"]["platform"]
     fields = {row["id"]: row for row in rows}
     schema = Platform.model_json_schema()["properties"]

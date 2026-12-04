@@ -14,7 +14,6 @@
   - `app/item_catalog.py`: global item-type properties.
   - `app/models.py`: packet/data schemas.
 - `deploy/`: Apache snippet + systemd unit examples.
-- `desktop/`: native Windows client using Rust, wxDragon, quiet-list and Prism. Build and test it from this directory with the pinned Rust toolchain. See the [Windows client guide](desktop/README.md).
 
 ## Build, Test, and Development Commands
 - Client dev: `cd client && npm install && npm run dev -- --host 0.0.0.0 --port 5173`
@@ -25,21 +24,19 @@
 ## Coding Style & Naming Conventions
 - TypeScript: strict typing, `camelCase`, small focused modules.
 - Python: PEP 8, 4 spaces, `snake_case`, typed Pydantic models.
-- The grid owns the world. It resolves player intents against current state and supplies available actions, fields, constraints, permissions and outcomes to both clients. Recheck eligibility when applying an intent, including when an editor or menu was opened against older state.
-- Web and Windows render those results through their global controls. Keep physical input, focus, unsaved text, device preferences, decoding and time-sensitive audio interpolation on the device. For a rule used by both clients, use a server projection or shared presentation definition. Document a concrete latency, device, accessibility or offline requirement when independent client implementations are necessary.
-- When adding or porting a shared feature, name the server projection that offers the action and the handler that applies it. Both clients consume its ordered targets, labels, help and denial feedback. Keep raw role permissions inside the server and its administrative editor. Send effective capabilities to sessions.
-- Route each normal-mode entry point through the current `commandAccess` grant, including touch buttons and native menus. An absent offer disables the control. For relative world edits, send the adjustment intent and present the accepted value.
-- Build native command menus from the grid's palette sections and semantic IDs. Keep one-time choices in their interaction. Normal text commands request a prompt from the grid, then submit through the existing intent handler. Read device toggle checkmarks from the same preferences used by keyboard shortcuts.
-- Test a changed permission, choice or field constraint through both clients' normal controls using the same server case. Submit from a screen opened before the change and check the server's response. When replacing an intent, retire its old write path and test that the old packet leaves world state intact.
+- The web app is the supported player interface. The grid owns world state and resolves player intents against current state. Recheck eligibility when applying an intent, including when an editor or menu was opened against older state.
+- Keep physical input, focus, unsaved text, device preferences, decoding and time-sensitive audio interpolation on the device.
+- For a gameplay feature, name the server projection that offers the action and the handler that applies it. The web app consumes the grid's ordered targets, fields, constraints, labels, help and denial feedback. Keep raw role permissions inside the server and its administrative editor. Send effective capabilities to sessions.
+- Route shortcuts, touch buttons and command palettes through the current `commandAccess` grant. An absent offer disables the control. For relative world edits, send the adjustment intent and present the accepted value.
+- Keep one-time choices in their interaction. Normal text commands request a prompt from the grid, then submit through the existing intent handler. Display device toggles from the same preferences used by keyboard shortcuts.
+- Test a changed permission, choice or field constraint through the browser's normal controls using the corresponding server case. Submit from a screen opened before the change and check the server's response. When replacing an intent, retire its old write path and test that the old packet leaves world state intact.
 - Backward compatibility: not required during current development phase; prefer simpler clean-cut changes over compatibility shims/migrations unless the user asks otherwise.
 - Python docstrings: for `server/app` changes, include module docstring, class docstring, and docstrings for public functions/methods where behavior/contracts matter.
 - Shared logic first: when behavior is reused across modes/features, implement it in shared helpers/modules rather than duplicating branch-specific logic.
 - For new settings, follow [the controls reference](docs/controls.md#property-editors) and reuse `listController.ts` and `propertyControls.ts` in `client/src/input/`. Verify what the new screen announces through navigation, adjustment, any server confirmation, and Space help.
-- In Windows editors, use the same server-provided fields, choices, permissions and help as the browser. Present rows through quiet-list. Map arrow and Page keys to relative server operations for live edits. Use `property_controls::adjust` for local form and device values. For numeric input, derive `NumericEntry` from the field metadata. Use the existing deferred dialog flow so incoming grid packets continue to be processed.
-- Test native controls from the keyboard. Check focus on entry and return, Space help, and that adjustments announce the value once, including when the server confirms it. The Windows UI Automation harness in `desktop/scripts/test_ui.py` exercises the packaged application against a disposable grid.
-- Prefer the hosted Windows client check for unattended GUI tests. For local UI automation, build the current executable and run the silent harness. Reserve audible speech and playback checks for an explicitly requested listening session.
+- Check keyboard focus on entry and return, held-key timing, Space help, and that adjustments announce the value once, including when the server confirms it. Reserve audible speech and playback checks for an explicitly requested listening session.
 - Keep `main.ts` as orchestration glue. Move reusable feature logic to focused modules; ask before large/structural refactors.
-- For protocol changes, check the server models, the browser decoder in `client/src/network/protocol.ts`, and the native packet consumer in `desktop/src/session/`. For a shared behavior change, link the server case and the client tests that consume it in the change description. See the [worked example](docs/runtime-flow.md#testing-a-grid-rule-across-clients).
+- For protocol changes, check the server models, browser decoder in `client/src/network/protocol.ts`, and browser handlers. Link the server case and the client tests that consume it in the change description. See the [worked example](docs/runtime-flow.md#testing-a-grid-rule-from-the-browser).
 
 ## Documentation Maintenance
 - Keep behavior docs in sync in the same change when features change.
