@@ -1,6 +1,6 @@
 import curve from './emit-rates.json';
 
-/** Presentation-only mapping shared with the native audio renderer. */
+/** Map the emitter's speed control to a playback rate. */
 function playbackRate(raw: unknown): number {
   const value = Number(raw);
   const control = Number.isFinite(value)
