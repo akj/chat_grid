@@ -48,11 +48,13 @@ pub(super) fn edit(state: &Rc<RefCell<App>>, generation: u64) {
     let submit = state.clone();
     let value = forms::text_input(
         &frame,
-        "Microphone gain",
-        "Gain",
-        &initial.to_string(),
-        8,
-        "Save",
+        forms::TextInput {
+            title: "Microphone gain",
+            label: "Gain",
+            initial: &initial.to_string(),
+            max_length: 8,
+            submit_label: "Save",
+        },
         move |field| {
             let controls =
                 chatgrid::property_controls::NumericEntry::from_field(&metadata(), json!(initial))

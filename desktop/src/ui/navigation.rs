@@ -1089,7 +1089,7 @@ fn walking_delta(keys: &BTreeSet<i32>) -> (i32, i32) {
 }
 
 fn movement_tick_due(elapsed: Option<Duration>, tick: Duration) -> bool {
-    elapsed.map_or(true, |elapsed| elapsed >= tick)
+    elapsed.is_none_or(|elapsed| elapsed >= tick)
 }
 
 #[cfg(test)]

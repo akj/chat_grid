@@ -370,11 +370,13 @@ pub(super) fn text(
 ) -> Option<String> {
     text_input(
         parent,
-        title,
-        label,
-        initial,
-        max_length,
-        "Save",
+        TextInput {
+            title,
+            label,
+            initial,
+            max_length,
+            submit_label: "Save",
+        },
         move |field| {
             if let Some(controls) = controls {
                 let fallback = controls.fallback.clone();
@@ -420,16 +422,27 @@ pub(super) fn numeric_keys(
     });
 }
 
+pub(super) struct TextInput<'a> {
+    pub title: &'a str,
+    pub label: &'a str,
+    pub initial: &'a str,
+    pub max_length: usize,
+    pub submit_label: &'a str,
+}
+
 pub(super) fn text_input(
     parent: &Frame,
-    title: &str,
-    label: &str,
-    initial: &str,
-    max_length: usize,
-    submit_label: &str,
+    input_spec: TextInput<'_>,
     configure: impl FnOnce(TextCtrl),
     validate: impl Fn(&str) -> bool + 'static,
 ) -> Option<String> {
+    let TextInput {
+        title,
+        label,
+        initial,
+        max_length,
+        submit_label,
+    } = input_spec;
     let dialog = Dialog::builder(parent, title).with_size(520, 220).build();
     let layout = BoxSizer::builder(Orientation::Vertical).build();
     let field = input(&dialog, &layout, label, false);

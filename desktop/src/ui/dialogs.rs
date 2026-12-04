@@ -278,11 +278,13 @@ fn dispatch(state: &Rc<RefCell<App>>) {
                 let field_label = label.clone();
                 forms::text_input(
                     &frame,
-                    &title,
-                    &label,
-                    &initial,
-                    maximum.saturating_mul(2),
-                    submit_label,
+                    forms::TextInput {
+                        title: &title,
+                        label: &label,
+                        initial: &initial,
+                        max_length: maximum.saturating_mul(2),
+                        submit_label,
+                    },
                     |_| {},
                     move |value| {
                         if value.chars().count() <= maximum {

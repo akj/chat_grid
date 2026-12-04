@@ -762,10 +762,8 @@ impl App {
     }
 
     fn present(&mut self, packet: &Value) {
-        if packet["type"] == "command_menu_result" {
-            if !self.native_menu_result(packet) {
-                self.command_menu_result(packet);
-            }
+        if packet["type"] == "command_menu_result" && !self.native_menu_result(packet) {
+            self.command_menu_result(packet);
         }
         if matches!(
             packet["type"].as_str(),
@@ -1289,7 +1287,7 @@ pub fn run() {
             monitor: None,
             frame,
             panel,
-            account_button: connect.clone(),
+            account_button: connect,
             menu_label,
             menu: menu.clone(),
             screen: Screen::Grid,
