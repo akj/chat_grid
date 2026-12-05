@@ -77,7 +77,7 @@ Each travelator sets its own time per square, from 0.05 to 1.00 seconds in incre
    - includes the account role and the effective voice capture grant.
 8. The browser saves the grid's `HttpOnly` cookie via `GET <base_path>auth/session/set` (`Authorization: Bearer <sessionToken>`, `X-Chgrid-Auth-Client: 1`). Explicit logout clears it via `GET <base_path>auth/session/clear`. A displaced tab returns to Connect and leaves the shared cookie available to the winning tab.
    - the optional PHP media proxy validates that same cookie through `GET <base_path>auth/session/check` before relaying media
-9. Server sends `welcome` with users, items, structures, and structure-preset snapshots, followed by a short-lived `livekit_token` when LiveKit is configured.
+9. Server sends a lightweight `welcome` with `preflight: true` and release metadata. The browser checks the release version and sends `welcome_ready` only after accepting it. This preflight does not apply world data, announce connection or start gameplay. Admission rechecks the account, permissions and starting square, then captures a fresh complete `welcome` with `preflight: false` under the exclusive world gate. The player becomes a pending broadcast recipient. A barrier for that recipient reserves the snapshot ahead of live updates. The network write happens after releasing the gate, so a slow joining socket does not hold the world gate. The normal socket send timeout bounds that write. Successful delivery synchronously moves the player to the active roster before releasing queued updates. Failed delivery drops the pending admission, keeping it out of player lists and other join snapshots. Presence announcements and the optional `livekit_token` follow success. Repeated ready acknowledgments have no effect.
    - `livekit.room_name` is a deployment setting in `server/config.toml`.
    - `LIVEKIT_URL`, `LIVEKIT_API_KEY`, and `LIVEKIT_API_SECRET` are required server environment values.
    - Server startup fails with a clear configuration error when any of these values is absent.
@@ -91,8 +91,7 @@ Each travelator sets its own time per square, from 0.05 to 1.00 seconds in incre
    - records `welcome.serverInfo` (`instanceId`, `serverVersion`, `gridName`, `welcomeMessage`, `motd`) for restart detection, branding, and the login announcement
    - compares `welcome.serverInfo.serverVersion` with the browser release and attempts one cache-busted reload if they differ
    - applies `welcome.uiDefinitions` for item menus/properties/options, server-backed command metadata, item-management metadata, and admin menu labels/order
-   - sends initial `update_position` echo from server-assigned starting tile
-   - sends initial `update_nickname`
+   - completes the connection only when the final admission snapshot is applied, with one connection announcement and one MOTD entry
    - creates peer runtimes for known users
    - joins the LiveKit room with the server-issued token and publishes the processed microphone track
    - syncs item runtimes (`radio`, `emit`)
