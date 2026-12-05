@@ -2,6 +2,8 @@
  * Declarative command ids for the primary gameplay input mode.
  */
 export type MainModeCommand =
+  | 'climbUp'
+  | 'climbDown'
   | 'editNickname'
   | 'toggleMute'
   | 'toggleOutputMode'

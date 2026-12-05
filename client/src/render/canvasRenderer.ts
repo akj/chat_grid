@@ -2,6 +2,7 @@ import markers from './itemMarkers.json';
 import { GRID_SIZE, hasItemBounds, itemBounds, isItemOnFloor, type GameState, type PeerState, type WorldItem } from '../state/gameState';
 
 const itemMarkers = new Map(Object.entries(markers));
+const inclineVectors = { north: [0, 1], east: [1, 0], south: [0, -1], west: [-1, 0] } as const;
 
 export class CanvasRenderer {
   private readonly ctx: CanvasRenderingContext2D;
@@ -31,6 +32,22 @@ export class CanvasRenderer {
     ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
     // Keep the original two floors framed as before. Follow players on an expanded map.
     let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    // Each incline intersects an elevation in one contiguous progress interval.
+    const inclineSpans = [];
+    for (const incline of state.inclines.values()) {
+      const first = Math.max(0, Math.ceil(10 * (state.player.z - incline.lowerZ) / incline.riseTenths));
+      const last = Math.min(incline.length, Math.ceil(10 * (state.player.z + 1 - incline.lowerZ) / incline.riseTenths) - 1);
+      if (first > last) continue;
+      const [dx, dy] = inclineVectors[incline.direction];
+      const startX = incline.lowerX + first * dx, startY = incline.lowerY + first * dy;
+      const endX = incline.lowerX + last * dx, endY = incline.lowerY + last * dy;
+      const span = { startX: Math.min(startX, endX), startY: Math.min(startY, endY), endX: Math.max(startX, endX), endY: Math.max(startY, endY) };
+      inclineSpans.push(span);
+      minX = Math.min(minX, span.startX);
+      minY = Math.min(minY, span.startY);
+      maxX = Math.max(maxX, span.endX);
+      maxY = Math.max(maxY, span.endY);
+    }
     for (const platform of state.platforms.values()) {
       if (platform.z !== state.player.z) continue;
       minX = Math.min(minX, platform.startX);
@@ -39,7 +56,7 @@ export class CanvasRenderer {
       maxY = Math.max(maxY, platform.endY);
     }
     const origin = (position: number, min: number, max: number) => Number.isFinite(min)
-      ? Math.max(min, Math.min(Math.floor(position - this.gridSize / 2), max - this.gridSize + 1)) : 0;
+      ? Math.max(min, Math.min(Math.floor(position - this.gridSize / 2), max - this.gridSize + 1)) : Math.floor(position - this.gridSize / 2);
     const left = origin(state.player.x, minX, maxX);
     const bottom = origin(state.player.y, minY, maxY);
     this.left = left;
@@ -52,6 +69,13 @@ export class CanvasRenderer {
         this.canvas.height - (platform.endY + 1) * this.squarePixelSize,
         (platform.endX - platform.startX + 1) * this.squarePixelSize,
         (platform.endY - platform.startY + 1) * this.squarePixelSize);
+    }
+    ctx.fillStyle = '#a16207';
+    for (const span of inclineSpans) {
+      ctx.fillRect(span.startX * this.squarePixelSize,
+        this.canvas.height - (span.endY + 1) * this.squarePixelSize,
+        (span.endX - span.startX + 1) * this.squarePixelSize,
+        (span.endY - span.startY + 1) * this.squarePixelSize);
     }
     ctx.fillStyle = 'rgba(45, 212, 191, 0.12)';
     for (const ambiance of state.ambiances.values()) {

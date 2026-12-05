@@ -16,6 +16,7 @@ from .models import CARDINAL_VECTORS, COORDINATE_LIMIT, Incline
 from .platform_service import PlatformService
 from .structure_service import own_floor_edges
 from .state_files import read_state_text, set_aside_unreadable, write_json_atomic
+from .movement import COMPASS_STEPS
 
 MAX_INCLINES = 1000
 
@@ -310,25 +311,32 @@ class InclineService:
 
         On an incline, up is its uphill direction and down the reverse. On a
         landing, it is the step onto the one incline whose entrance here goes
-        that way. Raises InclineError when no incline, or more than one, does.
+        that way. Facing selects between multiple entrances. If there is no
+        matching flight, explain which directions are available.
         """
         riding = self.position(client)
         if riding is not None:
             dx, dy = riding[0].vector
             return (dx, dy) if direction == "up" else (-dx, -dy)
         end = "lower" if direction == "up" else "upper"
-        steps = [
-            entrance.step
+        entrances = [
+            entrance
             for entrance in self.entrances_at(client.x, client.y, client.z)
             if entrance.end == end
         ]
-        if not steps:
+        if not entrances:
             raise InclineError(f"No incline goes {direction} from here.")
-        if len(steps) > 1:
+        if len(entrances) > 1:
+            facing = COMPASS_STEPS[client.facing_deg // 45]
+            selected = [entrance for entrance in entrances if entrance.step == facing]
+            if len(selected) == 1:
+                return selected[0].step
+            choices = "; ".join(entrance.label for entrance in entrances)
             raise InclineError(
-                f"More than one incline goes {direction} from here. Use the arrow keys."
+                f"More than one incline goes {direction} from here. {choices}. "
+                "Use Q or E to face the incline, then press Page Up or Page Down."
             )
-        return steps[0]
+        return entrances[0].step
 
     def _get(self, incline_id: str) -> Incline:
         incline = self.inclines.get(incline_id)
@@ -337,9 +345,6 @@ class InclineService:
         return incline
 
     def _candidate(self, values: Mapping[str, object]) -> Incline:
-        values = dict(values)
-        if isinstance(values.get("name"), str):
-            values["name"] = str(values["name"]).strip()
         try:
             incline = Incline.model_validate(values)
         except ValidationError as exc:

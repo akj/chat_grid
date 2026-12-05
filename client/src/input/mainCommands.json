@@ -1,5 +1,7 @@
 [
   "chooseElevatorFloor",
+  "climbUp",
+  "climbDown",
   "editNickname",
   "toggleMute",
   "toggleOutputMode",

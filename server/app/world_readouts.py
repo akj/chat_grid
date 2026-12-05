@@ -54,7 +54,10 @@ def location(
             r.id,
         )
     )
-    parts = [str(x), str(y), str(z), *(region.name for region in regions)]
+    elevation = str(z)
+    if incline is not None and (progress := incline.progress_at(x, y)) is not None:
+        elevation = f"{incline.tenths_at(progress) / 10:.1f}".removesuffix(".0")
+    parts = [str(x), str(y), elevation, *(region.name for region in regions)]
     platform = (
         incline if incline is not None else server.platform_service.platform_at(x, y, z)
     )
@@ -76,7 +79,10 @@ def relative(actor: Place, target: Place) -> str:
     square and exact height is the "same square"; otherwise a ramp square over
     a floor square with the same coordinates is directly above it.
     """
-    if actor.z != target.z:
+    same_incline = (
+        actor.incline_id is not None and actor.incline_id == target.incline_id
+    )
+    if actor.z != target.z and not same_incline:
         return "different floor"
     dx, dy = target.x - actor.x, target.y - actor.y
     if not dx and not dy:
@@ -93,7 +99,10 @@ def relative(actor: Place, target: Place) -> str:
         direction = ""
     octant = math.floor(math.atan2(dx, dy) / (math.pi / 4) + 0.5) % 8
     distance = math.floor(math.hypot(dx, dy) + 0.5)
-    return f"{distance} {'square' if distance == 1 else 'squares'} {direction or COMPASS_NAMES[octant]}"
+    direction = direction or COMPASS_NAMES[octant]
+    if same_incline and target.tenths != actor.tenths:
+        direction += ", uphill" if target.tenths > actor.tenths else ", downhill"
+    return f"{distance} {'square' if distance == 1 else 'squares'} {direction}"
 
 
 def item_label(item: WorldItem) -> str:

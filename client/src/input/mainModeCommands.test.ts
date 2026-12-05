@@ -38,7 +38,7 @@ describe('server normal command projection', () => {
       'Enter','Escape','Slash','Quote','Comma','Period','Equal','Minus','NumpadAdd','NumpadSubtract',
     ];
     const routed = new Set(codes.flatMap(code=>[false,true].map(shift=>resolveMainModeCommand(code,shift)).filter(command=>command!==null)));
-    expect(new Set(SUPPORTED_MAIN_COMMANDS)).toEqual(new Set([...routed,'chooseElevatorFloor']));
+    expect(new Set(SUPPORTED_MAIN_COMMANDS)).toEqual(new Set([...routed,'chooseElevatorFloor','climbUp','climbDown']));
     expect(new Set(SUPPORTED_MAIN_COMMANDS).size).toBe(SUPPORTED_MAIN_COMMANDS.length);
   });
 });

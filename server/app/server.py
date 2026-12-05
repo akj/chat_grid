@@ -176,6 +176,7 @@ from .models import (
     NicknameResultPacket,
     LocatePacket,
     BroadcastPositionPacket,
+    MovementPolicyPacket,
     ItemUpsertPacket,
     ItemRemovePacket,
     WorldReadoutPacket,
@@ -581,6 +582,57 @@ class SignalingServer:
             ),
             self.item_runtime.item_sessions.project,
         )
+        self.delivery.register_projection(
+            (
+                BroadcastPositionPacket,
+                BroadcastTeleportCompletePacket,
+                PlatformUpsertPacket,
+                PlatformRemovePacket,
+                InclineUpsertPacket,
+                InclineRemovePacket,
+                WorldRestoredPacket,
+            ),
+            self._project_movement_policy,
+        )
+
+    def _movement_policy(self, client: ClientConnection) -> MovementPolicyPacket:
+        """Resolve walking and each climbing direction against current surfaces."""
+        platform = self.platform_service.platform_at(client.x, client.y, client.z)
+        walk_ms = (
+            platform.travelTimeMs if platform is not None else self.movement_tick_ms
+        )
+        durations = []
+        directions: tuple[Literal["up", "down"], ...] = ("up", "down")
+        for direction in directions:
+            try:
+                dx, dy = self.incline_service.climb_step(client, direction)
+                step = self.incline_service.plan_step(client, dx, dy)
+                durations.append(step.incline.travelTimeMs if step else walk_ms)
+            except InclineError:
+                durations.append(walk_ms)
+        return MovementPolicyPacket(
+            walkMs=walk_ms, climbUpMs=durations[0], climbDownMs=durations[1]
+        )
+
+    def _project_movement_policy(
+        self, client: ClientConnection, event: object
+    ) -> MovementPolicyPacket | None:
+        """Refresh held-key timing after the player's surface or its settings change."""
+        if not client.authenticated:
+            return None
+        if (
+            isinstance(
+                event, (BroadcastPositionPacket, BroadcastTeleportCompletePacket)
+            )
+            and event.id != client.id
+        ):
+            return None
+        policy = self._movement_policy(client)
+        snapshot = (policy.walkMs, policy.climbUpMs, policy.climbDownMs)
+        if snapshot == client.projected_movement_policy:
+            return None
+        client.projected_movement_policy = snapshot
+        return policy
 
     def _reset_projected_ownership(self, client: ClientConnection) -> None:
         client.projected_owned_items = {
@@ -1301,26 +1353,31 @@ class SignalingServer:
         platform = self.platform_service.platform_at(x, y, z)
         return platform.name if platform else f"open air at z {z}"
 
-    def _movement_window_index(self, now_ms: int) -> int:
-        """Return current movement rate-limit window index for a server timestamp."""
-
-        return max(0, now_ms // self.movement_tick_ms)
-
     def _consume_movement_budget(
-        self, client: ClientConnection, now_ms: int, requested_delta: int
+        self,
+        client: ClientConnection,
+        now_ms: int,
+        requested_delta: int,
+        interval_ms: int,
     ) -> bool:
-        """Consume per-window movement budget; return whether the move is allowed."""
-
-        window_index = self._movement_window_index(now_ms)
-        if client.movement_window_index != window_index:
-            client.movement_window_index = window_index
-            client.movement_window_steps_used = 0
-        remaining = max(
-            0, self.movement_max_steps_per_tick - client.movement_window_steps_used
+        """Limit accepted steps to the surface cadence with a bounded burst budget."""
+        deadline = client.next_movement_at_ms
+        if client.last_movement_at_ms is not None:
+            deadline = max(deadline, client.last_movement_at_ms + interval_ms)
+        # Keep a small allowance for transport jitter while retaining the
+        # accumulated deadline, so early packets cannot increase sustained speed.
+        jitter_ms = min(20, interval_ms // 10)
+        tolerance = (
+            interval_ms * (self.movement_max_steps_per_tick - requested_delta)
+            + jitter_ms
         )
-        if requested_delta > remaining:
+        if now_ms + tolerance < deadline:
             return False
-        client.movement_window_steps_used += requested_delta
+        client.next_movement_at_ms = (
+            max(now_ms, deadline) + interval_ms * requested_delta
+        )
+        client.last_movement_at_ms = now_ms
+        client.last_movement_interval_ms = interval_ms
         return True
 
     def _consume_rate_limit(
@@ -1339,13 +1396,24 @@ class SignalingServer:
         return True
 
     def _new_walk_contact(
-        self, client: ClientConnection, contact: tuple[str, int, int]
+        self,
+        client: ClientConnection,
+        contact: tuple[str, int, int],
+        *,
+        interval_ms: int | None = None,
     ) -> bool:
         """Play contact once while a direction is held, or again after a pause."""
         now = self.item_service.now_ms()
+        if interval_ms is None:
+            interval_ms = (
+                client.projected_movement_policy[0]
+                if client.projected_movement_policy is not None
+                else self._movement_policy(client).walkMs
+            )
+        contact_interval_ms = max(interval_ms, client.last_movement_interval_ms)
         changed = (
             client.blocked_walk_contact != contact
-            or now - client.blocked_walk_at_ms > self.movement_tick_ms * 2
+            or now - client.blocked_walk_at_ms > contact_interval_ms * 2
         )
         client.blocked_walk_contact = contact
         client.blocked_walk_at_ms = now
@@ -1363,17 +1431,29 @@ class SignalingServer:
         if self.item_runtime.is_teleporting(client) or client.elevator_id is not None:
             await self.delivery.send(client, client_position_packet(client))
             return
+        policy = client.projected_movement_policy
+        if policy is None:
+            current = self._movement_policy(client)
+            interval_ms = (
+                current.climbUpMs if direction == "up" else current.climbDownMs
+            )
+        else:
+            interval_ms = policy[1 if direction == "up" else 2]
         try:
             dx, dy = self.incline_service.climb_step(client, direction)
         except InclineError as exc:
-            if self._new_walk_contact(client, (str(exc), client.x, client.y)):
+            if self._new_walk_contact(
+                client, (str(exc), client.x, client.y), interval_ms=interval_ms
+            ):
                 await self.delivery.send(client, ClimbRefusedPacket(message=str(exc)))
             return
-        await self._apply_position(client, dx, dy)
+        await self._apply_position(client, dx, dy, climbing=True)
         try:
             self.incline_service.climb_step(client, direction)
         except InclineError as exc:
-            self._new_walk_contact(client, (str(exc), client.x, client.y))
+            self._new_walk_contact(
+                client, (str(exc), client.x, client.y), interval_ms=interval_ms
+            )
 
     async def _apply_position(
         self,
@@ -1382,6 +1462,7 @@ class SignalingServer:
         dy: int,
         *,
         travelator_id: str | None = None,
+        climbing: bool = False,
     ) -> None:
         """Validate and publish walking, incline and automatic belt steps through one path."""
         if dx == 0 and dy == 0:
@@ -1398,12 +1479,16 @@ class SignalingServer:
             )
             return
         incline_step = (
-            None if travelator_step else self.incline_service.plan_step(client, dx, dy)
+            self.incline_service.plan_step(client, dx, dy)
+            if climbing and not travelator_step
+            else None
         )
         if incline_step is None:
             next_z = client.z
             wall_floors = [client.z]
-            supported = self.platform_service.valid_step(
+            supported = self.incline_service.position(
+                client
+            ) is None and self.platform_service.valid_step(
                 client.x, client.y, client.z, next_x, next_y
             )
         else:
@@ -1443,24 +1528,26 @@ class SignalingServer:
             return
         now_ms = self.item_service.now_ms()
         requested_delta = max(abs(dx), abs(dy))
+        platform = self.platform_service.platform_at(client.x, client.y, client.z)
+        interval_ms = (
+            incline_step.incline.travelTimeMs
+            if incline_step is not None
+            else platform.travelTimeMs
+            if platform is not None
+            else self.movement_tick_ms
+        )
         movement_allowed = travelator_step or self._consume_movement_budget(
-            client, now_ms, requested_delta
+            client, now_ms, requested_delta, interval_ms
         )
         if not movement_allowed:
-            remaining = max(
-                0,
-                self.movement_max_steps_per_tick - client.movement_window_steps_used,
-            )
             PACKET_LOGGER.warning(
-                "position rate limit ignored id=%s from=%d,%d to=%d,%d requested_delta=%d remaining_budget=%d window=%d",
+                "position rate limit ignored id=%s from=%d,%d to=%d,%d interval_ms=%d",
                 client.id,
                 client.x,
                 client.y,
                 next_x,
                 next_y,
-                requested_delta,
-                remaining,
-                client.movement_window_index,
+                interval_ms,
             )
             await self.delivery.send(
                 client,
@@ -1821,6 +1908,9 @@ class SignalingServer:
                 "textPolicy": TEXT_POLICY,
                 "chatDeliveryPolicy": CHAT_DELIVERY_POLICY,
                 "movementTickMs": self.movement_tick_ms,
+                "movementPolicy": self._movement_policy(client).model_dump(
+                    exclude={"type"}
+                ),
                 "hearingRadius": self.hearing_radius,
                 "movementMaxStepsPerTick": self.movement_max_steps_per_tick,
                 "floors": [
@@ -1918,8 +2008,9 @@ class SignalingServer:
         now_ms = self.item_service.now_ms()
         self._refresh_client_permissions(client)
         client.last_position_update_ms = now_ms
-        client.movement_window_index = self._movement_window_index(now_ms)
-        client.movement_window_steps_used = 0
+        client.next_movement_at_ms = 0
+        client.last_movement_at_ms = None
+        client.last_movement_interval_ms = 0
         client.world_ready = False
         await self._send_welcome(client)
 
@@ -2930,10 +3021,11 @@ class SignalingServer:
         return True
 
     def _guard_ridden_incline(self, current: Incline, edited: Incline | None) -> None:
-        """Allow renaming an occupied incline but no change that moves its riders."""
+        """Allow presentation and timing edits while preserving occupied geometry."""
         if edited is not None and {
             **entity_authoring.draft_values(edited),
             "name": current.name,
+            "travelTimeMs": current.travelTimeMs,
         } == entity_authoring.draft_values(current):
             return
         riders = self.incline_service.riders(current.id, self.clients.values())
@@ -4051,7 +4143,11 @@ class SignalingServer:
 
         if isinstance(packet, LocatePacket):
             result = locate(
-                client, packet.kind, self.clients.values(), self.items.values()
+                client,
+                packet.kind,
+                self.clients.values(),
+                self.items.values(),
+                self.incline_service,
             )
             if result.target is not None:
                 target = result.target

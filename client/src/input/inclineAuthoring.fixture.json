@@ -6,7 +6,8 @@
     "lowerZ": 0,
     "direction": "east",
     "length": 10,
-    "riseTenths": 5
+    "riseTenths": 5,
+    "travelTimeMs": 200
   },
   "fields": [
     {
@@ -115,6 +116,21 @@
       "default": 1,
       "maxLength": 5,
       "value": 0.5
+    },
+    {
+      "id": "travelTimeMs",
+      "label": "Travel time per square (ms)",
+      "tooltip": "Set climbing time per square from 100 to 1000 milliseconds. Lower values make travel faster. The default is 200 milliseconds.",
+      "valueType": "number",
+      "range": {
+        "min": 100,
+        "max": 1000,
+        "step": 1,
+        "anchor": 0
+      },
+      "default": 200,
+      "maxLength": 4,
+      "value": 200
     },
     {
       "id": "upperEndpoint",

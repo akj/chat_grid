@@ -4,7 +4,14 @@ from __future__ import annotations
 
 from typing import Annotated, Literal, TypeAlias
 
-from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, StrictInt
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    FiniteFloat,
+    StrictInt,
+    StringConstraints,
+)
 from .door_policy import PIN_MAX_LENGTH
 
 from .names import (
@@ -20,6 +27,8 @@ WorldCoordinate: TypeAlias = Annotated[
     StrictInt, Field(ge=-COORDINATE_LIMIT, le=COORDINATE_LIMIT)
 ]
 DEFAULT_TRAVELATOR_SECONDS_PER_SQUARE = 0.10
+DEFAULT_TRAVEL_TIME_MS = 200
+TravelTimeMs: TypeAlias = Annotated[StrictInt, Field(ge=100, le=1000)]
 TravelatorSecondsPerSquare: TypeAlias = Annotated[
     FiniteFloat, Field(strict=True, ge=0.05, le=1, multiple_of=0.01)
 ]
@@ -813,6 +822,7 @@ class PlatformAddPacket(BasePacket):
         pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]*$",
     )
     teleportable: bool = True
+    travelTimeMs: TravelTimeMs = DEFAULT_TRAVEL_TIME_MS
 
 
 class PlatformUpdatePacket(BasePacket):
@@ -834,6 +844,7 @@ class PlatformUpdatePacket(BasePacket):
         pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]*$",
     )
     teleportable: bool | None = None
+    travelTimeMs: TravelTimeMs | None = None
     field: str | None = Field(default=None, min_length=1, max_length=80)
     value: str | int | float | bool | None = None
     operation: RelativePropertyOperation | None = None
@@ -1147,6 +1158,15 @@ class UserLeftPacket(BasePacket):
     id: str
 
 
+class MovementPolicyPacket(BasePacket):
+    """Publish the grid's current walking and climbing cadence for one player."""
+
+    type: Literal["movement_policy"] = "movement_policy"
+    walkMs: int
+    climbUpMs: int
+    climbDownMs: int
+
+
 class BroadcastPositionPacket(BasePacket):
     """Publish authoritative placement and the account behind a voice session."""
 
@@ -1363,6 +1383,7 @@ class Platform(BaseModel):
         pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]*$",
     )
     teleportable: bool = True
+    travelTimeMs: TravelTimeMs = DEFAULT_TRAVEL_TIME_MS
     editor: BuilderProjection | None = None
     sortKey: str | None = None
     listEntry: dict[str, str] | None = None
@@ -1496,13 +1517,16 @@ class Incline(BaseModel):
     """
 
     id: str = Field(min_length=1, max_length=128)
-    name: str = Field(min_length=1, max_length=100)
+    name: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)
+    ]
     lowerX: WorldCoordinate
     lowerY: WorldCoordinate
     lowerZ: WorldCoordinate
     direction: CardinalDirection
     length: StrictInt = Field(ge=1, le=1000)
     riseTenths: StrictInt = Field(ge=1, le=1000)
+    travelTimeMs: TravelTimeMs = DEFAULT_TRAVEL_TIME_MS
     sortKey: str | None = None
     listEntry: dict[str, str] | None = None
 

@@ -35,7 +35,7 @@ function setup() {
   }, back);
   function replyDraft() {
     expect(send.mock.lastCall![0].type).toBe('platform_new');
-    const draft = { name: 'Platform', startX: 0, startY: 0, endX: 0, endY: 0, z: 0, footstepSet: 'default', teleportable: true };
+    const draft = { name: 'Platform', startX: 0, startY: 0, endX: 0, endY: 0, z: 0, footstepSet: 'default', teleportable: true, travelTimeMs: 200 };
     const fields = state.builderCatalog.platform.filter(row => row.context !== 'list' && row.context !== 'existing');
     controller.handleActionResult({ ok: true, requestId: send.mock.lastCall![0].requestId, message: '', draft, fields });
     send.mockClear();
@@ -44,6 +44,23 @@ function setup() {
 }
 
 describe('platform coordinate editing', () => {
+  it('edits travel time through the projected range and waits for the accepted value', () => {
+    const test = setup();
+    test.controller.openList();
+    test.controller.handleList('ArrowDown', 'ArrowDown');
+    test.controller.handleList('Enter', 'Enter');
+    for (let i = 0; i < 8; i++) test.controller.handleActions('ArrowDown', 'ArrowDown');
+    test.controller.handleActions('Space', ' ');
+    expect(test.updateStatus.mock.lastCall?.[0]).toContain('100 to 1000 milliseconds');
+    test.updateStatus.mockClear();
+    test.controller.handleActions('ArrowRight', 'ArrowRight');
+    expect(test.send.mock.lastCall?.[0]).toMatchObject({ type: 'platform_update', field: 'travelTimeMs', operation: 'next', expectedRevision: expect.any(String) });
+    expect(test.updateStatus).not.toHaveBeenCalled();
+    test.state.platforms.set('ground', { ...test.state.platforms.get('ground')!, travelTimeMs: 201 });
+    test.controller.handleActionResult({ ok: true, requestId: test.send.mock.lastCall![0].requestId, platformId: 'ground', message: '201' });
+    expect(test.updateStatus).toHaveBeenLastCalledWith('201');
+  });
+
   it('edits newly projected booleans and text by metadata rather than field names', () => {
     const test = setup();
     test.controller.openList();
@@ -103,7 +120,7 @@ describe('platform coordinate editing', () => {
     expect(state.mode).toBe('worldBuilderPlatformActions');
     expect(updateStatus).toHaveBeenLastCalledWith('-100');
     expect(send).not.toHaveBeenCalled();
-    for (let i = 0; i < 7; i++) controller.handleActions('ArrowDown', 'ArrowDown');
+    for (let i = 0; i < 8; i++) controller.handleActions('ArrowDown', 'ArrowDown');
     controller.handleActions('Enter', 'Enter');
     expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'platform_add', name: 'Platform', startX: -100, startY: 0, endX: 0, endY: 0, z: 0, teleportable: true }));
   });
@@ -164,6 +181,7 @@ describe('platform coordinate editing', () => {
     for (let i = 0; i < 7; i++) controller.handleActions('ArrowDown', 'ArrowDown');
     controller.handleActions('ArrowLeft', 'ArrowLeft');
     controller.handleActions('ArrowDown', 'ArrowDown');
+    controller.handleActions('ArrowDown', 'ArrowDown');
     controller.handleActions('Enter', 'Enter');
     expect(send.mock.lastCall?.[0]).toMatchObject({ type: 'platform_add', teleportable: false });
   });
@@ -188,7 +206,7 @@ describe('platform coordinate editing', () => {
     controller.openList();
     controller.handleList('ArrowDown', 'ArrowDown');
     controller.handleList('Enter', 'Enter');
-    for (let i = 0; i < 8; i++) controller.handleActions('ArrowDown', 'ArrowDown');
+    for (let i = 0; i < 9; i++) controller.handleActions('ArrowDown', 'ArrowDown');
     controller.handleActions('Enter', 'Enter');
     expect(send).not.toHaveBeenCalled();
     expect(openConfirmation).toHaveBeenCalledWith(expect.objectContaining({

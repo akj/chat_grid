@@ -12,7 +12,8 @@ it('keeps inclines current, speaks climb refusals and routes authoring replies w
   const handleInclineAuthoringResult = vi.fn();
   const handleInclineActionResult = vi.fn();
   const updateStatus = vi.fn();
-  const provided = { state, updateStatus, handleInclineAuthoringResult, handleInclineActionResult, getWorldGridSize: () => 41,
+  const setMovementPolicy = vi.fn();
+  const provided = { state, updateStatus, setMovementPolicy, handleInclineAuthoringResult, handleInclineActionResult, getWorldGridSize: () => 41,
     peerManager: { setListenerPosition: vi.fn() },
     dom: { connectButton: element, disconnectButton: element, focusGridButton: element, canvas: element, instructions: element } };
   const handle = createOnMessageHandler(new Proxy(provided, {
@@ -21,7 +22,11 @@ it('keeps inclines current, speaks climb refusals and routes authoring replies w
   const receive = (packet: object) => handle(incomingMessageSchema.parse(packet));
 
   await receive({ type: 'welcome', id: 'self', users: [], inclines: [stairs],
+    worldConfig: { gridSize: 41, floors: [], movementPolicy: { walkMs: 200, climbUpMs: 700, climbDownMs: 300 } },
     player: { id: 'self', nickname: 'Builder', x: 0, y: 0, z: 0, facingDeg: 0, acousticZoneId: 'floor:0' } });
+  expect(setMovementPolicy).toHaveBeenLastCalledWith({ walkMs: 200, climbUpMs: 700, climbDownMs: 300 });
+  await receive({ type: 'movement_policy', walkMs: 1000, climbUpMs: 100, climbDownMs: 800 });
+  expect(setMovementPolicy).toHaveBeenLastCalledWith(expect.objectContaining({ walkMs: 1000, climbUpMs: 100, climbDownMs: 800 }));
   expect([...state.inclines.values()]).toEqual([stairs]);
   await receive({ type: 'incline_upsert', incline: { ...stairs, name: 'East stairs' } });
   expect(state.inclines.get('stairs')!.name).toBe('East stairs');

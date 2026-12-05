@@ -10,6 +10,7 @@ export type Platform = {
   endY: number;
   footstepSet?: string;
   teleportable?: boolean;
+  travelTimeMs?: number;
   editor?: BuilderProjection;
   sortKey?: string;
   listEntry?: import('./builderCatalog').BuilderListEntry | null;

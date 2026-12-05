@@ -1,5 +1,21 @@
 [
   {
+    "id": "climbUp",
+    "label": "Climb incline",
+    "shortcut": "Page Up",
+    "tooltip": "Climb the incline at your square. If several inclines go up, use Q or E to face the one you want.",
+    "section": "Navigation",
+    "whenAny": []
+  },
+  {
+    "id": "climbDown",
+    "label": "Descend incline",
+    "shortcut": "Page Down",
+    "tooltip": "Descend the incline at your square. If several inclines go down, use Q or E to face the one you want.",
+    "section": "Navigation",
+    "whenAny": []
+  },
+  {
     "id": "chooseElevatorFloor",
     "label": "Choose floor",
     "shortcut": "",

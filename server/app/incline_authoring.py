@@ -58,6 +58,7 @@ def new_draft(x: int, y: int, z: int) -> Incline:
             direction="east" if x + length <= COORDINATE_LIMIT else "west",
             length=length,
             riseTenths=round(Decimal(str(rows["rise"]["default"])) * 10),
+            travelTimeMs=rows["travelTimeMs"]["default"],
         )
     )
 

@@ -256,7 +256,7 @@ describe('runDisconnectFlow', () => {
     state.regions.set('hall', { id: 'hall', ...area });
     state.travelators.set('belt', { id: 'belt', ...area, name: 'Belt', endY: 0 });
     state.platforms.set('floor', { id: 'floor', name: 'Floor', startX: 0, startY: 0, endX: 9, endY: 0, z: 0, teleportable: true });
-    state.inclines.set('stairs', { id: 'stairs', name: 'Stairs', lowerX: 0, lowerY: 0, lowerZ: 0, direction: 'east', length: 10, riseTenths: 5 });
+    state.inclines.set('stairs', { id: 'stairs', name: 'Stairs', lowerX: 0, lowerY: 0, lowerZ: 0, direction: 'east', length: 10, riseTenths: 5, travelTimeMs: 200 });
     runDisconnectFlow(harness.deps);
     expect(harness.signalingDisconnect).toHaveBeenCalledOnce();
     expect([state.regions.size, state.travelators.size, state.platforms.size, state.inclines.size]).toEqual([0, 0, 0, 0]);

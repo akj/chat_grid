@@ -91,6 +91,46 @@ def test_platform_teleportable_defaults_true_and_persists(tmp_path):
     assert restarted.platforms[platform.id].teleportable is False
 
 
+def test_platform_travel_time_defaults_and_survives_restart(tmp_path):
+    path = tmp_path / "platforms.json"
+    geometry = PlatformService(state_file=path)
+    geometry.restore_state([rectangle("island", 1, 2, 3, 4)])
+    assert geometry.platforms["island"].travelTimeMs == 200
+    geometry.mutate("island", {"travelTimeMs": 1000})
+    geometry.save_state()
+    assert PlatformService(state_file=path).platforms["island"].travelTimeMs == 1000
+
+
+@pytest.mark.asyncio
+async def test_platform_travel_time_edits_recheck_revision_and_range(world):
+    builder = world.join("Builder")
+    server = world.server
+
+    async def edit(value, expected):
+        await server._handle_message(
+            builder,
+            json.dumps(
+                dict(
+                    type="platform_update",
+                    platformId="ground",
+                    field="travelTimeMs",
+                    value=value,
+                    expectedRevision=expected,
+                )
+            ),
+        )
+        return world.transport.last_packet_of_type(builder, PlatformActionResultPacket)
+
+    before = revision(server.platform_service.platforms["ground"])
+    assert (await edit(100, before)).ok
+    assert server.platform_service.platforms["ground"].travelTimeMs == 100
+    assert not (await edit(500, before)).ok
+    current = revision(server.platform_service.platforms["ground"])
+    for value in (99, 1001, 200.5, True):
+        assert not (await edit(value, current)).ok
+        assert server.platform_service.platforms["ground"].travelTimeMs == 100
+
+
 def test_extreme_rectangles_are_checked_without_expanding_cells():
     geometry = PlatformService(state_file=None)
     geometry.restore_state([rectangle("large", -1000000, -1000000, 1000000, 1000000)])

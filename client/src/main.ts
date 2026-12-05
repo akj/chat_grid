@@ -1,6 +1,6 @@
 import './styles.css';
 import { closeItemSessionUi } from './input/itemSessionLifecycle';
-import { CLIMBING_KEYS, MOVEMENT_KEYS, resolveMovementIntent, WALKING_LETTERS } from './input/movement';
+import { CLIMBING_KEYS, MOVEMENT_KEYS, movementInterval, resolveMovementIntent, WALKING_LETTERS } from './input/movement';
 import { TravelatorPresentation } from './input/travelatorMovement';
 import motionAudio from '../../server/app/motion_audio.json';
 import { PeerTravelatorAudio } from './audio/peerTravelatorAudio';
@@ -56,7 +56,7 @@ import { createElevatorControls } from './items/types/elevator/controls';
 import { createConfirmationController } from './input/confirmationController';
 import { formatSteppedNumber, snapNumberToStep } from './input/numeric';
 import { adjustPropertyValue, applyNumericPropertyKey, announcePropertyValue } from './input/propertyControls';
-import { type IncomingMessage, type OutgoingMessage, type TextCommand } from './network/protocol';
+import { type IncomingMessage, type MovementPolicy, type OutgoingMessage, type TextCommand } from './network/protocol';
 import { createOnMessageHandler } from './network/messageHandlers';
 import { SignalingClient } from './network/signalingClient';
 import { nextHeartbeatState } from './network/reconnectPolicy';
@@ -326,6 +326,7 @@ const settings = new SettingsStore();
 const voiceMutes = new VoiceMutePreferences(settings);
 let worldGridSize = GRID_SIZE;
 let movementTickMs = MOVE_COOLDOWN_MS;
+let movementPolicy: MovementPolicy | null = null;
 let wallEdgeIndex = buildWallEdgeIndex(state.structures.values());
 let statusTimeout: number | null = null;
 let lastFocusedElement: Element | null = null;
@@ -1527,12 +1528,12 @@ function gameLoop(): void {
 function handleMovement(): void {
   if (state.mode !== 'normal' || activeTeleport || teleportTransition.isActive() || state.elevatorItemId) return;
   const now = Date.now();
-  if (now - state.player.lastMoveTime < movementTickMs) return;
   const intent = resolveMovementIntent(state.keysPressed, audio.getSpatialMode() === 'hrtf');
   if (!intent) return;
+  if (now - state.player.lastMoveTime < movementInterval(intent, movementPolicy, movementTickMs)) return;
+  if (intent.type === 'climb' && state.commandAccess?.[intent.direction === 'up' ? 'climbUp' : 'climbDown'] !== true) return;
   state.player.lastMoveTime = now;
   signaling.send(intent);
-
 }
 
 /** Checks microphone permission state when Permissions API support is available. */
@@ -1868,6 +1869,7 @@ const onAppMessage = createOnMessageHandler({
   setMovementTickMs: (value) => {
     movementTickMs = Math.max(1, value);
   },
+  setMovementPolicy: value => { movementPolicy = value; },
   setConnecting: (value) => {
     mediaSession.setConnecting(value);
     updateConnectAvailability();
@@ -2404,6 +2406,8 @@ function escapeCommand(): void {
 }
 
 const mainModeCommandHandlers: Record<MainModeCommand, () => void> = {
+  climbUp: () => signaling.send({ type: 'climb', direction: 'up' }),
+  climbDown: () => signaling.send({ type: 'climb', direction: 'down' }),
   editNickname: () => requestTextCommand('editNickname'),
   toggleMute,
   toggleOutputMode: toggleOutputModeCommand,

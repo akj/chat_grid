@@ -13,11 +13,11 @@
         },
         {
           "keys": "Arrow keys or W/A/S/D",
-          "description": "Move on the grid"
+          "description": "Walk on the grid, including across incline landings"
         },
         {
           "keys": "Page Up / Page Down",
-          "description": "Climb or descend stairs and ramps, at a landing or on the incline"
+          "description": "Climb or descend stairs and ramps. If several flights go the same way, use Q or E to face one first."
         },
         {
           "keys": "Shift+K / Applications / Shift+F10",

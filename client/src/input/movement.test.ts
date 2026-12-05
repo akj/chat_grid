@@ -1,8 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { resolveMovementIntent } from './movement';
+import { movementInterval, resolveMovementIntent } from './movement';
 import movementCases from './movement.fixture.json';
 
 describe('walking intents', () => {
+  it('uses the server cadence for walking and each climb direction', () => {
+    const policy = { walkMs: 100, climbUpMs: 700, climbDownMs: 1000 };
+    expect(movementInterval({ type: 'move', dx: 1, dy: 0, relativeToFacing: false }, policy, 200)).toBe(100);
+    expect(movementInterval({ type: 'climb', direction: 'up' }, policy, 200)).toBe(700);
+    expect(movementInterval({ type: 'climb', direction: 'down' }, policy, 200)).toBe(1000);
+    expect(movementInterval({ type: 'climb', direction: 'up' }, null, 200)).toBe(200);
+  });
   it('leaves heading-relative rotation to the server', () => {
     expect(resolveMovementIntent({ ArrowUp: true, ArrowRight: true }, true)).toEqual({
       type: 'move', dx: 1, dy: 1, relativeToFacing: true,

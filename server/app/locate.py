@@ -4,6 +4,7 @@ from collections.abc import Iterable, Iterator
 from typing import Literal
 
 from .client import ClientConnection
+from .incline_service import InclineService
 from .item_geometry import nearest_item_cell
 from .models import LocatedTarget, LocateResultPacket, WorldItem
 
@@ -13,18 +14,26 @@ def locate(
     kind: Literal["user", "item"],
     people: Iterable[ClientConnection],
     items: Iterable[WorldItem],
+    inclines: InclineService,
 ) -> LocateResultPacket:
-    """Use the closest same-level footprint edge; retain world order for ties."""
-    candidates: Iterable[tuple[str, int, int]]
+    """Find nearby users on this elevation or incline, or the closest same-level item."""
+    candidates: Iterable[tuple[str, int, int, int]]
     if kind == "user":
+        incline_id = inclines.place(actor).incline_id
         candidates = (
-            (peer.id, peer.x, peer.y)
+            (peer.id, peer.x, peer.y, peer.z)
             for peer in people
             if peer.id != actor.id
             and peer.world_ready
             and peer.authenticated
             and not peer.revoked
-            and peer.z == actor.z
+            and (
+                peer.z == actor.z
+                or (
+                    incline_id is not None
+                    and inclines.place(peer).incline_id == incline_id
+                )
+            )
         )
     else:
         candidates = _item_positions(actor, items)
@@ -35,17 +44,17 @@ def locate(
     )
     target = None
     if nearest is not None:
-        key, x, y = nearest
-        target = LocatedTarget(id=key, x=x, y=y, z=actor.z)
+        key, x, y, z = nearest
+        target = LocatedTarget(id=key, x=x, y=y, z=z)
     return LocateResultPacket(kind=kind, target=target)
 
 
 def _item_positions(
     actor: ClientConnection, items: Iterable[WorldItem]
-) -> Iterator[tuple[str, int, int]]:
+) -> Iterator[tuple[str, int, int, int]]:
     for item in items:
         if item.carrierId:
             continue
         pos = nearest_item_cell(item, actor.x, actor.y, actor.z)
         if pos is not None:
-            yield item.id, pos[0], pos[1]
+            yield item.id, pos[0], pos[1], actor.z

@@ -106,6 +106,15 @@
     "maxLength": 5
   },
   {
+    "id": "travelTimeMs",
+    "label": "Travel time per square (ms)",
+    "tooltip": "Set climbing time per square from 100 to 1000 milliseconds. Lower values make travel faster. The default is 200 milliseconds.",
+    "valueType": "number",
+    "range": { "min": 100, "max": 1000, "step": 1, "anchor": 0 },
+    "default": 200,
+    "maxLength": 4
+  },
+  {
     "id": "upperEndpoint",
     "label": "Upper endpoint",
     "tooltip": "Calculated from the lower endpoint, direction, length and rise. It must meet a platform at a whole elevation.",

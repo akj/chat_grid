@@ -90,6 +90,15 @@
     "default": true
   },
   {
+    "id": "travelTimeMs",
+    "label": "Travel time per square (ms)",
+    "tooltip": "Set walking time per square from 100 to 1000 milliseconds. Lower values make travel faster. The default is 200 milliseconds.",
+    "valueType": "number",
+    "range": { "min": 100, "max": 1000, "step": 1, "anchor": 0 },
+    "default": 200,
+    "maxLength": 4
+  },
+  {
     "id": "create",
     "label": "Create platform",
     "tooltip": "Validate these coordinates and add the platform.",

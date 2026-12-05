@@ -133,6 +133,7 @@ describe('shared draft entity builder', () => {
     ['incline', 5, 'Edit Length (squares): 10', 'text', '12', 'length', 12],
     ['incline', 6, 'Edit Rise per square: 0.5', 'decimal', '2.5', 'rise', 2.5],
     ['incline', 6, 'Edit Rise per square: 0.5', 'decimal', '0.25', 'rise', 0.3],
+    ['incline', 7, 'Edit Travel time per square (ms): 200', 'text', '201', 'travelTimeMs', 201],
   ] as const)('types a %s value on row %i and sends it snapped to the step', (kind, row, prompt, inputMode, typed, field, value) => {
     const t = setup(kind);
     t.open(row); t.key('Enter');
@@ -222,13 +223,13 @@ describe('incline builder', () => {
     t.reply({ fields: { rise: { value: 0.6 }, upperEndpoint: { displayValue: '10, 0, 6' } }, draft: { riseTenths: 6 } });
     expect(t.updateStatus).toHaveBeenLastCalledWith('0.6');
     expect(t.world.get('stairs')!.riseTenths).toBe(5);
-    t.down(1);
+    t.down(2);
     expect(t.updateStatus).toHaveBeenLastCalledWith('Upper endpoint: 10, 0, 6');
   });
 
   it('reads the calculated upper endpoint without ever sending a change', () => {
     const t = setup('incline');
-    t.open(6); t.down(1);
+    t.open(6); t.down(2);
     expect(t.updateStatus).toHaveBeenLastCalledWith('Upper endpoint: 10, 0, 5');
     const tooltip = t.state.builderCatalog.incline.find((row) => row.id === 'upperEndpoint')!.tooltip;
     t.key('Space', ' ');
@@ -244,7 +245,7 @@ describe('incline builder', () => {
 
   it('creates the previewed draft and continues editing the saved incline', () => {
     const t = setup('incline');
-    t.open(8, false);
+    t.open(9, false);
     t.key('Enter');
     expect(t.packets()).toEqual([{ type: 'incline_authoring', action: 'create', requestId: 'incline-2', draft: inclineFixture.draft }]);
     t.reply();
@@ -258,7 +259,7 @@ describe('incline builder', () => {
 
   it('confirms its own deletion when the removal broadcast arrives before the result', () => {
     const t = setup('incline');
-    t.open(8); t.key('Enter');
+    t.open(9); t.key('Enter');
     expect(t.announceMenuEntry).toHaveBeenLastCalledWith('Delete Stairs?', 'No');
     expect(t.send).not.toHaveBeenCalled();
     t.confirmation.handleInput('ArrowDown', 'ArrowDown');
@@ -280,7 +281,7 @@ describe('incline builder', () => {
     ['the editor', 0, (t) => t.controller.reconcileWorld()],
     ['Escape from the direction choices', 4, (t) => t.selector.handleInput('Escape', 'Escape')],
     ['a direction chosen afterwards', 4, (t) => t.selector.handleInput('Enter', 'Enter')],
-    ['Escape from the delete confirmation', 8, (t) => t.confirmation.handleInput('Escape', 'Escape')],
+    ['Escape from the delete confirmation', 9, (t) => t.confirmation.handleInput('Escape', 'Escape')],
   ])('reports another builder deleting the incline once, found by %s', (_case, row, discover) => {
     const t = setup('incline');
     t.open(row);
@@ -312,7 +313,7 @@ describe('incline builder', () => {
   });
 
   it.each<[string, number, Record<string, string | number>, (t: Setup) => void, 'announceMenuEntry' | 'updateStatus', unknown[][], unknown[][]]>([
-    ['a cancelled delete confirmation', 8, { name: 'Renamed' }, (t) => t.confirmation.handleInput('Escape', 'Escape'),
+    ['a cancelled delete confirmation', 9, { name: 'Renamed' }, (t) => t.confirmation.handleInput('Escape', 'Escape'),
       'announceMenuEntry', [], [['Renamed', 'Delete incline']]],
     ['a cancelled text edit', 5, { length: 12 }, (t) => t.controller.handleEdit('Escape', 'Escape'),
       'updateStatus', [], [['Length (squares): 12']]],

@@ -198,7 +198,7 @@ export function setupKeyboardInputHandlers(deps: KeyboardControllerDeps): void {
     if (CLIMBING_KEYS.has(code)) {
       // Page keys climb only from a fresh press in normal mode. A page jump held in a menu,
       // or one that closes the menu, stays in the menu.
-      if (freshPress) deps.state.keysPressed[code] = startedInNormal && deps.state.mode === 'normal';
+      if (freshPress) deps.state.keysPressed[code] = canWalk && deps.state.mode === 'normal';
       return;
     }
     deps.state.keysPressed[code] = !walkingAlias || (canWalk && deps.state.mode === 'normal');

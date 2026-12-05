@@ -25,18 +25,19 @@ def test_platform_builder_catalog_matches_validation_and_installed_sounds(
         "z",
         "footstepSet",
         "teleportable",
+        "travelTimeMs",
         "create",
         "delete",
     ]
     assert fields["name"]["maxLength"] == schema["name"]["maxLength"]
-    for key in ("startX", "startY", "endX", "endY", "z"):
+    for key in ("startX", "startY", "endX", "endY", "z", "travelTimeMs"):
         assert fields[key]["range"] == {
             "min": schema[key]["minimum"],
             "max": schema[key]["maximum"],
             "step": 1,
             "anchor": 0,
         }
-    for key in ("footstepSet", "teleportable"):
+    for key in ("footstepSet", "teleportable", "travelTimeMs"):
         assert fields[key]["default"] == schema[key]["default"]
     assert fields["footstepSet"]["options"] == [
         {"id": s.id, "label": s.title}

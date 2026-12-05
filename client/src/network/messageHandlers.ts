@@ -1,4 +1,4 @@
-import { type CommandAccess, type IncomingMessage } from './protocol';
+import { type CommandAccess, type IncomingMessage, type MovementPolicy } from './protocol';
 import { gridCommandDenial } from '../input/mainModeCommands';
 import { setGridHearingRadius } from '../state/gameState';
 import type { BuilderCatalog } from '../state/builderCatalog';
@@ -27,6 +27,7 @@ type MessageHandlerDeps = {
   setAmbianceTypes: (types: AmbianceType[]) => void;
   refreshStructureGeometry: () => void;
   setMovementTickMs: (value: number) => void;
+  setMovementPolicy?: (policy: MovementPolicy) => void;
   setConnecting: (value: boolean) => void;
   rendererSetGridSize: (size: number) => void;
   applyServerItemUiDefinitions: (defs: unknown) => boolean;
@@ -169,6 +170,9 @@ export function createOnMessageHandler(deps: MessageHandlerDeps): (message: Inco
         break;
       case 'climb_refused':
         deps.updateStatus(message.message);
+        break;
+      case 'movement_policy':
+        deps.setMovementPolicy?.(message);
         break;
       case 'item_actions_result':
         deps.handleItemActions?.(message);
@@ -320,6 +324,7 @@ export function createOnMessageHandler(deps: MessageHandlerDeps): (message: Inco
         if (message.worldConfig?.movementTickMs && Number.isInteger(message.worldConfig.movementTickMs) && message.worldConfig.movementTickMs > 0) {
           deps.setMovementTickMs(message.worldConfig.movementTickMs);
         }
+        if (message.worldConfig?.movementPolicy) deps.setMovementPolicy?.(message.worldConfig.movementPolicy);
         const platforms = message.platforms ?? legacyPlatforms(deps.getWorldGridSize(), message.worldConfig?.floors);
         deps.state.platforms = new Map(platforms.map((p) => [p.id, p]));
         deps.setStructurePresets(message.worldConfig?.structurePresets ?? []);

@@ -132,6 +132,7 @@ export const inclineSchema = z.object({
   direction: z.enum(['north', 'east', 'south', 'west']),
   length: z.number().int().positive(),
   riseTenths: z.number().int().positive(),
+  travelTimeMs: z.number().int().min(100).max(1000).default(200),
   sortKey: z.string().optional(),
   listEntry: actionMetadataSchema.nullish(),
 });
@@ -145,6 +146,7 @@ export const platformSchema = z.object({
   startX: z.number().int(), startY: z.number().int(), endX: z.number().int(), endY: z.number().int(), z: z.number().int(),
   footstepSet: z.string().min(1).optional(),
   teleportable: z.boolean().default(true),
+  travelTimeMs: z.number().int().min(100).max(1000).default(200),
   editor: builderProjectionSchema.optional(),
   sortKey: z.string().optional(),
   listEntry: actionMetadataSchema.nullish(),
@@ -227,6 +229,14 @@ const chatDeliveryPolicySchema = z.object({
 });
 export type ChatDeliveryPolicy = z.infer<typeof chatDeliveryPolicySchema>;
 
+export const movementPolicySchema = z.object({
+  walkMs: z.number().int().min(100).max(1000),
+  climbUpMs: z.number().int().min(100).max(1000),
+  climbDownMs: z.number().int().min(100).max(1000),
+});
+export type MovementPolicy = z.infer<typeof movementPolicySchema>;
+export const movementPolicyMessageSchema = movementPolicySchema.extend({ type: z.literal('movement_policy') });
+
 export const welcomeMessageSchema = z.object({
   type: z.literal('welcome'),
   doorActions: z.array(doorActionTargetSchema).optional(),
@@ -275,6 +285,7 @@ export const welcomeMessageSchema = z.object({
       }).optional(),
       chatDeliveryPolicy: chatDeliveryPolicySchema.optional(),
       movementTickMs: z.number().int().positive().optional(),
+      movementPolicy: movementPolicySchema.optional(),
       movementMaxStepsPerTick: z.number().int().positive().optional(),
       floors: z.array(
         z.object({
@@ -932,6 +943,7 @@ export const incomingMessageSchema = z.discriminatedUnion('type', [
   sessionReplacedSchema,
   chatSubmitResultSchema,
   welcomeMessageSchema,
+  movementPolicyMessageSchema,
   livekitTokenSchema,
   livekitUnavailableSchema,
   updatePositionSchema,
@@ -1059,7 +1071,7 @@ export type OutgoingMessage =
   | { type: 'travelator_add'; name: string; startX: number; startY: number; endX: number; endY: number; floorZ: number; secondsPerSquare?: number; requestId?: string }
   | { type: 'region_add'; requestId?: string }
   | { type: 'platform_new'; requestId: string }
-  | { type: 'platform_add'; requestId?: string; name: string; startX: number; startY: number; endX: number; endY: number; z: number; footstepSet?: string; teleportable?: boolean }
+  | { type: 'platform_add'; requestId?: string; name: string; startX: number; startY: number; endX: number; endY: number; z: number; footstepSet?: string; teleportable?: boolean; travelTimeMs?: number }
   | { type: 'platform_update'; platformId: string; field: string; value?: string | number | boolean; operation?: RelativePropertyOperation; expectedRevision: string; requestId?: string }
   | { type: 'platform_delete'; platformId: string; expectedRevision: string; requestId?: string }
   | { type: 'region_update'; regionId: string; field: string; value?: string | number | boolean; operation?: RelativePropertyOperation; expectedRevision: string; requestId?: string }

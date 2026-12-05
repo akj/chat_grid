@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 
 import pytest
+from pydantic import ValidationError
 
 from app import incline_authoring as authoring
 from app.entity_authoring import draft_values
@@ -42,10 +43,11 @@ async def test_new_draft_starts_at_the_builder_and_previews_every_field(world):
         direction="east",
         length=10,
         riseTenths=10,
+        travelTimeMs=200,
     )
     assert [row["id"] for row in draft.fields] == [
         "name", "lowerX", "lowerY", "lowerZ", "direction", "length", "rise",
-        "upperEndpoint", "create",
+        "travelTimeMs", "upperEndpoint", "create",
     ]  # fmt: skip
     assert rows(draft)["upperEndpoint"]["displayValue"] == "15, 5, 10"
     assert not world.server.incline_service.inclines
@@ -58,6 +60,7 @@ async def test_new_draft_starts_at_the_builder_and_previews_every_field(world):
         ("direction", "north", "direction", "north"),
         ("length", 3, "length", 3),
         ("rise", 0.5, "riseTenths", 5),
+        ("travelTimeMs", 1000, "travelTimeMs", 1000),
     ):
         draft = await request(
             world, actor, "set", draft=draft.draft, field=field, value=value
@@ -88,6 +91,44 @@ async def test_rise_steps_in_exact_tenths(world):
     assert draft["riseTenths"] == 19
 
 
+async def test_incline_travel_time_is_versioned_and_survives_dataset_reload(world):
+    actor = world.join("Builder", x=5, y=10)
+    created = await request(world, actor, "create", draft=STAIRS)
+    assert created.draft["travelTimeMs"] == 200
+    edited = await request(
+        world,
+        actor,
+        "set",
+        inclineId=created.inclineId,
+        expectedRevision=created.revision,
+        field="travelTimeMs",
+        value=1000,
+    )
+    assert edited.ok and edited.draft["travelTimeMs"] == 1000
+    stale = await request(
+        world,
+        actor,
+        "set",
+        inclineId=created.inclineId,
+        expectedRevision=created.revision,
+        field="travelTimeMs",
+        value=100,
+    )
+    assert not stale.ok and stale.draft["travelTimeMs"] == 1000
+    service = world.server.incline_service
+    service.restore_state(service.dump_state())
+    assert service.inclines[created.inclineId].travelTimeMs == 1000
+
+
+def test_restore_rejects_unannouncable_incline_names(world):
+    service = world.server.incline_service
+    saved = {**STAIRS, "id": "stairs", "name": "  West stairs  "}
+    service.restore_state([saved])
+    with pytest.raises(ValidationError):
+        service.restore_state([{**saved, "name": "   "}])
+    assert service.inclines["stairs"].name == "West stairs"
+
+
 @pytest.mark.parametrize(
     "field, change, message",
     [
@@ -98,6 +139,17 @@ async def test_rise_steps_in_exact_tenths(world):
         ("rise", dict(value=True), "Enter a number for this property."),
         ("rise", dict(operation="previous"), "End of range."),
         ("length", dict(value=2.5), "Enter a whole number."),
+        (
+            "travelTimeMs",
+            dict(value=99),
+            "Keep travel time per square (ms) from 100 to 1000.",
+        ),
+        (
+            "travelTimeMs",
+            dict(value=1001),
+            "Keep travel time per square (ms) from 100 to 1000.",
+        ),
+        ("travelTimeMs", dict(value=200.5), "Enter a whole number."),
         (
             "upperEndpoint",
             dict(value="1, 2, 3"),
