@@ -268,7 +268,7 @@ This is a behavior guide for packet semantics beyond raw schemas.
 - Reconnect flow makes up to 8 attempts before stopping. The delay before attempt n is min(30 s, 5 s × 2^(n-1)) with ±20% jitter (about 5, 10, 20, then 30 seconds; roughly 3 minutes in total), and each retry message states the next delay. Returning to a visible tab brings a waiting retry forward; disconnect, logout, and manual Connect cancel recovery.
 - After reconnect, if `welcome.serverInfo.instanceId` changed, client announces `Server restarted.`
 - Client emits `Connected to server. Version <version>.` on initial `welcome` and
-  `Reconnected to server. Version <version>.` after reconnect. The connection status announces the welcome once and keeps the same line in history. The initial login includes the current message of the day when set. Players can read it again with `/motd`.
+  `Reconnected to server. Version <version>.` after reconnect. On initial login, the connection notice and any message of the day appear on separate lines in a single live-region update. Each has its own history entry. Players can read the current message again with `/motd`.
 - If `auth_required.serverVersion` or `welcome.serverInfo.serverVersion` differs from the browser release, the browser tries one cache-busted reload for that version. The grid also sends `expectedClientRevision` as an alias of `serverVersion` so cached 0.1.x pages can pick up the upgrade.
 
 ## Ambiance regions
