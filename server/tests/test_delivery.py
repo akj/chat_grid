@@ -227,3 +227,28 @@ def test_async_projections_are_awaited_and_followups_do_not_reenter() -> None:
     assert [
         packet.clientSentAt for packet in transport.packets_of_type(client, PongPacket)
     ] == [0, 1]
+
+
+def test_admission_releases_barrier_before_a_projection_sends() -> None:
+    client = _client("joining")
+    client.world_ready = True
+    transport = RecordingTransport()
+    delivery = Delivery(transport, {})
+
+    async def project(actor, event):
+        if event.clientSentAt == 0:
+            await delivery.send(actor, PongPacket(type="pong", clientSentAt=1))
+        return None
+
+    delivery.register_projection((PongPacket,), project)
+
+    async def admit():
+        client.admission_barrier = asyncio.Event()
+        async with asyncio.timeout(1):
+            assert await delivery.admit(client, PongPacket(type="pong", clientSentAt=0))
+
+    asyncio.run(admit())
+    assert client.admission_barrier is None
+    assert [
+        packet.clientSentAt for packet in transport.packets_of_type(client, PongPacket)
+    ] == [0, 1]
