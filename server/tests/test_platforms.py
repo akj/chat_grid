@@ -115,6 +115,22 @@ def test_fallback_prefers_origin_then_first_platform_after_edit_and_restart(tmp_
     assert PlatformService(state_file=path).spawn() == (9, 20, 80)
 
 
+def test_start_square_is_used_only_while_supported():
+    geometry = PlatformService(state_file=None, start_square=(13, 23, 80))
+    geometry.restore_state(
+        [
+            rectangle("first", 10, 20, 15, 25, 80),
+            rectangle("origin", -1, -1, 1, 1),
+            rectangle("other", -10, -20, -5, -15, -40),
+        ]
+    )
+    assert geometry.spawn() == (13, 23, 80)
+    geometry.mutate("first", {"endX": 12})
+    assert geometry.spawn() == (0, 0, 0)
+    geometry.mutate("origin", {}, delete=True)
+    assert geometry.spawn() == (10, 20, 80)
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("origin_exists", [True, False])
 async def test_delete_relocates_occupants_and_persists_and_broadcasts_positions(

@@ -8,6 +8,8 @@ from typing import Annotated
 
 from pydantic import BaseModel, Field, StringConstraints
 
+from .models import WorldCoordinate
+
 
 StructurePresetId = Annotated[str, Field(min_length=1, max_length=40)]
 StoragePath = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
@@ -70,6 +72,7 @@ class WorldConfigSection(BaseModel):
     """Authoritative world geometry options."""
 
     grid_size: int = Field(default=41, ge=1)
+    start_square: tuple[WorldCoordinate, WorldCoordinate, WorldCoordinate] | None = None
     hearing_radius: float = Field(
         default=DEFAULT_HEARING_RADIUS, gt=0, allow_inf_nan=False
     )

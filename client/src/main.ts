@@ -97,6 +97,7 @@ import { createWorldReadouts } from './input/worldReadouts';
 import { getUserActions } from './input/userActions';
 import { ChatSubmissionController } from './input/chatSubmission';
 import { loadGridBranding } from './session/gridBranding';
+import { versionRefreshTarget } from './session/releaseVersion';
 import { createAuthController } from './session/authController';
 import { createMicrophoneCapture } from './session/microphoneCapture';
 import { runConnectFlow, runDisconnectFlow, type ConnectFlowDeps } from './session/connectionFlow';
@@ -124,8 +125,7 @@ const AUTH_POLICY_STORAGE_KEY = 'chgridAuthPolicy';
 
 declare global {
   interface Window {
-    CHGRID_RELEASE_VERSION?: string;
-    CHGRID_CLIENT_REVISION?: string;
+    CHGRID_VERSION?: string;
   }
 }
 
@@ -296,11 +296,9 @@ function announceMenuEntry(title: string, firstOption: string): void {
   audio.sfxUiBlip();
 }
 
-const APP_RELEASE_VERSION = String(window.CHGRID_RELEASE_VERSION ?? '').trim();
-const APP_CLIENT_REVISION = String(window.CHGRID_CLIENT_REVISION ?? '').trim();
-const APP_DISPLAY_VERSION = [APP_RELEASE_VERSION, APP_CLIENT_REVISION].filter((value) => value.length > 0).join(' ').trim();
-dom.appVersion.textContent = APP_DISPLAY_VERSION
-  ? `Another AI experiment with Jage. Version ${APP_DISPLAY_VERSION}`
+const APP_VERSION = String(window.CHGRID_VERSION ?? '').trim();
+dom.appVersion.textContent = APP_VERSION
+  ? `Another AI experiment with Jage. Version ${APP_VERSION}`
   : 'Another AI experiment with Jage. Version unknown';
 const DEFAULT_GRID_NAME = 'Chat Grid';
 const SYSTEM_SOUND_URLS = {
@@ -1161,15 +1159,26 @@ function handleSignalingStatus(message: string): void {
 /** Performs cache-busted navigation so the browser loads the newest client bundle. */
 function reloadClientForVersion(versionToken: string): void {
   const nextUrl = new URL(window.location.href);
-  nextUrl.searchParams.set('v', versionToken || 'unknown');
+  nextUrl.searchParams.set('v', versionToken);
   nextUrl.searchParams.set('t', String(Date.now()));
   window.location.replace(nextUrl.toString());
+}
+
+/** Schedule a cache-busted reload when the grid reports a different release. */
+function refreshClientIfVersionDiffers(reportedVersion?: string): boolean {
+  if (reloadScheduledForVersionMismatch) return true;
+  const version = versionRefreshTarget(APP_VERSION, reportedVersion, window.location.search);
+  if (!version) return false;
+  reloadScheduledForVersionMismatch = true;
+  pushChatMessage(`Server is running version ${version}. Reloading client...`);
+  window.setTimeout(() => reloadClientForVersion(version), 50);
+  return true;
 }
 
 /** Returns true when this page load came from the version-mismatch reload flow. */
 function isVersionReloadedSession(): boolean {
   const params = new URLSearchParams(window.location.search);
-  return params.has('v') && params.has('t');
+  return Boolean(APP_VERSION) && params.get('v') === APP_VERSION && params.has('t');
 }
 
 /** Appends a chat/system line to the bounded status history buffer. */
@@ -1624,18 +1633,7 @@ function sendAuthRequest(): void {
 /** Handles server auth-required prompts prior to world welcome. */
 function handleAuthRequired(message: Extract<IncomingMessage, { type: 'auth_required' }>): void {
   applyGridName(message.gridName);
-  const expectedClientRevision = String(message.expectedClientRevision ?? '').trim();
-  if (!reloadScheduledForVersionMismatch && expectedClientRevision && expectedClientRevision !== APP_CLIENT_REVISION) {
-    reloadScheduledForVersionMismatch = true;
-    const serverVersion = String(message.serverVersion ?? '').trim() || 'unknown';
-    pushChatMessage(
-      `Server ${serverVersion} expects client ${expectedClientRevision}. Reloading client...`,
-    );
-    window.setTimeout(() => {
-      reloadClientForVersion(expectedClientRevision);
-    }, 50);
-    return;
-  }
+  if (refreshClientIfVersionDiffers(message.serverVersion)) return;
   authController.handleAuthRequired(message);
 }
 
@@ -1981,23 +1979,11 @@ async function onSignalingMessage(message: IncomingMessage, onWelcome?: () => vo
     voiceMutes.setScope(signalingUrl, authController.getAuthUserId());
     const incomingInstanceId = String(message.serverInfo?.instanceId ?? '').trim() || null;
     const incomingServerVersion = String(message.serverInfo?.serverVersion ?? '').trim() || 'unknown';
-    const expectedClientRevision = String(message.serverInfo?.expectedClientRevision ?? '').trim();
     connectedAnnouncement = reconnectInFlight
       ? `Reconnected to server. Version ${incomingServerVersion}.`
       : `Connected to server. Version ${incomingServerVersion}.`;
     playSelfLoginSound = !reconnectInFlight;
-    if (
-      !reloadScheduledForVersionMismatch &&
-      expectedClientRevision &&
-      expectedClientRevision !== APP_CLIENT_REVISION
-    ) {
-      reloadScheduledForVersionMismatch = true;
-      pushChatMessage(`Server expects client ${expectedClientRevision}. Reloading client...`);
-      window.setTimeout(() => {
-        reloadClientForVersion(expectedClientRevision);
-      }, 50);
-      return;
-    }
+    if (refreshClientIfVersionDiffers(message.serverInfo?.serverVersion)) return;
     if (activeServerInstanceId && incomingInstanceId && activeServerInstanceId !== incomingInstanceId) {
       restartAnnouncement = 'Server restarted.';
     }

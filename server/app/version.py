@@ -1,22 +1,18 @@
-"""Server version metadata helpers.
+"""Load the release version shared by the grid and web client."""
 
-This module owns the server-only revision identifier used for diagnostics and
-`/version` output. The shared public release version continues to come from the
-client's `public/version.js` metadata so one release number can be used across
-the whole app.
-"""
-
-from __future__ import annotations
+import re
+from pathlib import Path
 
 
-SERVER_REVISION = "S508"
+def load_release_version() -> str:
+    """Return the version from the browser asset, or an empty string if unavailable."""
 
-
-def format_server_version(release_version: str) -> str:
-    """Return display text for the current server build."""
-
-    release = str(release_version).strip()
-    revision = str(SERVER_REVISION).strip()
-    if release and revision:
-        return f"{release} {revision}"
-    return release or revision or "unknown"
+    version_file = (
+        Path(__file__).resolve().parents[2] / "client" / "public" / "version.js"
+    )
+    try:
+        source = version_file.read_text(encoding="utf-8")
+    except OSError:
+        return ""
+    version = re.search(r'\bCHGRID_VERSION\s*=\s*"([^"]+)"', source)
+    return version.group(1).strip() if version else ""

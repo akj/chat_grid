@@ -29,11 +29,13 @@ class PlatformService:
         state_file: Path | None,
         grid_size: int = 41,
         sounds_dir: Path | None = None,
+        start_square: tuple[int, int, int] | None = None,
     ) -> None:
         """Load saved geometry or seed the legacy layout on first startup."""
         self.state_file = state_file
         self.grid_size = grid_size
         self._sounds_dir = sounds_dir
+        self._start_square = start_square
         self.platforms = {
             key: Platform(
                 id=key,
@@ -168,7 +170,9 @@ class PlatformService:
         return True
 
     def spawn(self) -> tuple[int, int, int]:
-        """Prefer the origin, then the minimum corner of the first saved platform."""
+        """Prefer the configured cell, then the origin or the first platform's corner."""
+        if self._start_square is not None and self.contains(*self._start_square):
+            return self._start_square
         if self.contains(0, 0, 0):
             return 0, 0, 0
         platform = next(iter(self.platforms.values()))

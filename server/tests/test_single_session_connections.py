@@ -15,6 +15,7 @@ from app.models import (
     BroadcastChatMessagePacket,
     SessionReplacedPacket,
     UserLeftPacket,
+    WelcomePacket,
 )
 from .conftest import World
 
@@ -64,6 +65,28 @@ async def login(world, username, *, socket=None):
         world, client, type="auth_login", username=username, password="password99"
     )
     return client
+
+
+@pytest.mark.parametrize(
+    "saved_position, expected",
+    [(None, (7, 8, 40)), ((99, 99, 40), (7, 8, 40)), ((1, 2, 0), (1, 2, 0))],
+)
+async def test_welcome_uses_the_configured_start_square_when_needed(
+    make_world, saved_position, expected
+):
+    world = make_world(start_square=(7, 8, 40))
+    client = world.connect("visitor", websocket=cast(ServerConnection, Socket()))
+    action = "auth_register"
+    if saved_position is not None:
+        auth = world.server.auth_service
+        session = auth.register("player", "password99")
+        auth.set_last_position(session.user.id, *saved_position, 0)
+        action = "auth_login"
+
+    await packet(world, client, type=action, username="player", password="password99")
+
+    position = world.transport.last_packet_of_type(client, WelcomePacket).player
+    assert (position.x, position.y, position.z) == expected
 
 
 @pytest.mark.asyncio
