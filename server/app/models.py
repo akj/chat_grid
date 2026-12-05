@@ -912,9 +912,34 @@ class CommandMenuResultPacket(BasePacket):
     actions: list[dict]
 
 
+class GridSettingsPacket(BasePacket):
+    """Inspect or submit one field in the live grid settings editor."""
+
+    type: Literal["grid_settings"]
+    requestId: str = Field(min_length=1, max_length=128)
+    action: Literal["inspect", "set"]
+    field: str | None = Field(default=None, max_length=80)
+    value: str | None = Field(default=None, max_length=2000)
+    expectedRevision: StrictInt | None = Field(default=None, ge=0)
+
+
+class GridSettingsResultPacket(BasePacket):
+    """Current editable settings or a denial for a matching request."""
+
+    type: Literal["grid_settings_result"] = "grid_settings_result"
+    requestId: str
+    action: Literal["inspect", "set"]
+    ok: bool
+    message: str
+    revision: int | None = None
+    fields: list[dict] = Field(default_factory=list)
+    values: dict[str, str] = Field(default_factory=dict)
+
+
 ClientPacket = (
     CommandMenuRequestPacket
     | CommandTextRequestPacket
+    | GridSettingsPacket
     | BuilderAuthoringPacket
     | MovePacket
     | TurnPacket
@@ -1015,6 +1040,14 @@ class WelcomePacket(BasePacket):
     uiDefinitions: dict | None = None
     serverInfo: dict | None = None
     auth: dict | None = None
+
+
+class GridBrandingPacket(BasePacket):
+    """Public branding shared with connected players and the pre-login page."""
+
+    type: Literal["grid_branding"] = "grid_branding"
+    gridName: str
+    welcomeMessage: str
 
 
 class AuthRequiredPacket(BasePacket):

@@ -2,7 +2,6 @@
 
 import argparse
 import html
-import json
 import os
 from pathlib import Path
 import tomllib
@@ -50,19 +49,6 @@ def main() -> None:
         index.replace(marker, f'<base href="{html.escape(mount, quote=True)}">'),
         encoding="utf-8",
     )
-    # Publish only the branding configured for this grid.
-    branding = {
-        key: value
-        for key, value in (
-            ("gridName", server.get("grid_name")),
-            ("welcomeMessage", server.get("welcome_message")),
-        )
-        if isinstance(value, str) and value.strip()
-    }
-    (args.output_dir / "client_branding.json").write_text(
-        json.dumps(branding) + "\n", encoding="utf-8"
-    )
-
     origin = os.environ.get("CHGRID_HOST_ORIGIN", "").strip()
     if origin:
         host = (args.session_check_host or server.get("bind_ip", "127.0.0.1")).strip()

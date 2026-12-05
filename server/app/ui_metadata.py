@@ -48,6 +48,12 @@ ADMIN_ROLE_ACTIONS = AdminRoleActions(
 
 ADMIN_MENU_ACTION_DEFINITIONS: tuple[AdminMenuActionDefinition, ...] = (
     {
+        "id": "grid_settings",
+        "label": "Grid settings",
+        "tooltip": "Edit the grid title, description, message of the day, and starting square.",
+        "permission": "server.manage_settings",
+    },
+    {
         "id": "list_users",
         "label": "List users",
         "tooltip": "List registered users with role, status, and last-seen presence.",

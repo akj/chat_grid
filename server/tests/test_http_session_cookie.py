@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
+import json
 import uuid
 
 import pytest
@@ -27,6 +28,21 @@ def server(make_world) -> SignalingServer:
         host_origin="https://example.com",
         base_path="/chgrid/",
     ).server
+
+
+async def test_public_branding_returns_only_current_login_text(make_world) -> None:
+    grid = make_world(base_path="/ttgrid/", grid_name="Studio", motd="For players")
+    grid.server.grid_settings.set("welcomeMessage", "Welcome to Studio", 0)
+    grid.server._apply_grid_settings()
+    response = await grid.server._process_http_request(
+        object(), _request("/ttgrid/auth/session/branding")
+    )
+    assert response is not None and response.status_code == 200
+    assert response.headers["Cache-Control"] == "no-store"
+    assert json.loads(response.body) == {
+        "gridName": "Studio",
+        "welcomeMessage": "Welcome to Studio",
+    }
 
 
 @pytest.mark.asyncio

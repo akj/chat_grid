@@ -40,7 +40,7 @@ describe('admin controller registered-user list', () => {
     ]);
 
     controller.openAdminMenu();
-    expect(deps.announceMenuEntry).toHaveBeenCalledWith('Users', 'List users');
+    expect(deps.announceMenuEntry).toHaveBeenCalledWith('Administration', 'List users');
     controller.handleAdminMenuModeInput('Space', ' ');
     expect(deps.updateStatus).toHaveBeenLastCalledWith('List registered users.');
     expect(deps.signalingSend).not.toHaveBeenCalled();

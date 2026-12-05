@@ -247,7 +247,7 @@ def run_mount(mount, build):
                 r'<(?:script|link)\b[^>]*? (?:src|href)="([^"]+)"', index
             ):
                 assert request(urljoin(origin + mount, reference))[0]
-            branding = json.loads(request(origin + mount + "client_branding.json")[0])
+            branding = json.loads(request(origin + mount + "auth/session/branding")[0])
             assert branding["gridName"] == "Compose test grid"
             for sound in ("default/step-1.ogg", "bridge/step-9.ogg"):
                 assert (

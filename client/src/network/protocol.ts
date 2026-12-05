@@ -276,6 +276,7 @@ export const welcomeMessageSchema = z.object({
       serverVersion: z.string().optional(),
       gridName: z.string().optional(),
       welcomeMessage: z.string().optional(),
+      motd: z.string().optional(),
     })
     .optional(),
   auth: z
@@ -708,6 +709,13 @@ export const adminUsersListSchema = z.object({
   ),
 });
 
+export const gridSettingsResultSchema = z.object({
+  type: z.literal('grid_settings_result'), action: z.enum(['inspect', 'set']),
+  requestId: z.string(), ok: z.boolean(), message: z.string(), revision: z.number().int().optional(),
+  fields: z.array(builderFieldSchema.extend({ editable: z.boolean().optional() })).default([]),
+  values: z.record(z.string(), z.string()).default({}),
+});
+
 export const adminActionResultSchema = z.object({
   type: z.literal('admin_action_result'),
   requestId: z.string().optional(),
@@ -883,6 +891,7 @@ export const incomingMessageSchema = z.discriminatedUnion('type', [
   itemInteractionResultSchema,
   itemSessionClosedSchema,
   authRequiredSchema,
+  z.object({ type: z.literal('grid_branding'), gridName: z.string(), welcomeMessage: z.string() }),
   authResultSchema,
   sessionReplacedSchema,
   chatSubmitResultSchema,
@@ -916,6 +925,7 @@ export const incomingMessageSchema = z.discriminatedUnion('type', [
   adminRolesListSchema,
   adminUsersListSchema,
   adminActionResultSchema,
+  gridSettingsResultSchema,
   doorResultSchema,
   structureUpsertSchema,
   structureRemoveSchema,
@@ -948,6 +958,7 @@ export type DoorAction = {
   pinRequiredFor?: 'lock' | 'unlock' | 'both'; unlockTimeoutSeconds?: number;
 };
 export type OutgoingMessage =
+  | { type: 'grid_settings'; action: 'inspect' | 'set'; requestId: string; field?: string; value?: string; expectedRevision?: number }
   | { type: 'command_menu'; requestId: string; supportedIds: string[]; localFacts: Record<string, boolean> }
   | { type: 'command_text_request'; requestId: string; commandId: TextCommand; targetId?: string }
   | BuilderAuthoring

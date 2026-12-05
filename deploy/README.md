@@ -54,7 +54,7 @@ cd "$REPO_ROOT"
 ./deploy/scripts/deploy_client.sh "$REPO_ROOT" "$PUBLISH_DIR" "$BASE_PATH"
 ```
 
-The publish script reads `server.base_path` from `server/config.toml`. The browser uses that path for assets, sounds, signaling, session cookies, and the media proxy. If supplied, the third argument checks that the URL path matches the config before publishing. Pass the grid?s config as the fourth argument when publishing a secondary grid. The same file supplies its pre-login branding and media proxy session-check URL.
+The publish script reads `server.base_path` from `server/config.toml`. The browser uses that path for assets, sounds, signaling, session cookies, and the media proxy. If supplied, the third argument checks that the URL path matches the config before publishing. Pass the grid?s config as the fourth argument when publishing a secondary grid. The same file supplies its media proxy session-check URL. Pre-login branding is read live from the signaling server through the existing auth/session proxy.
 
 By default the script builds the client. To publish an existing build at another mount, point `CHGRID_CLIENT_DIST` at the built directory and select the other grid?s config. For example:
 
@@ -84,7 +84,7 @@ cd "$REPO_ROOT"
 ./deploy/scripts/up.sh "$REPO_ROOT" "$PUBLISH_DIR" "$BASE_PATH" "$UNIT_NAME"
 ```
 
-For a secondary grid, pass the server config as the fifth argument. Existing five-argument commands continue to work. Republish after changing the public base path or branding.
+For a secondary grid, pass the server config as the fifth argument. Existing five-argument commands continue to work. Republish after changing the public base path. Branding edits in Grid settings take effect immediately.
 
 ## 6) Apache Websocket Proxy
 

@@ -34,6 +34,7 @@ type AdminControllerDeps = {
   sfxUiCancel: () => void;
   applyTextInputEdit: (code: string, key: string, maxLength: number, ctrlKey?: boolean, allowReplaceOnNextType?: boolean) => void;
   setReplaceTextOnNextType: (value: boolean) => void;
+  openGridSettings?: () => void;
 };
 
 /**
@@ -138,7 +139,7 @@ export function createAdminController(deps: AdminControllerDeps): {
     adminMenuActions.splice(0, adminMenuActions.length, ...actions);
     adminMenuIndex = 0;
     deps.state.mode = 'adminMenu';
-    deps.announceMenuEntry('Users', adminMenuActions[0].label);
+    deps.announceMenuEntry('Administration', adminMenuActions[0].label);
   }
 
   function handleAdminRolesList(message: Extract<IncomingMessage, { type: 'admin_roles_list' }>): void {
@@ -258,6 +259,10 @@ export function createAdminController(deps: AdminControllerDeps): {
       const selected = adminMenuActions[adminMenuIndex];
       if (!selected) return;
       selectedRoot = selected.id;
+      if (selected.id === 'grid_settings') {
+        deps.openGridSettings?.();
+        return;
+      }
       if (selected.id === 'list_users') {
         requestUsers(null);
         return;
@@ -482,7 +487,7 @@ export function createAdminController(deps: AdminControllerDeps): {
     if (control.type === 'cancel') {
       deps.state.mode = 'adminMenu';
       resetPendingLists();
-      deps.updateStatus('Users.');
+      deps.updateStatus('Administration.');
       deps.sfxUiCancel();
     }
   }

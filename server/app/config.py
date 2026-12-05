@@ -26,6 +26,7 @@ class ServerConfigSection(BaseModel):
     base_path: str = "/"
     grid_name: str = "Chat Grid"
     welcome_message: str = ""
+    motd: str = ""
 
 
 class NetworkConfigSection(BaseModel):

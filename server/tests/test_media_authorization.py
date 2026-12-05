@@ -135,7 +135,7 @@ async def test_permission_refresh_and_token_issuance_share_current_grants(
     monkeypatch.setattr(
         server.auth_service,
         "get_user_by_id",
-        lambda _: SimpleNamespace(role="user", permissions=()),
+        lambda _: SimpleNamespace(role="user", status="active", permissions=()),
     )
     # A different request can refresh the signaling cache before notification.
     # The last media grant still needs to be revoked independently.

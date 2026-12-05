@@ -24,12 +24,13 @@ def apache_config(mount: str, port: int, scheme: str, edge_proxy: str = "") -> s
         try:
             address = ipaddress.ip_address(edge_proxy)
         except ValueError as exc:
-            raise ValueError("CHGRID_TRUSTED_EDGE_PROXY must be one literal IP address") from exc
+            raise ValueError(
+                "CHGRID_TRUSTED_EDGE_PROXY must be one literal IP address"
+            ) from exc
         if isinstance(address, ipaddress.IPv6Address) and address.scope_id:
             raise ValueError("CHGRID_TRUSTED_EDGE_PROXY must be an unscoped IP address")
         remote_ip = (
-            "    RemoteIPHeader X-Forwarded-For\n"
-            f"    RemoteIPInternalProxy {address}\n"
+            f"    RemoteIPHeader X-Forwarded-For\n    RemoteIPInternalProxy {address}\n"
         )
     document_root = "/var/www/html" if mount == "/" else "/var/www/empty"
     alias = ""
@@ -55,7 +56,7 @@ def apache_config(mount: str, port: int, scheme: str, edge_proxy: str = "") -> s
         Options -Indexes
         AllowOverride None
         Require all granted
-        <FilesMatch "^(index\\.html|version\\.js|client_branding\\.json)$">
+        <FilesMatch "^(index\\.html|version\\.js)$">
             Header set Cache-Control "no-store"
         </FilesMatch>
     </Directory>
@@ -81,20 +82,31 @@ def main() -> None:
         or origin.query
         or origin.fragment
     ):
-        raise ValueError("CHGRID_HOST_ORIGIN must be the public origin, such as https://grid.example.com")
+        raise ValueError(
+            "CHGRID_HOST_ORIGIN must be the public origin, such as https://grid.example.com"
+        )
     apache = apache_config(
-        mount, port, origin.scheme, os.environ.get("CHGRID_TRUSTED_EDGE_PROXY", "").strip()
+        mount,
+        port,
+        origin.scheme,
+        os.environ.get("CHGRID_TRUSTED_EDGE_PROXY", "").strip(),
     )
     destination = Path("/var/www/html")
     subprocess.run(
         [
-            "python3", "/opt/chgrid/configure_client.py", str(config),
-            "/opt/chgrid/index.html", str(destination),
-            "--session-check-host", "server",
+            "python3",
+            "/opt/chgrid/configure_client.py",
+            str(config),
+            "/opt/chgrid/index.html",
+            str(destination),
+            "--session-check-host",
+            "server",
         ],
         check=True,
     )
-    Path("/etc/apache2/sites-enabled/000-default.conf").write_text(apache, encoding="utf-8")
+    Path("/etc/apache2/sites-enabled/000-default.conf").write_text(
+        apache, encoding="utf-8"
+    )
     subprocess.run(["apache2ctl", "configtest"], check=True)
     os.execvp("apache2-foreground", ["apache2-foreground"])
 

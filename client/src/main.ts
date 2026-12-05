@@ -40,6 +40,7 @@ import { resolveMainModeCommand, type MainModeCommand } from './input/mainComman
 import { dispatchModeInput } from './input/modeDispatcher';
 import { handleListControlKey, handleMenuRowKey, restoreMenuRowIndex } from './input/listController';
 import { createAdminController } from './input/adminController';
+import { createGridSettingsController } from './input/gridSettingsController';
 import { createDoorControls } from './input/doorControls';
 import { createWorldBuilderController } from './input/worldBuilderController';
 import { setupKeyboardInputHandlers } from './input/keyboardController';
@@ -333,6 +334,7 @@ let lastAnnouncementAt = 0;
 let chatHistoryGeneration = 0;
 let outputMode = settings.loadOutputMode();
 let activeGridName = DEFAULT_GRID_NAME;
+let receivedGridBranding = false;
 const messageBuffer: string[] = [];
 let messageCursor = -1;
 let privateChatTarget: string | null = null;
@@ -652,6 +654,7 @@ void itemBehaviorRegistry.initialize();
 void loadChangelog();
 
 function applyGridName(gridName: string | null | undefined): void {
+  receivedGridBranding = true;
   const nextGridName = String(gridName ?? '').trim() || DEFAULT_GRID_NAME;
   activeGridName = nextGridName;
   document.title = nextGridName;
@@ -712,9 +715,11 @@ const authController = createAuthController({
   },
   onServerAdminMenuActions: (actions) => {
     adminController.setServerAdminMenuActions(actions);
+    gridSettingsController.setAvailable(actions?.some(action => action.id === 'grid_settings') ?? false);
   },
 });
 const adminController = createAdminController({
+  openGridSettings: () => gridSettingsController.open(),
   state,
   signalingSend: (message) => signaling.send(message),
   announceMenuEntry,
@@ -725,6 +730,14 @@ const adminController = createAdminController({
   setReplaceTextOnNextType: (value) => {
     replaceTextOnNextType = value;
   },
+});
+const gridSettingsController = createGridSettingsController({
+  state, send: message => signaling.send(message), status: updateStatus,
+  blip: () => audio.sfxUiBlip(),
+  cue: success => { if (success) audio.sfxUiBlip(); else audio.sfxUiCancel(); },
+  back: () => adminController.openAdminMenu(), applyTextInputEdit,
+  focusGrid: () => dom.canvas.focus({ preventScroll: true }),
+  setReplaceTextOnNextType: value => { replaceTextOnNextType = value; },
 });
 const optionSelector = createOptionSelector({
   state,
@@ -1348,6 +1361,7 @@ function textInputMaxLengthForMode(mode: typeof state.mode): number | null {
   }
   if (mode === 'micGainEdit') return 8;
   if (mode === 'adminRoleNameEdit') return adminController.roleNameField()?.maxLength ?? null;
+  if (mode === 'adminGridSettingsEdit') return gridSettingsController.getTextEntry()?.maxLength ?? null;
   if (mode === 'checkpointLabel') return state.checkpointUi?.labelField.maxLength ?? 0;
   if (mode === 'worldBuilderTravelatorEdit') return worldBuilderController.getEditingTravelatorMaxLength();
   if (mode === 'worldBuilderPlatformEdit') return worldBuilderController.getEditingPlatformMaxLength();
@@ -1381,6 +1395,7 @@ function isTextEditingMode(mode: typeof state.mode): boolean {
     mode === 'itemPropertyEdit' ||
     mode === 'micGainEdit' ||
     mode === 'adminRoleNameEdit' ||
+    mode === 'adminGridSettingsEdit' ||
     mode === 'checkpointLabel' ||
     mode === 'worldBuilderPropertyEdit' ||
     mode === 'worldBuilderAmbianceEdit' ||
@@ -1907,6 +1922,7 @@ const onAppMessage = createOnMessageHandler({
   handleAdminRolesList,
   handleAdminUsersList,
   handleAdminActionResult,
+  handleGridSettingsResult: message => gridSettingsController.result(message),
   handleItemTransferTargets,
   handleItemHandTargets,
   handleItemActions: itemActionRequests.handle,
@@ -1959,6 +1975,10 @@ const onAppMessage = createOnMessageHandler({
 
 /** Handles signaling packets with heartbeat/restart metadata before app-level dispatch. */
 async function onSignalingMessage(message: IncomingMessage, onWelcome?: () => void): Promise<void> {
+  if (message.type === 'grid_branding') {
+    applyGridName(message.gridName);
+    return;
+  }
   if (message.type === 'pong') {
     heartbeatMissedPongs = 0;
     heartbeatAwaitingPong = false;
@@ -1969,6 +1989,7 @@ async function onSignalingMessage(message: IncomingMessage, onWelcome?: () => vo
   let playSelfLoginSound = false;
   if (message.type === 'welcome') {
     adminController.resetPendingLists();
+    gridSettingsController.reset();
     itemPropertyEditor.reset();
     chatSubmission.setPolicy(message.worldConfig?.chatDeliveryPolicy ?? null);
     applyGridName(message.serverInfo?.gridName);
@@ -2019,7 +2040,8 @@ async function onSignalingMessage(message: IncomingMessage, onWelcome?: () => vo
   }
   if (connectedAnnouncement) {
     setConnectionStatus(connectedAnnouncement);
-    pushChatMessage(connectedAnnouncement);
+    const motd = playSelfLoginSound && message.type === 'welcome' ? message.serverInfo?.motd : '';
+    pushChatMessage(motd ? `${connectedAnnouncement} ${motd}` : connectedAnnouncement);
   }
 }
 
@@ -3012,6 +3034,8 @@ function handleModeInput(input: ModeInput): void {
       confirmYesNo: ({ code: currentCode, key: currentKey }) => confirmationController.handleInput(currentCode, currentKey),
       optionSelect: ({ code: currentCode, key: currentKey }) => optionSelector.handleInput(currentCode, currentKey),
       adminMenu: ({ code: currentCode, key: currentKey }) => handleAdminMenuModeInput(currentCode, currentKey),
+      adminGridSettings: ({ code, key, ctrlKey }) => gridSettingsController.handleInput(code, key, ctrlKey),
+      adminGridSettingsEdit: ({ code, key, ctrlKey }) => gridSettingsController.handleInput(code, key, ctrlKey),
       adminRoleList: ({ code: currentCode, key: currentKey }) => handleAdminRoleListModeInput(currentCode, currentKey),
       adminRolePermissionList: ({ code: currentCode, key: currentKey }) =>
         handleAdminRolePermissionListModeInput(currentCode, currentKey),
@@ -3093,6 +3117,7 @@ function getMobileTextEntry(): MobileTextEntry | null {
   if (itemTextEntry) return itemTextEntry;
   if (state.mode === 'doorKeypad') return doorControls.getKeypadTextEntry();
   if (state.mode === 'doorSettingsEdit') return doorControls.getSettingsTextEntry();
+  if (state.mode === 'adminGridSettingsEdit') return gridSettingsController.getTextEntry();
   const maxLength = textInputMaxLengthForMode(state.mode);
   if (maxLength === null) return null;
   if (state.mode === 'chat') {
@@ -3298,7 +3323,7 @@ authController.setupUiHandlers({
 authController.initializeUi();
 updateDeviceSummary();
 if (isVersionReloadedSession()) setConnectionStatus('Client updated, please reconnect.');
-void loadGridBranding(withBase('client_branding.json'), dom.connectionStatus, applyGridName);
+void loadGridBranding(withBase('auth/session/branding'), dom.connectionStatus, applyGridName, () => !receivedGridBranding);
 
 // Pointer item actions use the same command palette and confirmation controls as keyboard actions.
 function openPointerItemMenu(event: MouseEvent): void {

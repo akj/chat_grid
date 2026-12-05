@@ -3,7 +3,6 @@
 from functools import partial
 from hashlib import sha256
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
-import json
 import os
 from pathlib import Path
 import re
@@ -23,7 +22,8 @@ DEPLOY = ROOT / "deploy" / "scripts" / "deploy_client.sh"
 def hashes(directory):
     return {
         path.relative_to(directory): sha256(path.read_bytes()).digest()
-        for path in directory.rglob("*") if path.is_file()
+        for path in directory.rglob("*")
+        if path.is_file()
     }
 
 
@@ -35,7 +35,11 @@ class PortablePublishTests(unittest.TestCase):
             (fixture / "server").mkdir()
             (fixture / "deploy").symlink_to(ROOT / "deploy", target_is_directory=True)
             config = fixture / "server" / "grid.toml"
-            env = dict(os.environ, CHGRID_CLIENT_DIST=str(DIST), CHGRID_HOST_ORIGIN="https://grid.example")
+            env = dict(
+                os.environ,
+                CHGRID_CLIENT_DIST=str(DIST),
+                CHGRID_HOST_ORIGIN="https://grid.example",
+            )
             built = hashes(DIST)
             self.assertIn(Path("version.js"), built)
 
@@ -51,7 +55,7 @@ class PortablePublishTests(unittest.TestCase):
                     subprocess.run([*command, mount, str(config)], check=True, env=env)
                     published = hashes(publish)
                     for path, digest in built.items():
-                        if path.name not in {"index.html", "client_branding.json"}:
+                        if path.name != "index.html":
                             self.assertEqual(published[path], digest, path)
                     self.assertIn(
                         f"http://127.0.0.1:18765{mount}auth/session/check",
@@ -60,7 +64,10 @@ class PortablePublishTests(unittest.TestCase):
                     self.check_served_site(docroot, mount)
 
                     mismatch = subprocess.run(
-                        [*command, "/wrong/", str(config)], env=env, capture_output=True, text=True
+                        [*command, "/wrong/", str(config)],
+                        env=env,
+                        capture_output=True,
+                        text=True,
                     )
                     self.assertNotEqual(mismatch.returncode, 0)
                     self.assertIn("differs from server.base_path", mismatch.stderr)
@@ -78,16 +85,16 @@ class PortablePublishTests(unittest.TestCase):
                 with urlopen(origin + mount) as response:
                     index = response.read().decode()
                 self.assertIn(f'<base href="{mount}">', index)
-                refs = re.findall(r'<(?:script|link)\b[^>]*? (?:src|href)="([^"]+)"', index)
+                refs = re.findall(
+                    r'<(?:script|link)\b[^>]*? (?:src|href)="([^"]+)"', index
+                )
                 self.assertIn("./version.js", refs)
-                for ref in [*refs, "sounds/logon.ogg", "media_proxy.php", "client_branding.json"]:
+                for ref in [*refs, "sounds/logon.ogg", "media_proxy.php"]:
                     url = urljoin(origin + mount, ref)
                     self.assertTrue(url.startswith(origin + mount), ref)
                     with urlopen(url) as response:
                         body = response.read()
                     self.assertTrue(body, ref)
-                    if ref == "client_branding.json":
-                        self.assertEqual(json.loads(body)["gridName"], f"Grid at {mount}")
             finally:
                 server.shutdown()
                 worker.join()
