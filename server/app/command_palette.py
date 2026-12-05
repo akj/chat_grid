@@ -6,8 +6,9 @@ from typing import TYPE_CHECKING
 
 from .builder_catalog import builder_menu
 from .door_actions import available_actions as door_actions
-from .item_geometry import list_item_point, nearest_item_cell
+from .item_geometry import list_item_point
 from .item_targets import nearby_items
+from .locate import locatable_users
 from .models import (
     LIVEKIT_UNAVAILABLE_MESSAGE,
     CommandAccess,
@@ -117,26 +118,16 @@ def project(
         for action in server.item_runtime.available_actions(actor, item)
     }
     doors = door_actions(server.structure_service, actor)
-    peers = [
-        peer
-        for peer in server.clients.values()
-        if peer is not actor and peer.world_ready and not peer.revoked
-    ]
+    has_other_users = any(locatable_users(actor, server.clients.values()))
     access = command_access(server, actor)
     facts = {
         "mainHelpAvailable": request.localFacts.get("mainHelpAvailable", False),
         "chatMessageCount": request.localFacts.get("chatMessageCount", False),
-        "visibleItemCount": any(
-            item.carrierId is None
-            and nearest_item_cell(item, actor.x, actor.y, actor.z) is not None
-            for item in items
-        ),
-        "userCount": bool(peers),
+        "userCount": has_other_users,
         "listedItemCount": any(
             list_item_point(item, actor.x, actor.y, actor.z) is not None
             for item in items
         ),
-        "nearestUserCount": any(peer.z == actor.z for peer in peers),
         "hasCarriedItem": "drop" in near_actions,
         "squareItemCount": "pickup" in near_actions,
         "usableItemCount": "use" in near_actions,

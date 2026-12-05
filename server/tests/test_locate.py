@@ -15,11 +15,12 @@ async def request(world, actor, kind):
 
 
 @pytest.mark.asyncio
-async def test_locate_user_requires_visible_other_person_at_own_height(world):
+async def test_locate_user_ranks_connected_people_by_3d_distance(world):
     actor = world.join("Listener", x=5, y=5)
-    world.join("Above", x=5, y=5, z=40)
     world.join("Not ready", x=5, y=5).world_ready = False
     assert await request(world, actor, "user") is None
+    above = world.join("Above", x=5, y=5, z=40)
+    assert (await request(world, actor, "user")).id == above.id
     world.join("Far", x=8, y=8)
     target = world.join("Near", x=6, y=5)
     found = await request(world, actor, "user")
@@ -43,5 +44,11 @@ async def test_locate_uses_nearest_widget_edge_and_configured_elevator_stop(worl
     widget.carrierId = actor.id
     found = await request(world, actor, "item")
     assert (found.id, found.x, found.y, found.z) == (elevator.id, 3, 4, 40)
-    actor.z = 20
-    assert await request(world, actor, "item") is None
+    actor.z = 22
+    world.server.platform_service.platforms["second-floor"].teleportable = False
+    found = await request(world, actor, "item")
+    assert (found.id, found.z) == (elevator.id, 40)
+    service.remove_item(elevator.id)
+    widget.carrierId = None
+    found = await request(world, actor, "item")
+    assert (found.id, found.z) == (widget.id, 35)
