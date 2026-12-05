@@ -3,7 +3,12 @@
 import asyncio
 import json
 
-from app.models import BroadcastPositionPacket, PlatformUpsertPacket, WelcomePacket
+from app.models import (
+    BroadcastPositionPacket,
+    PlatformRemovePacket,
+    PlatformUpsertPacket,
+    WelcomePacket,
+)
 
 
 async def login(world, username="joining"):
@@ -156,3 +161,38 @@ async def test_failed_overlapping_join_never_appears_in_another_snapshot(
     await asyncio.gather(first_ready, second_ready)
     assert second.world_ready and not first.world_ready
     assert world.server.delivery.pending_admissions == {}
+
+
+async def test_platform_removed_during_snapshot_write_corrects_the_joining_position(
+    world, monkeypatch
+):
+    client = await login(world)
+    client.x, client.y, client.z = 10, 10, 40
+    started, release = asyncio.Event(), asyncio.Event()
+    deliver = world.transport.deliver
+
+    async def pause(recipient, packet):
+        if (
+            recipient is client
+            and isinstance(packet, WelcomePacket)
+            and not packet.preflight
+        ):
+            started.set()
+            await release.wait()
+        return await deliver(recipient, packet)
+
+    monkeypatch.setattr(world.transport, "deliver", pause)
+    ready = asyncio.create_task(send(world, client, type="welcome_ready"))
+    await started.wait()
+    world.server.platform_service.mutate("second-floor", {}, delete=True)
+    removal = asyncio.create_task(
+        world.server.delivery.broadcast(
+            PlatformRemovePacket(type="platform_remove", platformId="second-floor")
+        )
+    )
+    await asyncio.sleep(0)
+    release.set()
+    await asyncio.gather(ready, removal)
+    assert (client.x, client.y, client.z) == world.server.platform_service.spawn()
+    correction = world.transport.last_packet_of_type(client, BroadcastPositionPacket)
+    assert (correction.x, correction.y, correction.z) == (client.x, client.y, client.z)

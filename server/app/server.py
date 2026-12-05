@@ -1873,6 +1873,12 @@ class SignalingServer:
 
         if client.revoked:
             return
+        # Pending recipients receive map changes but do not participate in
+        # occupant relocation until their first snapshot is delivered.
+        if not self.platform_service.contains(client.x, client.y, client.z):
+            client.x, client.y, client.z = self.platform_service.spawn()
+            self._persist_client_position(client, force=True)
+            await self.delivery.send(client, client_position_packet(client))
         self._persist_client_last_seen(client, force=True)
         LOGGER.info(
             "client authenticated id=%s user_id=%s username=%s total=%d",
