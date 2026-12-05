@@ -836,6 +836,7 @@ async def test_locate_and_users_describe_riders_across_elevations(grid):
     upper = grid.join("Upper", 5, 10)
     await grid.climb(lower, "up")
     await grid.climb(upper, "up", 3)
+    assert grid.commands(lower, "locateNearestUser") == ["locateNearestUser"]
 
     result = await grid.reply(lower, LocateResultPacket, type="locate", kind="user")
     assert result.target.id == upper.id and result.target.z == 6
@@ -846,6 +847,8 @@ async def test_locate_and_users_describe_riders_across_elevations(grid):
     assert (await grid.users(upper))[
         "Lower"
     ] == "Lower, 2 squares directly west, downhill, 6, 10, 2, Grand stairs"
+    upper.revoked = True
+    assert grid.commands(lower, "locateNearestUser") == []
 
 
 async def test_people_share_a_place_only_on_the_same_surface(grid):

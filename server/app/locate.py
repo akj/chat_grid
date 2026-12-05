@@ -9,21 +9,16 @@ from .item_geometry import nearest_item_cell
 from .models import LocatedTarget, LocateResultPacket, WorldItem
 
 
-def locate(
+def locatable_users(
     actor: ClientConnection,
-    kind: Literal["user", "item"],
     people: Iterable[ClientConnection],
-    items: Iterable[WorldItem],
     inclines: InclineService,
-) -> LocateResultPacket:
-    """Find nearby users on this elevation or incline, or the closest same-level item."""
-    candidates: Iterable[tuple[str, int, int, int]]
-    if kind == "user":
-        incline_id = inclines.place(actor).incline_id
-        candidates = (
-            (peer.id, peer.x, peer.y, peer.z)
-            for peer in people
-            if peer.id != actor.id
+) -> Iterator[ClientConnection]:
+    """Offer the same nearby people to the command menu and the locate handler."""
+    incline_id = inclines.place(actor).incline_id
+    for peer in people:
+        if (
+            peer.id != actor.id
             and peer.world_ready
             and peer.authenticated
             and not peer.revoked
@@ -34,6 +29,23 @@ def locate(
                     and inclines.place(peer).incline_id == incline_id
                 )
             )
+        ):
+            yield peer
+
+
+def locate(
+    actor: ClientConnection,
+    kind: Literal["user", "item"],
+    people: Iterable[ClientConnection],
+    items: Iterable[WorldItem],
+    inclines: InclineService,
+) -> LocateResultPacket:
+    """Find nearby users on this elevation or incline, or the closest same-level item."""
+    candidates: Iterable[tuple[str, int, int, int]]
+    if kind == "user":
+        candidates = (
+            (peer.id, peer.x, peer.y, peer.z)
+            for peer in locatable_users(actor, people, inclines)
         )
     else:
         candidates = _item_positions(actor, items)

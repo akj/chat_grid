@@ -8,6 +8,7 @@ from .builder_catalog import builder_menu
 from .door_actions import available_actions as door_actions
 from .item_geometry import nearest_item_cell
 from .item_targets import nearby_items
+from .locate import locatable_users
 from .models import (
     LIVEKIT_UNAVAILABLE_MESSAGE,
     CommandAccess,
@@ -132,7 +133,7 @@ def project(
             for item in items
         ),
         "userCount": bool(peers),
-        "nearestUserCount": any(peer.z == actor.z for peer in peers),
+        "nearestUserCount": any(locatable_users(actor, peers, server.incline_service)),
         "hasCarriedItem": "drop" in near_actions,
         "squareItemCount": "pickup" in near_actions,
         "usableItemCount": "use" in near_actions,
