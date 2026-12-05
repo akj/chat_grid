@@ -28,6 +28,7 @@ def test_load_config_defaults_when_path_none() -> None:
     assert cfg.storage.state_save_debounce_ms == 200
     assert cfg.storage.state_save_max_delay_ms == 1000
     assert cfg.world.grid_size == 41
+    assert cfg.world.start_square is None
     assert set(cfg.world.structure_presets) == {"brick", "curtain", "glass", "fence"}
     assert cfg.world.structure_presets["curtain"].movement_blocked is False
     assert cfg.world.structure_presets["curtain"].contact_sound == "/sounds/curtain.ogg"
@@ -74,6 +75,24 @@ state_save_max_delay_ms = 900
     cfg = load_config(config_path)
     assert cfg.storage.state_save_debounce_ms == 150
     assert cfg.storage.state_save_max_delay_ms == 900
+
+
+def test_load_config_reads_start_square(tmp_path: Path) -> None:
+    config_path = tmp_path / "config.toml"
+    config_path.write_text(
+        "[network]\nallow_insecure_ws = true\n[world]\nstart_square = [-8, 12, 40]\n"
+    )
+    assert load_config(config_path).world.start_square == (-8, 12, 40)
+
+
+@pytest.mark.parametrize("value", ["[1, 2]", "[1, 2, 3.0]", "[true, 2, 3]"])
+def test_load_config_rejects_malformed_start_square(tmp_path: Path, value: str) -> None:
+    config_path = tmp_path / "config.toml"
+    config_path.write_text(
+        f"[network]\nallow_insecure_ws = true\n[world]\nstart_square = {value}\n"
+    )
+    with pytest.raises(ValueError, match="start_square"):
+        load_config(config_path)
 
 
 def test_load_config_reads_server_base_path(tmp_path: Path) -> None:

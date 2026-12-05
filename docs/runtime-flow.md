@@ -50,7 +50,9 @@ Location announcements use the name of the platform under the reported position.
 
 Platforms accept teleport arrivals by default. Disabling **Teleportable** blocks incoming item teleports and user-list or item-list travel, including trips within that platform. Walking, elevators, falls, and teleport departures keep their usual rules. For a widget spanning multiple platforms, list travel chooses the closest occupied cell that permits teleport arrivals.
 
-Deleting or shrinking a platform moves anyone whose square loses support to `0, 0, 0` when that cell remains supported. Otherwise they move to the lowest X/Y corner of the first remaining platform. People on retained squares stay in place. The server saves and broadcasts corrected positions. Item support and required landings may block the change, and the final platform must remain. Pending list travel rechecks its starting square and destination before arrival. Cancellation preserves any relocation already applied by a platform edit.
+Set `start_square = [x, y, z]` under `[world]` in `server/config.toml` to pick the grid's default standing square. The server uses it for new accounts and accounts whose saved positions are missing or unsupported. Returning players with a supported saved square resume there. When the configured square is absent or unsupported, the grid tries `0, 0, 0`, then the lowest X/Y corner of the first platform.
+
+Deleting or shrinking a platform moves anyone whose square loses support to the grid's default standing square. People on retained squares stay in place. The server saves and broadcasts corrected positions. Item support and required landings may block the change, and the final platform must remain. Pending list travel rechecks its starting square and destination before arrival. Cancellation preserves any relocation already applied by a platform edit.
 
 ## Travelators
 

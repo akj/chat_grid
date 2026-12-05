@@ -321,6 +321,7 @@ class SignalingServer:
         rate_limits: RateLimitsConfigSection | None = None,
         ambiance_sounds_dir: Path | None = None,
         footstep_sounds_dir: Path | None = None,
+        start_square: tuple[int, int, int] | None = None,
     ):
         """Initialize runtime state, TLS context, and item service."""
 
@@ -370,6 +371,7 @@ class SignalingServer:
             state_file=state_file.with_name("platforms.json") if state_file else None,
             grid_size=self.grid_size,
             sounds_dir=footstep_sounds_dir,
+            start_square=start_square,
         )
         self.item_service = ItemService(
             state_file=state_file, geometry=self.platform_service
@@ -4648,6 +4650,7 @@ def run() -> None:
         max_message_size=config.network.max_message_bytes,
         state_file=state_file,
         grid_size=config.world.grid_size,
+        start_square=config.world.start_square,
         hearing_radius=config.world.hearing_radius,
         structure_presets={
             preset_id: {

@@ -19,6 +19,9 @@ allow_insecure_ws = false
 [world]
 # Standard hearing range for voice and world sounds, in three-dimensional grid squares.
 hearing_radius = 20
+# Optional [x, y, z] start square for new players and players who lose their saved square.
+# If the square has no platform, the grid uses its default supported starting square.
+# start_square = [3, 4, 0]
 
 [tls]
 # Required when allow_insecure_ws = false.
