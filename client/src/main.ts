@@ -1836,7 +1836,6 @@ async function connectLiveKit(url: string, token: string): Promise<void> {
 }
 
 const onAppMessage = createOnMessageHandler({
-  handleLocate,
   handleMovementLanding: () => {
     travelatorPresentation.observe(audioLayers.world);
     void refreshAudioSubscriptions(true);
@@ -1924,7 +1923,7 @@ const onAppMessage = createOnMessageHandler({
   getItemPropertyValue,
   getItemById: (itemId) => state.items.get(itemId),
   shouldAnnounceItemPropertyEcho: (itemId) => itemPropertyEditor.shouldAnnounceEcho(itemId),
-  playLocateToneAt: (x, y) => audio.sfxLocate({ x: x - state.player.x, y: y - state.player.y }),
+  playLocateToneAt: (x, y, z) => audio.sfxLocate({ x: x - state.player.x, y: y - state.player.y, z: z - state.player.z }),
   resolveIncomingSoundUrl,
   handleAuthRequired,
   handleAuthResult,
@@ -2266,19 +2265,6 @@ function listItemsCommand(): void {
     state.mode = 'listItems';
     announceMenuEntry(`${result.entries.length} ${result.entries.length === 1 ? 'item' : 'items'}`, result.entries[0].description);
   });
-}
-
-function handleLocate(result: Extract<IncomingMessage, { type: 'locate_result' }>): void {
-  const { kind, target } = result;
-  const item = kind === 'item' && target ? state.items.get(target.id) : undefined;
-  const peer = kind === 'user' && target ? state.peers.get(target.id) : undefined;
-  if (!target || (!item && !peer)) {
-    updateStatus(kind === 'item' ? 'No items to locate.' : 'No users to locate.');
-    audio.sfxUiCancel();
-    return;
-  }
-  audio.sfxLocate({ x: target.x - state.player.x, y: target.y - state.player.y });
-  updateStatus(target.description);
 }
 
 /** Sends pickup or drop intent for the selected item using its current server state. */
