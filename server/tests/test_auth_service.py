@@ -234,6 +234,26 @@ def test_set_role_permission_preserves_unrelated_permissions_and_locks_admin(
         service.close()
 
 
+def test_grid_settings_permission_is_admin_default_and_assignable(
+    tmp_path: Path,
+) -> None:
+    service = make_auth_service(tmp_path)
+    try:
+        admin = service.get_role_by_name("admin")
+        assert admin is not None and isinstance(admin["permissions"], list)
+        assert "server.manage_settings" in admin["permissions"]
+        for name in ("editor", "user", "guest"):
+            role = service.get_role_by_name(name)
+            assert role is not None and isinstance(role["permissions"], list)
+            assert "server.manage_settings" not in role["permissions"]
+        service.create_role("settings_editor")
+        service.set_role_permission("settings_editor", "server.manage_settings", True)
+        role = service.get_role_by_name("settings_editor")
+        assert role is not None and role["permissions"] == ["server.manage_settings"]
+    finally:
+        service.close()
+
+
 def test_delete_user_removes_account(tmp_path: Path) -> None:
     service = make_auth_service(tmp_path)
     try:

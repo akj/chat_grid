@@ -110,6 +110,7 @@ from .models import (
     SessionReplacedPacket,
     AuthRegisterPacket,
     AuthRequiredPacket,
+    GridBrandingPacket,
     AuthResultPacket,
     AuthResumePacket,
     AuthReconnectPacket,
@@ -221,6 +222,8 @@ from .ui_metadata import (
     account_deletion,
 )
 from .version import load_release_version
+from .grid_settings import GridSettings
+from .models import GridSettingsPacket, GridSettingsResultPacket
 
 LOGGER = logging.getLogger("chgrid.server")
 PACKET_LOGGER = logging.getLogger("chgrid.server.packet")
@@ -322,6 +325,7 @@ class SignalingServer:
         ambiance_sounds_dir: Path | None = None,
         footstep_sounds_dir: Path | None = None,
         start_square: tuple[int, int, int] | None = None,
+        motd: str = "",
     ):
         """Initialize runtime state, TLS context, and item service."""
 
@@ -365,6 +369,11 @@ class SignalingServer:
             "item_updates": (limits.item_updates, limits.item_update_window_ms),
         }
         self.world_store = WorldStateStore(state_file)
+        settings_file = (
+            state_file.with_name("grid_settings.json")
+            if state_file and self.world_store.active_directory is not None
+            else None
+        )
         state_file = self.world_store.active_state_file()
         self._world_gate = WorldMutationGate()
         self.platform_service = PlatformService(
@@ -449,9 +458,16 @@ class SignalingServer:
         )
         self.trusted_proxy_host = os.getenv("CHGRID_TRUSTED_PROXY_HOST", "").strip()
         self.base_path = self._normalize_base_path(base_path)
-        self.grid_name = str(grid_name).strip() or "Chat Grid"
+        self.grid_settings = GridSettings(
+            settings_file,
+            self.platform_service,
+            grid_name=str(grid_name),
+            welcome_message=welcome_message,
+            motd=motd,
+            start_square=start_square,
+        )
+        self._apply_grid_settings()
         self.world_store.source_grid = self.grid_name
-        self.welcome_message = welcome_message.strip()
         self.livekit_url = (livekit_url or "").strip()
         self.livekit_api_key = (livekit_api_key or "").strip()
         self.livekit_api_secret = (livekit_api_secret or "").strip()
@@ -814,9 +830,15 @@ class SignalingServer:
     async def _process_http_request(
         self, _connection: object, request: HttpRequest
     ) -> HttpResponse | None:
-        """Handle lightweight same-origin auth cookie set/clear HTTP endpoints."""
+        """Serve public login branding and same-origin session cookie helpers."""
 
         path = request.path.split("?", 1)[0]
+        if path == self._base_path_join("auth/session/branding"):
+            branding = self._grid_branding().model_dump_json(exclude={"type"})
+            headers = Headers()
+            headers["Content-Type"] = "application/json; charset=utf-8"
+            headers["Cache-Control"] = "no-store"
+            return HttpResponse(200, "OK", headers, branding.encode("utf-8"))
         auth_paths = {
             self.auth_session_cookie_set_path,
             self.auth_session_cookie_clear_path,
@@ -934,7 +956,7 @@ class SignalingServer:
             client.permissions = set()
             return []
         user = self.auth_service.get_user_by_id(client.user_id)
-        if user is None:
+        if user is None or user.status != "active":
             client.permissions = set()
             return []
         client.role = user.role
@@ -1714,6 +1736,7 @@ class SignalingServer:
                 "expectedClientRevision": self.server_version,
                 "gridName": self.grid_name,
                 "welcomeMessage": self.welcome_message,
+                "motd": self.motd,
             },
             auth={
                 "authenticated": client.authenticated,
@@ -1848,6 +1871,15 @@ class SignalingServer:
             ),
             exclude=client,
         )
+
+    def _grid_branding(self) -> GridBrandingPacket:
+        return GridBrandingPacket(
+            gridName=self.grid_name, welcomeMessage=self.welcome_message
+        )
+
+    async def _publish_grid_branding(self) -> None:
+        """Update the title of active sessions after a saved branding edit."""
+        await self.delivery.broadcast(self._grid_branding())
 
     async def _send_auth_required(self, client: ClientConnection) -> None:
         """Keep unauthenticated transports open for an intentional credential login."""
@@ -3921,6 +3953,27 @@ class SignalingServer:
                             message="Builder action is invalid.",
                         ),
                     )
+            elif isinstance(payload, dict) and payload.get("type") == "grid_settings":
+                PACKET_LOGGER.warning(
+                    "invalid grid settings packet from id=%s", client.id
+                )
+                request_id = payload.get("requestId")
+                action = payload.get("action")
+                if (
+                    isinstance(request_id, str)
+                    and 1 <= len(request_id) <= 128
+                    and isinstance(action, str)
+                    and action in {"inspect", "set"}
+                ):
+                    await self.delivery.send(
+                        client,
+                        GridSettingsResultPacket(
+                            requestId=request_id,
+                            action=cast(Literal["inspect", "set"], action),
+                            ok=False,
+                            message="Grid settings action is invalid.",
+                        ),
+                    )
             elif isinstance(payload, dict) and payload.get("type") == "door_action":
                 PACKET_LOGGER.warning("invalid door packet from id=%s", client.id)
             else:
@@ -4034,12 +4087,72 @@ class SignalingServer:
             else:
                 await self._handle_world_packet(client, packet)
 
+    def _apply_grid_settings(self) -> None:
+        """Apply durable settings to the live services that consume them."""
+        values = self.grid_settings.values()
+        self.grid_name = values["gridName"]
+        self.welcome_message = values["welcomeMessage"]
+        self.motd = values["motd"]
+        self.world_store.source_grid = self.grid_name
+        self.platform_service.set_start_square(self.grid_settings.start_square)
+
+    async def _handle_grid_settings(
+        self, client: ClientConnection, packet: GridSettingsPacket
+    ) -> None:
+        """Recheck the actor's current grant and accept one versioned settings edit."""
+        result = GridSettingsResultPacket(
+            requestId=packet.requestId,
+            action=packet.action,
+            ok=False,
+            message="Not authorized to edit grid settings.",
+        )
+        self._refresh_client_permissions(client)
+        if not self._client_has_permission(client, "server.manage_settings"):
+            await self.delivery.send(client, result)
+            return
+        result.message = "Grid settings."
+        result.ok = True
+        if packet.action == "set":
+            try:
+                if (
+                    self.world_store.original_state_file
+                    and self.grid_settings.path is None
+                ):
+                    raise ValueError("Grid settings storage is unavailable.")
+                value = self.grid_settings.set(
+                    packet.field or "", packet.value, packet.expectedRevision
+                )
+                self._apply_grid_settings()
+                field = next(
+                    entry
+                    for entry in self.grid_settings.fields()
+                    if entry["id"] == packet.field
+                )
+                result.message = f"{field['label']}: {value or 'blank'}."
+                if packet.field in {"gridName", "welcomeMessage"}:
+                    await self._publish_grid_branding()
+            except ValueError as exc:
+                result.ok = False
+                result.message = str(exc)
+            except OSError:
+                LOGGER.exception("grid settings save failed actor=%s", client.user_id)
+                result.ok = False
+                result.message = "Grid settings could not be saved. Please try again."
+        result.revision = self.grid_settings.revision
+        result.fields = self.grid_settings.fields()
+        result.values = self.grid_settings.values()
+        await self.delivery.send(client, result)
+
     async def _handle_world_packet(
         self, client: ClientConnection, packet: ClientPacket
     ) -> None:
         """Serialize gameplay mutations with checkpoint publication and restore."""
 
         if client.revoked:
+            return
+
+        if isinstance(packet, GridSettingsPacket):
+            await self._handle_grid_settings(client, packet)
             return
 
         if isinstance(packet, CommandTextRequestPacket):
@@ -4614,6 +4727,7 @@ def run() -> None:
         state_file=state_file,
         grid_size=config.world.grid_size,
         start_square=config.world.start_square,
+        motd=config.server.motd,
         hearing_radius=config.world.hearing_radius,
         structure_presets={
             preset_id: {

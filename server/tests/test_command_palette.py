@@ -122,6 +122,21 @@ def test_client_facts_cannot_invent_world_permissions_or_targets(world):
     assert "openHelp" not in ids(world, actor)
 
 
+def test_grid_settings_grant_offers_the_admin_menu_without_user_management(world):
+    actor = world.join("settings editor", permissions={"server.manage_settings"})
+    actions = world.server._build_admin_menu_actions_for_client(actor)
+    assert [action["id"] for action in actions] == ["grid_settings"]
+    assert actions[0]["label"] == "Grid settings"
+    assert actions[0]["tooltip"]
+    assert command_access(world.server, actor)["openAdminMenu"] is True
+    assert "openAdminMenu" in ids(world, actor)
+
+    actor.permissions.clear()
+    assert world.server._build_admin_menu_actions_for_client(actor) == []
+    assert command_access(world.server, actor)["openAdminMenu"] is not True
+    assert "openAdminMenu" not in ids(world, actor)
+
+
 def test_microphone_gain_uses_the_servers_grant_and_the_installed_action(world):
     actor = world.join("listener", permissions={"voice.send"})
     request = CommandMenuRequestPacket(

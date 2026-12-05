@@ -356,10 +356,10 @@
   },
   {
     "id": "openAdminMenu",
-    "label": "Open users",
+    "label": "Open administration",
     "shortcut": "Shift+Z",
-    "tooltip": "List registered users and open available user actions.",
-    "section": "Users",
+    "tooltip": "Open available user, role, and grid settings actions.",
+    "section": "Administration",
     "whenAny": []
   },
   {

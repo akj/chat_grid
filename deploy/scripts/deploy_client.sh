@@ -53,7 +53,7 @@ base_path="$("$config_python" "$SCRIPT_DIR/configure_client.py" "$SERVER_CONFIG_
 mkdir -p "$PUBLISH_DIR"
 # Install the configured entry page after its assets. Keep the current page and
 # proxy configuration available until their replacements are ready.
-rsync -a --delete --exclude=/index.html --exclude=/client_branding.json \
+rsync -a --delete --exclude=/index.html \
   --exclude=/media_proxy.config.php --exclude=/media_proxy.php "$dist_dir/" "$PUBLISH_DIR/"
 if [[ -d "$PHP_PROXY_DIR" ]]; then
   rsync -a "$PHP_PROXY_DIR/" "$PUBLISH_DIR/"

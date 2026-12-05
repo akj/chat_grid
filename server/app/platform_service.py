@@ -178,6 +178,10 @@ class PlatformService:
         platform = next(iter(self.platforms.values()))
         return platform.startX, platform.startY, platform.z
 
+    def set_start_square(self, point: tuple[int, int, int] | None) -> None:
+        """Update the preferred fallback square without moving current players."""
+        self._start_square = point
+
     def find_placement(
         self, width: int, depth: int, z: int, preferred_xy: tuple[int, int]
     ) -> tuple[int, int] | None:

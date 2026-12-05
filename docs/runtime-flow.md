@@ -52,6 +52,8 @@ Platforms accept teleport arrivals by default. Disabling **Teleportable** blocks
 
 Set `start_square = [x, y, z]` under `[world]` in `server/config.toml` to pick the grid's default standing square. The server uses it for new accounts and accounts whose saved positions are missing or unsupported. Returning players with a supported saved square resume there. When the configured square is absent or unsupported, the grid tries `0, 0, 0`, then the lowest X/Y corner of the first platform.
 
+Shift+Z → **Grid settings** can override the start square, grid title, pre-login description, and message of the day while the grid is running. The grid persists edited fields in `grid_settings.json` beside the configured state file. Untouched fields follow their TOML defaults. World checkpoint restores preserve these settings.
+
 Deleting or shrinking a platform moves anyone whose square loses support to the grid's default standing square. People on retained squares stay in place. The server saves and broadcasts corrected positions. Item support and required landings may block the change, and the final platform must remain. Pending list travel rechecks its starting square and destination before arrival. Cancellation preserves any relocation already applied by a platform edit.
 
 ## Travelators
@@ -67,7 +69,7 @@ Each travelator sets its own time per square, from 0.05 to 1.00 seconds in incre
 3. Client connects signaling websocket from the configured app origin.
 4. The server checks the grid's websocket path and browser origin. When the user submits credentials, the browser opens the socket with `?auth=credentials`. Other connections can resume using the grid's cookie if the account has no live connection.
 5. If resume does not authenticate, server sends `auth_required`.
-   - includes `gridName` and the configured `server.welcome_message` for pre-login branding. The web page reads the greeting from the selected grid's published `client_branding.json`. An omitted or blank setting leaves the greeting empty.
+   - includes `gridName` and the current `welcomeMessage` for pre-login branding. The web page reads the current public title and greeting from `auth/session/branding` under the grid mount. An omitted or blank setting leaves the greeting empty.
    - includes the shared `serverVersion` for stale-browser detection before login.
    - includes `authPolicy` limits for username/password.
 6. Login and registration send `auth_login` or `auth_register`. A deliberate Connect may submit `auth_reconnect` with the grid's single-use reconnect credential. Automatic resume uses the ordinary session cookie or `auth_resume`.
@@ -86,7 +88,7 @@ Each travelator sets its own time per square, from 0.05 to 1.00 seconds in incre
    - applies `welcome.worldConfig.movementMaxStepsPerTick` for movement-rate parity
    - applies `welcome.worldConfig.structurePresets` and the canonical wall snapshot for World Builder and rendering
    - uses `welcome.player` as authoritative starting position and `facingDeg` (restored from account state on reconnect; new accounts start facing north)
-   - records `welcome.serverInfo` (`instanceId`, `serverVersion`, `gridName`, `welcomeMessage`) for restart detection and client branding
+   - records `welcome.serverInfo` (`instanceId`, `serverVersion`, `gridName`, `welcomeMessage`, `motd`) for restart detection, branding, and the login announcement
    - compares `welcome.serverInfo.serverVersion` with the browser release and attempts one cache-busted reload if they differ
    - applies `welcome.uiDefinitions` for item menus/properties/options, server-backed command metadata, item-management metadata, and admin menu labels/order
    - sends initial `update_position` echo from server-assigned starting tile

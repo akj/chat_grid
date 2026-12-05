@@ -7,8 +7,11 @@ port = 8765
 base_path = "/"
 # User-facing grid name shown in the web client.
 grid_name = "Chat Grid"
+# Login defaults below can be overridden live in Shift+Z > Grid settings.
 # User-facing pre-connect welcome text shown on the home screen.
 welcome_message = "Welcome to the Chat Grid, your immersive audio playground. Configure your audio, then Log in or register to join the grid."
+# Message announced after login. An empty string disables it.
+motd = ""
 
 [network]
 # Maximum inbound websocket message size in bytes.

@@ -104,6 +104,7 @@ type MessageHandlerDeps = {
   handleAdminRolesList: (message: Extract<IncomingMessage, { type: 'admin_roles_list' }>) => void;
   handleAdminUsersList: (message: Extract<IncomingMessage, { type: 'admin_users_list' }>) => void;
   handleAdminActionResult: (message: Extract<IncomingMessage, { type: 'admin_action_result' }>) => void;
+  handleGridSettingsResult?: (message: Extract<IncomingMessage, { type: 'grid_settings_result' }>) => void;
   handleItemTransferTargets: (message: Extract<IncomingMessage, { type: 'item_transfer_targets' }>) => void;
   handleItemHandTargets: (message: Extract<IncomingMessage, { type: 'item_hand_targets' }>) => void;
   handleItemActions?: (message: Extract<IncomingMessage, { type: 'item_actions_result' }>) => void;
@@ -194,6 +195,9 @@ export function createOnMessageHandler(deps: MessageHandlerDeps): (message: Inco
         break;
       case 'admin_action_result':
         deps.handleAdminActionResult(message);
+        break;
+      case 'grid_settings_result':
+        deps.handleGridSettingsResult?.(message);
         break;
       case 'item_transfer_targets':
         deps.handleItemTransferTargets(message);

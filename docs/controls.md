@@ -53,7 +53,7 @@ For saved platforms and items, you can press adjustment keys again or move to an
   - `/me <action>`: Send action text without `name:`
   - `/up`: Show server uptime (self only)
   - `/version`: Show server version (self only)
-- `Shift+Z`: Users menu (available to the built-in user role and above)
+- `Shift+Z`: Open Administration. Choose **Grid settings** if your role has **Manage server settings**. Up/Down selects a property, Space reads its help, and Enter edits it. Enter saves and Escape backs out. For **Start square**, type three signed integers separated by commas, such as `-3, 12, 40`. The square must be on a platform at that elevation. Grid title and description appear before login. The message of the day appears after login.
 - `,` / `.`: Previous/next message
 - `<` / `>`: First/last message
 
@@ -191,11 +191,12 @@ Opening the normal grid command list requests current rows from the server. The 
 - `Enter`: Confirm current choice (default selection is `No`)
 - `Escape`: Cancel
 
-## Users Menu
+## Administration
 
-- `Shift+Z`: Open users
+- `Shift+Z`: Open Administration
 - `Space` on root actions: Read tooltip/help for the selected action
 - Menu options are permission-gated and include:
+  - edit Grid settings (`server.manage_settings`)
   - list registered users with role, account status, and online/last-seen presence (`user.list`; built-in user, editor, and admin roles)
   - role management
   - change user role

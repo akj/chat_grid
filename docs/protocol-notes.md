@@ -181,6 +181,8 @@ This is a behavior guide for packet semantics beyond raw schemas.
   - `policy` (`usernameMinLength`, `usernameMaxLength`, `passwordMinLength`, `passwordMaxLength`)
 - `auth_required.authPolicy`: server auth limits advertised before login/register submit.
 - `auth_required.gridName` / `auth_required.welcomeMessage`: server-owned pre-login branding values.
+- Before connecting, the browser reads those same public values from `auth/session/branding` under the grid's mount. A successful branding edit broadcasts `grid_branding` to active players. Authenticated welcome includes `serverInfo.motd` for the login announcement.
+- Shift+Z offers `grid_settings` to roles with `server.manage_settings`. An `inspect` request returns `grid_settings_result` with the current revision, values, ordered fields, constraints, and help. A `set` submits one field and its displayed revision. The grid rechecks permission and revision and validates start coordinates against the current platforms. The result supplies the accepted values or explains the denial.
 - `auth_required.serverVersion`: shared app release version used for stale-browser detection before login.
 - `auth_result.authPolicy`: server auth limits echoed on auth success/failure responses.
 - `auth_result.sessionToken` is used by the client to call the instance-scoped HTTP endpoint `GET <base_path>auth/session/set` (`Authorization: Bearer <sessionToken>`, `X-Chgrid-Auth-Client: 1`) so the server can issue an instance-scoped `HttpOnly` session cookie.

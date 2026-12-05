@@ -78,7 +78,7 @@ PERMISSION_DESCRIPTIONS: dict[str, str] = {
     "user.ban_unban": "Allow banning and unbanning users.",
     "user.change_role": "Allow assigning user roles.",
     "role.manage": "Allow creating, editing, and deleting roles.",
-    "server.manage_settings": "Allow changing server settings.",
+    "server.manage_settings": "Allow editing the grid title, description, message of the day, and starting square.",
     "server.allow_reboot": "Allow scheduling a server reboot from chat command.",
     "world.structure.edit": "Allow live editing of World Builder structures.",
     "world.platform.edit": "Allow creating and editing walkable platforms.",

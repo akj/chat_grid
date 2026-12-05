@@ -7,9 +7,9 @@ describe('withAppBase', () => {
       .toBe('/grid/sounds/step.ogg');
   });
 
-  it('resolves paths under a mounted index.html URL', () => {
-    expect(withAppBase('client_branding.json', 'https://example.test/grid/index.html'))
-      .toBe('/grid/client_branding.json');
+  it('resolves the live branding path under a mounted index.html URL', () => {
+    expect(withAppBase('auth/session/branding', 'https://example.test/grid/index.html'))
+      .toBe('/grid/auth/session/branding');
   });
 
   it.each(['/', '/chgrid/', '/ttgrid/'])('keeps instance routes under %s', mount => {

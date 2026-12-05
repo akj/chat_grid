@@ -127,6 +127,8 @@ export type GameMode =
   | 'itemManageTransferUser'
   | 'confirmYesNo'
   | 'adminMenu'
+  | 'adminGridSettings'
+  | 'adminGridSettingsEdit'
   | 'adminRoleList'
   | 'adminRolePermissionList'
   | 'adminRoleDeleteReplacement'

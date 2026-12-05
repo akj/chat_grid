@@ -71,7 +71,7 @@ docker compose up -d --build --wait
 docker compose ps
 ```
 
-After changing the mount, port, or branding in the config, use `docker compose up -d --force-recreate --wait` to reload both services.
+After changing the mount or port in the config, use `docker compose up -d --force-recreate --wait` to reload both services. Title and description edits in Grid settings take effect immediately.
 
 Both services use Docker's `local` logging driver, which rotates container logs automatically. Existing installations pick up this setting when Compose recreates the containers during the usual update above. View recent logs with `docker compose logs --tail=100 web server`.
 
