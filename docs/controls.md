@@ -53,6 +53,7 @@ For saved platforms and items, you can press adjustment keys again or move to an
   - `/me <action>`: Send action text without `name:`
   - `/up`: Show server uptime (self only)
   - `/version`: Show server version (self only)
+  - `/motd`: Read the current message of the day (self only)
 - `Shift+Z`: Open Administration. Choose **Grid settings** if your role has **Manage server settings**. Up/Down selects a property, Space reads its help, and Enter edits it. Enter saves and Escape backs out. For **Start square**, type three signed integers separated by commas, such as `-3, 12, 40`. The square must be on a platform at that elevation. Grid title and description appear before login. The message of the day appears after login.
 - `,` / `.`: Previous/next message
 - `<` / `>`: First/last message

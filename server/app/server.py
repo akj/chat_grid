@@ -3247,6 +3247,16 @@ class SignalingServer:
                 ),
             )
             return True
+        if command == "motd":
+            await self.delivery.send(
+                client,
+                BroadcastChatMessagePacket(
+                    type="chat_message",
+                    message=self.motd or "No message of the day is set.",
+                    system=True,
+                ),
+            )
+            return True
         if command == "reboot":
             if not self._client_has_permission(client, "server.allow_reboot"):
                 await self.delivery.send(

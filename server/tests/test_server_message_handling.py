@@ -2349,6 +2349,31 @@ async def test_chat_version_command_is_sender_only(
     assert packet.message == f"Server version: {server.server_version}"
 
 
+@pytest.mark.parametrize("motd", ["Meet on the roof.", ""])
+async def test_chat_motd_command_reads_current_value_for_sender_only(
+    world: World, motd: str
+) -> None:
+    server, transport = world.server, world.transport
+    observer = world.join("observer", x=40, y=40)
+    client = world.join("Tester", permissions={"chat.send"}, client_id="u1")
+    server.grid_settings.set("motd", motd, server.grid_settings.revision)
+    server._apply_grid_settings()
+
+    await server._handle_message(
+        client,
+        json.dumps(
+            {"type": "chat_submit", "requestId": "test-motd", "message": "/MOTD"}
+        ),
+    )
+
+    assert transport.packets_to(observer) == []
+    assert transport.last_packet_of_type(client, ChatSubmitResultPacket).ok
+    messages = transport.packets_of_type(client, BroadcastChatMessagePacket)
+    assert len(messages) == 1
+    assert messages[0].system is True
+    assert messages[0].message == (motd or "No message of the day is set.")
+
+
 @pytest.mark.asyncio
 async def test_chat_reboot_requires_permission(
     world: World, monkeypatch: pytest.MonkeyPatch

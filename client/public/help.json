@@ -62,7 +62,7 @@
         },
         {
           "keys": "Slash commands",
-          "description": "In chat, use /me <action>, /up for uptime, and /version for server version"
+          "description": "In chat, use /me <action>, /up for uptime, /version for server version, and /motd for the current message of the day"
         },
         {
           "keys": "Comma / Period",

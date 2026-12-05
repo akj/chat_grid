@@ -1156,14 +1156,12 @@ function handleSignalingStatus(message: string): void {
     return;
   }
   if (message === 'Disconnected.' && state.running && !reconnectInFlight) {
-    setConnectionStatus('Disconnected from server. Reconnecting...');
-    pushChatMessage('Disconnected from server. Reconnecting...');
+    reportConnectionStatus('Disconnected from server. Reconnecting...');
     void reconnectAfterSocketClose();
     return;
   }
   if (message === 'Disconnected.') {
-    setConnectionStatus('Disconnected from server.');
-    pushChatMessage('Disconnected from server.');
+    reportConnectionStatus('Disconnected from server.');
     return;
   }
   pushChatMessage(message);
@@ -1195,13 +1193,23 @@ function isVersionReloadedSession(): boolean {
 }
 
 /** Appends a chat/system line to the bounded status history buffer. */
-function pushChatMessage(message: string): void {
+function recordChatMessage(message: string): void {
   messageBuffer.push(message);
   if (messageBuffer.length > 300) {
     messageBuffer.shift();
   }
   messageCursor = messageBuffer.length - 1;
+}
+
+function pushChatMessage(message: string): void {
+  recordChatMessage(message);
   updateStatus(message);
+}
+
+/** The persistent connection status is already a live region. */
+function reportConnectionStatus(message: string): void {
+  recordChatMessage(message);
+  setConnectionStatus(message);
 }
 
 /** Classifies a system chat line into a corresponding notification sound, when applicable. */
@@ -1714,15 +1722,14 @@ function getConnectionFlowDeps(explicitCredentials = false): ConnectFlowDeps {
         setConnectionStatus(message);
         return;
       }
-      if (message === 'Disconnected.') {
-        setConnectionStatus('Disconnected.');
-      } else if (message.startsWith('Connect failed.')) {
-        setConnectionStatus(message);
-      }
       if (reconnectInFlight && message === 'Disconnected.') {
         return;
       }
-      pushChatMessage(message);
+      if (message === 'Disconnected.' || message.startsWith('Connect failed.')) {
+        reportConnectionStatus(message);
+      } else {
+        pushChatMessage(message);
+      }
     },
     updateConnectAvailability,
     mediaIsConnecting: () => mediaSession.isConnecting(),
@@ -2034,14 +2041,11 @@ async function onSignalingMessage(message: IncomingMessage, onWelcome?: () => vo
   if (message.type === 'region_upsert' || message.type === 'region_remove') worldBuilderController.reconcileRegions();
   applyConfiguredPeerListenGains();
   if (restartAnnouncement) {
-    setConnectionStatus(restartAnnouncement);
-    pushChatMessage(restartAnnouncement);
     audio.sfxUiConfirm();
   }
   if (connectedAnnouncement) {
-    setConnectionStatus(connectedAnnouncement);
     const motd = playSelfLoginSound && message.type === 'welcome' ? message.serverInfo?.motd : '';
-    pushChatMessage(motd ? `${connectedAnnouncement} ${motd}` : connectedAnnouncement);
+    reportConnectionStatus([restartAnnouncement, connectedAnnouncement, motd].filter(Boolean).join(' '));
   }
 }
 
