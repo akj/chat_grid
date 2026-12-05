@@ -1254,11 +1254,6 @@ class SignalingServer:
             for platform in self.platform_service.platforms.values()
         )
 
-    def _is_supported_floor(self, z: int) -> bool:
-        """Return whether a height is a configured floor elevation."""
-
-        return z in self.platform_service.elevations
-
     def _floor_name(self, x: int, y: int, z: int) -> str:
         """Name the standing surface at an item's specific landing."""
         platform = self.platform_service.platform_at(x, y, z)
