@@ -1223,6 +1223,7 @@ class WorldItem(BaseModel):
     carrierId: str | None = None
     display: dict[str, str] | None = None
     elevatorAcousticPhase: ElevatorAcousticPhase | None = None
+    elevatorTravelZ: int | None = None
     editorFields: list[dict] | None = None
     inspectFields: list[dict] | None = None
     pianoPitchMap: list[int] | None = None
@@ -1645,6 +1646,14 @@ class ElevatorPassengerPacket(BasePacket):
     playerId: str
     event: Literal["entered", "left"]
     message: str
+
+
+class ElevatorPositionPacket(BasePacket):
+    """Publish a moving cabin's transient height without changing its saved landing."""
+
+    type: Literal["elevator_position"] = "elevator_position"
+    itemId: str
+    z: int
 
 
 class ItemElevatorStatusPacket(BasePacket):

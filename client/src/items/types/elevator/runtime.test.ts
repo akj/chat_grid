@@ -31,6 +31,14 @@ describe('shouldPlayElevatorAmbience', () => {
     expect(shouldPlayElevatorAmbience(item, { x: 10, y: 10, z: 20 }, item.id, 15)).toBe(true);
   });
 
+  it('loads a passing car at its transient height in either direction', () => {
+    const item = { ...elevator({ currentZ: 0, state: 'moving', doorOpen: false }), elevatorTravelZ: 38 };
+    expect(shouldPlayElevatorAmbience(item, { x: 10, y: 10, z: 40 }, null, 15)).toBe(true);
+    item.params.currentZ = 80;
+    expect(shouldPlayElevatorAmbience(item, { x: 10, y: 10, z: 40 }, null, 15)).toBe(true);
+    expect(shouldPlayElevatorAmbience(item, { x: 10, y: 10, z: 0 }, null, 15)).toBe(false);
+  });
+
   it('keeps outside ambience loaded through opening and closing on the same landing', () => {
     const open = elevator({ currentZ: 40, state: 'door_open', doorOpen: true });
     const closing = elevator({ currentZ: 40, state: 'closing', doorOpen: false });

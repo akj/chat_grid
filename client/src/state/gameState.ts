@@ -36,6 +36,7 @@ export type WorldItem = {
   params: Record<string, unknown>;
   carrierId?: string | null;
   display?: Record<string, string>;
+  elevatorTravelZ?: number;
   elevatorAcousticPhase?: { id: number; state: 'opening' | 'arriving' | 'closing'; elapsedMs: number; durationMs: number };
   editorFields?: Array<{ id: string; value: string | number | boolean; displayValue?: string }> | null;
   inspectFields?: Array<{ id: string; displayValue: string }> | null;

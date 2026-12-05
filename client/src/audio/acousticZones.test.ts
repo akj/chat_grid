@@ -27,22 +27,24 @@ function elevator(state: string, currentZ = 0): WorldItem {
 }
 
 describe('AcousticZoneRuntime', () => {
-  it('connects outdoor elevations for voice, emitters and one-shots while isolating a moving cabin', () => {
+  it('connects outdoor elevations for voice, emitters and one-shots while attenuating a moving cabin', () => {
     const runtime = new AcousticZoneRuntime();
+    runtime.setCabinBarrier({ soundTransmission: 0.25, occlusionLowpassHz: 800 });
     const items = new Map([['car-1', elevator('moving', 0)]]);
     runtime.sync(items.values(), 0);
 
     const ground = floorAcousticZoneId(0);
     const above = floorAcousticZoneId(1);
-    expect(runtime.transmission(ground, above, items, 1000)).toBe(1);
-    expect(runtime.couldConnect(above, ground, items)).toBe(true);
+    expect(runtime.mix(ground, above, items, 1000).gain).toBe(1);
+    expect(runtime.canTransmit(above, ground, items)).toBe(true);
     expect(runtime.canTransmit(ground, above, items)).toBe(true);
-    expect(runtime.transmission(above, elevatorAcousticZoneId('car-1'), items)).toBe(0);
-    expect(runtime.transmission(elevatorAcousticZoneId('car-1'), elevatorAcousticZoneId('car-1'), items, 1000)).toBe(1);
+    expect(runtime.mix(above, elevatorAcousticZoneId('car-1'), items).gain).toBe(0.25);
+    expect(runtime.mix(elevatorAcousticZoneId('car-1'), elevatorAcousticZoneId('car-1'), items, 1000).gain).toBe(1);
   });
 
   it('ramps transmission in while opening and out while closing', () => {
     const runtime = new AcousticZoneRuntime();
+    runtime.setCabinBarrier({ soundTransmission: 0.25, occlusionLowpassHz: 800 });
     const opening = elevator('opening');
     opening.elevatorAcousticPhase = { id: 1, state: 'opening', elapsedMs: 0, durationMs: 2600 };
     const items = new Map([['car-1', opening]]);
@@ -50,14 +52,14 @@ describe('AcousticZoneRuntime', () => {
 
     const cabin = elevatorAcousticZoneId('car-1');
     const floor = floorAcousticZoneId(0);
-    expect(runtime.transmission(cabin, floor, items, 0)).toBe(0);
-    expect(runtime.transmission(cabin, floor, items, 1300)).toBe(0.5);
+    expect(runtime.mix(cabin, floor, items, 0).gain).toBe(0.25);
+    expect(runtime.mix(cabin, floor, items, 1300).gain).toBe(0.625);
 
     opening.params.state = 'closing';
     opening.elevatorAcousticPhase = { id: 2, state: 'closing', elapsedMs: 0, durationMs: 3700 };
     runtime.sync(items.values(), 3000);
-    expect(runtime.transmission(cabin, floor, items, 3000)).toBe(1);
-    expect(runtime.transmission(cabin, floor, items, 7000)).toBe(0);
+    expect(runtime.mix(cabin, floor, items, 3000).gain).toBe(1);
+    expect(runtime.mix(cabin, floor, items, 7000).gain).toBe(0.25);
   });
 
   it('joins and reconnects partway through the server phase without restarting its fade', () => {
@@ -75,29 +77,43 @@ describe('AcousticZoneRuntime', () => {
     expect(reconnected.doorTransmission(item, 750)).toBe(1);
   });
 
-  it('keeps a closed landed cabin subscribed but disconnects it while moving', () => {
+  it('keeps a closed landed cabin subscribed and while moving', () => {
     const runtime = new AcousticZoneRuntime();
+    runtime.setCabinBarrier({ soundTransmission: 0.25, occlusionLowpassHz: 800 });
     const item = elevator('idle', 40);
     const items = new Map([['car-1', item]]);
     const cabin = elevatorAcousticZoneId('car-1');
 
-    expect(runtime.couldConnect(cabin, floorAcousticZoneId(40), items)).toBe(true);
+    expect(runtime.canTransmit(cabin, floorAcousticZoneId(40), items)).toBe(true);
     item.params.state = 'moving';
-    expect(runtime.couldConnect(cabin, floorAcousticZoneId(40), items)).toBe(false);
+    expect(runtime.canTransmit(cabin, floorAcousticZoneId(40), items)).toBe(true);
   });
 
-  it('admits one-shots during door transitions but not while landed closed', () => {
+  it('admits one-shots during door transitions and while landed closed', () => {
     const runtime = new AcousticZoneRuntime();
+    runtime.setCabinBarrier({ soundTransmission: 0.25, occlusionLowpassHz: 800 });
     const item = elevator('idle');
     const items = new Map([['car-1', item]]);
     const cabin = elevatorAcousticZoneId('car-1');
     const floor = floorAcousticZoneId(0);
 
-    expect(runtime.canTransmit(cabin, floor, items)).toBe(false);
+    expect(runtime.canTransmit(cabin, floor, items)).toBe(true);
     item.params.state = 'opening';
     expect(runtime.canTransmit(cabin, floor, items)).toBe(true);
     item.params.state = 'moving';
-    expect(runtime.canTransmit(cabin, floor, items)).toBe(false);
+    expect(runtime.canTransmit(cabin, floor, items)).toBe(true);
+  });
+
+  it('applies one wall-style barrier per closed cabin in either direction', () => {
+    const runtime = new AcousticZoneRuntime();
+    runtime.setCabinBarrier({ soundTransmission: 0.25, occlusionLowpassHz: 800 });
+    const items = new Map([['car-1', elevator('moving')], ['car-2', { ...elevator('moving'), id: 'car-2' }]]);
+    const a = elevatorAcousticZoneId('car-1'), b = elevatorAcousticZoneId('car-2');
+    expect(runtime.mix(a, 'floor:20', items)).toEqual({ gain: 0.25, lowpassHz: 800 });
+    expect(runtime.mix('floor:20', a, items)).toEqual(runtime.mix(a, 'floor:20', items));
+    expect(runtime.mix(a, b, items)).toEqual({ gain: 0.0625, lowpassHz: 800 });
+    expect(runtime.mix(a, a, items)).toEqual({ gain: 1, lowpassHz: 20_000 });
+    expect(runtime.canTransmit(a, 'elevator:missing', items)).toBe(false);
   });
 
   it('places a multi-floor item on the listener-connected landing', () => {

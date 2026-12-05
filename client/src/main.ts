@@ -362,9 +362,10 @@ function wallAcousticMixTo(sourceX: number, sourceY: number, sourceZ: number) {
 
 function resolveWorldAcousticMix(source: SpatialAudioPosition, listener: SpatialAudioPosition) {
   const wall = wallAcousticMixBetween(state.structures.values(), listener, source, wallEdgeIndex);
+  const zone = acousticZoneRuntime.mix(listener.acousticZoneId, source.acousticZoneId, state.items);
   return {
-    gain: acousticZoneRuntime.transmission(listener.acousticZoneId, source.acousticZoneId, state.items) * wall.gain,
-    lowpassHz: wall.lowpassHz,
+    gain: zone.gain * wall.gain,
+    lowpassHz: Math.min(zone.lowpassHz, wall.lowpassHz),
   };
 }
 
@@ -380,7 +381,7 @@ const radioRuntime = new RadioStationRuntime(
   audio,
   getItemSpatialConfig,
   itemAcousticMix,
-  (item) => acousticZoneRuntime.couldConnect(
+  (item) => acousticZoneRuntime.canTransmit(
     state.player.acousticZoneId,
     worldItemAcousticZoneId(item, state),
     state.items,
@@ -391,7 +392,7 @@ const itemEmitRuntime = new ItemEmitRuntime(
   resolveIncomingSoundUrl,
   getItemSpatialConfig,
   itemAcousticMix,
-  (item) => acousticZoneRuntime.couldConnect(
+  (item) => acousticZoneRuntime.canTransmit(
     state.player.acousticZoneId,
     worldItemAcousticZoneId(item, state),
     state.items,
@@ -403,7 +404,7 @@ const elevatorAudioRuntime = new ElevatorAudioRuntime(
   getItemSpatialConfig,
   () => state.elevatorItemId,
   (item) => resolveWorldAcousticMix({
-    x: item.x, y: item.y, z: Number(item.params.currentZ), acousticZoneId: elevatorAcousticZoneId(item.id),
+    x: item.x, y: item.y, z: item.elevatorTravelZ ?? Number(item.params.currentZ), acousticZoneId: elevatorAcousticZoneId(item.id),
   }, state.player),
 );
 const worldAudio = new WorldAudioRouter(
@@ -585,7 +586,7 @@ const teleportTransition = new TeleportTransitionController({
 /** Synchronizes voice subscriptions with the server-authoritative acoustic zones. */
 function refreshAcousticModel(): void {
   acousticZoneRuntime.sync(state.items.values());
-  peerManager.setSubscriptionResolver((peer) => acousticZoneRuntime.couldConnect(
+  peerManager.setSubscriptionResolver((peer) => acousticZoneRuntime.canTransmit(
     state.player.acousticZoneId,
     peer.acousticZoneId,
     state.items,
@@ -1864,6 +1865,7 @@ const onAppMessage = createOnMessageHandler({
   refreshStructureGeometry: () => {
     wallEdgeIndex = buildWallEdgeIndex(state.structures.values());
   },
+  setElevatorAcoustics: value => acousticZoneRuntime.setCabinBarrier(value),
   setMovementTickMs: (value) => {
     movementTickMs = Math.max(1, value);
   },
