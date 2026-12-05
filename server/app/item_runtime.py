@@ -116,8 +116,6 @@ class ItemRuntimeHost(Protocol):
 
     def _is_in_bounds(self, x: int, y: int) -> bool: ...
 
-    def _is_supported_floor(self, z: int) -> bool: ...
-
     def _floor_name(self, x: int, y: int, z: int) -> str: ...
 
     def _persist_client_position(
@@ -159,7 +157,6 @@ class ItemRuntime:
             TeleportRuntimeCallbacks(
                 delivery=self.delivery,
                 is_in_bounds=self.host._is_in_bounds,
-                is_supported_floor=self.host._is_supported_floor,
                 landing_error=lambda x, y, z: (
                     self.host.platform_service.teleport_landing_error(x, y, z)
                 ),

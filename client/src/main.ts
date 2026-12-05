@@ -57,6 +57,7 @@ import { createConfirmationController } from './input/confirmationController';
 import { formatSteppedNumber, snapNumberToStep } from './input/numeric';
 import { adjustPropertyValue, applyNumericPropertyKey, announcePropertyValue } from './input/propertyControls';
 import { type IncomingMessage, type MovementPolicy, type OutgoingMessage, type TextCommand } from './network/protocol';
+import { acceptWelcome } from './session/welcomeHandshake';
 import { createOnMessageHandler } from './network/messageHandlers';
 import { SignalingClient } from './network/signalingClient';
 import { nextHeartbeatState } from './network/reconnectPolicy';
@@ -2001,6 +2002,7 @@ async function onSignalingMessage(message: IncomingMessage, onWelcome?: () => vo
   let connectedAnnouncement: string | null = null;
   let playSelfLoginSound = false;
   if (message.type === 'welcome') {
+    if (!acceptWelcome(message, refreshClientIfVersionDiffers, () => signaling.send({ type: 'welcome_ready' }))) return;
     adminController.resetPendingLists();
     gridSettingsController.reset();
     itemPropertyEditor.reset();
@@ -2017,7 +2019,6 @@ async function onSignalingMessage(message: IncomingMessage, onWelcome?: () => vo
       ? `Reconnected to server. Version ${incomingServerVersion}.`
       : `Connected to server. Version ${incomingServerVersion}.`;
     playSelfLoginSound = !reconnectInFlight;
-    if (refreshClientIfVersionDiffers(message.serverInfo?.serverVersion)) return;
     if (activeServerInstanceId && incomingInstanceId && activeServerInstanceId !== incomingInstanceId) {
       restartAnnouncement = 'Server restarted.';
     }
@@ -2028,7 +2029,6 @@ async function onSignalingMessage(message: IncomingMessage, onWelcome?: () => vo
   await onAppMessage(message);
   if (message.type === 'welcome') {
     onWelcome?.();
-    signaling.send({ type: 'welcome_ready' });
     await microphoneCapture.onWelcome();
     if (playSelfLoginSound) {
       void audio.playSample(SYSTEM_SOUND_URLS.logon, 1);

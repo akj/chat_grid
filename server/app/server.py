@@ -1343,11 +1343,6 @@ class SignalingServer:
             for platform in self.platform_service.platforms.values()
         )
 
-    def _is_supported_floor(self, z: int) -> bool:
-        """Return whether a height is a configured floor elevation."""
-
-        return z in self.platform_service.elevations
-
     def _floor_name(self, x: int, y: int, z: int) -> str:
         """Name the standing surface at an item's specific landing."""
         platform = self.platform_service.platform_at(x, y, z)
@@ -1847,9 +1842,17 @@ class SignalingServer:
             )
 
     async def _send_welcome(self, client: ClientConnection) -> None:
-        """Send initial world snapshot to a newly connected client."""
+        """Send a complete world snapshot and optional voice credentials."""
 
         await self.door_runtime.expire()
+        packet = self._welcome_packet(client)
+        if not await self.delivery.try_send(client, packet):
+            return
+        await self._send_livekit_token(client)
+
+    def _welcome_packet(self, client: ClientConnection) -> WelcomePacket:
+        """Capture a detached world snapshot without waiting on any transport."""
+
         users = [
             RemoteUser(
                 id=other.id,
@@ -1886,7 +1889,7 @@ class SignalingServer:
         ]
         if self.livekit_enabled:
             capabilities.append("livekit_voice")
-        packet = WelcomePacket(
+        return WelcomePacket(
             type="welcome",
             doorActions=door_actions,
             id=client.id,
@@ -1943,8 +1946,6 @@ class SignalingServer:
                 "policy": self._auth_policy(),
             },
         )
-        await self.delivery.send(client, packet)
-        await self._send_livekit_token(client)
 
     async def _send_livekit_token(
         self, client: ClientConnection, *, request: bool = False
@@ -1982,7 +1983,7 @@ class SignalingServer:
         client.nickname = nickname
 
     async def _send_authenticated_welcome(self, client: ClientConnection) -> None:
-        """Prepare authenticated client state and send welcome before world activation."""
+        """Prepare identity and send only version preflight before world admission."""
 
         self._prepare_client_nickname(client)
         saved_x = getattr(client, "saved_x", None)
@@ -2012,37 +2013,65 @@ class SignalingServer:
         client.last_movement_at_ms = None
         client.last_movement_interval_ms = 0
         client.world_ready = False
-        await self._send_welcome(client)
+        await self.delivery.send(
+            client,
+            WelcomePacket(
+                type="welcome",
+                preflight=True,
+                id=client.id,
+                player=RemoteUser(
+                    id=client.id,
+                    userId=client.user_id,
+                    nickname=client.nickname,
+                    x=client.x,
+                    y=client.y,
+                    z=client.z,
+                    facingDeg=client.facing_deg,
+                    acousticZoneId=client_acoustic_zone_id(client),
+                ),
+                users=[],
+                serverInfo={
+                    "instanceId": self.instance_id,
+                    "serverVersion": self.server_version,
+                    "expectedClientRevision": self.server_version,
+                },
+            ),
+        )
 
-    async def _activate_authenticated_client(self, client: ClientConnection) -> None:
-        """Move a welcomed authenticated client into active world roster."""
+    def _activate_authenticated_client(
+        self, client: ClientConnection
+    ) -> WelcomePacket | None:
+        """Capture admission and enroll a pending recipient under the exclusive gate."""
 
         if client.revoked:
-            return
-        if client.websocket in self.clients:
-            client.world_ready = True
-            return
-        client.world_ready = True
-        self._persist_client_last_seen(client, force=True)
-        self.clients[client.websocket] = client
-        # Transfers can also change the account quota while welcome is in flight.
-        was_full = len(client.projected_owned_items) >= self.max_items_per_user
-        self._reset_projected_ownership(client)
-        if was_full != (len(client.projected_owned_items) >= self.max_items_per_user):
-            await self.delivery.send(
-                client,
-                CommandAccessPacket(
-                    commandAccess=command_palette.command_access(self, client)
-                ),
-            )
-        # A platform can disappear between welcome and joining the active roster.
+            return None
+        if (
+            client.websocket in self.clients
+            or client.websocket in self.delivery.pending_admissions
+        ):
+            return None
+        # Reserve this recipient's first write before enabling broadcasts.
+        self._refresh_client_permissions(client)
         if not self.platform_service.contains(client.x, client.y, client.z):
             client.x, client.y, client.z = self.platform_service.spawn()
             self._persist_client_position(client, force=True)
-            await self.delivery.send(
-                client, WorldRestoredPacket(type="world_restored", **public_world(self))
-            )
+        snapshot = self._welcome_packet(client)
+        client.admission_barrier = asyncio.Event()
+        self.delivery.pending_admissions[client.websocket] = client
+        return snapshot
+
+    async def _publish_authenticated_client(self, client: ClientConnection) -> None:
+        """Announce admitted presence and voice credentials outside the admission gate."""
+
+        if client.revoked:
+            return
+        # Pending recipients receive map changes but do not participate in
+        # occupant relocation until their first snapshot is delivered.
+        if not self.platform_service.contains(client.x, client.y, client.z):
+            client.x, client.y, client.z = self.platform_service.spawn()
+            self._persist_client_position(client, force=True)
             await self.delivery.send(client, client_position_packet(client))
+        self._persist_client_last_seen(client, force=True)
         LOGGER.info(
             "client authenticated id=%s user_id=%s username=%s total=%d",
             client.id,
@@ -2054,6 +2083,8 @@ class SignalingServer:
             client_position_packet(client),
             exclude=client,
         )
+
+        await self._send_livekit_token(client)
         await self.delivery.broadcast(
             BroadcastNicknamePacket(
                 type="update_nickname", id=client.id, nickname=client.nickname
@@ -4108,7 +4139,9 @@ class SignalingServer:
 
         if isinstance(packet, WelcomeReadyPacket):
             rejection = None
-            async with self._world_gate.operation():
+            snapshot = None
+            await self.door_runtime.expire()
+            async with self._world_gate.operation(exclusive=True):
                 if client.revoked:
                     return
                 user = self.auth_service.get_user_by_id(client.user_id or "")
@@ -4117,9 +4150,17 @@ class SignalingServer:
                 elif user.status != "active":
                     rejection = "Account is disabled."
                 else:
-                    await self._activate_authenticated_client(client)
+                    snapshot = self._activate_authenticated_client(client)
             if rejection is not None:
                 await self._close_with_auth_failure(client, rejection)
+            elif snapshot is not None:
+                try:
+                    admitted = await self.delivery.admit(client, snapshot)
+                finally:
+                    if not client.world_ready:
+                        self.clients.pop(client.websocket, None)
+                if admitted:
+                    await self._publish_authenticated_client(client)
             return
 
         if isinstance(packet, PingPacket):

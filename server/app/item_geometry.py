@@ -61,6 +61,23 @@ def nearest_item_cell(
     )
 
 
+def list_item_point(
+    item: WorldItem, x: int, y: int, z: int
+) -> tuple[int, int, int] | None:
+    """Return the nearest occupied point for the item list and its command offer."""
+    if item.carrierId:
+        return None
+    if item.type == "elevator":
+        stops = item.params.get("floorZs", [0, 40])
+        if not isinstance(stops, list) or not stops:
+            return None
+        elevation = min(stops, key=lambda stop: abs(stop - z))
+    else:
+        elevation = max(item.z, min(z, item.endZ if item.endZ is not None else item.z))
+    cell = nearest_item_cell(item, x, y, elevation)
+    return (*cell, elevation) if cell is not None else None
+
+
 def validate_item_bounds(item: WorldItem) -> None:
     """Reject reversed, excessive or unsupported variable bounds."""
 

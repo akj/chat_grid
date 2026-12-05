@@ -62,7 +62,7 @@ For saved platforms and items, you can press adjustment keys again or move to an
 ### Items
 - `H`: What are you holding?
 - `I`: Locate nearest item
-- `Shift+I`: List unheld items on your current elevation, nearest occupied footprint first, and teleport to the selected item with `Enter`
+- `Shift+I`: List unheld items on all elevations, nearest occupied point first by three-dimensional distance, and teleport to the selected item with `Enter`. The grid chooses the closest occupied square on a platform with **Teleportable** turned on
 - `Shift+A`: Add item. Browse item types alphabetically or type the first letter of a name. If your role or ownership quota prevents creation, the shortcut announces the grid's reason.
 - `O`: Edit item properties
 - `Shift+O`: Inspect all item properties

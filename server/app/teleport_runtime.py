@@ -40,7 +40,6 @@ class TeleportRuntimeCallbacks:
 
     delivery: Delivery
     is_in_bounds: Callable[[int, int], bool]
-    is_supported_floor: Callable[[int], bool]
     landing_error: Callable[[int, int, int], str | None]
     persist_client_position: Callable[[ClientConnection], None]
     sync_carried_items: Callable[[ClientConnection], Awaitable[None]]
@@ -103,8 +102,6 @@ class TeleportRuntime:
         x, y, z = destination
         if not self.callbacks.is_in_bounds(x, y):
             return "Teleport destination is out of bounds."
-        if not self.callbacks.is_supported_floor(z):
-            return "Teleport destination is not a configured floor."
         return self.callbacks.landing_error(x, y, z)
 
     async def begin(

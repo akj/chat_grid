@@ -908,7 +908,8 @@ async def test_auth_login_defers_activation_until_welcome_ready(
     assert client.authenticated is True
     assert client.world_ready is False
     assert client.websocket not in server.clients
-    assert transport.packets_of_type(client, WelcomePacket)
+    preflight = transport.last_packet_of_type(client, WelcomePacket)
+    assert preflight.preflight and preflight.items is None
     assert not any(
         "has logged in" in getattr(packet, "message", "")
         for packet in transport.packets_to(observer)
@@ -919,7 +920,9 @@ async def test_auth_login_defers_activation_until_welcome_ready(
 
     assert client.world_ready is True
     assert server.clients.get(client.websocket) is client
-    assert transport.packets_to(client) == []
+    welcome = transport.last_packet_of_type(client, WelcomePacket)
+    assert not welcome.preflight
+    assert welcome.items is not None and welcome.uiDefinitions is not None
     assert [getattr(packet, "type", "") for packet in transport.packets_to(observer)][
         -3:
     ] == [

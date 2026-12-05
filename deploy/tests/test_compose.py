@@ -61,10 +61,13 @@ def login(
         )
         auth = receive(connection, "auth_result")
         assert auth["ok"], auth
+        preflight = receive(connection, "welcome")
+        assert preflight["preflight"] and "items" not in preflight
+        send(connection, "welcome_ready")
         welcome = receive(connection, "welcome")
+        assert not welcome["preflight"]
         voice = receive(connection, "livekit_token")
         assert voice["token"] and voice["url"] == "wss://voice.example.test"
-        send(connection, "welcome_ready")
         send(connection, "ping", clientSentAt=1)
         receive(connection, "pong")
         yield connection, auth, welcome

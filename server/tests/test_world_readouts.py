@@ -70,6 +70,27 @@ async def test_location_and_lists_use_canonical_regions_identity_and_order(make_
     assert "Booth, Studio" in (await query(world, actor, "location")).text
 
 
+async def test_lists_include_users_and_ground_items_on_other_elevations(world):
+    actor = world.join("Actor", x=1, y=1)
+    peer = world.join("Upper user", x=1, y=1, z=40)
+    item = world.server.item_service.default_item(actor, "widget")
+    item.id, item.title, item.x, item.y, item.z = "upper-box", "Upper cabinet", 1, 1, 40
+    world.server.item_service.add_item(item)
+    # Listing is discovery, including targets whose platform currently blocks arrivals.
+    world.server.platform_service.platforms["second-floor"].teleportable = False
+    assert [
+        row.model_dump() for row in (await query(world, actor, "items")).entries
+    ] == FIXTURE["crossElevationItems"]
+    assert [row.id for row in (await query(world, actor, "users")).entries] == [peer.id]
+    lower = world.server.item_service.default_item(actor, "widget")
+    lower.x, lower.y = 30, 1
+    world.server.item_service.add_item(lower)
+    assert [row.id for row in (await query(world, actor, "items")).entries] == [
+        lower.id,
+        item.id,
+    ]
+
+
 async def test_arrival_combines_item_and_door_once_and_suppresses_same_widget(
     make_world,
 ):

@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
 
 from .builder_catalog import builder_menu
 from .door_actions import available_actions as door_actions
-from .item_geometry import nearest_item_cell
+from .item_geometry import list_item_point, nearest_item_cell
 from .item_targets import nearby_items
 from .locate import locatable_users
 from .models import (
@@ -134,6 +134,10 @@ def project(
         ),
         "userCount": bool(peers),
         "nearestUserCount": any(locatable_users(actor, peers, server.incline_service)),
+        "listedItemCount": any(
+            list_item_point(item, actor.x, actor.y, actor.z) is not None
+            for item in items
+        ),
         "hasCarriedItem": "drop" in near_actions,
         "squareItemCount": "pickup" in near_actions,
         "usableItemCount": "use" in near_actions,
