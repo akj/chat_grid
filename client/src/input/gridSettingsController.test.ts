@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { GameMode } from '../state/gameState';
 import { gridSettingsResultSchema } from '../network/protocol';
 import { createAdminController } from './adminController';
@@ -25,6 +25,27 @@ function setup() {
   const reply = (changes = {}) => controller.result(gridSettingsResultSchema.parse({ ...snapshot, requestId: send.mock.lastCall?.[0].requestId, ...changes }));
   return { state, send, status, back, controller, reply };
 }
+
+afterEach(() => { vi.useRealTimers(); });
+
+it('keeps fast settings requests quiet and cancels delayed feedback when closed', () => {
+  vi.useFakeTimers();
+  const test = setup();
+  test.controller.setAvailable(true);
+  test.controller.open();
+  expect(test.status).not.toHaveBeenCalled();
+  test.reply();
+  vi.advanceTimersByTime(500);
+  expect(test.status).not.toHaveBeenCalledWith('Loading grid settings...');
+  test.controller.open();
+  vi.advanceTimersByTime(500);
+  expect(test.status).toHaveBeenLastCalledWith('Loading grid settings...');
+  test.controller.open();
+  test.controller.handleInput('Escape', 'Escape');
+  test.status.mockClear();
+  vi.advanceTimersByTime(500);
+  expect(test.status).not.toHaveBeenCalled();
+});
 
 describe('grid settings', () => {
   it('opens only the server-offered admin action and consumes its fields and help', () => {

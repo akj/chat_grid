@@ -3,6 +3,7 @@ import type { GameMode } from '../state/gameState';
 import type { MobileTextEntry } from './mobileController';
 import { handleMenuRowKey } from './listController';
 import { describePropertyHelp, formatPropertyRow, validateTextPropertyInput } from './propertyControls';
+import { createPendingAnnouncement } from './pendingAnnouncement';
 
 type Result = Extract<IncomingMessage, { type: 'grid_settings_result' }>;
 type Field = Result['fields'][number];
@@ -26,6 +27,7 @@ export function createGridSettingsController(deps: {
   let editing: Field | null = null;
   let sequence = 0;
   let pending: { id: string; action: 'inspect' | 'set'; mode: GameMode; field?: string; revision?: number } | null = null;
+  const loading = createPendingAnnouncement(deps.status);
 
   function clearEditing() {
     if (editing) {
@@ -36,6 +38,7 @@ export function createGridSettingsController(deps: {
   }
 
   function reset() {
+    loading.cancel();
     projection = null;
     pending = null;
     clearEditing();
@@ -61,14 +64,15 @@ export function createGridSettingsController(deps: {
     deps.state.mode = 'adminGridSettings';
     const id = `grid-settings-${++sequence}`;
     pending = { id, action: 'inspect', mode: deps.state.mode };
+    loading.start('Loading grid settings...', () => pending?.id === id && deps.state.mode === pending.mode);
     deps.send({ type: 'grid_settings', action: 'inspect', requestId: id });
-    deps.status('Loading grid settings...');
   }
 
   function value(field: Field): string { return projection?.values[field.id] ?? ''; }
 
   function result(message: Result) {
     if (!pending || message.requestId !== pending.id || deps.state.mode !== pending.mode) return;
+    loading.cancel();
     const action = pending.action;
     const stale = action === 'set' && pending.revision !== message.revision;
     const fieldId = pending.field;
