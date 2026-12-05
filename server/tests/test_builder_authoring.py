@@ -234,11 +234,11 @@ async def test_keypad_defaults_visibility_and_secrets_never_enter_projections(
                 "requestId": "invalid",
                 "kind": "door",
                 "action": "set",
-                "pin": "123456789",
+                "pin": "1234567890123",
             }
         ),
     )
-    assert "123456789" not in caplog.text
+    assert "1234567890123" not in caplog.text
     result = world.transport.last_packet_of_type(actor, BuilderAuthoringResultPacket)
     assert result.requestId == "invalid" and not result.ok
     cleared = await edit(world, actor, keyed, "clearPin")

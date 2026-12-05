@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Annotated, Literal, TypeAlias
 
 from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, StrictInt
-from .door_policy import PIN_LENGTH
+from .door_policy import PIN_MAX_LENGTH
 
 from .names import (
     CHAT_COMPOSE_MAX_LENGTH,
@@ -575,6 +575,7 @@ class DoorActionPacket(BasePacket):
         "unlock",
         "keypad_begin",
         "keypad_digit",
+        "keypad_submit",
         "keypad_cancel",
     ]
     manualLock: bool = False
@@ -587,7 +588,7 @@ class DoorActionPacket(BasePacket):
     keypadSides: Literal["both", "negative", "positive"] | None = None
     pinRequiredFor: Literal["unlock", "lock", "both"] | None = None
     unlockTimeoutSeconds: StrictInt | None = Field(default=None, ge=0, le=300)
-    pin: str | None = Field(default=None, max_length=PIN_LENGTH, repr=False)
+    pin: str | None = Field(default=None, max_length=PIN_MAX_LENGTH, repr=False)
     digit: str | None = Field(default=None, max_length=1, repr=False)
     keypadAction: Literal["lock", "unlock"] | None = None
     revision: StrictInt | None = Field(default=None, ge=0)
@@ -828,7 +829,7 @@ class BuilderAuthoringPacket(BasePacket):
     field: str | None = Field(default=None, min_length=1, max_length=80)
     value: str | int | float | bool | None = None
     operation: RelativePropertyOperation | None = None
-    pin: str | None = Field(default=None, max_length=PIN_LENGTH, repr=False)
+    pin: str | None = Field(default=None, max_length=PIN_MAX_LENGTH, repr=False)
 
 
 class BuilderAuthoringResultPacket(BasePacket):

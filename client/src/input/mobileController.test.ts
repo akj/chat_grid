@@ -202,7 +202,7 @@ describe('mobile controls', () => {
   it('masks PIN entry, resets the confirmation field in the same mode and clears it on exit', () => {
     const harness = setupHarness();
     harness.setMode('doorSettingsEdit');
-    const config: MobileTextEntry = { label: 'New four-digit PIN', value: '0042', maxLength: 4, inputMode: 'numeric', secret: true, submitLabel: 'Save' };
+    const config: MobileTextEntry = { label: 'New PIN', value: '0042', maxLength: 12, inputMode: 'numeric', secret: true, submitLabel: 'Save' };
     harness.setCustomTextEntry(config);
     harness.controller.sync();
     const input = element<HTMLInputElement>('textInput');
@@ -210,6 +210,9 @@ describe('mobile controls', () => {
     expect(input.inputMode).toBe('numeric');
     expect(input.autocomplete).toBe('off');
     expect(input.value).toBe('0042');
+    input.value = '0012345678901';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    expect(harness.getTextValue()).toBe('001234567890');
     input.focus();
     harness.setCustomTextEntry({ ...config, label: 'Confirm new PIN', value: '' });
     harness.controller.sync();

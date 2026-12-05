@@ -18,7 +18,7 @@ from .runtime_tasks import cancel_and_join
 from .client import ClientConnection
 from .models import DoorActionPacket, DoorActionResultPacket, WallDoor, WallStructure
 from .structure_service import StructureError, StructureService
-from .door_policy import PIN_LENGTH, PIN_POLICY, KEYPAD_IDLE_TIMEOUT_MS, valid_pin
+from .door_policy import PIN_MAX_LENGTH, PIN_POLICY, KEYPAD_IDLE_TIMEOUT_MS, valid_pin
 
 LOGGER = logging.getLogger("chgrid.server.doors")
 KeypadAction = Literal["lock", "unlock"]
@@ -61,7 +61,7 @@ class DoorRuntime:
         self.sessions: dict[str, KeypadSession] = {}
         self.failures: dict[str, deque[int]] = {}
         self._task: asyncio.Task[None] | None = None
-        # Four-digit gameplay codes have inherently low entropy. Keep only salted
+        # Short gameplay PINs have inherently low entropy. Keep only salted
         # verifiers in the private world file and bound online attempts below.
         self._hasher = PasswordHasher(time_cost=2, memory_cost=8192, parallelism=1)
         self._hash_slots = asyncio.Semaphore(2)
@@ -228,7 +228,11 @@ class DoorRuntime:
                 del self.sessions[door.id]
             return self._result(packet, "Cancelled.", session_id=packet.keypadSessionId)
         if packet.action == "keypad_digit":
-            return await self._digit(client, packet, wall, door)
+            return self._digit(packet, self._entry_session(client, packet, door))
+        if packet.action == "keypad_submit":
+            return await self._submit(
+                client, packet, wall, door, self._entry_session(client, packet, door)
+            )
         if packet.action == "open":
             protected = door.keypadSides in {"both", side}
             if door.isLocked and protected:
@@ -325,13 +329,12 @@ class DoorRuntime:
             and len(self.failures.get(door.id, ())) < 20
         )
 
-    async def _digit(
+    def _entry_session(
         self,
         client: ClientConnection,
         packet: DoorActionPacket,
-        wall: WallStructure,
         door: WallDoor,
-    ) -> DoorActionResultPacket:
+    ) -> KeypadSession:
         session = self.sessions.get(door.id)
         if session is None or session.client is not client:
             raise StructureError(
@@ -340,17 +343,56 @@ class DoorRuntime:
         if packet.keypadSessionId != session.session_id:
             raise StructureError("Keypad session changed. Try again.")
         if (
+            not client.authenticated
+            or not client.world_ready
+            or session.revision != door.revision
+        ):
+            raise StructureError("Door or keypad session changed. Try again.")
+        if session.checking:
+            raise StructureError("PIN submission is already being checked.")
+        return session
+
+    def _digit(
+        self, packet: DoorActionPacket, session: KeypadSession
+    ) -> DoorActionResultPacket:
+        if (
             packet.digit is None
             or len(packet.digit) != 1
             or packet.digit not in "0123456789"
         ):
             raise StructureError("Enter one digit.")
-        session.digits += packet.digit
-        session.last_input_ms = self.now_ms()
-        if len(session.digits) < PIN_LENGTH:
+        if len(session.digits) >= PIN_MAX_LENGTH:
             return self._result(
                 packet,
-                f"{len(session.digits)} digits entered.",
+                "PIN is full. Submit it or cancel.",
+                keypad=session.action,
+                session_id=session.session_id,
+            )
+        session.digits += packet.digit
+        session.last_input_ms = self.now_ms()
+        return self._result(
+            packet,
+            "PIN is full. Submit it or cancel."
+            if len(session.digits) == PIN_MAX_LENGTH
+            else "Digit added.",
+            keypad=session.action,
+            session_id=session.session_id,
+        )
+
+    async def _submit(
+        self,
+        client: ClientConnection,
+        packet: DoorActionPacket,
+        wall: WallStructure,
+        door: WallDoor,
+        session: KeypadSession,
+    ) -> DoorActionResultPacket:
+        """Verify only on an explicit, session-scoped submit action."""
+        if not valid_pin(session.digits):
+            return self._result(
+                packet,
+                PIN_POLICY["invalidMessage"],
+                ok=False,
                 keypad=session.action,
                 session_id=session.session_id,
             )

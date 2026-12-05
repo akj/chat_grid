@@ -107,7 +107,7 @@ describe('door controls', () => {
       type: 'door_action_result', action: 'unlock', ok: true, message: 'Enter grid PIN.',
       structureId: wall.id, doorId: 'd', requestId: send.mock.lastCall![0].requestId,
       keypadSessionId: 'long-pin', keypadActive: true,
-      keypadPolicy: { ...sharedPinPolicy, length: 6, label: 'Grid PIN' },
+      keypadPolicy: { ...sharedPinPolicy, minLength: 1, maxLength: 6, label: 'Grid PIN' },
     } as const;
     controls.result(result);
     expect(controls.getKeypadTextEntry()).toMatchObject({ label: 'Grid PIN to unlock', maxLength: 6 });
@@ -195,13 +195,15 @@ describe('door controls', () => {
     status.mockClear();
     controls.handleKeypadInput('Digit0', '0');
     controls.handleKeypadInput('Digit0', '0');
-    controls.result({ ...result, action: 'keypad_digit', message: '2 of 4 digits.', keypadActive: true, keypadPolicy: sharedPinPolicy });
+    controls.result({ ...result, action: 'keypad_digit', message: '4 digits entered.', keypadActive: true, keypadPolicy: sharedPinPolicy });
     controls.setKeypadText('0042');
     expect(send.mock.calls.slice(1).map(([packet]) => packet.digit)).toEqual(['0', '0', '4', '2']);
-    controls.result({ ...result, ok, action: 'keypad_digit', message: ok ? 'Unlocked.' : 'Incorrect PIN.', keypadActive: false });
+    controls.handleKeypadInput('Enter', 'Enter');
+    expect(send.mock.lastCall?.[0]).toMatchObject({ action: 'keypad_submit', keypadSessionId: 'session-one' });
+    controls.result({ ...result, ok, action: 'keypad_submit', message: ok ? 'Unlocked.' : 'Incorrect PIN.', keypadActive: false });
     expect(controls.getKeypadTextEntry()).toBeNull();
     expect(status).not.toHaveBeenCalled();
-    expect(send).toHaveBeenCalledTimes(5);
+    expect(send).toHaveBeenCalledTimes(6);
     await vi.advanceTimersByTimeAsync(299);
     expect(keypadSound.mock.calls.flat()).toEqual(Array(4).fill('keypad'));
     await vi.advanceTimersByTimeAsync(1);
@@ -234,6 +236,47 @@ function interactionSetup() {
 }
 
 describe('authoritative door intent', () => {
+  it('submits a single digit only on Enter and ignores repeated submits and stale results', () => {
+    const { controls, target, send, status, begin } = interactionSetup();
+    controls.use(target, false);
+    const requestId = send.mock.lastCall![0].requestId;
+    begin(requestId, 'single');
+    status.mockClear();
+    controls.handleKeypadInput('Digit7', '7');
+    expect(send.mock.calls.filter(([packet]) => packet.action === 'keypad_submit')).toHaveLength(0);
+    controls.handleKeypadInput('Enter', 'Enter');
+    controls.handleKeypadInput('Enter', 'Enter');
+    expect(send.mock.calls.filter(([packet]) => packet.action === 'keypad_submit')).toHaveLength(1);
+    controls.result({ type: 'door_action_result', action: 'keypad_submit', ok: true, message: 'Done.', structureId: 'w', doorId: 'd', keypadSessionId: 'old', keypadActive: false });
+    expect(controls.getKeypadTextEntry()).not.toBeNull();
+    expect(status).not.toHaveBeenCalled();
+    controls.result({ type: 'door_action_result', action: 'keypad_submit', ok: false, message: 'Wrong PIN.', structureId: 'w', doorId: 'd', keypadSessionId: 'single', keypadActive: false });
+    expect(controls.getKeypadTextEntry()).toBeNull();
+    expect(status).not.toHaveBeenCalled();
+  });
+
+  it('accepts twelve digits with leading zeros and enforces the projected minimum on submit', () => {
+    const { controls, target, send, status } = interactionSetup();
+    controls.use(target, false);
+    const requestId = send.mock.lastCall![0].requestId;
+    controls.result({
+      type: 'door_action_result', action: 'open', ok: true, message: 'Enter PIN.', structureId: 'w', doorId: 'd',
+      requestId, keypadSessionId: 'bounds', keypadActive: true,
+      keypadPolicy: { ...sharedPinPolicy, minLength: 3, maxLength: 12 },
+    });
+    status.mockClear();
+    controls.handleKeypadInput('Digit0', '0');
+    controls.handleKeypadInput('Enter', 'Enter');
+    expect(send.mock.calls.filter(([packet]) => packet.action === 'keypad_submit')).toHaveLength(0);
+    expect(status).toHaveBeenCalledWith(sharedPinPolicy.invalidMessage);
+    for (const digit of '01234567890') controls.handleKeypadInput('Digit' + digit, digit);
+    controls.handleKeypadInput('Digit1', '1');
+    expect(controls.getKeypadTextEntry()?.value).toBe('001234567890');
+    controls.handleKeypadInput('Enter', 'Enter');
+    expect(send.mock.calls.filter(([packet]) => packet.action === 'keypad_digit')).toHaveLength(12);
+    expect(send.mock.lastCall?.[0]).toMatchObject({ action: 'keypad_submit', keypadSessionId: 'bounds' });
+  });
+
   it('binds Escape before the opening reply to that exact interaction request', () => {
     const { controls, target, send } = interactionSetup();
     controls.use(target, false);

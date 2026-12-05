@@ -2,7 +2,8 @@ import { z } from 'zod';
 
 /** Private input limits and prompts published by the grid for door keypads. */
 export const pinPolicySchema = z.object({
-  length: z.number().int().positive(),
+  minLength: z.number().int().positive(),
+  maxLength: z.number().int().positive(),
   label: z.string(),
   entryPrompt: z.string(),
   setupPrompt: z.string(),
@@ -14,5 +15,5 @@ export const pinPolicySchema = z.object({
 export type PinPolicy = z.infer<typeof pinPolicySchema>;
 
 export function acceptsPinInput(value: string, policy: PinPolicy): boolean {
-  return /^[0-9]*$/.test(value) && value.length <= policy.length;
+  return policy.minLength <= policy.maxLength && /^[0-9]*$/.test(value) && value.length <= policy.maxLength;
 }

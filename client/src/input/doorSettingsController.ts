@@ -222,7 +222,7 @@ export function createDoorSettingsController(deps: Deps) {
       if (editing === 'pin' || editing === 'confirmPin') {
         const policy = propertyMetadata('pin').pinPolicy;
         if (!policy) return;
-        if (!acceptsPinInput(text, policy) || text.length !== policy.length) {
+        if (!acceptsPinInput(text, policy) || text.length < policy.minLength || text.length > policy.maxLength) {
           deps.status(policy.invalidMessage);
           return;
         }
@@ -279,7 +279,7 @@ export function createDoorSettingsController(deps: Deps) {
         cursor = 0;
       }
       replace = false;
-      const result = applyTextInput(mapTextInputKey(code, key), text, cursor, propertyMetadata('pin').pinPolicy?.length ?? 0);
+      const result = applyTextInput(mapTextInputKey(code, key), text, cursor, propertyMetadata('pin').pinPolicy?.maxLength ?? 0);
       if (/^\d$/.test(key) && result.newString.length > text.length)
         beep();
       text = result.newString;
@@ -338,7 +338,7 @@ export function createDoorSettingsController(deps: Deps) {
             ? 'Door name'
             : 'Unlock timeout in seconds (0 stays unlocked)',
         value,
-        maxLength: secret ? propertyMetadata('pin').pinPolicy?.length ?? 0 : textLength(editing === 'title' ? 'title' : 'unlockTimeoutSeconds'),
+        maxLength: secret ? propertyMetadata('pin').pinPolicy?.maxLength ?? 0 : textLength(editing === 'title' ? 'title' : 'unlockTimeoutSeconds'),
         inputMode: secret ? 'numeric' : editing === 'title' ? 'text' : 'decimal',
         secret,
         submitLabel: 'Save',
