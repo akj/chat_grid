@@ -1207,9 +1207,10 @@ function pushChatMessage(message: string): void {
 }
 
 /** The persistent connection status is already a live region. */
-function reportConnectionStatus(message: string): void {
+function reportConnectionStatus(message: string, motd?: string): void {
   recordChatMessage(message);
-  setConnectionStatus(message);
+  if (motd) recordChatMessage(motd);
+  setConnectionStatus(motd ? `${message}\n${motd}` : message);
 }
 
 /** Classifies a system chat line into a corresponding notification sound, when applicable. */
@@ -2045,7 +2046,7 @@ async function onSignalingMessage(message: IncomingMessage, onWelcome?: () => vo
   }
   if (connectedAnnouncement) {
     const motd = playSelfLoginSound && message.type === 'welcome' ? message.serverInfo?.motd : '';
-    reportConnectionStatus([restartAnnouncement, connectedAnnouncement, motd].filter(Boolean).join(' '));
+    reportConnectionStatus([restartAnnouncement, connectedAnnouncement].filter(Boolean).join(' '), motd);
   }
 }
 
