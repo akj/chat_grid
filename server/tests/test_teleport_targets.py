@@ -100,7 +100,7 @@ async def test_arrival_rechecks_target_and_landing(world, change):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("change", ["deleted", "carried", "another_floor"])
+@pytest.mark.parametrize("change", ["deleted", "carried"])
 async def test_item_must_remain_an_eligible_ground_target(world, change):
     actor = world.join("Actor", x=5, y=5)
     item = world.server.item_service.default_item(actor, "widget")
@@ -112,10 +112,8 @@ async def test_item_must_remain_an_eligible_ground_target(world, change):
     await sleep.wait_for_call(1)
     if change == "deleted":
         world.server.items.pop(item.id)
-    elif change == "carried":
-        item.carrierId = actor.id
     else:
-        item.z = 40
+        item.carrierId = actor.id
     sleep.release_next()
     await _wait_for_transition_end(world.server, actor)
     assert (actor.x, actor.y) == (5, 5)
@@ -123,6 +121,53 @@ async def test_item_must_remain_an_eligible_ground_target(world, change):
         world.transport.last_packet_of_type(actor, TeleportTransitionPacket).phase
         == "cancel"
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "restricted_when", ["before_selection", "during_travel", "never"]
+)
+async def test_item_list_crosses_elevations_and_rechecks_teleportable(
+    world, restricted_when
+):
+    actor = world.join("Actor", x=5, y=5)
+    item = world.server.item_service.default_item(actor, "widget")
+    item.x, item.y, item.z = 5, 5, 40
+    world.server.item_service.add_item(item)
+    platform = world.server.platform_service.platforms["second-floor"]
+    sleep = ControlledSleep()
+    world.server.item_runtime.teleport._sleep = sleep
+    if restricted_when == "before_selection":
+        platform.teleportable = False
+    result = await request(world, actor, "item", item.id)
+    if restricted_when == "before_selection":
+        assert (
+            not result.ok
+            and result.message == "No platform allows teleporting to this item."
+        )
+        assert (actor.x, actor.y, actor.z) == (5, 5, 0)
+        return
+    assert result.ok
+    phase = world.transport.last_packet_of_type(actor, TeleportTransitionPacket)
+    assert (phase.x, phase.y, phase.z, phase.durationMs) == (5, 5, 40, 2000)
+    await sleep.wait_for_call(1)
+    if restricted_when == "during_travel":
+        platform.teleportable = False
+    else:
+        # Moving the item preserves the accepted destination snapshot, as for users.
+        item.x, item.y, item.z = 8, 8, 0
+    sleep.release_next()
+    await _wait_for_transition_end(world.server, actor)
+    phase = world.transport.last_packet_of_type(actor, TeleportTransitionPacket)
+    if restricted_when == "during_travel":
+        assert (actor.x, actor.y, actor.z) == (5, 5, 0)
+        assert (
+            phase.phase == "cancel"
+            and phase.message == "Teleporting to this platform is disabled."
+        )
+    else:
+        assert (actor.x, actor.y, actor.z) == (5, 5, 40)
+        assert phase.phase == "complete"
 
 
 @pytest.mark.asyncio
@@ -168,6 +213,12 @@ def test_widget_landing_uses_nearest_permitted_intersection_without_scanning_cel
         ),
     }
     assert item_teleport_landing(actor, item, platforms) == (10, 5, 0)
+    # A closer permitted cell at another elevation wins by three-dimensional distance.
+    item.endZ = 10
+    platforms.platforms["upper"] = Platform(
+        id="upper", name="Upper", startX=5, endX=8, startY=5, endY=7, z=1
+    )
+    assert item_teleport_landing(actor, item, platforms) == (5, 5, 1)
     assert list_teleport_duration((0, 0, 0), (0, 0, 40)) == 2000
     assert list_teleport_duration((0, 0, 0), (1000, 1000, 0)) == 3000
 

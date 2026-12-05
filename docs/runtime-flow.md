@@ -48,7 +48,7 @@ The server checks the destination cell for each walking intent. A diagonal step 
 
 Location announcements use the name of the platform under the reported position. The canvas follows the local player on larger maps. A platform checkpoint restores its geometry together with the objects that depend on it.
 
-Platforms accept teleport arrivals by default. Disabling **Teleportable** blocks incoming item teleports and user-list or item-list travel, including trips within that platform. Walking, elevators, falls, and teleport departures keep their usual rules. For a widget spanning multiple platforms, list travel chooses the closest occupied cell that permits teleport arrivals.
+Platforms accept teleport arrivals by default. Disabling **Teleportable** blocks incoming item teleports and user-list or item-list travel, including trips within that platform. Walking, elevators, falls, and teleport departures keep their usual rules. User and item lists include targets on all elevations. For an item spanning multiple platforms, list travel chooses the closest occupied cell that permits teleport arrivals, using three-dimensional distance. Elevator landings remain limited to configured stops. The accepted destination is frozen during travel, and the grid rechecks that platform's teleport permission before arrival.
 
 Set `start_square = [x, y, z]` under `[world]` in `server/config.toml` to pick the grid's default standing square. The server uses it for new accounts and accounts whose saved positions are missing or unsupported. Returning players with a supported saved square resume there. When the configured square is absent or unsupported, the grid tries `0, 0, 0`, then the lowest X/Y corner of the first platform.
 

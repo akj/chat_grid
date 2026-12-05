@@ -8,7 +8,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from .client import ClientConnection
-from .item_geometry import item_on_elevation, nearest_item_cell
+from .item_geometry import nearest_item_cell
 from .item_catalog import ITEM_TYPE_LABELS
 from .delivery import Delivery
 from .models import TeleportToPacket, TeleportTargetResultPacket, WorldItem
@@ -54,8 +54,7 @@ class TeleportTargetRuntime:
                 destination = (target.x, target.y, target.z)
                 label = target.nickname
             else:
-                elevation = actor.z
-                target_check = partial(self._item_error, packet.targetId, elevation)
+                target_check = partial(self._item_error, packet.targetId)
                 error = target_check()
                 if error is not None:
                     raise ValueError(error)
@@ -103,41 +102,35 @@ class TeleportTargetRuntime:
             return "That user is no longer connected."
         return None
 
-    def _item_error(self, item_id: str, elevation: int) -> str | None:
+    def _item_error(self, item_id: str) -> str | None:
         item = self.callbacks.get_item(item_id)
         if item is None:
             return "Item not found."
         if item.carrierId is not None:
             return "That item is being carried."
-        if not item_on_elevation(item, elevation):
-            return "That item is on another elevation."
         return None
 
 
 def item_teleport_landing(
     actor: ClientConnection, item: WorldItem, platforms: PlatformService
 ) -> TeleportDestination:
-    """Find the nearest allowed square in the item's footprint at the actor's height."""
+    """Find the nearest allowed occupied square across all of the item's elevations."""
     if item.carrierId is not None:
         raise ValueError("That item is being carried.")
-    if not item_on_elevation(item, actor.z):
-        raise ValueError("That item is on another elevation.")
     nearest: TeleportDestination | None = None
     shortest = math.inf
     for platform in platforms.platforms.values():
-        if platform.z != actor.z or not platform.teleportable:
+        if not platform.teleportable:
             continue
-        cell = nearest_item_cell(item, actor.x, actor.y, actor.z, platform=platform)
+        cell = nearest_item_cell(item, actor.x, actor.y, platform.z, platform=platform)
         if cell is None:
             continue
         x, y = cell
-        distance = (x - actor.x) ** 2 + (y - actor.y) ** 2
+        distance = (x - actor.x) ** 2 + (y - actor.y) ** 2 + (platform.z - actor.z) ** 2
         if distance < shortest:
-            nearest, shortest = (x, y, actor.z), distance
+            nearest, shortest = (x, y, platform.z), distance
     if nearest is None:
-        raise ValueError(
-            "No platform that allows teleporting to this item at your elevation."
-        )
+        raise ValueError("No platform allows teleporting to this item.")
     return nearest
 
 
