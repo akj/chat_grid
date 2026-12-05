@@ -4121,6 +4121,7 @@ class SignalingServer:
                     "interact",
                     "remove",
                     "keypad_digit",
+                    "keypad_submit",
                     "keypad_cancel",
                 }:
                     raise StructureError(

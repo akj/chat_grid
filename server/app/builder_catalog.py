@@ -5,7 +5,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from .models import FootstepSet
-from .door_policy import PIN_LENGTH, PIN_POLICY
+from .door_policy import PIN_MAX_LENGTH, PIN_POLICY
 
 _MENU = json.loads(Path(__file__).with_name("builder_menu.json").read_text("utf-8"))
 
@@ -57,7 +57,8 @@ def builder_catalog(
         kind: [
             {
                 **field,
-                "maxLength": PIN_LENGTH,
+                "minLength": PIN_POLICY["minLength"],
+                "maxLength": PIN_MAX_LENGTH,
                 "pinPolicy": PIN_POLICY,
                 "tooltip": f"{PIN_POLICY['setupPrompt']} {PIN_POLICY['confirmationPrompt']} The existing PIN is never displayed.",
             }

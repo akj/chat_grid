@@ -46,7 +46,7 @@
   {
     "id": "pin",
     "label": "Set PIN",
-    "tooltip": "Enter and confirm a new four-digit PIN. The existing PIN is never displayed.",
+    "tooltip": "Enter and confirm a new PIN. The existing PIN is never displayed.",
     "valueType": "action"
   },
   {

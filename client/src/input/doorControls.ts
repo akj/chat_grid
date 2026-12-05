@@ -92,14 +92,22 @@ export function createDoorControls(deps: Deps) {
       sendInteraction({ action: 'keypad_digit', ...keypad, digit });
     }
     digits = value;
-    if (digits.length === keypadPolicy.length) {
-      submitted = true;
-      digitSounds = digitSounds.then(() => new Promise<void>((resolve) => setTimeout(resolve, 300)));
+  }
+
+  function submitKeypad() {
+    if (!keypad || !keypadPolicy || submitted) return;
+    if (digits.length < keypadPolicy.minLength || digits.length > keypadPolicy.maxLength) {
+      deps.status(keypadPolicy.invalidMessage);
+      return;
     }
+    submitted = true;
+    digitSounds = digitSounds.then(() => new Promise<void>((resolve) => setTimeout(resolve, 300)));
+    sendInteraction({ action: 'keypad_submit', ...keypad });
   }
 
   function handleKeypadInput(code: string, key: string) {
     if (code === 'Escape') cancelKeypad();
+    else if (key === 'Enter') submitKeypad();
     else if (/^\d$/.test(key)) setKeypadText(digits + key);
   }
 
@@ -225,7 +233,21 @@ export function createDoorControls(deps: Deps) {
     const pendingMatch = sameDoor(pending) && pending?.requestId === reply.requestId;
     const keypadMatch = sameDoor(keypad) && keypad?.keypadSessionId === reply.keypadSessionId;
     if (reply.action === 'keypad_digit') {
-      if (!keypadMatch || reply.keypadActive) return;
+      if (!keypadMatch) return;
+      if (!reply.keypadActive) {
+        close();
+        deps.status(reply.message);
+        deps.cue(reply.ok);
+      }
+      return;
+    }
+    if (reply.action === 'keypad_submit') {
+      if (!keypadMatch) return;
+      if (reply.keypadActive) {
+        submitted = false;
+        deps.status(reply.message);
+        return;
+      }
       if (submitted) {
         const session = audioSession;
         void digitSounds.then(() => {
@@ -279,7 +301,7 @@ export function createDoorControls(deps: Deps) {
     getKeypadTextEntry: (): MobileTextEntry | null => keypad && keypadPolicy ? {
       label: keypadPolicy.label + ' to ' + keypadAction,
       value: digits,
-      maxLength: keypadPolicy.length,
+      maxLength: keypadPolicy.maxLength,
       inputMode: 'numeric',
       secret: true,
       submitLabel: 'Enter',

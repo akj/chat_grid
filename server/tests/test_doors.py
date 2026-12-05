@@ -46,11 +46,17 @@ async def action(
     )
     if current and operation in {"interact", "remove"}:
         values.setdefault("revision", current.revision)
-    if operation in {"keypad_digit", "keypad_cancel"}:
+    if operation in {"keypad_digit", "keypad_submit", "keypad_cancel"}:
         session = world.server.door_runtime.sessions.get(values.get("doorId", ""))
         if session and session.client is client:
             values.setdefault("keypadSessionId", session.session_id)
-    if operation not in {"interact", "remove", "keypad_digit", "keypad_cancel"}:
+    if operation not in {
+        "interact",
+        "remove",
+        "keypad_digit",
+        "keypad_submit",
+        "keypad_cancel",
+    }:
         packet = DoorActionPacket.model_validate(
             dict(type="door_action", structureId=wall_id, action=operation, **values)
         )
@@ -174,10 +180,10 @@ async def test_public_door_packets_cannot_skip_the_projected_controls(
 
 async def pin(world, client, wall_id, door_id, digits="0042"):
     for digit in digits:
-        result = await action(
+        await action(
             world, client, wall_id, "keypad_digit", doorId=door_id, digit=digit
         )
-    return result
+    return await action(world, client, wall_id, "keypad_submit", doorId=door_id)
 
 
 def door(world, wall_id, door_id):
@@ -212,6 +218,62 @@ async def test_shared_unlock_does_not_move_door(door_world):
         == "/sounds/door_close.ogg"
     )
     assert not door(world, wall_id, door_id).isLocked
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("digits", ["7", "0042", "123456789012"])
+async def test_variable_length_pin_accepts_ascii_digits_and_leading_zeroes(
+    door_world, digits
+):
+    world, owner, _, wall_id = door_world
+    door_id = await add(door_world, pin=digits)
+    result = await action(world, owner, wall_id, "interact", doorId=door_id)
+    assert result.keypadActive
+    assert (await pin(world, owner, wall_id, door_id, digits)).ok
+    assert not door(world, wall_id, door_id).isLocked
+
+
+@pytest.mark.asyncio
+async def test_keypad_collects_digits_until_explicit_submit(door_world):
+    world, owner, _, wall_id = door_world
+    door_id = await add(door_world, pin="0042")
+    begun = await action(world, owner, wall_id, "interact", doorId=door_id)
+    for digit in "0042":
+        collected = await action(
+            world, owner, wall_id, "keypad_digit", doorId=door_id, digit=digit
+        )
+        assert collected.keypadActive
+    assert door(world, wall_id, door_id).isLocked
+    submitted = await action(world, owner, wall_id, "keypad_submit", doorId=door_id)
+    assert submitted.ok and submitted.keypadSessionId == begun.keypadSessionId
+    assert not door(world, wall_id, door_id).isLocked
+
+
+@pytest.mark.asyncio
+async def test_keypad_submit_requires_current_session_and_full_ascii_pin(door_world):
+    world, owner, _, wall_id = door_world
+    door_id = await add(door_world, pin="0042")
+    begun = await action(world, owner, wall_id, "interact", doorId=door_id)
+    assert not (
+        await action(
+            world,
+            owner,
+            wall_id,
+            "keypad_submit",
+            doorId=door_id,
+            keypadSessionId="wrong-session",
+        )
+    ).ok
+    empty = await action(world, owner, wall_id, "keypad_submit", doorId=door_id)
+    assert not empty.ok and empty.keypadActive
+    assert door(world, wall_id, door_id).isLocked
+    session = world.server.door_runtime.sessions[door_id]
+    assert session.session_id == begun.keypadSessionId
+    assert not (
+        await action(world, owner, wall_id, "keypad_digit", doorId=door_id, digit="４")
+    ).ok
+    assert not (await pin(world, owner, wall_id, door_id, "42")).ok
+    assert door(world, wall_id, door_id).isLocked
 
 
 @pytest.mark.asyncio
@@ -506,7 +568,7 @@ async def test_pin_verification_rechecks_location_after_worker_wait(
     door_id = await add(door_world, pin="0042")
     await action(world, owner, wall_id, "lock", doorId=door_id)
     await action(world, owner, wall_id, "unlock", doorId=door_id)
-    for digit in "004":
+    for digit in "0042":
         await action(world, owner, wall_id, "keypad_digit", doorId=door_id, digit=digit)
     started, resume = asyncio.Event(), asyncio.Event()
 
@@ -517,7 +579,7 @@ async def test_pin_verification_rechecks_location_after_worker_wait(
 
     monkeypatch.setattr(asyncio, "to_thread", delayed_worker)
     submitted = asyncio.create_task(
-        action(world, owner, wall_id, "keypad_digit", doorId=door_id, digit="2")
+        action(world, owner, wall_id, "keypad_submit", doorId=door_id)
     )
     await started.wait()
     owner.x = 8
@@ -663,7 +725,8 @@ async def test_keypad_expiry_identifies_the_private_session(door_world):
     )
     session = world.server.door_runtime.sessions[door_id]
     assert begun.keypadPolicy is not None
-    assert begun.keypadPolicy["length"] == 4
+    assert begun.keypadPolicy["minLength"] == 1
+    assert begun.keypadPolicy["maxLength"] == 12
     assert (
         begun.keypadDeadlineMs
         == session.last_input_ms + begun.keypadPolicy["idleTimeoutMs"]

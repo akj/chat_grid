@@ -132,7 +132,7 @@ export const platformSchema = z.object({
   listEntry: actionMetadataSchema.nullish(),
 });
 
-const doorOperation = z.enum(['add','update','remove','interact','open','close','lock','unlock','keypad_begin','keypad_digit','keypad_cancel']);
+const doorOperation = z.enum(['add','update','remove','interact','open','close','lock','unlock','keypad_begin','keypad_digit','keypad_submit','keypad_cancel']);
 export const doorSchema = z.object({
   id: z.string(), offset: z.number().int().nonnegative(), title: z.string(),
   isOpen: z.boolean(), isLocked: z.boolean(), hasPin: z.boolean(),
@@ -945,7 +945,7 @@ export const incomingMessageSchema = z.discriminatedUnion('type', [
 export type IncomingMessage = z.infer<typeof incomingMessageSchema>;
 
 export type DoorAction = {
-  type: 'door_action'; structureId: string; action: 'interact' | 'remove' | 'keypad_digit' | 'keypad_cancel';
+  type: 'door_action'; structureId: string; action: 'interact' | 'remove' | 'keypad_digit' | 'keypad_submit' | 'keypad_cancel';
   doorId?: string; revision?: number; offset?: number; title?: string; pin?: string; digit?: string;
   manualLock?: boolean; requestId?: string; keypadSessionId?: string; interactionRequestId?: string;
   unlockMode?: 'none' | 'keypad'; keypadSides?: 'negative' | 'positive' | 'both';

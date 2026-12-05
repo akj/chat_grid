@@ -204,7 +204,7 @@ describe('native door settings', () => {
 
   it('uses the builder field policy for PIN length and private input hints', () => {
     const fields = sharedDoorFields.map(field => field.id === 'pin'
-      ? { ...field, pinPolicy: { ...sharedPinPolicy, length: 6, setupPrompt: 'Enter the grid code.', invalidMessage: 'Six digits required.' } }
+      ? { ...field, pinPolicy: { ...sharedPinPolicy, minLength: 6, maxLength: 6, setupPrompt: 'Enter the grid code.', invalidMessage: 'Six digits required.' } }
       : field);
     const test = setup(false, fields);
     test.key('ArrowDown');
@@ -237,7 +237,7 @@ describe('native door settings', () => {
     expect(test.controller.getTextEntry()).toMatchObject({
       secret: true,
       inputMode: 'numeric',
-      maxLength: 4,
+      maxLength: sharedPinPolicy.maxLength,
     });
     test.key('Enter');
     expect(test.controller.getTextEntry()).toMatchObject({ value: '', label: sharedPinPolicy.confirmationPrompt });
