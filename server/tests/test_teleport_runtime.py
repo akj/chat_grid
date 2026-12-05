@@ -147,6 +147,13 @@ async def test_destination_validation_precedes_cooldown_and_transition_start(
     assert not server.item_runtime.is_teleporting(client)
     assert not transport.packets_of_type(client, TeleportTransitionPacket)
 
+    teleporter.params["destination"] = "7, 8, 13"
+    await server._handle_message(
+        client, json.dumps({"type": "item_use", "itemId": teleporter.id})
+    )
+    action = transport.last_packet_of_type(client, ItemActionResultPacket)
+    assert not action.ok and action.message == "Teleport destination needs a platform."
+
     teleporter.params["destination"] = "7, 8, 40"
     await server._handle_message(
         client, json.dumps({"type": "item_use", "itemId": teleporter.id})

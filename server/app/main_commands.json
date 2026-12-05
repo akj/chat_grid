@@ -233,10 +233,10 @@
     "id": "listItems",
     "label": "List items",
     "shortcut": "Shift+I",
-    "tooltip": "Open the nearby item list and teleport with Enter.",
+    "tooltip": "List unheld items at every elevation. Press Enter to travel to an item on a teleportable platform.",
     "section": "Items",
     "whenAny": [
-      "visibleItemCount"
+      "listedItemCount"
     ]
   },
   {

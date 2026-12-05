@@ -3,6 +3,19 @@ import fixture from '../state/fixtures/worldReadouts.json';
 import { createWorldReadouts } from './worldReadouts';
 
 describe('canonical opening-time readouts', () => {
+  it('presents the server item snapshot across elevations without filtering its targets', () => {
+    const send = vi.fn();
+    const show = vi.fn();
+    const readouts = createWorldReadouts({ send, context: () => 'grid' });
+    readouts.request('items', show);
+    const reply = { type: 'world_readout_result' as const, requestId: send.mock.lastCall![0].requestId,
+      kind: 'items' as const, entries: fixture.crossElevationItems, text: '', hasStructures: false };
+    readouts.handle(reply);
+    expect(show).toHaveBeenCalledWith(reply);
+    expect(readouts.get('items', 'upper-box')?.z).toBe(40);
+    expect(readouts.get('items', 'upper-box')?.description).toBe(fixture.crossElevationItems[0].description);
+  });
+
   it('keeps server order and descriptions while ignoring stale navigation replies', () => {
     let context = 'grid';
     const send = vi.fn();

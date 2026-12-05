@@ -159,6 +159,17 @@ def test_microphone_gain_uses_the_servers_grant_and_the_installed_action(world):
     assert project(world.server, actor, request).actions == []
 
 
+def test_item_list_offer_includes_a_remote_elevation_while_locate_stays_local(world):
+    actor = world.join("observer", z=0)
+    item = world.server.item_service.default_item(actor, "widget")
+    item.z = 40
+    world.server.item_service.add_item(item)
+    available = ids(world, actor)
+    assert "listItems" in available and "locateNearestItem" not in available
+    item.carrierId = actor.id
+    assert "listItems" not in ids(world, actor)
+
+
 def test_normal_commands_use_the_same_nearby_targets_as_their_shortcuts(world):
     actor = world.join("owner")
     server = world.server
