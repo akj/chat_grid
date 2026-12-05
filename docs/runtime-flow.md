@@ -68,7 +68,7 @@ Each travelator sets its own time per square, from 0.05 to 1.00 seconds in incre
 4. The server checks the grid's websocket path and browser origin. When the user submits credentials, the browser opens the socket with `?auth=credentials`. Other connections can resume using the grid's cookie if the account has no live connection.
 5. If resume does not authenticate, server sends `auth_required`.
    - includes `gridName` and the configured `server.welcome_message` for pre-login branding. The web page reads the greeting from the selected grid's published `client_branding.json`. An omitted or blank setting leaves the greeting empty.
-   - includes `serverVersion` and `expectedClientRevision` for stale-client detection before login.
+   - includes the shared `serverVersion` for stale-browser detection before login.
    - includes `authPolicy` limits for username/password.
 6. Login and registration send `auth_login` or `auth_register`. A deliberate Connect may submit `auth_reconnect` with the grid's single-use reconnect credential. Automatic resume uses the ordinary session cookie or `auth_resume`.
 7. Server sends `auth_result`.
@@ -86,8 +86,8 @@ Each travelator sets its own time per square, from 0.05 to 1.00 seconds in incre
    - applies `welcome.worldConfig.movementMaxStepsPerTick` for movement-rate parity
    - applies `welcome.worldConfig.structurePresets` and the canonical wall snapshot for World Builder and rendering
    - uses `welcome.player` as authoritative starting position and `facingDeg` (restored from account state on reconnect; new accounts start facing north)
-   - records `welcome.serverInfo` (`instanceId`, `releaseVersion`, `serverVersion`, `expectedClientRevision`, `gridName`, `welcomeMessage`) for restart detection and client branding
-   - if `welcome.serverInfo.expectedClientRevision` differs from the running client revision, auto-reloads the page
+   - records `welcome.serverInfo` (`instanceId`, `serverVersion`, `gridName`, `welcomeMessage`) for restart detection and client branding
+   - compares `welcome.serverInfo.serverVersion` with the browser release and attempts one cache-busted reload if they differ
    - applies `welcome.uiDefinitions` for item menus/properties/options, server-backed command metadata, item-management metadata, and admin menu labels/order
    - sends initial `update_position` echo from server-assigned starting tile
    - sends initial `update_nickname`
@@ -180,7 +180,7 @@ Core incoming message effects:
 - Receiving welcome completes reconnection before microphone setup, so a microphone permission prompt does not consume another retry.
 - If reconnect lands on a different `welcome.serverInfo.instanceId`, client announces server restart.
 - Connect/reconnect status message is emitted from `welcome` and includes server version.
-- Server-only deploys no longer force browser reloads unless `expectedClientRevision` changes.
+- Publish the web app and grid from the same release so the browser and server report the same version.
 
 ## Carried Item Presentation
 

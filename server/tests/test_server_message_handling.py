@@ -31,11 +31,11 @@ from app.models import (
     LiveKitUnavailablePacket,
     PongPacket,
     WorldSoundPacket,
+    AuthRequiredPacket,
 )
 from app.server import (
     AUTH_LOGIN_FAILURE_MESSAGE,
     AUTH_RESUME_FAILURE_MESSAGE,
-    SignalingServer,
 )
 
 from .conftest import World
@@ -188,16 +188,26 @@ def test_client_ip_ignores_forwarded_for_from_non_loopback_peer(world: World) ->
     assert server._client_ip(client) == "203.0.113.20"
 
 
-def test_resolve_client_version_metadata_reads_release_and_revision() -> None:
-    version_text = """
-window.CHGRID_RELEASE_VERSION = "0.1.1";
-window.CHGRID_CLIENT_REVISION = "R350";
-""".strip()
-    resolved = SignalingServer._client_version_metadata_from_web_version_text(
-        version_text
+async def test_login_and_welcome_publish_the_shared_version(world: World) -> None:
+    server, transport = world.server, world.transport
+    source = Path(__file__).resolve().parents[2] / "client" / "public" / "version.js"
+    version = (
+        source.read_text(encoding="utf-8")
+        .split('window.CHGRID_VERSION = "')[1]
+        .split('"')[0]
     )
 
-    assert resolved == ("0.1.1", "R350")
+    guest = world.connect("guest")
+    await server._send_auth_required(guest)
+    auth = transport.last_packet_of_type(guest, AuthRequiredPacket)
+    assert auth.serverVersion == auth.expectedClientRevision == version
+
+    player = world.join("player")
+    await server._send_welcome(player)
+    info = transport.last_packet_of_type(player, WelcomePacket).serverInfo
+    assert info is not None
+    assert info["serverVersion"] == info["expectedClientRevision"] == version
+    assert "releaseVersion" not in info
 
 
 @pytest.mark.asyncio
@@ -2323,7 +2333,6 @@ async def test_chat_version_command_is_sender_only(
     server, transport = world.server, world.transport
     observer = world.join("observer", x=40, y=40)
     client = world.join("Tester", permissions={"chat.send"}, client_id="u1")
-    server.server_version = "2026.02.27 R293"
 
     await server._handle_message(
         client,
@@ -2337,7 +2346,7 @@ async def test_chat_version_command_is_sender_only(
     assert transport.last_packet_of_type(client, ChatSubmitResultPacket).ok
     packet = transport.last_packet_of_type(client, BroadcastChatMessagePacket)
     assert packet.system is True
-    assert packet.message == "Server version: 2026.02.27 R293"
+    assert packet.message == f"Server version: {server.server_version}"
 
 
 @pytest.mark.asyncio

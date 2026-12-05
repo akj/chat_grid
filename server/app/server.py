@@ -220,7 +220,7 @@ from .ui_metadata import (
     presence_label,
     account_deletion,
 )
-from .version import format_server_version
+from .version import load_release_version
 
 LOGGER = logging.getLogger("chgrid.server")
 PACKET_LOGGER = logging.getLogger("chgrid.server.packet")
@@ -441,10 +441,7 @@ class SignalingServer:
         self.movement_tick_ms = MOVEMENT_TICK_MS
         self.movement_max_steps_per_tick = MOVEMENT_MAX_STEPS_PER_TICK
         self.instance_id = str(uuid.uuid4())
-        self.release_version, self.expected_client_revision = (
-            self._resolve_client_version_metadata()
-        )
-        self.server_version = self._resolve_server_version(self.release_version)
+        self.server_version = load_release_version()
         self.host_origin = (
             normalize_origin(host_origin, field_name="host origin")
             if host_origin
@@ -654,40 +651,6 @@ class SignalingServer:
                 )
             )
             .to_jwt()
-        )
-
-    @staticmethod
-    def _resolve_server_version(release_version: str) -> str:
-        """Resolve server diagnostics version text."""
-
-        env_override = os.getenv("CHGRID_SERVER_VERSION", "").strip()
-        if env_override:
-            return env_override
-
-        return format_server_version(release_version)
-
-    @staticmethod
-    def _resolve_client_version_metadata() -> tuple[str, str]:
-        """Resolve shared release version and expected client revision from version.js."""
-
-        try:
-            version_file = (
-                Path(__file__).resolve().parents[2] / "client" / "public" / "version.js"
-            )
-            text = version_file.read_text(encoding="utf-8")
-            return SignalingServer._client_version_metadata_from_web_version_text(text)
-        except OSError:
-            return "", ""
-
-    @staticmethod
-    def _client_version_metadata_from_web_version_text(text: str) -> tuple[str, str]:
-        """Parse release/client revision metadata from one client version.js file."""
-
-        release_match = re.search(r'CHGRID_RELEASE_VERSION\s*=\s*"([^"]+)"', text)
-        revision_match = re.search(r'CHGRID_CLIENT_REVISION\s*=\s*"([^"]+)"', text)
-        return (
-            release_match.group(1).strip() if release_match else "",
-            revision_match.group(1).strip() if revision_match else "",
         )
 
     @property
@@ -1746,9 +1709,9 @@ class SignalingServer:
             serverInfo={
                 "instanceId": self.instance_id,
                 "capabilities": capabilities,
-                "releaseVersion": self.release_version,
                 "serverVersion": self.server_version,
-                "expectedClientRevision": self.expected_client_revision,
+                # Cached 0.1.x pages use this key to request their first refresh.
+                "expectedClientRevision": self.server_version,
                 "gridName": self.grid_name,
                 "welcomeMessage": self.welcome_message,
             },
@@ -1897,9 +1860,9 @@ class SignalingServer:
                 authPolicy=self._auth_policy(),
                 gridName=self.grid_name,
                 welcomeMessage=self.welcome_message,
-                releaseVersion=self.release_version or None,
-                expectedClientRevision=self.expected_client_revision or None,
-                serverVersion=self.server_version,
+                serverVersion=self.server_version or None,
+                # Cached 0.1.x pages use this key to request their first refresh.
+                expectedClientRevision=self.server_version or None,
             ),
         )
 
@@ -3247,7 +3210,7 @@ class SignalingServer:
                 client,
                 BroadcastChatMessagePacket(
                     type="chat_message",
-                    message=f"Server version: {self.server_version}",
+                    message=f"Server version: {self.server_version or 'unknown'}",
                     system=True,
                 ),
             )

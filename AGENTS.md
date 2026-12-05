@@ -4,7 +4,7 @@
 - `client/`: Vite + TypeScript web app.
   - `src/main.ts`: connect flow, key commands, status/audio cues.
   - `src/audio`, `src/network`, `src/state`, `src/render`, `src/webrtc`, `src/input`: feature modules.
-  - `public/version.js`: single source of truth for web version.
+  - `public/version.js`: shared release version for the grid and web app.
   - `public/sounds/`: all client sound assets.
 - `server/`: Python signaling service.
   - `app/server.py`: websocket lifecycle + packet routing.
@@ -48,11 +48,9 @@
 - `plans/` is ignored local planning scratch. It may be read and updated locally, but do not force-add, track, or commit files from it unless the user explicitly asks.
 
 ## Versioning & Configuration
-- Bump `client/public/version.js` on every user-visible client change using shared release version + client revision metadata (`CHGRID_RELEASE_VERSION` and `CHGRID_CLIENT_REVISION`, for example `0.1.1` + `R350`).
-- Keep the server-only revision in `server/app/version.py` (for example `S350`); server revisions do not require a client version bump unless browser code/assets changed.
-- Commit each completed logical change; include the version bump in that same commit when client behavior changes.
+- Update `CHGRID_VERSION` in `client/public/version.js` for each app release, including changes to the grid or web app. Use a single semantic version such as `0.2.0` or `0.2.1`.
+- Commit each completed logical change with its release bump when app behavior changes.
 - Docs-only changes do not require a version bump unless explicitly requested.
-- Do not duplicate version constants elsewhere in client code.
 - `server/config.toml` is deployment-local and must not be committed.
 - Production should use TLS (`network.allow_insecure_ws = false`).
 

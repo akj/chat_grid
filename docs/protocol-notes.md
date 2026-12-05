@@ -97,7 +97,7 @@ This is a behavior guide for packet semantics beyond raw schemas.
 
 - Presence `update_position` includes `userId`, the stable account identifier behind the connection `id`. Welcome users carry the same identifier. Personal voice mute is local to the listener's browser and is keyed by grid endpoint, listener account, and speaker account. Incoming voice waits for signaling identity before audio attachment, including when LiveKit delivers a track before the presence packet. Anonymous speakers use connection-only mute preferences. Mute does not change per-speaker listen volume.
 - `auth_required`: authentication challenge after websocket connect.
-  - includes `gridName`, `welcomeMessage`, `serverVersion`, and `expectedClientRevision`.
+  - includes `gridName`, `welcomeMessage`, and the shared `serverVersion`.
 - `auth_result` supplies the login outcome and its user-facing message. On a failed resume, `clearResumeHint: true` tells the client to forget that credential locally. Other denials preserve the resume hint. Browser tabs leave the shared login cookie intact on a failed resume.
 - `auth_permissions`: server-pushed live role/permission refresh for current session.
 - `admin_roles_list` supplies the labels and help for Add role and replacement-role selection in `roleActions`. Each role includes its Delete action label, tooltip, and an `unavailableMessage` when protected. Both menus keep the row visible and read that reason on activation.
@@ -181,8 +181,7 @@ This is a behavior guide for packet semantics beyond raw schemas.
   - `policy` (`usernameMinLength`, `usernameMaxLength`, `passwordMinLength`, `passwordMaxLength`)
 - `auth_required.authPolicy`: server auth limits advertised before login/register submit.
 - `auth_required.gridName` / `auth_required.welcomeMessage`: server-owned pre-login branding values.
-- `auth_required.serverVersion`: server diagnostics version text shown in connect/reconnect messaging.
-- `auth_required.expectedClientRevision`: authoritative browser asset revision required by this server instance.
+- `auth_required.serverVersion`: shared app release version used for stale-browser detection before login.
 - `auth_result.authPolicy`: server auth limits echoed on auth success/failure responses.
 - `auth_result.sessionToken` is used by the client to call the instance-scoped HTTP endpoint `GET <base_path>auth/session/set` (`Authorization: Bearer <sessionToken>`, `X-Chgrid-Auth-Client: 1`) so the server can issue an instance-scoped `HttpOnly` session cookie.
 - `welcome.platforms` and `world_restored.platforms` carry the complete set of walkable rectangles. Records have a stable `id`, `name`, signed inclusive `startX`, `startY`, `endX`, `endY`, and one elevation `z`. The server sends `platform_upsert` and `platform_remove` for live changes.
@@ -203,9 +202,7 @@ This is a behavior guide for packet semantics beyond raw schemas.
 - `welcome.player`: server-assigned spawn/current self position at connect time.
 - `welcome.serverInfo`: server process identity/version metadata:
   - `instanceId`: unique id generated at server startup
-  - `releaseVersion`: shared public release version
-  - `serverVersion`: server diagnostics version text (`release + server revision`)
-  - `expectedClientRevision`: browser asset revision required by this server instance
+  - `serverVersion`: shared app release version used for stale-browser detection and connect/reconnect messaging
   - `gridName`: server-owned user-facing grid name
   - `welcomeMessage`: server-owned pre-login welcome string
 - `welcome.uiDefinitions` supplies shared editor definitions.
@@ -270,8 +267,7 @@ This is a behavior guide for packet semantics beyond raw schemas.
 - After reconnect, if `welcome.serverInfo.instanceId` changed, client announces `Server restarted.`
 - Client emits `Connected to server. Version <version>.` on initial `welcome` and
   `Reconnected to server. Version <version>.` after reconnect.
-- If `auth_required.expectedClientRevision` or `welcome.serverInfo.expectedClientRevision` differs from the running client revision, client auto-reloads.
-- Server-only version changes do not trigger browser reload unless `expectedClientRevision` also changes.
+- If `auth_required.serverVersion` or `welcome.serverInfo.serverVersion` differs from the browser release, the browser tries one cache-busted reload for that version. The grid also sends `expectedClientRevision` as an alias of `serverVersion` so cached 0.1.x pages can pick up the upgrade.
 
 ## Ambiance regions
 

@@ -53,7 +53,7 @@ Summary:
 
 ## Key Paths
 
-- Client version: `client/public/version.js`
+- Grid and web app release version: `client/public/version.js`. The Python package version in `server/pyproject.toml` is packaging metadata.
 - Client sounds: `client/public/sounds/`
 - Server config template: `server/config.example.toml`
 - Server runtime items: `server/runtime/items.json`
