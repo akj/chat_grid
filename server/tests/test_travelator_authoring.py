@@ -77,6 +77,10 @@ async def test_preview_create_revision_and_rate_budgets(world):
     actor.x, actor.y, actor.z = 1, 2, 0
     result = await request(world, actor, "new")
     assert result.ok and result.requestId == "request"
+    result = await request(
+        world, actor, "set", draft=result.draft, field="secondsPerSquare", value=0.123
+    )
+    assert result.ok and result.draft["secondsPerSquare"] == 0.12
     assert not world.server.travelator_service.travelators
     # An unsupported intermediate draft remains editable; only committing needs support.
     result = await request(

@@ -16,7 +16,7 @@ from .models import (
     TravelatorRemovePacket,
     TravelatorUpsertPacket,
 )
-from .property_controls import resolve_adjustment
+from .property_controls import resolve_adjustment, stepped_number
 from .travelator_service import TravelatorError, TravelatorService
 
 
@@ -125,7 +125,9 @@ def set_field(
             raise TravelatorError(
                 "Keep the travelator within the coordinate range and at least two squares long."
             )
-        if field != "secondsPerSquare":
+        if field == "secondsPerSquare":
+            value = stepped_number(value, limits)
+        else:
             if value != int(value):
                 raise TravelatorError("Enter a whole coordinate.")
             value = int(value)

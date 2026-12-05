@@ -172,6 +172,12 @@ export function propertyOperation(
   return KEY_OPERATIONS[code] ?? null;
 }
 
+/** Encode a typed number without changing the value submitted to the grid. */
+export function parsePropertyNumber(label: string, raw: string): { ok: true; value: number } | { ok: false; message: string } {
+  const value = Number(raw);
+  return raw.trim() && Number.isFinite(value) ? { ok: true, value } : { ok: false, message: `${label} must be a number.` };
+}
+
 /** Parse, range-check, and step-normalize numeric property input. */
 export function validateNumericPropertyInput(
   label: string,
@@ -179,8 +185,9 @@ export function validateNumericPropertyInput(
   metadata: PropertyControlMetadata | undefined,
   requireInteger: boolean,
 ): { ok: true; value: number } | { ok: false; message: string } {
-  const parsed = Number(rawValue);
-  if (!Number.isFinite(parsed)) return { ok: false, message: `${label} must be a number.` };
+  const result = parsePropertyNumber(label, rawValue);
+  if (!result.ok) return result;
+  const parsed = result.value;
   if (requireInteger && !Number.isInteger(parsed)) {
     return { ok: false, message: `${label} must be an integer.` };
   }

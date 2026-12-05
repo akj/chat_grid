@@ -134,15 +134,18 @@ describe('shared draft entity builder', () => {
     ['incline', 6, 'Edit Rise per square: 0.5', 'decimal', '2.5', 'rise', 2.5],
     ['incline', 6, 'Edit Rise per square: 0.5', 'decimal', '0.25', 'rise', 0.3],
     ['incline', 7, 'Edit Travel time per square (ms): 200', 'text', '201', 'travelTimeMs', 201],
-  ] as const)('types a %s value on row %i and sends it snapped to the step', (kind, row, prompt, inputMode, typed, field, value) => {
+  ] as const)('submits the typed %s value on row %i and announces the grid’s accepted value once', (kind, row, prompt, inputMode, typed, field, value) => {
     const t = setup(kind);
     t.open(row); t.key('Enter');
     expect(t.updateStatus).toHaveBeenLastCalledWith(prompt);
     expect(t.controller.getTextEntry().inputMode).toBe(inputMode);
     t.state.nicknameInput = typed;
     t.controller.handleEdit('Enter', 'Enter');
-    expect(t.packets()).toEqual([savedSet(kind, `${kind}-2`, { field, value })]);
+    expect(t.packets()).toEqual([savedSet(kind, `${kind}-2`, { field, value: Number(typed) })]);
     expect(t.state.mode).toBe(`worldBuilder${kind === 'incline' ? 'Incline' : 'Travelator'}Actions`);
+    t.updateStatus.mockClear();
+    t.reply({ fields: { [field]: { value } } });
+    expect(t.updateStatus.mock.calls).toEqual([[String(value)]]);
   });
 });
 

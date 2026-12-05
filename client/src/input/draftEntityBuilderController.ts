@@ -10,7 +10,7 @@ import type { DraftAuthoringRequest, InclineDraft, OutgoingMessage, TravelatorDr
 import type { MobileTextEntry } from './mobileController';
 import {
   applyNumericPropertyKey, describePropertyHelp, formatPropertyRow, formatPropertyValue, getPropertyOptions, isReadonlyProperty,
-  propertyOperation, validateNumericPropertyInput, validateTextPropertyInput, type PropertyControlMetadata,
+  parsePropertyNumber, propertyOperation, validateTextPropertyInput, type PropertyControlMetadata,
 } from './propertyControls';
 
 type ProjectedField = BuilderField & { value?: string | number | boolean; displayValue?: string };
@@ -385,7 +385,7 @@ export function createDraftEntityBuilderController<Draft extends { name: string 
       const raw = deps.state.nicknameInput.trim();
       const parsed = row.valueType === 'text'
         ? validateTextPropertyInput(propertyLabel(editing), raw, row)
-        : validateNumericPropertyInput(propertyLabel(editing), raw, row, (row.range?.step ?? 1) >= 1);
+        : parsePropertyNumber(propertyLabel(editing), raw);
       if (!parsed.ok) { deps.updateStatus(parsed.message); deps.cancel(); return; }
       if (!setProperty(editing, parsed.value)) return;
       submittedText = true;

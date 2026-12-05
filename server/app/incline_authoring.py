@@ -6,7 +6,7 @@ Rise is stored as whole tenths (`riseTenths`) and presented as a decimal
 
 from collections.abc import Callable
 from copy import deepcopy
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 from typing import Mapping
 
 from pydantic import ValidationError
@@ -23,7 +23,7 @@ from .models import (
     InclineRemovePacket,
     InclineUpsertPacket,
 )
-from .property_controls import resolve_adjustment
+from .property_controls import resolve_adjustment, stepped_number
 
 
 def _tenths(value: int) -> int | float:
@@ -115,17 +115,12 @@ def set_field(
             raise InclineError(
                 f"Keep {row['label'].lower()} from {limits['min']} to {limits['max']}."
             )
-        try:
-            scaled = Decimal(str(value)) * (10 if field == "rise" else 1)
-        except InvalidOperation as exc:
-            raise InclineError("Enter a number for this property.") from exc
-        if scaled != scaled.to_integral_value():
-            raise InclineError(
-                "Enter the rise in tenths, such as 0.5."
-                if field == "rise"
-                else "Enter a whole number."
-            )
-        values["riseTenths" if field == "rise" else str(field)] = int(scaled)
+        if field == "rise":
+            values["riseTenths"] = int(Decimal(str(stepped_number(value, limits))) * 10)
+        elif value != int(value):
+            raise InclineError("Enter a whole number.")
+        else:
+            values[str(field)] = int(value)
     elif field == "direction":
         if not isinstance(value, str) or value not in CARDINAL_VECTORS:
             raise InclineError("Choose an uphill direction.")

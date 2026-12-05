@@ -59,6 +59,7 @@ async def test_new_draft_starts_at_the_builder_and_previews_every_field(world):
         ("lowerZ", 1, "lowerZ", 1),
         ("direction", "north", "direction", "north"),
         ("length", 3, "length", 3),
+        ("rise", 0.25, "riseTenths", 3),
         ("rise", 0.5, "riseTenths", 5),
         ("travelTimeMs", 1000, "travelTimeMs", 1000),
     ):
@@ -132,7 +133,6 @@ def test_restore_rejects_unannouncable_incline_names(world):
 @pytest.mark.parametrize(
     "field, change, message",
     [
-        ("rise", dict(value=0.25), "Enter the rise in tenths, such as 0.5."),
         ("rise", dict(value=0), "Keep rise per square from 0.1 to 100."),
         ("rise", dict(value=100.1), "Keep rise per square from 0.1 to 100."),
         ("rise", dict(value="1"), "Enter a number for this property."),
