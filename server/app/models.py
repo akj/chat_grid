@@ -50,6 +50,13 @@ class MovePacket(BasePacket):
     relativeToFacing: bool = Field(default=False, strict=True)
 
 
+class ClimbPacket(BasePacket):
+    """Request one step up or down the incline at, or leading from, the player's square."""
+
+    type: Literal["climb"]
+    direction: Literal["up", "down"]
+
+
 class TurnPacket(BasePacket):
     """Request one relative 45-degree player turn."""
 
@@ -257,6 +264,13 @@ class WorldReadoutResultPacket(BasePacket):
     entries: list[WorldReadoutEntry] = Field(default_factory=list)
     text: str = ""
     hasStructures: bool = False
+
+
+class ClimbRefusedPacket(BasePacket):
+    """Tell the climbing player why no incline step goes the way they asked."""
+
+    type: Literal["climb_refused"] = "climb_refused"
+    message: str
 
 
 class LocationArrivalPacket(BasePacket):
@@ -973,6 +987,7 @@ ClientPacket = (
     | GridSettingsPacket
     | BuilderAuthoringPacket
     | MovePacket
+    | ClimbPacket
     | TurnPacket
     | TeleportToPacket
     | UpdateNicknamePacket

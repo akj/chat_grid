@@ -16,6 +16,10 @@
           "description": "Move on the grid"
         },
         {
+          "keys": "Page Up / Page Down",
+          "description": "Climb or descend stairs and ramps, at a landing or on the incline"
+        },
+        {
           "keys": "Shift+K / Applications / Shift+F10",
           "description": "Open the command palette in supported modes"
         },

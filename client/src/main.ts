@@ -1,6 +1,6 @@
 import './styles.css';
 import { closeItemSessionUi } from './input/itemSessionLifecycle';
-import { MOVEMENT_KEYS, resolveMovementIntent, WALKING_LETTERS } from './input/movement';
+import { CLIMBING_KEYS, MOVEMENT_KEYS, resolveMovementIntent, WALKING_LETTERS } from './input/movement';
 import { TravelatorPresentation } from './input/travelatorMovement';
 import motionAudio from '../../server/app/motion_audio.json';
 import { PeerTravelatorAudio } from './audio/peerTravelatorAudio';
@@ -1522,13 +1522,13 @@ function gameLoop(): void {
   requestAnimationFrame(gameLoop);
 }
 
-/** Send held keys as walking intents; the grid resolves heading and placement. */
+/** Send held keys as walking or climbing intents; the grid resolves heading, inclines and placement. */
 function handleMovement(): void {
   if (state.mode !== 'normal' || activeTeleport || teleportTransition.isActive() || state.elevatorItemId) return;
   const now = Date.now();
   if (now - state.player.lastMoveTime < movementTickMs) return;
   const intent = resolveMovementIntent(state.keysPressed, audio.getSpatialMode() === 'hrtf');
-  if (intent.dx === 0 && intent.dy === 0) return;
+  if (!intent) return;
   state.player.lastMoveTime = now;
   signaling.send(intent);
 
@@ -3227,7 +3227,7 @@ setupKeyboardInputHandlers({
   isTextEditingMode,
   closeSettings,
   hasBlockedArrowTeleport: (code, shiftKey) => Boolean((activeTeleport || teleportTransition.isActive())
-    && (code.startsWith('Arrow') || (state.mode === 'normal' && !shiftKey && WALKING_LETTERS.has(code)))),
+    && (code.startsWith('Arrow') || (state.mode === 'normal' && (CLIMBING_KEYS.has(code) || (!shiftKey && WALKING_LETTERS.has(code)))))),
   handleModeInput,
   canOpenCommandPaletteInMode,
   openCommandPalette,

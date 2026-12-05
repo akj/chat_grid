@@ -11,6 +11,7 @@ from app.world_readouts import item_label
 from app.models import (
     BroadcastPositionPacket,
     CheckpointResultPacket,
+    ClimbRefusedPacket,
     CommandMenuRequestPacket,
     DoorActionResultPacket,
     DoorActionsPacket,
@@ -110,6 +111,21 @@ class Grid:
         self.now[0] += self.server.movement_tick_ms
         await self.send(client, type="move", dx=dx, dy=dy)
         return self.labels(client)
+
+    async def climb(self, client, direction, steps=1):
+        """Press Page Up or Page Down once per movement window; return heights, labels and refusals."""
+        heights, said, refused = [], [], []
+        for _ in range(steps):
+            self.transport.clear()
+            self.now[0] += self.server.movement_tick_ms
+            await self.send(client, type="climb", direction=direction)
+            heights.append(client.z)
+            said += self.labels(client)
+            refused += [
+                packet.message
+                for packet in self.transport.packets_of_type(client, ClimbRefusedPacket)
+            ]
+        return heights, said, refused
 
     async def walk(self, client, dx, dy, steps):
         """Take several steps; return the heights reached and everything announced."""
@@ -411,6 +427,85 @@ async def test_entrances_are_announced_once_per_arrival(grid):
     assert (await grid.walk(strider, 0, 1, 5))[1] == [["Stairs, up west"]]
     assert position(strider) == (30, 23, 0)
     assert await grid.step(strider, 0, -1) == [["Stairs, up west"]]
+
+
+async def test_page_keys_climb_and_descend_from_landings_and_along_inclines(
+    grid, monkeypatch
+):
+    assert (await grid.create(name="West stairs")).ok
+    grid.platform(50, name="Roof", startX=20, endX=30, startY=15, endY=25)
+    roof_stairs = dict(
+        lowerX=25, lowerZ=40, direction="north", length=10, riseTenths=10
+    )
+    assert (await grid.create(name="Roof stairs", **roof_stairs)).ok
+    walker = grid.join("Walker", 4, 10)
+    await grid.step(walker, 1)
+    walker.facing_deg = 270  # Climbing follows the incline, not the player's heading.
+    assert await grid.climb(walker, "down") == (
+        [0],
+        [],
+        ["No incline goes down from here."],
+    )
+    # Holding Page Up climbs both flights through their shared landing, then
+    # stops quietly at the top; a fresh press says why.
+    assert await grid.climb(walker, "up", 33) == (
+        list(range(2, 41, 2)) + list(range(41, 51)) + [50] * 3,
+        [
+            ["West stairs"],
+            ["Second floor", "Roof stairs, up north"],
+            ["Roof stairs"],
+            ["Roof"],
+        ],
+        [],
+    )
+    assert position(walker) == (25, 20, 50)
+    grid.now[0] += grid.server.movement_tick_ms * 3
+    assert await grid.climb(walker, "up", 3) == (
+        [50] * 3,
+        [],
+        ["No incline goes up from here."],
+    )
+    # At the shared landing, Page Down takes the lower flight down.
+    assert (await grid.climb(walker, "down", 13))[:2] == (
+        [49, 48, 47, 46, 45, 44, 43, 42, 41, 40, 38, 36, 34],
+        [
+            ["Roof stairs"],
+            ["Second floor", "West stairs, down west"],
+            ["West stairs"],
+        ],
+    )
+    # Page Up reverses along the incline.
+    assert (await grid.climb(walker, "up"))[0] == [36]
+    assert await grid.climb(walker, "down", 19) == (
+        list(range(34, -1, -2)) + [0],
+        [["Ground floor"]],
+        [],
+    )
+    assert position(walker) == (5, 10, 0) and walker.facing_deg == 270
+    # In an elevator or mid-teleport, climbing is corrected like walking, without a refusal.
+    # The elevator goes last: leaving its acoustic zone announces the landing again.
+    for riding in ("teleport", "elevator"):
+        grid.now[0] += (
+            grid.server.movement_tick_ms * 3
+        )  # A refusal here would be spoken.
+        with monkeypatch.context() as patch:
+            if riding == "elevator":
+                patch.setattr(walker, "elevator_id", "cabin")
+            else:
+                patch.setattr(
+                    grid.server.item_runtime, "is_teleporting", lambda c: c is walker
+                )
+            assert await grid.climb(walker, "down") == ([0], [], [])
+            resent = grid.transport.last_packet_of_type(walker, BroadcastPositionPacket)
+            assert (resent.x, resent.y, resent.z) == (5, 10, 0)
+    # Where two inclines go up from one square, Page Up asks for a direction.
+    assert (await grid.create(name="North ramp", direction="north")).ok
+    assert await grid.climb(walker, "up") == (
+        [0],
+        [],
+        ["More than one incline goes up from here. Use the arrow keys."],
+    )
+    assert position(walker) == (5, 10, 0)
 
 
 async def test_one_square_steps_apply_walls_and_doors_from_both_landings(grid):

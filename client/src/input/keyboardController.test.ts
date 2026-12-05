@@ -218,11 +218,12 @@ describe('held keys after focus loss', () => {
       running: true, mode: 'normal' as GameMode, keysPressed: {} as Record<string, boolean>, nicknameInput: '', cursorPos: 0,
     };
     const onReleaseAllKeys = vi.fn();
+    const handleModeInput = vi.fn();
     const listeners = vi.spyOn(document, 'addEventListener');
     const windowListeners = vi.spyOn(window, 'addEventListener');
     setupKeyboardInputHandlers({
       dom,
-      state, handleModeInput: vi.fn(),
+      state, handleModeInput,
       isTextEditingMode: () => false,
       closeSettings: vi.fn(), hasBlockedArrowTeleport: () => false,
       canOpenCommandPaletteInMode: () => false, openCommandPalette: vi.fn(),
@@ -267,6 +268,34 @@ describe('held keys after focus loss', () => {
       expect(state.keysPressed.KeyD).toBe(true);
       window.dispatchEvent(new Event('blur'));
       expect(state.keysPressed.KeyD).toBe(false);
+
+      // A page key held in a menu keeps repeating there and does not climb once the menu closes.
+      state.mode = 'listItems';
+      handleModeInput.mockClear();
+      document.dispatchEvent(new KeyboardEvent('keydown', { code: 'PageDown', key: 'PageDown' }));
+      document.dispatchEvent(new KeyboardEvent('keydown', { code: 'PageDown', key: 'PageDown', repeat: true }));
+      expect(handleModeInput).toHaveBeenCalledTimes(2);
+      expect(state.keysPressed.PageDown).toBe(false);
+      state.mode = 'normal';
+      document.dispatchEvent(new KeyboardEvent('keydown', { code: 'PageDown', key: 'PageDown', repeat: true }));
+      expect(state.keysPressed.PageDown).toBe(false);
+      // Some environments repeat without the repeat flag; the key is still down, so it stays disarmed.
+      document.dispatchEvent(new KeyboardEvent('keydown', { code: 'PageDown', key: 'PageDown' }));
+      expect(state.keysPressed.PageDown).toBe(false);
+      document.dispatchEvent(new KeyboardEvent('keyup', { code: 'PageDown' }));
+      document.dispatchEvent(new KeyboardEvent('keydown', { code: 'PageDown', key: 'PageDown' }));
+      document.dispatchEvent(new KeyboardEvent('keydown', { code: 'PageDown', key: 'PageDown', repeat: true }));
+      expect(state.keysPressed.PageDown).toBe(true);
+      document.dispatchEvent(new KeyboardEvent('keyup', { code: 'PageDown' }));
+      expect(state.keysPressed.PageDown).toBe(false);
+
+      // A page key that itself closes a stale menu does not climb either.
+      state.mode = 'listItems';
+      handleModeInput.mockImplementationOnce(() => { state.mode = 'normal'; });
+      document.dispatchEvent(new KeyboardEvent('keydown', { code: 'PageUp', key: 'PageUp' }));
+      expect(state.mode).toBe('normal');
+      expect(state.keysPressed.PageUp).toBe(false);
+      document.dispatchEvent(new KeyboardEvent('keyup', { code: 'PageUp' }));
     } finally {
       for (const [type, listener, options] of listeners.mock.calls) {
         document.removeEventListener(type, listener, options);

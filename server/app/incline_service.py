@@ -303,6 +303,33 @@ class InclineService:
             return InclineStep(incline, incline.length, incline.length - 1)
         return None
 
+    def climb_step(
+        self, client: ClientConnection, direction: Literal["up", "down"]
+    ) -> tuple[int, int]:
+        """Return the walking step that climbs or descends from the client's place.
+
+        On an incline, up is its uphill direction and down the reverse. On a
+        landing, it is the step onto the one incline whose entrance here goes
+        that way. Raises InclineError when no incline, or more than one, does.
+        """
+        riding = self.position(client)
+        if riding is not None:
+            dx, dy = riding[0].vector
+            return (dx, dy) if direction == "up" else (-dx, -dy)
+        end = "lower" if direction == "up" else "upper"
+        steps = [
+            entrance.step
+            for entrance in self.entrances_at(client.x, client.y, client.z)
+            if entrance.end == end
+        ]
+        if not steps:
+            raise InclineError(f"No incline goes {direction} from here.")
+        if len(steps) > 1:
+            raise InclineError(
+                f"More than one incline goes {direction} from here. Use the arrow keys."
+            )
+        return steps[0]
+
     def _get(self, incline_id: str) -> Incline:
         incline = self.inclines.get(incline_id)
         if incline is None:

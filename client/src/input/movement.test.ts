@@ -20,14 +20,25 @@ describe('walking intents', () => {
       const arrowKeys = Object.fromEntries(arrows.map((key, index) => [key, Boolean(mask & (1 << index))]));
       expect(resolveMovementIntent(keys, true)).toEqual(resolveMovementIntent(arrowKeys, true));
     }
-    expect(resolveMovementIntent({ ArrowUp: true, KeyW: true, KeyD: true }, false).dy).toBe(1);
-    expect(resolveMovementIntent({ ArrowUp: false, KeyW: true }, false).dy).toBe(1);
+    expect(resolveMovementIntent({ ArrowUp: true, KeyW: true, KeyD: true }, false)).toMatchObject({ dx: 1, dy: 1 });
+    expect(resolveMovementIntent({ ArrowUp: false, KeyW: true }, false)).toMatchObject({ dx: 0, dy: 1 });
   });
 
   it('matches the shared movement contract fixture', () => {
     for (const { keys, dx, dy } of movementCases) {
       const held = Object.fromEntries(keys.map((key) => [key, true]));
-      expect(resolveMovementIntent(held, false)).toMatchObject({ dx, dy });
+      expect(resolveMovementIntent(held, false)).toEqual(
+        dx === 0 && dy === 0 ? null : { type: 'move', dx, dy, relativeToFacing: false },
+      );
     }
+  });
+
+  it('asks the grid to climb with Page Up and descend with Page Down, ahead of any held arrow', () => {
+    expect(resolveMovementIntent({ PageUp: true }, true)).toEqual({ type: 'climb', direction: 'up' });
+    expect(resolveMovementIntent({ PageDown: true, ArrowLeft: true }, false)).toEqual({ type: 'climb', direction: 'down' });
+    expect(resolveMovementIntent({ PageUp: true, PageDown: true, ArrowUp: true }, false)).toEqual({
+      type: 'move', dx: 0, dy: 1, relativeToFacing: false,
+    });
+    expect(resolveMovementIntent({ PageUp: false }, false)).toBeNull();
   });
 });

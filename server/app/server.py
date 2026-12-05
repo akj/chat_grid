@@ -195,6 +195,8 @@ from .models import (
     TurnPacket,
     UpdateNicknamePacket,
     MovePacket,
+    ClimbPacket,
+    ClimbRefusedPacket,
     Travelator,
     UserLeftPacket,
     WelcomeReadyPacket,
@@ -1349,6 +1351,30 @@ class SignalingServer:
         client.blocked_walk_at_ms = now
         return changed
 
+    async def _apply_climb(
+        self, client: ClientConnection, direction: Literal["up", "down"]
+    ) -> None:
+        """Step along the incline a Page key asks for, or say why there is none.
+
+        A refusal is spoken once per square and reason while the key is held.
+        A held key that just landed at the end of a flight stays quiet; a fresh
+        press explains.
+        """
+        if self.item_runtime.is_teleporting(client) or client.elevator_id is not None:
+            await self.delivery.send(client, client_position_packet(client))
+            return
+        try:
+            dx, dy = self.incline_service.climb_step(client, direction)
+        except InclineError as exc:
+            if self._new_walk_contact(client, (str(exc), client.x, client.y)):
+                await self.delivery.send(client, ClimbRefusedPacket(message=str(exc)))
+            return
+        await self._apply_position(client, dx, dy)
+        try:
+            self.incline_service.climb_step(client, direction)
+        except InclineError as exc:
+            self._new_walk_contact(client, (str(exc), client.x, client.y))
+
     async def _apply_position(
         self,
         client: ClientConnection,
@@ -1760,6 +1786,7 @@ class SignalingServer:
             "command_menu",
             "command_text_request",
             "move",
+            "climb",
             "teleport_to",
             "travelator_motion",
             "travelator_authoring",
@@ -4274,6 +4301,10 @@ class SignalingServer:
                 packet.dx, packet.dy, client.facing_deg, packet.relativeToFacing
             )
             await self._apply_position(client, dx, dy)
+            return
+
+        if isinstance(packet, ClimbPacket):
+            await self._apply_climb(client, packet.direction)
             return
 
         if isinstance(packet, TeleportToPacket):

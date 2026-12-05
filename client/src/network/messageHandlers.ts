@@ -167,6 +167,9 @@ export function createOnMessageHandler(deps: MessageHandlerDeps): (message: Inco
         if (message.x === deps.state.player.x && message.y === deps.state.player.y && message.z === deps.state.player.z
           && message.acousticZoneId === deps.state.player.acousticZoneId) deps.handleLocationArrival?.(message);
         break;
+      case 'climb_refused':
+        deps.updateStatus(message.message);
+        break;
       case 'item_actions_result':
         deps.handleItemActions?.(message);
         break;

@@ -482,6 +482,7 @@ export const worldReadoutResultSchema = z.object({
   kind: z.enum(['location', 'users', 'items', 'people', 'held']), entries: z.array(worldReadoutEntrySchema),
   text: z.string(), hasStructures: z.boolean(),
 });
+export const climbRefusedSchema = z.object({ type: z.literal('climb_refused'), message: z.string() });
 export const locationArrivalSchema = z.object({
   type: z.literal('location_arrival'), x: z.number().int(), y: z.number().int(), z: z.number().int(),
   acousticZoneId: z.string(), labels: z.array(z.string()),
@@ -921,6 +922,7 @@ export const incomingMessageSchema = z.discriminatedUnion('type', [
   commandAccessUpdateSchema,
   worldReadoutResultSchema,
   locationArrivalSchema,
+  climbRefusedSchema,
   builderAuthoringResultSchema,
   itemInteractionResultSchema,
   itemSessionClosedSchema,
@@ -1031,6 +1033,7 @@ export type OutgoingMessage =
   | { type: 'admin_user_delete'; requestId?: string; userId: string }
   | { type: 'world_readout'; requestId: string; kind: 'location' | 'users' | 'items' | 'people' | 'held' }
   | { type: 'move'; dx: -1 | 0 | 1; dy: -1 | 0 | 1; relativeToFacing?: boolean }
+  | { type: 'climb'; direction: 'up' | 'down' }
   | { type: 'turn'; direction: 'left' | 'right' }
   | { type: 'teleport_to'; targetKind: 'user' | 'item'; targetId: string; requestId?: string }
   | { type: 'update_nickname'; nickname: string }

@@ -4,14 +4,15 @@ import { createOnMessageHandler } from './messageHandlers';
 import { incomingMessageSchema } from './protocol';
 import fixture from '../input/inclineAuthoring.fixture.json';
 
-it('keeps inclines current and routes their authoring replies with the read-only row intact', async () => {
+it('keeps inclines current, speaks climb refusals and routes authoring replies with the read-only row intact', async () => {
   const stairs = { id: 'stairs', ...fixture.draft } as Incline;
   const state = createInitialState();
   state.inclines.set('stale', { ...stairs, id: 'stale' });
   const element = { classList: { add: vi.fn(), remove: vi.fn() }, focus: vi.fn() };
   const handleInclineAuthoringResult = vi.fn();
   const handleInclineActionResult = vi.fn();
-  const provided = { state, handleInclineAuthoringResult, handleInclineActionResult, getWorldGridSize: () => 41,
+  const updateStatus = vi.fn();
+  const provided = { state, updateStatus, handleInclineAuthoringResult, handleInclineActionResult, getWorldGridSize: () => 41,
     peerManager: { setListenerPosition: vi.fn() },
     dom: { connectButton: element, disconnectButton: element, focusGridButton: element, canvas: element, instructions: element } };
   const handle = createOnMessageHandler(new Proxy(provided, {
@@ -29,6 +30,8 @@ it('keeps inclines current and routes their authoring replies with the read-only
   state.inclines.set('gone', { ...stairs, id: 'gone' });
   await receive({ type: 'world_restored', items: [], structures: [], ambiances: [], regions: [], inclines: [stairs] });
   expect([...state.inclines.values()]).toEqual([stairs]);
+  await receive({ type: 'climb_refused', message: 'No incline goes up from here.' });
+  expect(updateStatus).toHaveBeenLastCalledWith('No incline goes up from here.');
 
   await receive({ type: 'incline_authoring_result', action: 'inspect', requestId: 'incline-1', ok: true, message: '',
     inclineId: 'stairs', revision: 'r1', ...fixture });

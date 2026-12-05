@@ -1,5 +1,5 @@
 import type { GameMode } from '../state/gameState';
-import { WALKING_LETTERS } from './movement';
+import { CLIMBING_KEYS, WALKING_LETTERS } from './movement';
 import { isContextMenuShortcut, opensActionMenu, type ModeInput } from './commandTypes';
 import { setupGridContextMenu } from './contextMenuController';
 
@@ -178,6 +178,7 @@ export function setupKeyboardInputHandlers(deps: KeyboardControllerDeps): void {
     const isAudioToggle = deps.state.mode === 'normal' && /^Digit[1-4]$/.test(code);
     if (isAudioToggle && event.repeat) return;
     if ((isTypingKey(code) || isAudioToggle) && keysDown.has(code)) return;
+    const freshPress = !event.repeat && !keysDown.has(code);
     keysDown.add(code);
 
     const opensCommandPalette =
@@ -191,8 +192,15 @@ export function setupKeyboardInputHandlers(deps: KeyboardControllerDeps): void {
     }
 
     const walkingAlias = WALKING_LETTERS.has(code);
-    const canWalk = deps.state.mode === 'normal' && !event.shiftKey && !hasShortcutModifier;
+    const startedInNormal = deps.state.mode === 'normal';
+    const canWalk = startedInNormal && !event.shiftKey && !hasShortcutModifier;
     deps.handleModeInput(input);
+    if (CLIMBING_KEYS.has(code)) {
+      // Page keys climb only from a fresh press in normal mode. A page jump held in a menu,
+      // or one that closes the menu, stays in the menu.
+      if (freshPress) deps.state.keysPressed[code] = startedInNormal && deps.state.mode === 'normal';
+      return;
+    }
     deps.state.keysPressed[code] = !walkingAlias || (canWalk && deps.state.mode === 'normal');
   });
 
