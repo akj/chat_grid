@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { GameMode } from '../state/gameState';
 import { createAdminController } from './adminController';
 
@@ -28,7 +28,33 @@ function receiveRoles(controller: ReturnType<typeof createAdminController>, deps
 }
 
 describe('admin controller registered-user list', () => {
+  afterEach(() => { vi.useRealTimers(); });
+
+  it.each([
+    ['list_users', 'List users', 'Loading users...'],
+    ['manage_roles', 'Manage roles', 'Loading roles...'],
+  ])('announces loading for %s only while a matching slow request is still open', (id, label, loading) => {
+    vi.useFakeTimers();
+    const deps = createDeps();
+    const controller = createAdminController(deps);
+    controller.setServerAdminMenuActions([{ id, label }]);
+    controller.openAdminMenu();
+    controller.handleAdminMenuModeInput('Enter', 'Enter');
+    expect(deps.updateStatus).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(499);
+    expect(deps.updateStatus).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(deps.updateStatus).toHaveBeenCalledExactlyOnceWith(loading);
+    controller.openAdminMenu();
+    controller.handleAdminMenuModeInput('Enter', 'Enter');
+    controller.handleAdminMenuModeInput('Escape', 'Escape');
+    deps.updateStatus.mockClear();
+    vi.advanceTimersByTime(500);
+    expect(deps.updateStatus).not.toHaveBeenCalled();
+  });
+
   it('opens the read-only list from the server-authored Shift+Z action', () => {
+    vi.useFakeTimers();
     const deps = createDeps();
     const controller = createAdminController(deps);
     controller.setServerAdminMenuActions([
@@ -66,6 +92,8 @@ describe('admin controller registered-user list', () => {
     });
     expect(deps.state.mode).toBe('adminUserList');
     expect(deps.announceMenuEntry).toHaveBeenLastCalledWith('Users', 'Alpha is here');
+    vi.advanceTimersByTime(500);
+    expect(deps.updateStatus).not.toHaveBeenCalledWith('Loading users...');
 
     controller.handleAdminUserListModeInput('Enter', 'Enter');
     expect(deps.signalingSend).toHaveBeenCalledTimes(1);

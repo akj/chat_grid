@@ -195,6 +195,7 @@ Opening the normal grid command list requests current rows from the server. The 
 ## Administration
 
 - `Shift+Z`: Open Administration
+- Users, roles and grid settings announce their first row when ready. A loading message is spoken only if the request takes more than half a second.
 - `Space` on root actions: Read tooltip/help for the selected action
 - Menu options are permission-gated and include:
   - edit Grid settings (`server.manage_settings`)
