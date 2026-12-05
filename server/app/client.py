@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass, field
 from typing import Literal
 
@@ -28,6 +29,7 @@ class ClientConnection:
 
     websocket: ServerConnection
     id: str
+    admission_barrier: asyncio.Event | None = field(default=None, repr=False)
     authenticated: bool = False
     revoked: bool = False
     session_replaced: bool = False

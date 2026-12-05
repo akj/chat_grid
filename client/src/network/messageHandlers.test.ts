@@ -80,6 +80,20 @@ function setupRemoteMovement() {
   };
 }
 
+it('leaves gameplay and world state untouched by version preflight', async () => {
+  const { handler, state, peerManager } = setupRemoteMovement();
+  const peers = new Map(state.peers);
+  await handler(incomingMessageSchema.parse({
+    type: 'welcome', preflight: true, id: 'joining', users: [],
+    player: { id: 'joining', nickname: 'Joining', x: 9, y: 8, z: 40, facingDeg: 90, acousticZoneId: 'floor:40' },
+    serverInfo: { instanceId: 'grid', serverVersion: '0.2.5' },
+  }));
+  expect(state.running).toBe(false);
+  expect(state.player.id).toBe('self');
+  expect(state.peers).toEqual(peers);
+  expect(peerManager.setListenerPosition).not.toHaveBeenCalled();
+});
+
 it('uses live grants for direct commands and dismisses an add menu when eligibility changes', async () => {
   const { handler, state, updateStatus } = setupRemoteMovement();
   const run = vi.fn();

@@ -10,7 +10,7 @@ from app.platform_service import PlatformError, PlatformService
 from app.models import (
     BroadcastPositionPacket,
     PlatformActionResultPacket,
-    WorldRestoredPacket,
+    WelcomePacket,
 )
 
 
@@ -308,9 +308,9 @@ async def test_platform_deleted_between_welcome_and_activation(world):
     )
     await world.server._handle_message(joining, json.dumps(dict(type="welcome_ready")))
     assert (joining.x, joining.y, joining.z) == (0, 0, 0)
-    refresh = world.transport.last_packet_of_type(joining, WorldRestoredPacket)
+    refresh = world.transport.last_packet_of_type(joining, WelcomePacket)
     assert [platform["id"] for platform in refresh.platforms] == ["ground"]
-    assert world.transport.last_packet_of_type(joining, BroadcastPositionPacket).z == 0
+    assert refresh.player.z == 0
 
 
 @pytest.mark.asyncio

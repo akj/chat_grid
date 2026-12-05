@@ -54,7 +54,7 @@ This is a behavior guide for packet semantics beyond raw schemas.
 - `auth_login`: authenticate with username/password.
 - `auth_resume`: resume prior session via stored session token.
 - `auth_logout`: revoke current session and disconnect.
-- `welcome_ready`: client confirms it accepted `welcome` preflight and is ready to join active roster. If the account was deleted or disabled, the server sends a failed `auth_result` and closes the connection.
+- `welcome_ready`: client confirms it accepted the lightweight `welcome` version preflight (`preflight: true`). The server rechecks the account and sends the complete current `welcome` snapshot (`preflight: false`) atomically with roster admission. It includes current world collections, users, permissions, branding and MOTD. The browser starts gameplay and announces connection only from that final snapshot. Repeated acknowledgments do nothing. If the account was deleted or disabled, the server sends a failed `auth_result` and closes the connection.
 - `livekit_token_request`: request fresh voice credentials with `{ "type": "livekit_token_request" }`. Requires an authenticated, world-ready client. When LiveKit is configured, the server replies only to the requester with `livekit_token`; when it is not configured, it replies with `livekit_unavailable`. Unauthenticated requests receive the normal authentication error, and pre-ready requests are ignored.
 - `admin_roles_list`: request server role list (with user counts + permission sets).
 - `admin_role_create`: create role.
