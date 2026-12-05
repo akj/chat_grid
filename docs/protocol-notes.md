@@ -519,3 +519,8 @@ actor's discovery. Welcome and world restore seed fresh baselines silently.
 Arrival people are filtered by acoustic zone so a cabin and landing remain
 separate. Clients play the existing indicator tones and render these labels,
 without inferring a second discovery from their local geometry.
+
+
+Elevator sound uses `welcome.worldConfig.elevatorAcoustics`, with `soundTransmission: 0.25` and `occlusionLowpassHz: 800` while the cabin is closed. The browser applies the wall barrier gain and cutoff curves as door phases open and close. Each distinct cabin contributes one barrier.
+
+`elevator_position` carries `itemId` and integer `z` for a moving cabin. This transient height drives cabin ambience spatial position and range, including an empty car passing a listener. Welcome and item snapshots include optional `elevatorTravelZ` for a car in transit, so a joining client starts at the current height. Arrival uses the normal item upsert to clear it. Riders and carried items retain the existing authoritative progressive position updates. Intermediate heights are excluded from saved item state and checkpoints.

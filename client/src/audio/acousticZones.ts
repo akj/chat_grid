@@ -1,5 +1,6 @@
 import { type WorldItem } from '../state/gameState';
 import { resolveWorldItemSourcePosition } from './worldItemPosition';
+import { acousticBarrierMix, OPEN_AIR_LOWPASS_HZ, type AcousticMix } from './acoustics';
 
 type Phase = NonNullable<WorldItem['elevatorAcousticPhase']>;
 type Transition = { phase: Phase; receivedAtMs: number };
@@ -32,6 +33,12 @@ function parseElevatorZone(zoneId: string): string | null {
 
 /** Tracks local door progress and resolves transmission between acoustic zones. */
 export class AcousticZoneRuntime {
+  private cabinBarrier = { soundTransmission: 0, occlusionLowpassHz: OPEN_AIR_LOWPASS_HZ };
+
+  setCabinBarrier(barrier: { soundTransmission: number; occlusionLowpassHz: number }): void {
+    this.cabinBarrier = barrier;
+  }
+
   private readonly transitions = new Map<string, Transition>();
 
   sync(items: Iterable<WorldItem>, nowMs = performance.now()): void {
@@ -61,40 +68,27 @@ export class AcousticZoneRuntime {
     return 0;
   }
 
-  transmission(
-    listenerZoneId: string,
-    sourceZoneId: string,
-    items: Map<string, WorldItem>,
-    nowMs = performance.now(),
-  ): number {
-    if (listenerZoneId === sourceZoneId) return 1;
-    return this.zoneGain(listenerZoneId, items, nowMs) * this.zoneGain(sourceZoneId, items, nowMs);
+  mix(listenerZoneId: string, sourceZoneId: string, items: Map<string, WorldItem>, nowMs = performance.now()): AcousticMix {
+    if (listenerZoneId === sourceZoneId) return { gain: 1, lowpassHz: OPEN_AIR_LOWPASS_HZ };
+    const listener = this.zoneMix(listenerZoneId, items, nowMs);
+    const source = this.zoneMix(sourceZoneId, items, nowMs);
+    return { gain: listener.gain * source.gain, lowpassHz: Math.min(listener.lowpassHz, source.lowpassHz) };
   }
 
-  private zoneGain(zoneId: string, items: Map<string, WorldItem>, nowMs: number): number {
-    if (zoneId.startsWith('floor:')) return 1;
+  private zoneMix(zoneId: string, items: Map<string, WorldItem>, nowMs: number): AcousticMix {
+    if (zoneId.startsWith('floor:')) return { gain: 1, lowpassHz: OPEN_AIR_LOWPASS_HZ };
     const item = this.cabin(zoneId, items);
-    return item ? this.doorTransmission(item, nowMs) : 0;
+    return item ? acousticBarrierMix(this.cabinBarrier.soundTransmission, this.cabinBarrier.occlusionLowpassHz, 1 - this.doorTransmission(item, nowMs))
+      : { gain: 0, lowpassHz: OPEN_AIR_LOWPASS_HZ };
   }
 
-  /** Admit one-shots as doors begin opening, even when the initial gain is zero. */
+  /** Keep known cabins connected so distance can reveal sound while they pass a landing. */
   canTransmit(listenerZoneId: string, sourceZoneId: string, items: Map<string, WorldItem>): boolean {
-    return listenerZoneId === sourceZoneId
-      || (this.zoneConnects(listenerZoneId, items, false) && this.zoneConnects(sourceZoneId, items, false));
+    return listenerZoneId === sourceZoneId || (this.zoneConnects(listenerZoneId, items) && this.zoneConnects(sourceZoneId, items));
   }
 
-  /** Preload sources near a parked car so opening the doors can reveal them immediately. */
-  couldConnect(listenerZoneId: string, sourceZoneId: string, items: Map<string, WorldItem>): boolean {
-    return listenerZoneId === sourceZoneId
-      || (this.zoneConnects(listenerZoneId, items, true) && this.zoneConnects(sourceZoneId, items, true));
-  }
-
-  private zoneConnects(zoneId: string, items: Map<string, WorldItem>, preload: boolean): boolean {
-    if (zoneId.startsWith('floor:')) return true;
-    const cabin = this.cabin(zoneId, items);
-    if (!cabin) return false;
-    const state = String(cabin.params.state ?? 'idle');
-    return preload ? state !== 'moving' : ['opening', 'arriving', 'door_open', 'closing'].includes(state);
+  private zoneConnects(zoneId: string, items: Map<string, WorldItem>): boolean {
+    return zoneId.startsWith('floor:') || this.cabin(zoneId, items) !== undefined;
   }
 
   private cabin(zoneId: string, items: Map<string, WorldItem>): WorldItem | undefined {

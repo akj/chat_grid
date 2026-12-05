@@ -3,6 +3,7 @@ import type { AudioEngine, SpatialAudioPosition } from './audioEngine';
 import {
   AmbianceRuntime,
   getAmbianceNearestPoint,
+  isAmbianceOnListenerFloor,
   resolveAmbianceSpatialResolution,
 } from './ambianceRuntime';
 import type { AmbianceRegion } from '../state/gameState';
@@ -138,6 +139,21 @@ function makeAudio(context: FakeAudioContext): AudioEngine {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('ambiance rectangle geometry', () => {
+  it('lets cabin listeners approach a region vertically within its fade distance', () => {
+    const water = region();
+    for (const z of [-2, 2]) {
+      const rider = listener({ z, acousticZoneId: 'elevator:car' });
+      expect(isAmbianceOnListenerFloor(water, rider)).toBe(true);
+      const resolved = resolveAmbianceSpatialResolution(water, rider)!;
+      expect(resolved.inside).toBe(false);
+      expect(resolved.distance).toBe(2);
+      expect(resolved.falloff).toBe(0.25);
+      expect(resolved.source.z).toBe(0);
+      expect(isAmbianceOnListenerFloor(water, listener({ z, acousticZoneId: 'floor:2' }))).toBe(false);
+    }
+    expect(resolveAmbianceSpatialResolution(water, listener({ z: 5, acousticZoneId: 'elevator:car' }))!.falloff).toBe(0);
+  });
+
   it('treats every inclusive edge cell as inside and centered', () => {
     const item = region();
     const resolved = resolveAmbianceSpatialResolution(item, listener({ x: 4, y: 2 }))!;

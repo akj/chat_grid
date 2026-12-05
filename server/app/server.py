@@ -1719,6 +1719,10 @@ class SignalingServer:
                 "chatDeliveryPolicy": CHAT_DELIVERY_POLICY,
                 "movementTickMs": self.movement_tick_ms,
                 "hearingRadius": self.hearing_radius,
+                "elevatorAcoustics": {
+                    "soundTransmission": 0.25,
+                    "occlusionLowpassHz": 800,
+                },
                 "movementMaxStepsPerTick": self.movement_max_steps_per_tick,
                 "floors": [
                     platform.model_dump(include={"id", "name", "z"})

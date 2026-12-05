@@ -1,3 +1,4 @@
+import { acousticBarrierMix } from '../audio/acoustics';
 import type { WallStructure } from './gameState';
 
 export type WallEdgeIndex = ReadonlyMap<string, WallStructure>;
@@ -85,14 +86,10 @@ export function wallAcousticMixBetween(
 
   const applyWall = (target: WallAcousticMix, wall: WallStructure | null, strength = 1): void => {
     if (!wall) return;
-    const clampedStrength = Math.max(0, Math.min(1, strength));
-    const wallTransmission = Math.max(0, Math.min(1, wall.soundTransmission));
-    target.gain *= 1 - clampedStrength * (1 - wallTransmission);
     const cutoff = Number.isFinite(wall.occlusionLowpassHz) ? wall.occlusionLowpassHz : OPEN_AIR_LOWPASS_HZ;
-    const clampedCutoff = Math.max(20, Math.min(OPEN_AIR_LOWPASS_HZ, cutoff));
-    const effectiveCutoff = OPEN_AIR_LOWPASS_HZ
-      * ((clampedCutoff / OPEN_AIR_LOWPASS_HZ) ** clampedStrength);
-    target.lowpassHz = Math.min(target.lowpassHz, effectiveCutoff);
+    const barrier = acousticBarrierMix(wall.soundTransmission, cutoff, strength);
+    target.gain *= barrier.gain;
+    target.lowpassHz = Math.min(target.lowpassHz, barrier.lowpassHz);
   };
 
   const cornerSideMix = (

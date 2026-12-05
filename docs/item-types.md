@@ -301,7 +301,7 @@ The server projects the destination selector from the current car state. The bro
 - At least one configured stop must have platform support at the shaft X/Y so people can board. Other stops may open into air. Platform edits preserve that boardable stop.
 - Stops can be changed while the car is idle, empty and has no pending calls. Omitting its old parked elevation parks the car closed at the nearest new stop.
 - Moving and occupied elevators cannot be deleted.
-- Riders and their carried items move together while traveling or exiting. Cabin audio stays isolated during travel and connects to landing audio through the door transmission ramp.
+- Riders and their carried items move together while traveling or exiting. Closed cabins transmit 25 percent of outside sound through an 800 Hz low-pass cutoff. Doors blend to full transmission as they open. Voices, item sounds, cabin ambience and nearby floor ambiances follow three-dimensional range as the car approaches or passes. Audio between separate closed cars crosses both cabins barriers.
 - Restart clears transient trips, queues and door timers and parks the car closed at its last completed stop. Forced player recovery uses a supported landing below that location or the world fallback.
 
 ### Validation
