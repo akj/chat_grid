@@ -46,13 +46,11 @@ export function shouldPlayElevatorAmbience(
 ): boolean {
   if (item.type !== 'elevator') return false;
   if (occupiedElevatorId === item.id) return true;
-  const state = String(item.params.state ?? 'idle');
-  if (!['opening', 'arriving', 'door_open', 'closing'].includes(state)) return false;
-  return Math.hypot(item.x - listenerPosition.x, item.y - listenerPosition.y, Number(item.params.currentZ) - listenerPosition.z)
+  return Math.hypot(item.x - listenerPosition.x, item.y - listenerPosition.y, (item.elevatorTravelZ ?? Number(item.params.currentZ)) - listenerPosition.z)
     <= Math.max(1, range || hearingRadius) + SUBSCRIBE_PRELOAD_SQUARES;
 }
 
-/** Plays the built-in elevator cabin ambience for riders and open nearby cars. */
+/** Plays the built-in elevator cabin ambience for riders and nearby moving or parked cars. */
 export class ElevatorAudioRuntime {
   private readonly outputs = new Map<string, ElevatorOutput>();
   private layerEnabled = true;
@@ -193,7 +191,7 @@ export class ElevatorAudioRuntime {
         continue;
       }
       const inside = occupiedElevatorId === item.id;
-      const currentZ = Number(item.params.currentZ);
+      const currentZ = (item.elevatorTravelZ ?? Number(item.params.currentZ));
       const spatialConfig = this.getSpatialConfig(item);
       const mix = inside
         ? resolveSpatialMix({

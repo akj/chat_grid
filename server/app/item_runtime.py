@@ -1899,6 +1899,7 @@ class ItemRuntime:
         return item.model_copy(
             update={
                 "display": display,
+                "elevatorTravelZ": self.elevator.travel_position(item),
                 "elevatorAcousticPhase": self.elevator.acoustic_phase(item)
                 if item.type == "elevator"
                 else None,

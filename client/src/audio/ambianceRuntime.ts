@@ -79,8 +79,9 @@ export function resolveAmbianceSpatialResolution(
   const inside = listener.x >= bounds.minX
     && listener.x <= bounds.maxX
     && listener.y >= bounds.minY
-    && listener.y <= bounds.maxY;
-  const distance = Math.hypot(nearest.x - listener.x, nearest.y - listener.y);
+    && listener.y <= bounds.maxY
+    && listener.z === region.floorZ;
+  const distance = Math.hypot(nearest.x - listener.x, nearest.y - listener.y, region.floorZ - listener.z);
   const fadeDistance = clampNumber(region.fadeDistance, 0, 100, DEFAULT_FADE_DISTANCE);
   const falloff = inside
     ? 1
@@ -103,9 +104,9 @@ export function resolveAmbianceSpatialResolution(
   };
 }
 
-/** Returns whether an ambience is on the listener's physical floor. */
+/** Cabin listeners approach regions vertically; outdoor listeners stay on their floor. */
 export function isAmbianceOnListenerFloor(region: AmbianceRegion, listener: SpatialAudioPosition): boolean {
-  return Number.isFinite(region.floorZ) && region.floorZ === listener.z;
+  return Number.isFinite(region.floorZ) && (region.floorZ === listener.z || listener.acousticZoneId.startsWith('elevator:'));
 }
 
 type SharedMediaSource = {
@@ -392,7 +393,7 @@ export class AmbianceRuntime {
       ? resolveSpatialMix({
           dx: resolution.source.x - listener.x,
           dy: resolution.source.y - listener.y,
-          dz: 0,
+          dz: resolution.source.z - listener.z,
           range,
         })
       : null;

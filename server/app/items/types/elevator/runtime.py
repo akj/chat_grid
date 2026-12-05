@@ -21,6 +21,7 @@ from ....client import ClientConnection
 from ....delivery import Delivery
 from ....models import (
     ElevatorAcousticPhase,
+    ElevatorPositionPacket,
     ElevatorPassengerPacket,
     ItemElevatorStatusPacket,
     ItemUseSoundPacket,
@@ -68,6 +69,7 @@ class ElevatorRuntime:
         self.callbacks = callbacks
         self.delivery = callbacks.delivery
         self._tasks: dict[str, asyncio.Task[None]] = {}
+        self._travel_positions: dict[str, int] = {}
         self._phases: dict[
             str, tuple[Literal["opening", "arriving", "closing"], int, float]
         ] = {}
@@ -392,6 +394,7 @@ class ElevatorRuntime:
             LOGGER.exception("elevator cycle failed item_id=%s", item_id)
             await self._return_to_idle(item_id)
         finally:
+            self._travel_positions.pop(item_id, None)
             current = self._tasks.get(item_id)
             if current is asyncio.current_task():
                 self._tasks.pop(item_id, None)
@@ -401,6 +404,7 @@ class ElevatorRuntime:
     ) -> None:
         """Publish progressive rider heights over the elevator travel interval."""
 
+        self._travel_positions[item.id] = origin_z
         distance = destination_z - origin_z
         try:
             speed = float(item.params.get("speed", ELEVATOR_SPEED))
@@ -431,6 +435,14 @@ class ElevatorRuntime:
                 continue
             last_z = travel_z
             await self._broadcast_travel_position(item, travel_z)
+
+    def travel_position(self, item: WorldItem) -> int | None:
+        """Sample a moving cabin for a joining listener without persisting travel height."""
+        return (
+            self._travel_positions.get(item.id)
+            if item.params.get("state") == "moving"
+            else None
+        )
 
     def acoustic_phase(self, item: WorldItem) -> ElevatorAcousticPhase | None:
         """Sample the live door phase for upserts, late joins and reconnects."""
@@ -594,6 +606,10 @@ class ElevatorRuntime:
     async def _broadcast_travel_position(self, item: WorldItem, travel_z: int) -> None:
         """Move riders to one intermediate elevator height."""
 
+        self._travel_positions[item.id] = travel_z
+        await self.delivery.broadcast(
+            ElevatorPositionPacket(itemId=item.id, z=travel_z)
+        )
         for rider in tuple(self.callbacks.iter_clients()):
             if rider.elevator_id != item.id:
                 continue

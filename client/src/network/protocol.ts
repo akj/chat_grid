@@ -70,6 +70,7 @@ export const itemSchema = z.object({
   carrierId: z.string().nullable().optional(),
   display: z.record(z.string(), z.string()).optional(),
   elevatorControls: z.object({ title: z.string(), autoOpen: z.boolean(), options: z.array(actionMetadataSchema) }).nullish(),
+  elevatorTravelZ: z.number().int().optional(),
   elevatorAcousticPhase: z.object({
     id: z.number().int(), state: z.enum(['opening', 'arriving', 'closing']),
     elapsedMs: z.number().int().nonnegative(), durationMs: z.number().positive(),
@@ -247,6 +248,7 @@ export const welcomeMessageSchema = z.object({
   worldConfig: z
     .object({
       hearingRadius: z.number().positive().optional(),
+      elevatorAcoustics: z.object({ soundTransmission: z.number().min(0).max(1), occlusionLowpassHz: z.number().min(20).max(20000) }).optional(),
       gridSize: z.number().int().positive(),
       textPolicy: z.object({
         nicknameMaxLength: z.number().int().positive(),
@@ -647,6 +649,8 @@ export const elevatorPassengerSchema = z.object({
   itemId: z.string(), playerId: z.string(), event: z.enum(['entered', 'left']), message: z.string(),
 });
 
+export const elevatorPositionSchema = z.object({ type: z.literal('elevator_position'), itemId: z.string(), z: z.number().int() });
+
 export const itemElevatorStatusSchema = z.object({
   type: z.literal('item_elevator_status'),
   itemId: z.string(),
@@ -921,6 +925,7 @@ export const incomingMessageSchema = z.discriminatedUnion('type', [
   itemPianoNoteSchema,
   itemPianoStatusSchema,
   itemElevatorStatusSchema,
+  elevatorPositionSchema,
   elevatorPassengerSchema,
   authPermissionsSchema,
   adminRolesListSchema,
