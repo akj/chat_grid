@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
 
 from .builder_catalog import builder_menu
 from .door_actions import available_actions as door_actions
-from .item_geometry import nearest_item_cell
+from .item_geometry import list_item_point, nearest_item_cell
 from .item_targets import nearby_items
 from .models import (
     LIVEKIT_UNAVAILABLE_MESSAGE,
@@ -132,6 +132,10 @@ def project(
             for item in items
         ),
         "userCount": bool(peers),
+        "listedItemCount": any(
+            list_item_point(item, actor.x, actor.y, actor.z) is not None
+            for item in items
+        ),
         "nearestUserCount": any(peer.z == actor.z for peer in peers),
         "hasCarriedItem": "drop" in near_actions,
         "squareItemCount": "pickup" in near_actions,

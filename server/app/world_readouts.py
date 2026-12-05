@@ -10,7 +10,7 @@ from .movement import COMPASS_NAMES
 from .client import ClientConnection
 from .door_actions import available_actions
 from .item_catalog import ITEM_TYPE_LABELS
-from .item_geometry import nearest_item_point
+from .item_geometry import list_item_point
 from .item_targets import nearby_items
 from .models import (
     BroadcastPositionPacket,
@@ -138,11 +138,7 @@ def readout(
     elif packet.kind == "items":
         candidates = []
         for item in server.items.values():
-            point = (
-                None
-                if item.carrierId
-                else nearest_item_point(item, actor.x, actor.y, actor.z)
-            )
+            point = list_item_point(item, actor.x, actor.y, actor.z)
             if point:
                 candidates.append((item, point))
         candidates.sort(

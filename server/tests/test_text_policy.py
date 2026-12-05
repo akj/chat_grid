@@ -80,9 +80,16 @@ async def test_saved_names_are_unique_and_persisted_before_welcome(
     world.join("\u00c9")
     auth = world.server.auth_service
     session = auth.register("identity_user", "password99")
-    client = world.join(stored, user_id=session.user.id, username="identity_user")
+    client = world.connect(
+        stored, authenticated=True, user_id=session.user.id, username="identity_user"
+    )
     await world.server._send_authenticated_welcome(client)
+    preflight = world.transport.last_packet_of_type(client, WelcomePacket)
+    assert preflight.preflight and preflight.player.nickname == expected
+    assert preflight.worldConfig is None
+    await world.server._handle_message(client, json.dumps({"type": "welcome_ready"}))
     packet = world.transport.last_packet_of_type(client, WelcomePacket)
+    assert not packet.preflight
     assert packet.player.nickname == expected
     assert packet.worldConfig["textPolicy"] == TEXT_POLICY
     assert packet.worldConfig["chatDeliveryPolicy"] == CHAT_DELIVERY_POLICY

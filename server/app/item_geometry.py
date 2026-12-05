@@ -61,10 +61,12 @@ def nearest_item_cell(
     )
 
 
-def nearest_item_point(
+def list_item_point(
     item: WorldItem, x: int, y: int, z: int
 ) -> tuple[int, int, int] | None:
-    """Find the nearest occupied point across the item's elevations without a cell scan."""
+    """Return the nearest occupied point for the item list and its command offer."""
+    if item.carrierId:
+        return None
     if item.type == "elevator":
         stops = item.params.get("floorZs", [0, 40])
         if not isinstance(stops, list) or not stops:
