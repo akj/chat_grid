@@ -848,6 +848,7 @@ async def test_locate_and_users_describe_riders_across_elevations(grid):
         "Lower"
     ] == "Lower, 2 squares directly west, downhill, 6, 10, 2, Grand stairs"
     upper.revoked = True
+    grid.builder.revoked = True
     assert grid.commands(lower, "locateNearestUser") == []
 
 
@@ -862,11 +863,11 @@ async def test_people_share_a_place_only_on_the_same_surface(grid):
     assert position(alongside) == (7, 2, 0) and alongside.incline_id is not None
 
     assert (await grid.users(rider))["Below"] == (
-        "Below, directly below, 6, 2, 0, Ground floor"
+        "Below, 0.1 squares below, 6, 2, 0, Ground floor"
     )
     assert (await grid.users(below))[
         "Rider"
-    ] == "Rider, directly above, 6, 2, 0.1, Ramp"
+    ] == "Rider, 0.1 squares above, 6, 2, 0.1, Ramp"
     grid.builder.x, grid.builder.y = 6, 2
     assert (await grid.users(below))["Builder"] == (
         "Builder, here, 6, 2, 0, Ground floor"

@@ -1915,6 +1915,10 @@ class SignalingServer:
                     exclude={"type"}
                 ),
                 "hearingRadius": self.hearing_radius,
+                "elevatorAcoustics": {
+                    "soundTransmission": 0.25,
+                    "occlusionLowpassHz": 800,
+                },
                 "movementMaxStepsPerTick": self.movement_max_steps_per_tick,
                 "floors": [
                     platform.model_dump(include={"id", "name", "z"})
@@ -4188,7 +4192,6 @@ class SignalingServer:
                 packet.kind,
                 self.clients.values(),
                 self.items.values(),
-                self.incline_service,
             )
             if result.target is not None:
                 target = result.target

@@ -16,7 +16,6 @@ import { worldItemAcousticZoneId } from '../audio/acousticZones';
 type MessageHandlerDeps = {
   handleWorldReadout?: (message: Extract<IncomingMessage, { type: 'world_readout_result' }>) => void;
   handleLocationArrival?: (message: Extract<IncomingMessage, { type: 'location_arrival' }>) => void;
-  handleLocate: (message: Extract<IncomingMessage, { type: 'locate_result' }>) => void;
   handleLocalPosition?: (message: Extract<IncomingMessage, { type: 'update_position' }>) => void;
   handleMovementLanding?: (movement: 'walk' | 'travelator') => void;
   handleChatSubmitResult?: (message: Extract<IncomingMessage, { type: 'chat_submit_result' }>) => void;
@@ -26,6 +25,7 @@ type MessageHandlerDeps = {
   setStructurePresets: (presets: StructurePreset[]) => void;
   setAmbianceTypes: (types: AmbianceType[]) => void;
   refreshStructureGeometry: () => void;
+  setElevatorAcoustics?: (barrier: { soundTransmission: number; occlusionLowpassHz: number }) => void;
   setMovementTickMs: (value: number) => void;
   setMovementPolicy?: (policy: MovementPolicy) => void;
   setConnecting: (value: boolean) => void;
@@ -97,7 +97,7 @@ type MessageHandlerDeps = {
   getItemPropertyValue: (item: WorldItem, key: string) => string;
   getItemById: (itemId: string) => WorldItem | undefined;
   shouldAnnounceItemPropertyEcho: (itemId: string) => boolean;
-  playLocateToneAt: (x: number, y: number) => void;
+  playLocateToneAt: (x: number, y: number, z: number) => void;
   resolveIncomingSoundUrl: (url: string) => string;
   handleAuthRequired: (message: Extract<IncomingMessage, { type: 'auth_required' }>) => void;
   handleAuthResult: (message: Extract<IncomingMessage, { type: 'auth_result' }>) => Promise<void>;
@@ -318,6 +318,7 @@ export function createOnMessageHandler(deps: MessageHandlerDeps): (message: Inco
         deps.state.commandAccess = message.uiDefinitions?.commandAccess;
         deps.state.textPolicy = message.worldConfig?.textPolicy;
         setGridHearingRadius(message.worldConfig?.hearingRadius);
+        if (message.worldConfig?.elevatorAcoustics) deps.setElevatorAcoustics?.(message.worldConfig.elevatorAcoustics);
         deps.state.doorActions = message.doorActions ?? [];
         if (message.worldConfig?.gridSize && Number.isInteger(message.worldConfig.gridSize) && message.worldConfig.gridSize > 0) {
           deps.setWorldGridSize(message.worldConfig.gridSize);
@@ -530,7 +531,14 @@ export function createOnMessageHandler(deps: MessageHandlerDeps): (message: Inco
       }
 
       case 'locate_result':
-        deps.handleLocate(message);
+        if (message.target) {
+          const { x, y, z, description } = message.target;
+          deps.playLocateToneAt(x, y, z);
+          deps.updateStatus(description);
+        } else {
+          deps.updateStatus(message.kind === 'item' ? 'No items to locate.' : 'No users to locate.');
+          deps.audioUiCancel();
+        }
         break;
 
       case 'pong': {
@@ -578,6 +586,14 @@ export function createOnMessageHandler(deps: MessageHandlerDeps): (message: Inco
         break;
       }
 
+      case 'elevator_position': {
+        const item = deps.state.items.get(message.itemId);
+        if (item?.type === 'elevator') {
+          item.elevatorTravelZ = message.z;
+          await deps.refreshAudioSubscriptions(true);
+        }
+        break;
+      }
       case 'elevator_passenger':
         deps.pushChatMessage(message.message);
         break;
@@ -620,7 +636,7 @@ export function createOnMessageHandler(deps: MessageHandlerDeps): (message: Inco
             }
             const item = message.itemId ? deps.getItemById(message.itemId) : null;
             if (message.action === 'use' && !item?.useSound && item && item.type !== 'piano') {
-              deps.playLocateToneAt(item.x, item.y);
+              deps.playLocateToneAt(item.x, item.y, item.z);
             }
           } else if (message.action !== 'update') {
             if (text) {

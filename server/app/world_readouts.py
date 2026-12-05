@@ -11,7 +11,7 @@ from .client import ClientConnection
 from .door_actions import available_actions
 from .item_catalog import ITEM_TYPE_LABELS
 from .incline_service import Place
-from .item_geometry import list_item_point
+from .locate import distance_squared, locatable_items, locatable_users
 from .item_targets import nearby_items
 from .models import (
     BroadcastPositionPacket,
@@ -73,24 +73,21 @@ def incline_of(server: SignalingServer, person: ClientConnection) -> Incline | N
 
 
 def relative(actor: Place, target: Place) -> str:
-    """Describe horizontal direction on this elevation using the shared compass.
-
-    "here" is reserved for a shared place. A different surface at the same
-    square and exact height is the "same square"; otherwise a ramp square over
-    a floor square with the same coordinates is directly above it.
-    """
+    """Describe the target's horizontal offset and change in height."""
     same_incline = (
         actor.incline_id is not None and actor.incline_id == target.incline_id
     )
-    if actor.z != target.z and not same_incline:
-        return "different floor"
     dx, dy = target.x - actor.x, target.y - actor.y
+    dz = target.tenths - actor.tenths
+    vertical = ""
+    if dz:
+        height = f"{abs(dz) / 10:.1f}".removesuffix(".0")
+        unit = "square" if abs(dz) == 10 else "squares"
+        vertical = f"{height} {unit} {'above' if dz > 0 else 'below'}"
     if not dx and not dy:
         if target == actor:
             return "here"
-        if target.tenths == actor.tenths:
-            return "same square"
-        return "directly above" if target.tenths > actor.tenths else "directly below"
+        return vertical or "same square"
     if dx == 0:
         direction = "directly north" if dy > 0 else "directly south"
     elif dy == 0:
@@ -100,8 +97,10 @@ def relative(actor: Place, target: Place) -> str:
     octant = math.floor(math.atan2(dx, dy) / (math.pi / 4) + 0.5) % 8
     distance = math.floor(math.hypot(dx, dy) + 0.5)
     direction = direction or COMPASS_NAMES[octant]
-    if same_incline and target.tenths != actor.tenths:
-        direction += ", uphill" if target.tenths > actor.tenths else ", downhill"
+    if dz:
+        if same_incline:
+            vertical = "uphill" if dz > 0 else "downhill"
+        direction += f", {vertical}"
     return f"{distance} {'square' if distance == 1 else 'squares'} {direction}"
 
 
@@ -163,39 +162,24 @@ def readout(
 ) -> WorldReadoutResultPacket:
     """Compute one requested snapshot, never every player's list on each step."""
     result = WorldReadoutResultPacket(requestId=packet.requestId, kind=packet.kind)
-    people = [
-        person
-        for person in server.clients.values()
-        if person.authenticated and person.world_ready and not person.revoked
-    ]
+    people = locatable_users(actor, server.clients.values())
     if packet.kind == "users":
         result.entries = [
             entry(server, actor, "user", person.id, person.x, person.y, person.z)
             for person in sorted(people, key=lambda p: (p.nickname.casefold(), p.id))
-            if person.id != actor.id
         ]
     elif packet.kind == "items":
-        candidates = []
-        for item in server.items.values():
-            point = list_item_point(item, actor.x, actor.y, actor.z)
-            if point:
-                candidates.append((item, point))
-        candidates.sort(
-            key=lambda value: (
-                (actor.x - value[1][0]) ** 2
-                + (actor.y - value[1][1]) ** 2
-                + (actor.z - value[1][2]) ** 2
-            )
+        candidates = sorted(
+            locatable_items(actor, server.items.values()),
+            key=lambda target: distance_squared(actor, target),
         )
         result.entries = [
-            entry(server, actor, "item", item.id, point[0], point[1], point[2])
-            for item, point in candidates
+            entry(server, actor, "item", key, x, y, z) for key, x, y, z in candidates
         ]
     elif packet.kind == "people":
         names = [actor.nickname] + [
             p.nickname
             for p in sorted(people, key=lambda p: (p.nickname.casefold(), p.id))
-            if p.id != actor.id
         ]
         result.text = (
             f"{len(names)} {'user' if len(names) == 1 else 'users'}: "
@@ -308,13 +292,9 @@ def project_arrival(
         features[
             f"door/{target['doorId']}/{target['direction']}/{target['discoveryLabel']}"
         ] = ("door", target["discoveryLabel"])
-    for peer in server.clients.values():
+    for peer in locatable_users(actor, server.clients.values()):
         if (
-            peer.id != actor.id
-            and peer.authenticated
-            and peer.world_ready
-            and not peer.revoked
-            and server.incline_service.place(peer) == here
+            server.incline_service.place(peer) == here
             and client_acoustic_zone_id(peer) == position[3]
         ):
             features[f"user/{peer.id}"] = ("user", peer.nickname)

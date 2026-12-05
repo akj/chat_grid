@@ -159,15 +159,15 @@ def test_microphone_gain_uses_the_servers_grant_and_the_installed_action(world):
     assert project(world.server, actor, request).actions == []
 
 
-def test_item_list_offer_includes_a_remote_elevation_while_locate_stays_local(world):
+def test_item_list_and_locate_offer_include_a_remote_elevation(world):
     actor = world.join("observer", z=0)
     item = world.server.item_service.default_item(actor, "widget")
     item.z = 40
     world.server.item_service.add_item(item)
     available = ids(world, actor)
-    assert "listItems" in available and "locateNearestItem" not in available
+    assert {"listItems", "locateNearestItem"} <= available
     item.carrierId = actor.id
-    assert "listItems" not in ids(world, actor)
+    assert not {"listItems", "locateNearestItem"}.intersection(ids(world, actor))
 
 
 def test_normal_commands_use_the_same_nearby_targets_as_their_shortcuts(world):
@@ -293,7 +293,7 @@ def test_door_keypad_and_user_elevations_use_canonical_targets(make_world):
     assert "secondaryUseItem" in ids(world, actor)
     peer = world.join("upper", z=40)
     available = ids(world, actor)
-    assert "listUsers" in available and "locateNearestUser" not in available
+    assert {"listUsers", "locateNearestUser"} <= available
     peer.z = actor.z
     assert "locateNearestUser" in ids(world, actor)
     car = world.server.item_service.default_item(actor, "elevator")

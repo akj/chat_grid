@@ -39,7 +39,7 @@ type SoundSpec = {
   duration: number;
   type?: OscillatorType;
   gain?: number;
-  sourcePosition?: { x: number; y: number };
+  sourcePosition?: { x: number; y: number; z: number };
   delay?: number;
 };
 
@@ -450,7 +450,7 @@ export class AudioEngine {
     }
   }
 
-  sfxLocate(peer: { x: number; y: number }): void {
+  sfxLocate(peer: { x: number; y: number; z: number }): void {
     this.playSound({ freq: 880, duration: 0.2, type: 'sine', gain: 0.5, sourcePosition: peer });
   }
 
@@ -754,6 +754,7 @@ export class AudioEngine {
       ? resolveSpatialMix({
           dx: spec.sourcePosition.x,
           dy: spec.sourcePosition.y,
+          dz: spec.sourcePosition.z,
           range: hearingRadius,
           baseGain,
         })

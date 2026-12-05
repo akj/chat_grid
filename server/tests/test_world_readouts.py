@@ -81,7 +81,10 @@ async def test_lists_include_users_and_ground_items_on_other_elevations(world):
     assert [
         row.model_dump() for row in (await query(world, actor, "items")).entries
     ] == FIXTURE["crossElevationItems"]
-    assert [row.id for row in (await query(world, actor, "users")).entries] == [peer.id]
+    peer.x += 1
+    assert (await query(world, peer, "users")).entries[0].direction == (
+        "1 square directly west, 40 squares below"
+    )
     lower = world.server.item_service.default_item(actor, "widget")
     lower.x, lower.y = 30, 1
     world.server.item_service.add_item(lower)

@@ -239,10 +239,10 @@
     "id": "locateNearestItem",
     "label": "Locate nearest item",
     "shortcut": "I",
-    "tooltip": "Announce the nearest visible item.",
+    "tooltip": "Announce the nearest unheld item across all elevations.",
     "section": "Items",
     "whenAny": [
-      "visibleItemCount"
+      "listedItemCount"
     ]
   },
   {
@@ -316,10 +316,10 @@
     "id": "locateNearestUser",
     "label": "Locate nearest user",
     "shortcut": "L",
-    "tooltip": "Announce the nearest connected user.",
+    "tooltip": "Announce the nearest connected user across all elevations.",
     "section": "Users",
     "whenAny": [
-      "nearestUserCount"
+      "userCount"
     ]
   },
   {

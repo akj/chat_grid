@@ -39,6 +39,7 @@ function setupRemoteMovement() {
     setPeerNickname: vi.fn(),
   };
   const provided = {
+    refreshAudioSubscriptions: vi.fn(),
     handleLocalPosition,
     handleMovementLanding,
     handleLocationArrival,
@@ -79,6 +80,17 @@ function setupRemoteMovement() {
     peerManager,
   };
 }
+
+it('speaks the located item across elevations using the grid result even without a cached item', async () => {
+  const { deps, updateStatus, audioUiCancel } = setupRemoteMovement();
+  const playLocateToneAt = vi.fn();
+  const handler = createOnMessageHandler({ ...deps, playLocateToneAt, updateStatus, audioUiCancel });
+  const { id, x, y, z, description } = readouts.crossElevationItems[0];
+  await handler(incomingMessageSchema.parse({ type: 'locate_result', kind: 'item', target: { id, x, y, z, description } }));
+  expect(playLocateToneAt).toHaveBeenCalledWith(x, y, z);
+  expect(updateStatus).toHaveBeenCalledWith(description);
+  expect(audioUiCancel).not.toHaveBeenCalled();
+});
 
 it('leaves gameplay and world state untouched by version preflight', async () => {
   const { handler, state, peerManager } = setupRemoteMovement();
@@ -649,4 +661,20 @@ it('reports an unavailable LiveKit service without attempting a room connection'
   expect(updateStatus).toHaveBeenCalledWith('Voice is unavailable on this grid.');
   expect(audioUiCancel).toHaveBeenCalledOnce();
   expect(connectToLiveKit).not.toHaveBeenCalled();
+});
+
+
+it('applies a moving cabin height without boarding an outside listener', async () => {
+  const { handler, state, deps } = setupRemoteMovement();
+  state.elevatorItemId = null;
+  state.items.set('car', {
+    id: 'car', type: 'elevator', title: 'Car', x: 10, y: 10, z: 0,
+    createdBy: 'self', updatedBy: 'self', createdAt: 1, updatedAt: 1, version: 1,
+    capabilities: [], occupiedOffsets: [{ x: 0, y: 0 }], params: { currentZ: 0, state: 'moving' },
+  });
+  await handler(incomingMessageSchema.parse({ type: 'elevator_position', itemId: 'car', z: 38 }));
+  expect(state.items.get('car')!.elevatorTravelZ).toBe(38);
+  expect(state.items.get('car')!.params.currentZ).toBe(0);
+  expect(state.elevatorItemId).toBeNull();
+  expect(deps.refreshAudioSubscriptions).toHaveBeenCalledWith(true);
 });

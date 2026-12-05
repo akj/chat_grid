@@ -40,8 +40,8 @@ For saved platforms and items, you can press adjustment keys again or move to an
 - `Escape`: Press once for disconnect prompt, press again to disconnect
 
 ### Users, Nickname, Chat
-- `L`: Locate nearest user
-- `Shift+L` lists users alphabetically. Press `Enter` to teleport to the selected user's location on any elevation if the destination platform has **Teleportable** turned on. Left/Right adjusts that user's volume.
+- `L`: Locate the nearest connected user by 3-D distance across all elevations
+- `Shift+L` lists users alphabetically and announces their direction and relative height. Press `Enter` to teleport to the selected user's location on any elevation if the destination platform has **Teleportable** turned on. Left/Right adjusts that user's volume.
 - In the user list, press `Applications` or `Shift+F10` to open actions for the selected person. You can also right-click their displayed row or use **Actions** on the touch dock. **Mute voice for me** silences only their incoming voice. Choose **Unmute voice for me** to hear them again at their selected volume. Muted rows announce “voice muted for you.” Signed-in listeners' choices are remembered for this grid and account on this device.
 - `U`: Speak connected users
 - `N`: Edit nickname
@@ -61,8 +61,8 @@ For saved platforms and items, you can press adjustment keys again or move to an
 
 ### Items
 - `H`: What are you holding?
-- `I`: Locate nearest item
-- `Shift+I`: List unheld items on all elevations, nearest occupied point first by three-dimensional distance, and teleport to the selected item with `Enter`. The grid chooses the closest occupied square on a platform with **Teleportable** turned on
+- `I`: Locate the nearest unheld item by 3-D distance across all elevations, including on platforms that disable teleporting
+- `Shift+I`: List unheld items on all elevations, nearest occupied point first by three-dimensional distance. Each entry gives its direction and relative height. Teleport to the selected item with `Enter`. The grid chooses the closest occupied square on a platform with **Teleportable** turned on
 - `Shift+A`: Add item. Browse item types alphabetically or type the first letter of a name. If your role or ownership quota prevents creation, the shortcut announces the grid's reason.
 - `O`: Edit item properties
 - `Shift+O`: Inspect all item properties
@@ -196,6 +196,7 @@ Opening the normal grid command list requests current rows from the server. The 
 ## Administration
 
 - `Shift+Z`: Open Administration
+- Users, roles and grid settings announce their first row when ready. A loading message is spoken only if the request takes more than half a second.
 - `Space` on root actions: Read tooltip/help for the selected action
 - Menu options are permission-gated and include:
   - edit Grid settings (`server.manage_settings`)

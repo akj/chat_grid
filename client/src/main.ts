@@ -364,9 +364,10 @@ function wallAcousticMixTo(sourceX: number, sourceY: number, sourceZ: number) {
 
 function resolveWorldAcousticMix(source: SpatialAudioPosition, listener: SpatialAudioPosition) {
   const wall = wallAcousticMixBetween(state.structures.values(), listener, source, wallEdgeIndex);
+  const zone = acousticZoneRuntime.mix(listener.acousticZoneId, source.acousticZoneId, state.items);
   return {
-    gain: acousticZoneRuntime.transmission(listener.acousticZoneId, source.acousticZoneId, state.items) * wall.gain,
-    lowpassHz: wall.lowpassHz,
+    gain: zone.gain * wall.gain,
+    lowpassHz: Math.min(zone.lowpassHz, wall.lowpassHz),
   };
 }
 
@@ -382,7 +383,7 @@ const radioRuntime = new RadioStationRuntime(
   audio,
   getItemSpatialConfig,
   itemAcousticMix,
-  (item) => acousticZoneRuntime.couldConnect(
+  (item) => acousticZoneRuntime.canTransmit(
     state.player.acousticZoneId,
     worldItemAcousticZoneId(item, state),
     state.items,
@@ -393,7 +394,7 @@ const itemEmitRuntime = new ItemEmitRuntime(
   resolveIncomingSoundUrl,
   getItemSpatialConfig,
   itemAcousticMix,
-  (item) => acousticZoneRuntime.couldConnect(
+  (item) => acousticZoneRuntime.canTransmit(
     state.player.acousticZoneId,
     worldItemAcousticZoneId(item, state),
     state.items,
@@ -405,7 +406,7 @@ const elevatorAudioRuntime = new ElevatorAudioRuntime(
   getItemSpatialConfig,
   () => state.elevatorItemId,
   (item) => resolveWorldAcousticMix({
-    x: item.x, y: item.y, z: Number(item.params.currentZ), acousticZoneId: elevatorAcousticZoneId(item.id),
+    x: item.x, y: item.y, z: item.elevatorTravelZ ?? Number(item.params.currentZ), acousticZoneId: elevatorAcousticZoneId(item.id),
   }, state.player),
 );
 const worldAudio = new WorldAudioRouter(
@@ -587,7 +588,7 @@ const teleportTransition = new TeleportTransitionController({
 /** Synchronizes voice subscriptions with the server-authoritative acoustic zones. */
 function refreshAcousticModel(): void {
   acousticZoneRuntime.sync(state.items.values());
-  peerManager.setSubscriptionResolver((peer) => acousticZoneRuntime.couldConnect(
+  peerManager.setSubscriptionResolver((peer) => acousticZoneRuntime.canTransmit(
     state.player.acousticZoneId,
     peer.acousticZoneId,
     state.items,
@@ -1837,7 +1838,6 @@ async function connectLiveKit(url: string, token: string): Promise<void> {
 }
 
 const onAppMessage = createOnMessageHandler({
-  handleLocate,
   handleMovementLanding: () => {
     travelatorPresentation.observe(audioLayers.world);
     void refreshAudioSubscriptions(true);
@@ -1867,6 +1867,7 @@ const onAppMessage = createOnMessageHandler({
   refreshStructureGeometry: () => {
     wallEdgeIndex = buildWallEdgeIndex(state.structures.values());
   },
+  setElevatorAcoustics: value => acousticZoneRuntime.setCabinBarrier(value),
   setMovementTickMs: (value) => {
     movementTickMs = Math.max(1, value);
   },
@@ -1925,7 +1926,7 @@ const onAppMessage = createOnMessageHandler({
   getItemPropertyValue,
   getItemById: (itemId) => state.items.get(itemId),
   shouldAnnounceItemPropertyEcho: (itemId) => itemPropertyEditor.shouldAnnounceEcho(itemId),
-  playLocateToneAt: (x, y) => audio.sfxLocate({ x: x - state.player.x, y: y - state.player.y }),
+  playLocateToneAt: (x, y, z) => audio.sfxLocate({ x: x - state.player.x, y: y - state.player.y, z: z - state.player.z }),
   resolveIncomingSoundUrl,
   handleAuthRequired,
   handleAuthResult,
@@ -2269,19 +2270,6 @@ function listItemsCommand(): void {
     state.mode = 'listItems';
     announceMenuEntry(`${result.entries.length} ${result.entries.length === 1 ? 'item' : 'items'}`, result.entries[0].description);
   });
-}
-
-function handleLocate(result: Extract<IncomingMessage, { type: 'locate_result' }>): void {
-  const { kind, target } = result;
-  const item = kind === 'item' && target ? state.items.get(target.id) : undefined;
-  const peer = kind === 'user' && target ? state.peers.get(target.id) : undefined;
-  if (!target || (!item && !peer)) {
-    updateStatus(kind === 'item' ? 'No items to locate.' : 'No users to locate.');
-    audio.sfxUiCancel();
-    return;
-  }
-  audio.sfxLocate({ x: target.x - state.player.x, y: target.y - state.player.y });
-  updateStatus(target.description);
 }
 
 /** Sends pickup or drop intent for the selected item using its current server state. */

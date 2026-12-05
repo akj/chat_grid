@@ -7,7 +7,7 @@
     {"id":"peer","presence":"last seen now","label":"Alex","x":2,"y":1,"z":0,"location":"2, 1, 0, Studio, Ground floor","direction":"1 square directly east","carrying":"","description":"Alex, 1 square directly east, 2, 1, 0, Studio, Ground floor"}
   ],
   "crossElevationItems": [
-    {"id":"upper-box","presence":"","label":"Upper cabinet (widget)","x":1,"y":1,"z":40,"location":"1, 1, 40, Second floor","direction":"different floor","carrying":"","description":"Upper cabinet (widget), different floor, 1, 1, 40, Second floor"}
+    {"id":"upper-box","presence":"","label":"Upper cabinet (widget)","x":1,"y":1,"z":40,"location":"1, 1, 40, Second floor","direction":"40 squares above","carrying":"","description":"Upper cabinet (widget), 40 squares above, 1, 1, 40, Second floor"}
   ],
   "arrival": {
     "type":"location_arrival","x":1,"y":1,"z":0,"acousticZoneId":"floor:0",
