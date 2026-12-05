@@ -3,6 +3,7 @@ import { getEditSessionAction } from './editSession';
 import type { IncomingMessage, OutgoingMessage } from '../network/protocol';
 import type { GameMode } from '../state/gameState';
 import { announcePropertyValue, formatPropertyRow } from './propertyControls';
+import { createPendingAnnouncement } from './pendingAnnouncement';
 
 export type AdminMenuAction = {
   id: string;
@@ -78,18 +79,21 @@ export function createAdminController(deps: AdminControllerDeps): {
   let adminDeleteConfirmIndex = 0;
   let pendingList: PendingAdminList = null;
   let listRequestSequence = 0;
+  const loading = createPendingAnnouncement(deps.updateStatus);
 
   function requestRoles(forUser: boolean, mode: GameMode): void {
     const requestId = `admin-list-${++listRequestSequence}`;
     pendingList = { id: requestId, type: 'roles', forUser, mode };
+    loading.start('Loading roles...', () => pendingList?.id === requestId && deps.state.mode === mode);
     deps.signalingSend({ type: 'admin_roles_list', requestId, ...(forUser && { userId: adminSelectedUserId }) });
   }
 
   function requestUsers(action: AdminPendingUserAction, refresh = false): void {
     const requestId = `admin-list-${++listRequestSequence}`;
     pendingList = { id: requestId, type: 'users', action, mode: deps.state.mode, anchor: refresh ? adminUsers[adminUserIndex]?.id : undefined, index: refresh ? adminUserIndex : 0 };
+    const mode = deps.state.mode;
+    loading.start('Loading users...', () => pendingList?.id === requestId && deps.state.mode === mode);
     deps.signalingSend({ type: 'admin_users_list', action: action ?? undefined, requestId });
-    deps.updateStatus('Loading users...');
   }
 
   function mutate(packet: AdminMutation, mode: GameMode = deps.state.mode): void {
@@ -99,6 +103,7 @@ export function createAdminController(deps: AdminControllerDeps): {
   }
 
   function resetPendingLists(): void {
+    loading.cancel();
     mutations.clear();
     selectedRoot = '';
     pendingList = null;
@@ -145,6 +150,7 @@ export function createAdminController(deps: AdminControllerDeps): {
   function handleAdminRolesList(message: Extract<IncomingMessage, { type: 'admin_roles_list' }>): void {
     if (!pendingList || pendingList.type !== 'roles' || message.requestId !== pendingList.id || deps.state.mode !== pendingList.mode) return;
     const forUser = pendingList.forUser;
+    loading.cancel();
     pendingList = null;
     adminRoles = message.roles;
     adminRoleActions = message.roleActions;
@@ -183,6 +189,7 @@ export function createAdminController(deps: AdminControllerDeps): {
     if (!pendingList || pendingList.type !== 'users' || message.requestId !== pendingList.id || deps.state.mode !== pendingList.mode) return;
     adminPendingUserAction = pendingList.action;
     adminUserIndex = restoreMenuRowIndex(message.users, pendingList.anchor, pendingList.index);
+    loading.cancel();
     pendingList = null;
     adminUsers = message.users;
     if (adminUsers.length === 0) {
@@ -199,6 +206,7 @@ export function createAdminController(deps: AdminControllerDeps): {
   function handleAdminActionResult(message: Extract<IncomingMessage, { type: 'admin_action_result' }>): void {
     if (message.requestId && pendingList?.id === message.requestId) {
       if (!pendingList || pendingList.id !== message.requestId || deps.state.mode !== pendingList.mode) return;
+      loading.cancel();
       pendingList = null;
       adminPendingUserAction = null;
       deps.updateStatus(message.message);
@@ -269,7 +277,6 @@ export function createAdminController(deps: AdminControllerDeps): {
       }
       if (selected.id === 'manage_roles') {
         requestRoles(false, deps.state.mode);
-        deps.updateStatus('Loading roles...');
         return;
       }
       if (selected.id === 'change_user_role') {
