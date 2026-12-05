@@ -212,6 +212,7 @@ export type ChatDeliveryPolicy = z.infer<typeof chatDeliveryPolicySchema>;
 
 export const welcomeMessageSchema = z.object({
   type: z.literal('welcome'),
+  preflight: z.boolean().optional(),
   doorActions: z.array(doorActionTargetSchema).optional(),
   id: z.string(),
   player: z.object({

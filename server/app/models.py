@@ -1025,7 +1025,10 @@ class RemoteUser(BaseModel):
 
 
 class WelcomePacket(BasePacket):
+    """Version preflight or the final complete snapshot at world admission."""
+
     type: Literal["welcome"]
+    preflight: bool = False
     doorActions: list[dict] | None = None
     id: str
     player: RemoteUser

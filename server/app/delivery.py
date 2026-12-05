@@ -125,6 +125,7 @@ class Delivery:
 
         self.transport = transport
         self.roster = roster
+        self.pending_admissions: dict[ServerConnection, ClientConnection] = {}
         self._projections: dict[
             type,
             list[
@@ -153,17 +154,48 @@ class Delivery:
     async def try_send(self, client: ClientConnection, packet: object) -> bool:
         """Report whether a targeted packet's socket write completed."""
 
+        barrier = client.admission_barrier
+        if barrier is not None:
+            await barrier.wait()
+            if not client.world_ready and not isinstance(packet, SessionReplacedPacket):
+                return False
         if client.session_replaced and not isinstance(packet, SessionReplacedPacket):
             return False
         delivered = await self.transport.deliver(client, packet)
         if delivered:
-            for projector in tuple(self._projections.get(type(packet), ())):
-                projected = projector(client, packet)
-                if inspect.isawaitable(projected):
-                    projected = await projected
-                if projected is not None and not client.session_replaced:
-                    await self.transport.deliver(client, projected)
+            await self._project(client, packet)
         return delivered
+
+    async def admit(self, client: ClientConnection, packet: object) -> bool:
+        """Write the reserved first snapshot before releasing this recipient's updates.
+
+        Only the raw write holds the admission barrier. Projections can send
+        further packets through ordinary delivery after that barrier is released.
+        """
+        barrier = client.admission_barrier
+        if barrier is None:
+            raise RuntimeError("Reserve admission before delivering its snapshot.")
+        delivered = False
+        try:
+            delivered = await self.transport.deliver(client, packet)
+        finally:
+            client.world_ready = delivered and not client.revoked
+            if client.world_ready:
+                self.roster[client.websocket] = client
+            self.pending_admissions.pop(client.websocket, None)
+            client.admission_barrier = None
+            barrier.set()
+        if delivered and client.world_ready:
+            await self._project(client, packet)
+        return delivered and client.world_ready
+
+    async def _project(self, client: ClientConnection, packet: object) -> None:
+        for projector in tuple(self._projections.get(type(packet), ())):
+            projected = projector(client, packet)
+            if inspect.isawaitable(projected):
+                projected = await projected
+            if projected is not None and not client.session_replaced:
+                await self.transport.deliver(client, projected)
 
     async def broadcast(
         self, packet: object, exclude: ClientConnection | None = None
@@ -171,7 +203,9 @@ class Delivery:
         """Deliver concurrently to roster clients except the excluded object."""
 
         recipients = [
-            client for client in self.roster.values() if client is not exclude
+            client
+            for client in (*self.roster.values(), *self.pending_admissions.values())
+            if client is not exclude
         ]
         if not recipients:
             return

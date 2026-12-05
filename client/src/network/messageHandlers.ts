@@ -291,6 +291,7 @@ export function createOnMessageHandler(deps: MessageHandlerDeps): (message: Inco
         break;
 
       case 'welcome':
+        if (message.preflight) break;
         deps.state.facingLabels = message.uiDefinitions?.facingLabels;
         deps.state.commandAccess = message.uiDefinitions?.commandAccess;
         deps.state.textPolicy = message.worldConfig?.textPolicy;
