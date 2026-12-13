@@ -13,6 +13,7 @@ These commands work in PowerShell and bash.
 | Server | `cd server && uv run --extra dev pytest` | Server CI |
 | One server file | `cd server && uv run --extra dev pytest tests/test_grid_settings.py` | |
 | Browser and voice | `cd client && npm run test:browser` (setup in `client/README.md`) | Client CI |
+| [Listening Lab](listening-lab.md) | `cd client && npm run listen` | Browser workflow only |
 | Compose install | `uv run --directory server --no-dev python ../deploy/tests/test_compose.py` | Docker CI |
 
 The full server suite takes about four minutes and keeps a CPU core busy. For day-to-day work, run the files you touched and let CI run the rest.

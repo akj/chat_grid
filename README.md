@@ -61,6 +61,7 @@ Summary:
 ## Documentation
 
 - Controls/keymap: `docs/controls.md`
+- [Listening Lab](docs/listening-lab.md) for playing and reviewing audio tests
 - Audio architecture and layers: `docs/audio-architecture.md`
 - Item behavior by type: `docs/item-types.md`
 - Runtime lifecycle flow: `docs/runtime-flow.md`
