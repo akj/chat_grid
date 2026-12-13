@@ -41,8 +41,11 @@ async def run_lab(server: SignalingServer) -> None:
     grid = asyncio.create_task(server.start())
 
     def watch_parent() -> None:
-        os.read(0, 1)
-        loop.call_soon_threadsafe(grid.cancel)
+        with suppress(OSError):
+            os.read(0, 1)
+        # Ctrl+C can close the event loop while the parent's pipe is closing.
+        with suppress(RuntimeError):
+            loop.call_soon_threadsafe(grid.cancel)
 
     Thread(target=watch_parent, daemon=True).start()
     with suppress(asyncio.CancelledError):

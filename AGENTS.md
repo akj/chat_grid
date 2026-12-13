@@ -37,7 +37,7 @@ Commands, coverage and the latest audit are in [docs/testing.md](docs/testing.md
 - Prefer real cooperating components when they are cheap. Fake the network, clocks, timers, audio devices and other nondeterministic edges.
 - Before relying on a new test, break the code it guards on purpose and confirm the test fails with a useful message.
 - Human listening (dev-only): reserve audible checks for explicitly requested listening sessions, and do not block CI or ordinary work on human listening. When cooperating through the Chat Grid Listening Lab ([docs/listening-lab.md](docs/listening-lab.md)), share the printed local URL with what to listen for, then read the recorded result and notes for the current run from its printed results location.
-- Each worktree keeps its own Listening Lab run identity while writing to a shared private log outside individual worktrees. You can supply a one-off listening test when useful and promote reusable tests into tracked scenarios; keep automated evidence distinct from human listening results.
+- Each Listening Lab launch gets a fresh run ID even within one worktree, while linked Git worktrees share a private log outside their working directories. You can supply a one-off listening test when useful and promote reusable tests into tracked scenarios; keep automated evidence distinct from human listening results.
 
 ## Coding Style & Naming Conventions
 - TypeScript: strict typing, `camelCase`, small focused modules.

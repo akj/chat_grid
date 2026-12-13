@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { appendFile, readFile } from 'node:fs/promises';
-import { observeEmitterMedia, position, trackAudio, watch } from './grid';
+import { observeEmitterMedia, position, watch } from './grid';
 import { startLab } from '../listening/server';
 
 // The Lab opens the grid in a fresh tab. Keep the browser's default autoplay policy.
@@ -12,18 +12,28 @@ test('a listening verdict, its measurement and its notes belong to the reviewed 
   try {
     // Exercise both replays with Firefox's offline audio API surface.
     await page.addInitScript(() => { Reflect.deleteProperty(OfflineAudioContext.prototype, 'suspend'); });
-    const playing = await trackAudio(page);
     await page.goto(lab.url);
     await page.getByRole('link', { name: 'Footsteps crossing in front of you' }).press('Enter');
     const play = page.getByRole('button', { name: 'Play from start' });
     await expect(play).toBeVisible();
     await expect(page.locator('[aria-live="polite"]')).toContainText('Audio ready. Automatic check');
+    // Observe each playback separately so ignoring a second Play cannot look like a restart.
+    const sources = await page.evaluateHandle(() => {
+      const states: string[] = [];
+      const start = AudioBufferSourceNode.prototype.start;
+      AudioBufferSourceNode.prototype.start = function (...args) {
+        start.apply(this, args);
+        const index = states.push('playing') - 1;
+        this.addEventListener('ended', () => { states[index] = 'ended'; });
+      };
+      return states;
+    });
     await play.press('Enter');
-    await expect.poll(playing).toBe(1);
+    await expect.poll(() => sources.jsonValue()).toEqual(['playing']);
     await play.press('Enter');
-    await expect.poll(playing, { timeout: 1500 }).toBe(1);
+    await expect.poll(() => sources.jsonValue(), { timeout: 1500 }).toEqual(['ended', 'playing']);
     await page.getByRole('button', { name: 'Stop', exact: true }).press('Space');
-    await expect.poll(playing, { timeout: 1500 }).toBe(0);
+    await expect.poll(() => sources.jsonValue(), { timeout: 1500 }).toEqual(['ended', 'ended']);
     await page.getByRole('radio', { name: 'Fail' }).check();
     await page.getByRole('textbox', { name: /Notes/ }).fill('A click at the center.\n<again>');
     await page.getByRole('button', { name: 'Save result' }).press('Enter');
@@ -59,8 +69,13 @@ test('the clock link signs the listener in and puts the grid in keyboard focus',
     await expect(grid.locator('#gameCanvas')).toBeFocused({ timeout: 15_000 });
     await expect(grid.locator('#authUsername')).toHaveValue('tester');
     // Verify the clock before any further gesture, reload or retry after autoplay denial.
-    await expect.poll(async () => (await read(grid)).media.some(item => !item.paused && item.currentTime > 0),
-      { timeout: 3000 }).toBe(true);
+    let start: number | undefined;
+    await expect.poll(async () => {
+      const clocks = (await read(grid)).media.filter(item => !item.paused && item.running);
+      if (clocks.length !== 1) return false;
+      start ??= clocks[0].currentTime;
+      return clocks[0].currentTime !== start;
+    }, { timeout: 3000, message: 'One clock advances in a running audio context on entry' }).toBe(true);
     // Reconnect with the network observer installed before the first packet.
     const app = await watch(grid);
     await grid.reload();

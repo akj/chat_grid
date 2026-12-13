@@ -6,6 +6,7 @@ const params = new URLSearchParams(location.search);
 const runId = params.get('run');
 const endpoint = '/__listening/' + encodeURIComponent(runId ?? '');
 const byId = (id: string) => document.getElementById(id)!;
+const failure = byId('error');
 const history = document.querySelector('ol')!;
 const status = document.querySelector('output')!;
 
@@ -77,6 +78,7 @@ async function prepareReplay(test: Replay) {
     byId('stop').onclick = stop;
     window.addEventListener('pagehide', stop);
     byId('play').onclick = async () => {
+      failure.textContent = '';
       stop();
       try {
         output ??= new AudioContext();
@@ -92,7 +94,7 @@ async function prepareReplay(test: Replay) {
         await output.resume();
       } catch {
         stop();
-        status.textContent = 'Playback failed. Try Play from start again.';
+        failure.textContent = 'Playback failed. Try Play from start again.';
       }
     };
     byId('controls').hidden = false;
@@ -184,6 +186,7 @@ async function load() {
     setupForm(test.id, home, measurement);
     byId('history').querySelector('h2')!.textContent = 'Results for this test';
   } else {
+    if (params.has('test')) failure.textContent = 'This test is unavailable. Choose another test below.';
     showLibrary(run, results, home);
     window.addEventListener('pageshow', event => {
       if (event.persisted) location.reload();
@@ -198,5 +201,5 @@ async function load() {
 
 load().catch(error => {
   byId('build').hidden = true;
-  byId('loadError').textContent = `Could not load tests. ${describe(error)}`;
+  failure.textContent = `Could not load tests. ${describe(error)}`;
 });

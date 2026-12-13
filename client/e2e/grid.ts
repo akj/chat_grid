@@ -103,10 +103,24 @@ export async function trackAudio(page: Page) {
   return () => page.evaluate(() => (window as unknown as { playing(): number }).playing());
 }
 
+type EmitterProbe = {
+  emitterMedia(): {
+    media: Array<{ src: string; currentTime: number; duration: number; paused: boolean; running: boolean }>;
+    seekWrites: number;
+  };
+};
+
 /** Track the clock recording separately from movement and menu sounds. */
 export async function observeEmitterMedia(target: Page | BrowserContext) {
   await target.addInitScript(() => {
     const elements: HTMLAudioElement[] = [];
+    const contexts = new WeakMap<HTMLMediaElement, AudioContext>();
+    const connect = AudioContext.prototype.createMediaElementSource;
+    AudioContext.prototype.createMediaElementSource = function (element) {
+      const source = connect.call(this, element);
+      contexts.set(element, this);
+      return source;
+    };
     let seekWrites = 0;
     const currentTime = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'currentTime')!;
     Object.defineProperty(HTMLMediaElement.prototype, 'currentTime', {
@@ -122,13 +136,14 @@ export async function observeEmitterMedia(target: Page | BrowserContext) {
         return element;
       },
     });
-    (window as unknown as { emitterMedia(): { media: Array<{ src: string; currentTime: number; duration: number; paused: boolean }>; seekWrites: number } }).emitterMedia = () => ({
+    (window as unknown as EmitterProbe).emitterMedia = () => ({
       media: elements.filter(element => element.src.includes('/sounds/clock.ogg')).map(element => ({
         src: element.src, currentTime: element.currentTime, duration: element.duration, paused: element.paused,
+        running: contexts.get(element)?.state === 'running',
       })), seekWrites,
     });
   });
-  return (page: Page) => page.evaluate(() => (window as unknown as { emitterMedia(): { media: Array<{ src: string; currentTime: number; duration: number; paused: boolean }>; seekWrites: number } }).emitterMedia());
+  return (page: Page) => page.evaluate(() => (window as unknown as EmitterProbe).emitterMedia());
 }
 
 export async function trackEmitterMedia(page: Page) {

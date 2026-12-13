@@ -45,7 +45,7 @@ function readLog(file: string) {
 function history(file: string) {
   const rows: Result[] = [];
   for (const [index, line] of readLog(file).split('\n').entries()) {
-    if (!line) continue;
+    if (!line.trim()) continue;
     try {
       rows.push(result.parse(JSON.parse(line)));
     } catch {
@@ -152,7 +152,18 @@ export async function startLab(requested: string[], resultsFile = join(
         if (ctx.originalUrl !== '/?listen=' + run.id) return;
         if (!grid?.running) {
           starting ??= startGrid(origin, gridPort);
-          try { grid = await starting; } finally { starting = undefined; }
+          try {
+            grid = await starting;
+          } catch (error) {
+            console.error(error);
+            return `<!doctype html><html lang="en"><title>Temporary grid unavailable</title>
+              <main><h1>Temporary grid unavailable</h1>
+              <p role="alert">Check that uv is installed and run <code>uv sync --locked --no-dev</code>
+              in the server directory. If the port is busy, restart the Lab. See the terminal for details.
+              Close this tab and open the grid again.</p></main></html>`;
+          } finally {
+            starting = undefined;
+          }
         }
         return [{ tag: 'script', children: grid.loginScript, injectTo: 'body' }];
       },
@@ -164,7 +175,9 @@ export async function startLab(requested: string[], resultsFile = join(
     const ids = new Set<string>();
     for (const test of tests) {
       if (!test) throw new Error('Each local listening test needs a default export.');
-      if (typeof test.id !== 'string' || !/^[a-z][a-z0-9-]*$/.test(test.id) || ids.has(test.id) || !test.title || !test.instructions ||
+      if (typeof test.id !== 'string' || !/^[a-z][a-z0-9-]*$/.test(test.id) || ids.has(test.id) ||
+          typeof test.title !== 'string' || !test.title.trim() ||
+          typeof test.instructions !== 'string' || !test.instructions.trim() ||
           (test.id !== 'clock' && typeof test.render !== 'function')) {
         throw new Error('Invalid or duplicate listening test: ' + test.id);
       }
