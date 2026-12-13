@@ -7,7 +7,7 @@ import { createServer } from 'vite';
 import { z } from 'zod';
 import config from '../vite.config.ts';
 import { loopbackPort, startGrid } from './live.ts';
-import type { Result, Run, scenarios } from './scenarios.ts';
+import type { scenarios } from './scenarios.ts';
 
 const root = resolve(import.meta.dirname, '..');
 function git(...args: string[]) {
@@ -21,13 +21,38 @@ const review = z.strictObject({
   measurement: z.strictObject({ passed: z.boolean(), detail: z.string().max(1000) }).optional(),
 });
 
-function history(file: string): Result[] {
+const result = z.object({
+  ...review.shape,
+  at: z.string(),
+  title: z.string(),
+  run: z.object({
+    id: z.string(), branch: z.string(), commit: z.string(), dirty: z.boolean(), requested: z.array(z.string()),
+  }),
+});
+
+export type Result = z.infer<typeof result>;
+export type Run = Result['run'];
+
+function readLog(file: string) {
   try {
-    return readFileSync(file, 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line)).reverse();
+    return readFileSync(file, 'utf8');
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return '';
     throw error;
   }
+}
+
+function history(file: string) {
+  const rows: Result[] = [];
+  for (const [index, line] of readLog(file).split('\n').entries()) {
+    if (!line) continue;
+    try {
+      rows.push(result.parse(JSON.parse(line)));
+    } catch {
+      console.warn(`Skipping unreadable listening result on line ${index + 1} of ${file}`);
+    }
+  }
+  return rows.reverse();
 }
 
 async function readReview(req: IncomingMessage) {
@@ -84,7 +109,10 @@ export async function startLab(requested: string[], resultsFile = join(
     const row: Result = { at: new Date().toISOString(), run, title: test.title, ...input };
     mkdirSync(dirname(resultsFile), { recursive: true, mode: 0o700 });
     const record = JSON.stringify(row);
-    appendFileSync(resultsFile, record + '\n', { mode: 0o600 });
+    // Keep the next review on its own line even after an interrupted write.
+    const last = readLog(resultsFile).at(-1);
+    const separator = last && last !== '\n' ? '\n' : '';
+    appendFileSync(resultsFile, separator + record + '\n', { mode: 0o600 });
     res.end(record);
   }
 
@@ -135,7 +163,8 @@ export async function startLab(requested: string[], resultsFile = join(
     ({ scenarios: tests } = await vite.ssrLoadModule('/listening/scenarios.ts') as typeof import('./scenarios.ts'));
     const ids = new Set<string>();
     for (const test of tests) {
-      if (!/^[a-z][a-z0-9-]*$/.test(test.id) || ids.has(test.id) || !test.title || !test.instructions ||
+      if (!test) throw new Error('Each local listening test needs a default export.');
+      if (typeof test.id !== 'string' || !/^[a-z][a-z0-9-]*$/.test(test.id) || ids.has(test.id) || !test.title || !test.instructions ||
           (test.id !== 'clock' && typeof test.render !== 'function')) {
         throw new Error('Invalid or duplicate listening test: ' + test.id);
       }

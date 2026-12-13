@@ -4,6 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Chat Grid Listening Lab</title>
+    <link rel="icon" href="data:,">
     <link rel="stylesheet" href="./page.css">
     <script type="module" src="./page.ts"></script>
   </head>
@@ -11,6 +12,7 @@
     <main>
       <h1>Chat Grid Listening Lab</h1>
       <p id="build">Loading tests…</p>
+      <div id="loadError" role="alert"></div>
 
       <section id="library" hidden>
         <p>Choose a test. Saving a result shares your verdict and notes with the coding agent.</p>
@@ -31,7 +33,7 @@
             <button id="play">Play from start</button>
             <button id="stop">Stop</button>
           </div>
-          <p id="measurement">Preparing audio…</p>
+          <p id="measurement" aria-live="polite"></p>
         </div>
         <a id="grid" target="_blank" rel="noopener" hidden>Open temporary grid in a new tab</a>
 

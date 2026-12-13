@@ -1,4 +1,4 @@
-import { expect, test as base, type Page } from '@playwright/test';
+import { expect, test as base, type BrowserContext, type Page } from '@playwright/test';
 
 /**
  * Playwright's test, closing every page a test opened when it ends. A page left open from an
@@ -104,8 +104,8 @@ export async function trackAudio(page: Page) {
 }
 
 /** Track the clock recording separately from movement and menu sounds. */
-export async function trackEmitterMedia(page: Page) {
-  await page.addInitScript(() => {
+export async function observeEmitterMedia(target: Page | BrowserContext) {
+  await target.addInitScript(() => {
     const elements: HTMLAudioElement[] = [];
     let seekWrites = 0;
     const currentTime = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'currentTime')!;
@@ -128,7 +128,12 @@ export async function trackEmitterMedia(page: Page) {
       })), seekWrites,
     });
   });
-  return () => page.evaluate(() => (window as unknown as { emitterMedia(): { media: Array<{ src: string; currentTime: number; duration: number; paused: boolean }>; seekWrites: number } }).emitterMedia());
+  return (page: Page) => page.evaluate(() => (window as unknown as { emitterMedia(): { media: Array<{ src: string; currentTime: number; duration: number; paused: boolean }>; seekWrites: number } }).emitterMedia());
+}
+
+export async function trackEmitterMedia(page: Page) {
+  const read = await observeEmitterMedia(page);
+  return () => read(page);
 }
 
 /** Press a first letter until the list reaches `text`; other rows may share the letter. */

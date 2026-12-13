@@ -1,5 +1,6 @@
 import { createPendingAnnouncement } from '../src/input/pendingAnnouncement';
-import { scenarios, type Measurement, type Replay, type Result, type Run } from './scenarios';
+import { scenarios, type Measurement, type Replay } from './scenarios';
+import type { Result, Run } from './server';
 
 const params = new URLSearchParams(location.search);
 const runId = params.get('run');
@@ -7,6 +8,10 @@ const endpoint = '/__listening/' + encodeURIComponent(runId ?? '');
 const byId = (id: string) => document.getElementById(id)!;
 const history = document.querySelector('ol')!;
 const status = document.querySelector('output')!;
+
+function describe(error: unknown) {
+  return error instanceof Error ? error.message : String(error);
+}
 
 function build(run: Run) {
   return `${run.branch} · ${run.commit.slice(0, 8)}${run.dirty ? ' with local changes' : ''}`;
@@ -58,9 +63,11 @@ function showLibrary(run: Run, results: Result[], home: string) {
 async function prepareReplay(test: Replay) {
   byId('player').hidden = false;
   const message = byId('measurement');
+  const pending = createPendingAnnouncement(text => { message.textContent = text; });
+  pending.start('Preparing audio…', () => true);
+  window.addEventListener('pagehide', pending.cancel, { once: true });
   try {
     const { buffer, measurement } = await test.render();
-    message.textContent = measurement ? measured(measurement) : '';
     let output: AudioContext | undefined;
     let current: AudioBufferSourceNode | undefined;
     function stop() {
@@ -89,9 +96,12 @@ async function prepareReplay(test: Replay) {
       }
     };
     byId('controls').hidden = false;
+    message.textContent = measurement ? 'Audio ready. ' + measured(measurement) : 'Audio ready.';
     return measurement;
   } catch (error) {
-    message.textContent = `Could not prepare audio. ${error}`;
+    message.textContent = `Could not prepare audio. ${describe(error)}`;
+  } finally {
+    pending.cancel();
   }
 }
 
@@ -141,7 +151,7 @@ function setupForm(scenario: string, home: string, measurement?: Measurement) {
       if (!edited) form.reset();
       status.textContent = `${row.verdict}. Result saved.${edited ? ' New edits are still unsaved.' : ''}`;
     } catch (error) {
-      status.textContent = `Could not save. Your notes are still here. ${error}`;
+      status.textContent = `Could not save. Your notes are still here. ${describe(error)}`;
     } finally {
       saving = false;
       pending.cancel();
@@ -175,6 +185,9 @@ async function load() {
     byId('history').querySelector('h2')!.textContent = 'Results for this test';
   } else {
     showLibrary(run, results, home);
+    window.addEventListener('pageshow', event => {
+      if (event.persisted) location.reload();
+    });
   }
   for (const row of results) {
     if (!test || row.scenario === test.id) history.append(resultItem(row));
@@ -184,5 +197,6 @@ async function load() {
 }
 
 load().catch(error => {
-  byId('build').textContent = `Could not load tests. ${error}`;
+  byId('build').hidden = true;
+  byId('loadError').textContent = `Could not load tests. ${describe(error)}`;
 });

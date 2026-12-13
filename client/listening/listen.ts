@@ -1,7 +1,7 @@
 import { startLab } from './server.ts';
 
 try {
-  const requested = process.argv.slice(2);
+  const requested = [...new Set(process.argv.slice(2))];
   const lab = await startLab(requested);
   console.log('Chat Grid Listening Lab\n' + lab.url);
   for (const id of requested) console.log(id + '  ' + lab.url + '&test=' + id);

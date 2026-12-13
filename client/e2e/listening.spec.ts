@@ -1,16 +1,29 @@
 import { expect, test } from '@playwright/test';
-import { readFile } from 'node:fs/promises';
-import { position, trackEmitterMedia, watch } from './grid';
+import { appendFile, readFile } from 'node:fs/promises';
+import { observeEmitterMedia, position, trackAudio, watch } from './grid';
 import { startLab } from '../listening/server';
+
+// The Lab opens the grid in a fresh tab. Keep the browser's default autoplay policy.
+test.use({ launchOptions: { args: ['--mute-audio'] }, permissions: [] });
 
 test('a listening verdict, its measurement and its notes belong to the reviewed run', async ({ page }, info) => {
   const file = info.outputPath('listening.jsonl');
   const lab = await startLab(['footsteps'], file);
   try {
+    // Exercise both replays with Firefox's offline audio API surface.
+    await page.addInitScript(() => { Reflect.deleteProperty(OfflineAudioContext.prototype, 'suspend'); });
+    const playing = await trackAudio(page);
     await page.goto(lab.url);
     await page.getByRole('link', { name: 'Footsteps crossing in front of you' }).press('Enter');
-    await page.getByRole('button', { name: 'Play from start' }).press('Enter');
+    const play = page.getByRole('button', { name: 'Play from start' });
+    await expect(play).toBeVisible();
+    await expect(page.locator('[aria-live="polite"]')).toContainText('Audio ready. Automatic check');
+    await play.press('Enter');
+    await expect.poll(playing).toBe(1);
+    await play.press('Enter');
+    await expect.poll(playing, { timeout: 1500 }).toBe(1);
     await page.getByRole('button', { name: 'Stop', exact: true }).press('Space');
+    await expect.poll(playing, { timeout: 1500 }).toBe(0);
     await page.getByRole('radio', { name: 'Fail' }).check();
     await page.getByRole('textbox', { name: /Notes/ }).fill('A click at the center.\n<again>');
     await page.getByRole('button', { name: 'Save result' }).press('Enter');
@@ -39,14 +52,17 @@ test('the clock link signs the listener in and puts the grid in keyboard focus',
   try {
     await page.goto(lab.url);
     await page.getByRole('link', { name: 'Walk past a ticking clock' }).press('Enter');
+    const read = await observeEmitterMedia(page.context());
     const opened = page.waitForEvent('popup');
     await page.getByRole('link', { name: /Open temporary grid/ }).press('Enter');
     const grid = await opened;
     await expect(grid.locator('#gameCanvas')).toBeFocused({ timeout: 15_000 });
     await expect(grid.locator('#authUsername')).toHaveValue('tester');
-    // Reload with the network and media observers installed before the first packet.
+    // Verify the clock before any further gesture, reload or retry after autoplay denial.
+    await expect.poll(async () => (await read(grid)).media.some(item => !item.paused && item.currentTime > 0),
+      { timeout: 3000 }).toBe(true);
+    // Reconnect with the network observer installed before the first packet.
     const app = await watch(grid);
-    const clock = await trackEmitterMedia(grid);
     await grid.reload();
     await expect(grid.locator('#gameCanvas')).toBeFocused();
     expect(app.received('auth_result').at(-1)).toMatchObject({ role: 'user' });
@@ -54,7 +70,6 @@ test('the clock link signs the listener in and puts the grid in keyboard focus',
     expect(app.received('welcome').at(-1)?.items).toContainEqual(expect.objectContaining({
       type: 'clock', x: x + 2, y, z,
     }));
-    await expect.poll(async () => (await clock()).media.some(item => !item.paused && item.currentTime > 0)).toBe(true);
     expect(await page.context().cookies()).toEqual([]);
     await grid.close();
   } finally { await lab.close(); }
@@ -70,10 +85,13 @@ test('runs share history but only same-origin reviews for this run clear its que
       const endpoint = origin + '/__listening/' + searchParams.get('run');
       const other = new URL(second.url).origin;
       const data = { scenario: 'clock', verdict: 'Unsure', notes: 'Try a slower walk.' };
+      expect((await request.get(endpoint, { headers: { host: 'elsewhere.example' } })).status()).toBe(403);
       expect((await request.post(endpoint, { headers: { origin: other }, data })).status()).toBe(403);
       expect((await request.post(endpoint.replace(origin, other), { headers: { origin: other }, data })).status()).toBe(404);
       expect((await request.post(endpoint, { headers: { origin }, data: { ...data, scenario: 'unknown' } })).status()).toBe(400);
       expect((await request.post(endpoint, { headers: { origin }, data })).ok()).toBe(true);
+      await page.goto(first.url.replace(origin, other));
+      await expect(page.getByRole('alert')).toHaveText('Could not load tests. Open the current run link.');
       await page.goto(second.url);
       await expect(page.getByRole('heading', { name: 'Awaiting review' })).toBeVisible();
       await expect(page.getByText('Try a slower walk.')).toBeVisible();
@@ -83,4 +101,23 @@ test('runs share history but only same-origin reviews for this run clear its que
       expect(JSON.parse(await readFile(file, 'utf8'))).toMatchObject(data);
     } finally { await second.close(); }
   } finally { await first.close(); }
+});
+
+test('a broken final record leaves earlier and later results readable', async ({ request }, info) => {
+  const file = info.outputPath('interrupted.jsonl');
+  const lab = await startLab([], file);
+  try {
+    const { origin, searchParams } = new URL(lab.url);
+    const endpoint = origin + '/__listening/' + searchParams.get('run');
+    const save = (notes: string) => request.post(endpoint, {
+      headers: { origin }, data: { scenario: 'clock', verdict: 'Unsure', notes },
+    });
+    expect((await save('Before')).ok()).toBe(true);
+    await appendFile(file, '{"missingRun":true}\n{"at":');
+    const history = await request.get(endpoint);
+    expect(history.ok()).toBe(true);
+    expect((await history.json()).results).toMatchObject([{ notes: 'Before' }]);
+    expect((await save('After')).ok()).toBe(true);
+    expect((await (await request.get(endpoint)).json()).results).toMatchObject([{ notes: 'After' }, { notes: 'Before' }]);
+  } finally { await lab.close(); }
 });

@@ -14,7 +14,7 @@ From `client/`, run one of these commands.
 | `npm run listen -- footsteps` | A request to review seven footsteps crossing in front of you |
 | `npm run listen -- delayed-footstep clock` | Two requests, a delayed step and a walk past a ticking clock |
 
-Open the printed library URL in a desktop browser. A run with requests also prints a direct link for each test. Requested tests stay under **Awaiting review** until you save a result for them in this run. You can repeat any test.
+Open the printed library URL in a desktop browser such as Chrome or Firefox. A run with requests also prints a direct link for each test. Requested tests stay under **Awaiting review** until you save a result for them in this run. You can repeat any test.
 
 The runner listens only on the loopback address printed in the terminal. If the browser is on another computer, forward that port privately and keep the same address and port in the browser. Keep the runner open while listening. Ctrl+C stops it and discards the temporary world.
 
@@ -31,7 +31,7 @@ The library shows the newest results first. A test page shows its own history. R
 
 The runner prints the path to `listening/results.jsonl` under Git's common directory. Linked worktrees share this private file, even after a worktree is removed. Each launch gets a new run ID, the value of `run` in the link. Filter on `run.id` to find results for the current request. Each line records the time, test ID and title, verdict, notes, any separate automatic measurement and the run's branch, commit, local change flag and requested tests. Restart after editing code to record a new build.
 
-Results are plain text on this machine. They stay out of Git and the published client. Keep private information out of notes. Human listening is optional. CI uses a separate scratch file and checks the workflow in headless Chromium.
+The Lab skips damaged lines, warns in the terminal and preserves the original file. Results are plain text on this machine. They stay out of Git and the published client. Keep private information out of notes. Human listening is optional. CI uses a separate scratch file and checks the workflow in headless Chromium.
 
 ## Try a one-off replay
 

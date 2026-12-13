@@ -8,24 +8,6 @@ export type Replay = Description & {
   render(): Promise<{ buffer: AudioBuffer; measurement?: Measurement }>;
 };
 
-export type Run = {
-  id: string;
-  branch: string;
-  commit: string;
-  dirty: boolean;
-  requested: string[];
-};
-
-export type Result = {
-  at: string;
-  run: Run;
-  scenario: string;
-  title: string;
-  verdict: 'Pass' | 'Fail' | 'Unsure';
-  notes: string;
-  measurement?: Measurement;
-};
-
 const local = import.meta.glob<Replay>('./local/*.ts', { eager: true, import: 'default' });
 const clock = {
   id: 'clock',

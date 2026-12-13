@@ -13,11 +13,11 @@ export function rms(buffer: AudioBuffer, start: number, end: number, channel = 0
 
 // Inject the offline clock on this engine only. Playback still decodes the
 // bundled samples and runs the client's spatial and environmental processing.
-export async function offlineEngine(context: OfflineAudioContext) {
+export async function offlineEngine(context: OfflineAudioContext, output: AudioNode = context.destination) {
   const { AudioEngine } = await import('../src/audio/audioEngine');
   const audio = new AudioEngine();
   Object.assign(audio, {
-    audioCtx: context, sfxGainNode: context.destination, worldGainNode: context.destination,
+    audioCtx: context, sfxGainNode: output, worldGainNode: output,
     ensureContext: async () => {},
   });
   return audio;
@@ -30,34 +30,36 @@ async function renderSteps(scenario: 'crossing' | 'delayed') {
   const { WORLD_FOOTSTEP_GAIN } = await import('../src/audio/worldAudio');
   const delayed = scenario === 'delayed';
   const context = new OfflineAudioContext(2, rate * (delayed ? 2 : 4), rate);
-  const audio = await offlineEngine(context);
   const steps = delayed ? [{ x: 0, start: 0 }] : crossing;
-  const urls = steps.map((_, i) => `/sounds/steps/default/step-${i + 1}.ogg`);
-  await audio.preloadSamples(urls);
   configureSourceEnvironments(source => source.acousticAnchorId === 'lab:delayed' ? {
     source: { id: 'lab:delay', revision: 'one', effects: [{ effect: 'delay', value: 50, amount: 0, bypass: false }] },
   } : {});
 
   const controller = new AbortController();
-  let pause = context.suspend(steps[0].start);
-  const rendering = context.startRendering();
   try {
-    for (const [index, step] of steps.entries()) {
-      await pause;
+    await Promise.all(steps.map(async (step, index) => {
+      // Space the rendered steps on the audio clock. Firefox cannot pause an offline render.
+      const output = context.createDelay(4);
+      // Keep stereo while the queued sound drains after its source disconnects.
+      output.channelCountMode = 'explicit';
+      output.delayTime.value = step.start;
+      output.connect(context.destination);
+      const audio = await offlineEngine(context, output);
+      const url = `/sounds/steps/default/step-${index + 1}.ogg`;
       const position = {
         ...listener, x: step.x, y: delayed ? 0 : 1,
         acousticAnchorId: delayed ? 'lab:delayed' : `lab:${index}`,
       };
-      const playback = await audio.startOwnedSpatialSample(urls[index], position, () => listener,
+      const playback = await audio.startOwnedSpatialSample(url, position, () => listener,
         WORLD_FOOTSTEP_GAIN, 6, controller.signal);
       if (!playback) throw new Error(`Could not play footstep ${index + 1}.`);
       audio.updateSpatialSamples(listener);
-      // Let the 355 ms input end before checking that the 500 ms delay survived.
-      if (delayed) pause = context.suspend(.41);
-      else if (steps[index + 1]) pause = context.suspend(steps[index + 1].start);
-      await context.resume();
-    }
-    if (delayed) {
+    }));
+
+    // Where supported, let the 355 ms input retire before checking the 500 ms tail.
+    const pause = delayed && context.suspend?.(.41);
+    const rendering = context.startRendering();
+    if (pause) {
       await pause;
       await new Promise(resolve => setTimeout(resolve, 0));
       await context.resume();
@@ -65,7 +67,6 @@ async function renderSteps(scenario: 'crossing' | 'delayed') {
     return await rendering;
   } finally {
     controller.abort();
-    if (context.state === 'suspended') await context.resume();
   }
 }
 
