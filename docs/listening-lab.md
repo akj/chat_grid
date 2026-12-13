@@ -22,7 +22,7 @@ The runner listens only on the loopback address printed in the terminal. If the 
 
 1. Pick a test and read what to listen for.
 2. For a replay, use **Play from start** as often as you like. **Stop** cuts it short. The automatic check measures the rendered audio before output device settings. You can disagree with it.
-3. For the clock, choose **Open temporary grid in a new tab**. The Lab starts a separate grid and signs you in as an ordinary player named `tester`. Use the arrow keys to walk. Close that tab to return to the form. Reopening the grid in this run keeps your location. Start another run for a fresh world. Voice is off.
+3. For the clock, choose **Open temporary grid in a new tab**. The Lab starts a separate grid and signs you in as an ordinary player named `tester`. Some browsers, including Firefox, may block sound on entry. If you hear no ticking, press **2** twice to turn item sounds off and back on before you walk. Use the arrow keys to walk. Close that tab to return to the form. Reopening the grid in this run keeps your location. Start another run for a fresh world. Voice is off.
 4. Choose **Pass**, **Fail** or **Unsure**, add optional notes and choose **Save result**. After the save confirmation, Tab reaches **Back to tests**. You can also stay and log another attempt.
 
 ## Read results

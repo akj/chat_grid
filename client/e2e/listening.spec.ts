@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { appendFile, readFile } from 'node:fs/promises';
-import { observeEmitterMedia, position, watch } from './grid';
+import { position, watch } from './grid';
 import { startLab } from '../listening/server';
 
 // The Lab opens the grid in a fresh tab. Keep the browser's default autoplay policy.
@@ -62,20 +62,33 @@ test('the clock link signs the listener in and puts the grid in keyboard focus',
   try {
     await page.goto(lab.url);
     await page.getByRole('link', { name: 'Walk past a ticking clock' }).press('Enter');
-    const read = await observeEmitterMedia(page.context());
+    // Playwright evaluations can grant user activation. Let the new tab report
+    // its own progress before inspecting focus or running anything in the tab.
+    await page.context().addInitScript(() => {
+      const connect = AudioContext.prototype.createMediaElementSource;
+      AudioContext.prototype.createMediaElementSource = function (element) {
+        const source = connect.call(this, element);
+        let start: number | undefined;
+        const advancing = () => {
+          if (!element.src.endsWith('/sounds/clock.ogg') || element.paused || this.state !== 'running') return;
+          start ??= element.currentTime;
+          if (element.currentTime === start) return;
+          element.removeEventListener('timeupdate', advancing);
+          console.debug('Clock advanced in a running audio context');
+        };
+        element.addEventListener('timeupdate', advancing);
+        return source;
+      };
+    });
     const opened = page.waitForEvent('popup');
     await page.getByRole('link', { name: /Open temporary grid/ }).press('Enter');
     const grid = await opened;
-    await expect(grid.locator('#gameCanvas')).toBeFocused({ timeout: 15_000 });
+    await grid.waitForEvent('console', {
+      predicate: message => message.text() === 'Clock advanced in a running audio context',
+      timeout: 10_000,
+    });
+    await expect(grid.locator('#gameCanvas')).toBeFocused();
     await expect(grid.locator('#authUsername')).toHaveValue('tester');
-    // Verify the clock before any further gesture, reload or retry after autoplay denial.
-    let start: number | undefined;
-    await expect.poll(async () => {
-      const clocks = (await read(grid)).media.filter(item => !item.paused && item.running);
-      if (clocks.length !== 1) return false;
-      start ??= clocks[0].currentTime;
-      return clocks[0].currentTime !== start;
-    }, { timeout: 3000, message: 'One clock advances in a running audio context on entry' }).toBe(true);
     // Reconnect with the network observer installed before the first packet.
     const app = await watch(grid);
     await grid.reload();
