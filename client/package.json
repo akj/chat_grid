@@ -7,12 +7,13 @@
     "build": "npm run typecheck && vite build",
     "preview": "vite preview",
     "test": "vitest run",
-    "lint": "eslint src --ext .ts",
+    "lint": "eslint src listening --ext .ts",
     "typecheck": "tsc --noEmit",
-    "test:browser": "playwright test"
+    "test:browser": "playwright test",
+    "listen": "node listening/listen.ts"
   },
   "dependencies": {
-    "audiogame-utils": "0.4.2",
+    "audiogame-utils": "0.4.3",
     "livekit-client": "^2.25.0",
     "zod": "^4.6.7"
   },

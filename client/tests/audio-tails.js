@@ -1,4 +1,5 @@
-// Development-only regression: real Web Audio rendering, with optional listening.
+// Development-only regression using real Web Audio rendering.
+import { offlineEngine, renderDelayedFootstep, rms } from '../listening/replays.ts';
 import { AudioEngine } from '../src/audio/audioEngine.ts';
 import { configureSourceEnvironments } from '../src/audio/environmentGraph.ts';
 import { environmentBusPool } from '../src/audio/environmentBus.ts';
@@ -6,16 +7,8 @@ import { configureSourceOutputLayers, refreshSourceOutputLayers } from '../src/a
 import { sourceRegistry } from '../src/audio/sourceRegistry.ts';
 
 const rate = 48000;
-let audition;
 const stage = (effect, value) => ({ effect, value, amount: 0, bypass: false });
 const location = { x: 0, y: 0, z: 0, acousticZoneId: 'floor:0', acousticAnchorId: 'sound:tail-test' };
-function rms(buffer, start, end, channel = 0) {
-  const data = buffer.getChannelData(channel);
-  const from = Math.floor(start * rate), to = Math.floor(end * rate);
-  let energy = 0;
-  for (let i = from; i < to; i++) energy += data[i] ** 2;
-  return Math.sqrt(energy / (to - from));
-}
 
 async function render({ route, effects, cancel, sibling = false, centered = false, footstep = false, repeat = false, seconds = 2, lateWindow, sourceX = 0, overlap = false, cutoff = 20000, tone = false }) {
   const context = new OfflineAudioContext(2, rate * seconds, rate);
@@ -36,9 +29,8 @@ async function render({ route, effects, cancel, sibling = false, centered = fals
     source: route === 'source' || route === 'both' ? { id: 'test:source', revision: 'one', effects } : undefined,
     listener: route === 'listener' || route === 'both' ? { id: 'test:listener', revision: 'one', effects } : undefined,
   }));
-  const audio = new AudioEngine();
-  Object.assign(audio, { audioCtx: context, sfxGainNode: context.destination, worldGainNode: context.destination,
-    ensureContext: async () => {}, getSampleBuffer: async url => url === 'quiet' ? quiet : buffer });
+  const audio = await offlineEngine(context);
+  audio.getSampleBuffer = async url => url === 'quiet' ? quiet : buffer;
   audio.setSpatialTransmissionResolver(() => ({ gain: 1, lowpassHz: cutoff }));
   const controller = new AbortController();
   let playback;
@@ -77,7 +69,6 @@ async function render({ route, effects, cancel, sibling = false, centered = fals
   }
   await context.resume();
   const rendered = await rendering;
-  if (footstep && route === 'source') audition = rendered;
   if (!sibling && !centered) await playback.finished;
   if (second) await second.finished;
   const resourcesAfterRetirement = sourceRegistry(context).sources.size;
@@ -188,8 +179,8 @@ export async function runAudioTailChecks() {
   results.push({ case: 'a 4 kHz tone starts behind the barrier',
     passed: open.attack > 0 && blocked.attack > 0 && blocked.attack < open.attack * .06,
     open: open.attack, blocked: blocked.attack });
-  const step = await render({ route: 'source', effects: [stage('delay', 50)], footstep: true });
-  results.push({ case: 'bundled footstep delayed', passed: step.late > .00001 && step.early < .000001, ...step });
+  const { early, late, measurement } = await renderDelayedFootstep();
+  results.push({ case: 'bundled footstep delayed', passed: measurement.passed, early, late });
   for (const [effect, route, seconds, lateWindow] of [
     ['echo', 'source', 8, [1.32, 1.46]],
     ['reverb', 'listener', 5.5, [1.2, 1.4]],
@@ -205,17 +196,10 @@ export async function runAudioTailChecks() {
   results.push({ case: 'overlapping samples sum and both retire', passed: overlapping.early > 1.5 * dry.early
     && overlapping.late < .000001 && overlapping.resourcesAfterRetirement === 0, ...overlapping });
   document.querySelector('#results').textContent = JSON.stringify(results, null, 2);
-  document.querySelector('#listen').disabled = false;
   return results;
 }
 window.runAudioTailChecks = runAudioTailChecks;
 document.querySelector('#run').onclick = runAudioTailChecks;
-document.querySelector('#listen').onclick = async () => {
-  const context = new AudioContext();
-  const source = context.createBufferSource(); source.buffer = audition;
-  source.connect(context.destination); source.onended = () => context.close();
-  await context.resume(); source.start();
-};
 
 async function navigation(cue, cancel) {
   const context = new OfflineAudioContext(2, rate * 3, rate);

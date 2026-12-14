@@ -10,6 +10,10 @@ npm run dev
 
 Open `http://localhost:5173`.
 
+## Listening Lab
+
+Run `npm run listen` to try audio changes alone and log listening results. The [Listening Lab guide](../docs/listening-lab.md) covers replays, temporary grids and one-off tests.
+
 ## Browser tests
 
 `npm run test:browser` starts a disposable grid and a Vite server on ports 8865 and 5273, then drives headless Chromium through the real client. Each run begins with an empty world, a 6-square hearing range and two admin accounts, `tester` and `helper`. The browser's microphone is a synthetic 440 Hz tone. Install the grid's dependencies and Chromium once:
@@ -47,6 +51,7 @@ Set `CHGRID_E2E_PORT` if 8865 is taken. A failed run leaves a trace under `test-
 
 What the suite checks:
 
+- `listening.spec.ts` exercises the review form, shared run history and sign-in to a temporary grid with a clock.
 - `audio-tails.spec.ts` runs every case on `/tests/audio-tails.html` in an `OfflineAudioContext`: delay, echo and reverb tails, cancellation, layer and disconnect cleanup, stereo position and overlapping playback. A failure names the case and prints its measured levels.
 - `session.spec.ts` covers settings focus, one chat message for a held Enter, category review for public/private/system and item messages, disconnect and reconnect, and touch controls that share commands and layer preferences with the keyboard.
 - `speech.spec.ts` changes announcement output and voice settings, reloads the page, and checks incoming chat and message review against a fake browser synthesizer and the screen reader live regions.

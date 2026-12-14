@@ -25,6 +25,7 @@
 - Server run: `cd server && cp config.example.toml config.toml && uv run python main.py --config config.toml`
 - Server tests: `cd server && uv run --extra dev pytest`
 - Client tests: `cd client && npm test`. One file: `npx vitest run src/input/gridSettingsController.test.ts`. One server file: `uv run --extra dev pytest tests/test_grid_settings.py`. The same commands work in PowerShell and bash.
+- Listening Lab (dev-only): `cd client && npm run listen` (or `npm run listen -- footsteps` for a focused scenario; also `delayed-footstep` and `clock`). See [docs/listening-lab.md](docs/listening-lab.md).
 
 ## Testing
 Commands, coverage and the latest audit are in [docs/testing.md](docs/testing.md).
@@ -35,6 +36,8 @@ Commands, coverage and the latest audit are in [docs/testing.md](docs/testing.md
 - Keep regression tests for real bugs and important edge cases. Remove a test only because it is redundant or tests behavior that no longer exists, never to hit a number. Never weaken an assertion to get CI green.
 - Prefer real cooperating components when they are cheap. Fake the network, clocks, timers, audio devices and other nondeterministic edges.
 - Before relying on a new test, break the code it guards on purpose and confirm the test fails with a useful message.
+- Human listening (dev-only): reserve audible checks for explicitly requested listening sessions, and do not block CI or ordinary work on human listening. When cooperating through the Chat Grid Listening Lab ([docs/listening-lab.md](docs/listening-lab.md)), share the printed local URL with what to listen for, then read the recorded result and notes for the current run from its printed results location.
+- Each Listening Lab launch gets a fresh run ID even within one worktree, while linked Git worktrees share a private log outside their working directories. You can supply a one-off listening test when useful and promote reusable tests into tracked scenarios; keep automated evidence distinct from human listening results.
 
 ## Coding Style & Naming Conventions
 - TypeScript: strict typing, `camelCase`, small focused modules.

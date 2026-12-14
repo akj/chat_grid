@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Chat Grid Listening Lab</title>
+    <link rel="icon" href="data:,">
+    <link rel="stylesheet" href="./page.css">
+    <script type="module" src="./page.ts"></script>
+  </head>
+  <body>
+    <main>
+      <h1>Chat Grid Listening Lab</h1>
+      <p id="build">Loading tests…</p>
+      <div id="error" role="alert"></div>
+
+      <section id="library" hidden>
+        <p>Choose a test. Saving a result shares your verdict and notes with the coding agent.</p>
+        <section id="awaiting" hidden>
+          <h2>Awaiting review</h2>
+          <ul></ul>
+        </section>
+        <section id="available" hidden>
+          <h2>Tests</h2>
+          <ul></ul>
+        </section>
+      </section>
+
+      <section id="test" hidden>
+        <p id="instructions"></p>
+        <div id="player" hidden>
+          <div id="controls" hidden>
+            <button id="play">Play from start</button>
+            <button id="stop">Stop</button>
+          </div>
+          <p id="measurement" aria-live="polite"></p>
+        </div>
+        <a id="grid" target="_blank" rel="noopener" hidden>Open temporary grid in a new tab</a>
+
+        <form hidden>
+          <fieldset>
+            <legend>Your listening result</legend>
+            <label><input type="radio" name="verdict" value="Pass" required> Pass</label>
+            <label><input type="radio" name="verdict" value="Fail"> Fail</label>
+            <label><input type="radio" name="verdict" value="Unsure"> Unsure</label>
+          </fieldset>
+          <label for="notes">Notes (optional)</label>
+          <textarea id="notes" name="notes" rows="3" maxlength="4000"></textarea>
+          <button type="submit">Save result</button>
+          <button type="button" id="back">Back to tests</button>
+          <output></output>
+        </form>
+      </section>
+
+      <section id="history" hidden>
+        <h2>Results</h2>
+        <p id="empty">No results saved yet.</p>
+        <ol></ol>
+      </section>
+    </main>
+  </body>
+</html>

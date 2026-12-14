@@ -1,0 +1,37 @@
+:root {
+  color-scheme: light dark;
+  font: 112.5%/1.5 system-ui, sans-serif;
+  --accent: light-dark(#006358, #74e4cf);
+  --muted: light-dark(#495961, #acbeca);
+  --line: light-dark(#c9d5dc, #3d4d5c);
+  background: light-dark(#f8fafb, #101923);
+  color: light-dark(#172433, #edf5fa);
+  accent-color: var(--accent);
+}
+
+body { max-width: 40rem; margin: 2rem auto; padding: 0 1.25rem; overflow-wrap: anywhere }
+h1 { margin: 0; font-size: 1.8rem; line-height: 1.2 }
+h2 { font-size: 1.2rem; margin: 1.75rem 0 .5rem }
+#build, small { color: var(--muted); font-size: .9rem }
+#build { margin: .45rem 0 1.5rem }
+a { color: var(--accent); font-weight: 600; text-underline-offset: .18em }
+a:hover { text-decoration-thickness: .15em }
+:focus-visible { outline: .18rem solid light-dark(#1549c0, #ffd270); outline-offset: .2rem }
+
+ul, ol { padding-left: 1.5rem; margin: 0 }
+li { padding: .75rem 0; border-bottom: 1px solid var(--line) }
+li::marker { color: var(--muted) }
+li p { margin: .25rem 0 0; white-space: pre-wrap }
+small { display: block }
+
+form { margin-top: 1.5rem; border-top: 1px solid var(--line); padding-top: 1.25rem }
+fieldset { margin: 0 0 .75rem; border: 0; padding: 0; min-inline-size: 0 }
+legend, label[for] { font-weight: 600; padding: 0 }
+label { display: inline-block; padding: .5rem 1rem .5rem 0 }
+input { width: 1em; height: 1em; font: inherit; margin: 0; vertical-align: -.1em }
+button, textarea { font: inherit; padding: .5rem .85rem; border-radius: .4rem; border: 1px solid var(--muted) }
+textarea { display: block; box-sizing: border-box; width: 100%; resize: vertical; margin-bottom: .75rem }
+button { background: transparent; color: inherit; cursor: pointer; margin: .25rem .35rem .25rem 0 }
+#play, [type=submit] { background: var(--accent); color: light-dark(white, #101923); border-color: var(--accent) }
+button:hover { text-decoration: underline; text-underline-offset: .18em }
+output { display: block; margin-top: .65rem; font-weight: 600 }

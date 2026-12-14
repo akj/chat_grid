@@ -139,9 +139,10 @@ test('losing the highlighted Import row cannot place the neighboring preset', as
   try {
     await expect.poll(() => app.received('auth_permissions').at(-1)?.role).toBe('maker');
     await builder.bringToFront();
+    const heard = (await app.spoken()).length;
     await builder.keyboard.press('Insert');
     await builder.keyboard.press('Enter');
-    await expect(status(builder)).toHaveText('Import template is no longer available. Wheel, preset.');
+    await expect.poll(async () => (await app.spoken()).slice(heard)).toContain('Import template is no longer available. Wheel, preset.');
     expect(app.sent('item_add')).toEqual([]);
     expect(app.sent('item_template')).toEqual([]);
     await expect(builder.locator('#gameCanvas')).toBeFocused();
