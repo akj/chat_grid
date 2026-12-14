@@ -5,7 +5,6 @@ from __future__ import annotations
 import hashlib
 import json
 import math
-import re
 from collections.abc import Iterator
 from copy import deepcopy
 from dataclasses import dataclass
@@ -34,7 +33,7 @@ from .item_rules.model import (
 )
 from .item_rules.prompts import number_limits
 from .item_rules.registry import RULE_KINDS
-from .item_text import is_placeholder, render, without_placeholders
+from .item_text import is_placeholder, render
 from .items.destination_capability import format_destination, parse_destination
 from .items.registry import ITEM_MODULES
 from .property_controls import (
@@ -104,8 +103,6 @@ EXPORT_ITEM_REMEDY = (
     "or remove that part of the rule."
 )
 IMPORT_ITEM_REMEDY = "Leave that setting empty to choose an item after placing."
-# Text a rule could hand to Play sound as a reference into this grid's library.
-LIBRARY_ID = re.compile(r"sound:[a-z0-9][a-z0-9_-]*", re.IGNORECASE)
 RULE_SOUND = "needs a library sound, {result} or a declared variable."
 RUN_TIME_SOUND = (
     "A rule chooses its sound when it runs. "
@@ -189,6 +186,29 @@ def export_template(item: WorldItem, library: SoundLibrary) -> str:
     for rule in params.get("rules", []):
         rule.pop(RULE_AUTHOR, None)
     text = json.dumps(data, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+    if len(text.encode("utf-8")) > MAX_TEMPLATE_BYTES:
+        # Normal validation fills editor defaults. Leave them implicit when they
+        # would otherwise prevent a compact imported item from travelling again.
+        data.pop("label")
+        for rule in params.get("rules", []):
+            for _, part in _located_parts(rule):
+                defaults = RULE_KINDS[part["kind"]].resolve({})
+                args = part.get("args", {})
+                for key in list(args):
+                    if key in defaults and args[key] == defaults[key]:
+                        del args[key]
+                if not args:
+                    part.pop("args", None)
+            for key, default in (
+                ("enabled", True),
+                ("conditions", []),
+                ("cooldownMs", 0),
+            ):
+                if rule.get(key) == default:
+                    rule.pop(key)
+        text = json.dumps(
+            data, ensure_ascii=False, separators=(",", ":"), allow_nan=False
+        )
     _check_size(text)
     return text
 
@@ -218,9 +238,6 @@ def _validate_template(
     label = data.get("label", title)
     if not isinstance(label, str) or not 1 <= len(label.strip()) <= MAX_TITLE:
         raise TemplateError(f"A template needs a label of 1 to {MAX_TITLE} characters.")
-    # A rule can read the title as {item}.
-    _refuse_library_id("Title", title)
-    _refuse_library_id("Label", label)
     params = data.get("params")
     if not isinstance(params, dict):
         raise TemplateError("A template needs params, even if empty.")
@@ -243,8 +260,6 @@ def _validate_template(
             raise TemplateError(
                 f"{spoken_field_name(key).capitalize()}: {exc}"
             ) from exc
-        if metadata[key].get("valueType") != "sound":
-            _refuse_library_id(spoken_field_name(key).capitalize(), value)
     if "ruleVariables" in params:
         _check_variables(params["ruleVariables"])
     if "rules" in params:
@@ -295,16 +310,10 @@ def _dependencies(
                 value = args[key]
                 if not field_visible(args, field.get("visibleWhen", {})):
                     # The editor retains hidden choices when a builder switches modes.
-                    if (
-                        field.get("variables")
-                        or field.get("choicesFrom") == "items"
-                        or _library_id(value)
-                    ):
+                    if field.get("variables") or field.get("choicesFrom") == "items":
                         args[key] = field["default"]
                     continue
-                if field["valueType"] != "sound":
-                    _refuse_library_id(f"{place} {field['label']}", value)
-                elif value == "":
+                if field["valueType"] == "sound" and value == "":
                     # The rule editor won't save a Play sound that has no sound.
                     silent_rule = True
                 if field.get("choicesFrom") == "items":
@@ -551,40 +560,6 @@ def _check_variables(raw: object) -> None:
             if entry.get("min", -1_000_000) > entry.get("max", 1_000_000):
                 raise TemplateError(f"Variable {name}, Minimum is above Maximum.")
     raw[:] = validate_variables(raw)
-    for entry in raw:
-        name = entry["name"]
-        _refuse_library_id(f"Variable {name}, Starting value", entry["initial"])
-        _refuse_library_id(f"Variable {name}, Choices", *entry.get("options", []))
-
-
-def _library_id(value: object) -> str | None:
-    """The `sound:<id>` a rule could read out of authored text, however it is written.
-
-    Play sound binds text that begins `sound:<id>` to that ID on whichever grid
-    runs the rule, and a rule can hand it any authored text. Everything the
-    grid does to one text before then only takes characters away: it renders
-    the text once, which fills placeholders, possibly with nothing, and cuts
-    the end off at a length; it trims the ends; and its list parser drops
-    quote marks and splits at commas, as often as rules ask. None of that
-    joins text across a comma, a space or a line break. So an ID can come out
-    of a text only if it is already there with nothing but quote marks and
-    placeholders in between, and taking both out and searching once covers
-    every order and depth of those steps. `sound:` followed by anything but an
-    ID character cannot name a library sound and stays ordinary text.
-    """
-    if not isinstance(value, str):
-        return None
-    found = LIBRARY_ID.search(without_placeholders(value).replace('"', ""))
-    return _excerpt(found[0]) if found else None
-
-
-def _refuse_library_id(where: str, *values: object) -> None:
-    for value in values:
-        if token := _library_id(value):
-            raise TemplateError(
-                f"{where} has text a rule would read as a library ID, {token}. "
-                "Use the sound's name, or put a space after the colon."
-            )
 
 
 def _check_choices(entry: dict) -> None:

@@ -1769,324 +1769,64 @@ async def test_play_sound_chosen_by_the_rule_travels_as_written(make_world):
         assert f"Rule 1, action 1, Play sound, {problem}" in refused["message"]
 
 
-def library_id_refusal(where: str, token: str) -> str:
-    return (
-        f"{where} has text a rule would read as a library ID, {token}. "
-        "Use the sound's name, or put a space after the colon."
-    )
+async def test_ordinary_authored_text_can_contain_sound_like_words(world: World):
+    user = world.join("Builder")
+    for value in ("Sound:Bell", "ultrasound:x9", "sound:x9", '"so"und:x9'):
+        params = on_use({"kind": "say", "args": {"text": value}})
+        params["description"] = value
+        params["ruleVariables"] = [
+            {"name": "text", "valueType": "text", "initial": value}
+        ]
+        text = json.dumps({**EXPECTED_SCORE_GAME, "title": value, "params": params})
+        placed = await place(world, user, text)
+        assert placed["ok"], placed
+        exported = await export(world, user, placed["itemId"])
+        assert exported["ok"], exported
+        assert json.loads(exported["text"])["params"]["description"] == value
 
 
-async def test_text_a_rule_would_read_as_a_library_id_cannot_travel(world: World):
-    alice = world.join("Alice", user_id="alice")
-    tune = {"name": "tune", "valueType": "text"}
+async def test_compact_import_remains_exportable_after_rule_defaults(world: World):
+    from app.protocol_models.items import MAX_TEMPLATE_BYTES
 
-    def template(variables: list, action: dict, **fields) -> str:
-        params = {"ruleVariables": variables, **on_use(action)}
-        params.update(fields.pop("params", {}))
-        return json.dumps({**EXPECTED_SCORE_GAME, "params": params, **fields})
-
-    say = {"kind": "say"}
-    for text, where, token in (
-        (
-            template([{**tune, "initial": "sound:builtin-spin"}], say),
-            "Variable tune, Starting value",
-            "sound:builtin-spin",
-        ),
-        # A rule can split a list held in a text variable and play one entry.
-        (
-            template([{**tune, "initial": "Spin, sound:x9"}], say),
-            "Variable tune, Starting value",
-            "sound:x9",
-        ),
-        (
-            template(
-                [
-                    {
-                        "name": "tune",
-                        "valueType": "list",
-                        "options": ["Spin", "SOUND:x9"],
-                    }
-                ],
-                say,
-            ),
-            "Variable tune, Choices",
-            "SOUND:x9",
-        ),
-        (
-            template(
-                [tune],
-                {
-                    "kind": "set_variable",
-                    "args": {"name": "tune", "value": "sound:x9, sound:x9"},
-                },
-            ),
-            "Rule 1, action 1, Set variable, Value",
-            "sound:x9",
-        ),
-        (
-            template(
-                [],
-                {"kind": "choose", "args": {"prompt": "?", "choices": "A, sound:x9"}},
-            ),
-            "Rule 1, action 1, Choose, Choices",
-            "sound:x9",
-        ),
-        # Quoting joins pieces when a rule splits the list, so each entry is read
-        # as the rule would read it.
-        *(
-            (
-                template(
-                    [], {"kind": "pick_random", "args": {"choices": f"Spin, {quoted}"}}
-                ),
-                "Rule 1, action 1, Pick, Choices",
-                "sound:x9",
-            )
-            for quoted in ('"sound:"x9', '"so"und:x9', '"sound":x9')
-        ),
-        (
-            template([{**tune, "initial": 'Spin, "sound:"x9'}], say),
-            "Variable tune, Starting value",
-            "sound:x9",
-        ),
-        # A second Pick can split one entry of the first, so every layer is read.
-        (
-            template(
-                [],
-                {"kind": "pick_random", "args": {"choices": 'Spin, """sound:""x9"'}},
-            ),
-            "Rule 1, action 1, Pick, Choices",
-            "sound:x9",
-        ),
-        # The title is stored trimmed, which lets its quoting take effect.
-        (template([], say, title='\t"sound:"x9'), "Title", "sound:x9"),
-        # A line break stops the list parser, but the title is stored trimmed and
-        # rendered text is cut at 500 characters, either of which can remove it.
-        (template([], say, title='\n"sound:"x9'), "Title", "sound:x9"),
-        (template([], say, title='"so"und:x9\r'), "Title", "sound:x9"),
-        (
-            template([{**tune, "initial": '"sound:"x9' + " " * 500 + "\n."}], say),
-            "Variable tune, Starting value",
-            "sound:x9",
-        ),
-        (
-            template(
-                [], say, params={"description": '"so"und:x9,' + "a" * 500 + "\rz"}
-            ),
-            "Description",
-            "sound:x9",
-        ),
-        # Trimming first lets the quotes take in the comma.
-        (template([], say, title='\t"a,so"und:x9'), "Title", "sound:x9"),
-        (template([], say, title='\u00a0"a,so"und:x9'), "Title", "sound:x9"),
-        # A placeholder can fill with nothing, such as {message} when the item is used.
-        (
-            template(
-                [tune],
-                {
-                    "kind": "set_variable",
-                    "args": {"name": "tune", "value": "so{message}und:x9"},
-                },
-            ),
-            "Rule 1, action 1, Set variable, Value",
-            "sound:x9",
-        ),
-        # The renderer keeps a placeholder it does not know and empties one it does,
-        # which changes which quotes pair up.
-        (
-            template(
-                [],
-                {
-                    "kind": "pick_random",
-                    "args": {
-                        "choices": '{unknown}"a,{message}"b,"c,"so"und:builtin-spin'
-                    },
-                },
-            ),
-            "Rule 1, action 1, Pick, Choices",
-            "sound:builtin-spin",
-        ),
-        (
-            template(
-                [],
-                {
-                    "kind": "pick_random",
-                    "args": {"choices": '{foo}",{message}",","so"und:x9'},
-                },
-            ),
-            "Rule 1, action 1, Pick, Choices",
-            "sound:x9",
-        ),
-        # Every authored text the renderer can substitute as a value is read too:
-        # a Choose answer comes from Choices or Starts on, and a list variable's
-        # value is one of its choices.
-        (
-            template(
-                [],
-                {
-                    "kind": "choose",
-                    "args": {"prompt": "?", "choices": "A, B", "default": "sound:x9"},
-                },
-            ),
-            "Rule 1, action 1, Choose, Starts on",
-            "sound:x9",
-        ),
-        (
-            template(
-                [
-                    {
-                        "name": "tune",
-                        "valueType": "list",
-                        "options": ["Spin", '"so"und:x9'],
-                        "initial": "Spin",
-                    }
-                ],
-                say,
-            ),
-            "Variable tune, Choices",
-            "sound:x9",
-        ),
-        # A rule can read the title as {item} and the description as {description}.
-        (template([], say, title="sound:x9"), "Title", "sound:x9"),
-        (template([], say, label="sound:x9"), "Label", "sound:x9"),
-        (
-            template([], say, params={"description": "Plays sound:x9 on use."}),
-            "Description",
-            "sound:x9",
-        ),
-    ):
-        refused = await preview(world, alice, text)
-        assert (refused["ok"], refused["message"]) == (
-            False,
-            library_id_refusal(where, token),
-        )
-    # The check is `sound:` directly followed by an ID character, wherever it sits.
-    said = {"kind": "say", "args": {"text": "Try ultrasound:x9.", "who": "actor"}}
-    assert (await preview(world, alice, template([], said)))["message"] == (
-        library_id_refusal("Rule 1, action 1, Say, Text", "sound:x9")
-    )
-    # A space after the colon can never name an ID, so it is ordinary text.
-    for text in ("Sound: on", "sound: x9", "Sound:", "sound:-x9"):
-        said = {"kind": "say", "args": {"text": text, "who": "actor"}}
-        assert (await preview(world, alice, template([], said)))["ok"], text
-    # Three layers of quoting are read like one.
-    deep = 'Spin, """""""sound:""""x9"""'
-    assert (await preview(world, alice, template([{**tune, "initial": deep}], say)))[
-        "message"
-    ] == library_id_refusal("Variable tune, Starting value", "sound:x9")
-
-    # However many layers hide it, the ID is found without following them.
-    peeling = template([{**tune, "initial": ' "' * 40 + '"so"und:x9'}], say)
-    assert (await preview(world, alice, peeling))["message"] == library_id_refusal(
-        "Variable tune, Starting value", "sound:x9"
-    )
-    # Text built only to be slow to decode holds no ID and is ordinary text.
-    for slow in (' "' * 1990, "{a" * 1330 + "{b}" + "}" * 1330):
-        assert (
-            await preview(world, alice, template([{**tune, "initial": slow}], say))
-        )["ok"]
-
-    # Export refuses the same text on the builder's own item.
-    item = world.server.items[score_game(world, alice)]
-    item.params["description"] = "sound:builtin-spin"
-    refused = await export(world, alice, item.id)
-    assert refused["message"] == library_id_refusal("Description", "sound:builtin-spin")
+    user = world.join("Builder")
+    # Repeated Ask actions expand substantially when normal defaults are populated.
+    params = on_use({"kind": "say"})
+    params["rules"][0]["actions"] = [
+        {"kind": "ask", "args": {"prompt": "Question " + str(i)}} for i in range(500)
+    ]
+    text = json.dumps({**EXPECTED_SCORE_GAME, "params": params}, separators=(",", ":"))
+    assert len(text.encode("utf-8")) < MAX_TEMPLATE_BYTES
+    placed = await place(world, user, text)
+    assert placed["ok"], placed
+    exported = await export(world, user, placed["itemId"])
+    assert exported["ok"], exported
+    assert len(exported["text"].encode("utf-8")) <= MAX_TEMPLATE_BYTES
+    imported = await place(world, user, exported["text"])
+    assert imported["ok"], imported
+    first = world.server.items[placed["itemId"]]
+    second = world.server.items[imported["itemId"]]
+    assert first.params["rules"] == second.params["rules"]
 
 
-def test_every_way_a_rule_can_decode_one_text_into_a_library_id_is_refused(
-    world: World,
-):
-    """Encode `sound:x9` the ways the grid can undo, and require the check to see it."""
-    import random
-
-    from app.choice_list import split_choices
-    from app.item_rules.sound_references import resolve_sound_reference
-    from app.item_templates import _library_id
-    from app.item_text import MAX_RENDERED_LENGTH, render
+def test_continuous_assignment_rejects_empty_linked_playlist(world: World):
+    import pytest
+    from app.sound_sources import SoundSourceError
 
     library = world.server.sound_library
-    library.resources["x9"] = SoundResource(
-        id="x9", name="Thunder", kind="recording", source="link", url="https://x.test/a"
+    library.resources["empty"] = SoundResource(
+        id="empty",
+        name="Empty",
+        kind="playlist",
+        source="link",
+        url="https://example.org/empty.m3u",
     )
-
-    def binds(text: str) -> bool:
-        value = text.strip()
-        try:
-            return (
-                value[:6].casefold() == "sound:"
-                and resolve_sound_reference(library, value) == "sound:x9"
-            )
-        except ValueError:
-            return False
-
-    def play_sound_can_bind(text: str) -> bool:
-        """Follow one text through the engine. It renders an authored text once,
-        filling placeholders and cutting the end off; a title is stored trimmed;
-        Pick or Choose then split a list, and an entry can be split again."""
-        seen: set[str] = set()
-        pending = [
-            render(stored, {"message": "", "result": ""}, limit)
-            for stored in (text, text.strip())
-            for limit in (MAX_RENDERED_LENGTH, 4_000)
-        ]
-        while pending:
-            current = pending.pop()
-            if current in seen:
-                continue
-            seen.add(current)
-            if binds(current):
-                return True
-            try:
-                pending += split_choices(current)
-            except ValueError:
-                pass
-        return False
-
-    chooser = random.Random(403)
-    space = ["\t", "\n", "\r", "\u00a0", " "]
-
-    def quoted(text: str) -> str:
-        cut = chooser.randint(0, len(text))
-        return '"' + text[:cut].replace('"', '""') + '"' + text[cut:]
-
-    def in_a_list(text: str) -> str:
-        return chooser.choice([f"Spin, {text}", f"{text}, Spin", f"a,{text},b"])
-
-    def spaced(text: str) -> str:
-        return chooser.choice(
-            [chooser.choice(space) + text, text + chooser.choice(space)]
-        )
-
-    def with_placeholder(text: str) -> str:
-        # {message} and {result} render as nothing here; the engine keeps {foo}.
-        cut = chooser.randint(0, len(text))
-        return (
-            text[:cut] + chooser.choice(["{message}", "{result}", "{foo}"]) + text[cut:]
-        )
-
-    def with_quote_shift(text: str) -> str:
-        return (
-            chooser.choice(['{foo}",{message}",",', '{foo}"a,{message}"b,"c,']) + text
-        )
-
-    def cut_off_by_rendering(text: str) -> str:
-        return text.ljust(MAX_RENDERED_LENGTH) + chooser.choice(["\n.", "\rz", "\n"])
-
-    encoders = [quoted, quoted, in_a_list, spaced, with_placeholder, with_quote_shift]
-    encoded = 0
-    for _ in range(4_000):
-        text = chooser.choice(["sound:x9", "SOUND:x9", "ſound:x9"])
-        for encode in chooser.choices(encoders, k=chooser.randint(1, 5)):
-            text = encode(text)
-        if chooser.random() < 0.3 and len(text) < MAX_RENDERED_LENGTH:
-            text = cut_off_by_rendering(text)
-        if play_sound_can_bind(text):
-            encoded += 1
-            assert _library_id(text), repr(text)
-    # Most encodings survive the round trip, so the check is tested on thousands.
-    assert encoded > 2_000
+    with pytest.raises(SoundSourceError, match="playable entries"):
+        library.validate_reference("sound:empty", continuous=True)
 
 
-async def test_library_id_in_a_setting_the_rule_no_longer_uses_is_dropped(world: World):
+async def test_inactive_sound_choices_are_cleared_but_ordinary_tags_are_preserved(
+    world: World,
+):
     alice = world.join("Alice", user_id="alice")
     item = world.server.items[score_game(world, alice)]
     # The rule editor keeps a setting after a builder switches its mode away:
@@ -2108,10 +1848,10 @@ async def test_library_id_in_a_setting_the_rule_no_longer_uses_is_dropped(world:
     )
     exported = await export(world, alice, item.id)
     assert exported["ok"], exported
-    assert "sound:" not in exported["text"]
     action = json.loads(exported["text"])["params"]["rules"][0]["actions"][0]
     assert action["args"]["choices_from"] == "sound_library"
     assert action["conditions"][0]["args"]["match"] == "any"
+    assert action["conditions"][0]["args"]["value"] == "sound:x9"
     assert (await place(world, alice, exported["text"]))["ok"]
     # The builder's own item keeps what they typed.
     kept = item.params["rules"][0]["actions"][0]

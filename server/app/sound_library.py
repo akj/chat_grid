@@ -417,6 +417,10 @@ class SoundLibrary:
         sound = self.find(reference[6:])
         if sound is None or sound.blob and not self.blob_exists(sound):
             raise SoundSourceError("That sound is no longer available.")
+        if continuous and sound.kind == "playlist" and not self.playlist_entries(sound):
+            raise SoundSourceError(
+                "Choose a playlist with playable entries for this sound."
+            )
         if not continuous:
             if sound.kind == "recording" and not self.one_shot_entries(reference):
                 raise SoundSourceError("That recording is no longer available.")

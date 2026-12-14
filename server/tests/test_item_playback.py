@@ -398,6 +398,16 @@ async def test_radio_source_picker_retires_direct_url_writes(world):
     assert not (await set_source("streamUrl", "https://audio.example/old")).ok
     assert not (await set_source("emitSound", "https://audio.example/raw")).ok
     assert not (await set_source("emitSound", "sound:missing")).ok
+    server.sound_library.resources["empty-linked"] = SoundResource(
+        id="empty-linked",
+        name="Empty linked playlist",
+        kind="playlist",
+        source="link",
+        url="https://audio.example/empty.m3u",
+    )
+    rejected = await set_source("emitSound", "sound:empty-linked")
+    assert not rejected.ok
+    assert "playable entries" in rejected.message
     assert radio.params["emitSound"] == ""
     result = await set_source("emitSound", reference)
     assert result.ok
