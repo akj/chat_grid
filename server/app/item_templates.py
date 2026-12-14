@@ -186,7 +186,7 @@ def export_template(item: WorldItem, library: SoundLibrary) -> str:
     for rule in params.get("rules", []):
         rule.pop(RULE_AUTHOR, None)
     text = json.dumps(data, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
-    if len(text.encode("utf-8")) > MAX_TEMPLATE_BYTES:
+    if _template_size(text) > MAX_TEMPLATE_BYTES:
         # Normal validation fills editor defaults. Leave them implicit when they
         # would otherwise prevent a compact imported item from travelling again.
         data.pop("label")
@@ -433,14 +433,17 @@ def _destination_warning(
     return f"{place} goes to {format_destination(destination)}, a fixed position in this grid."
 
 
-def _check_size(text: str) -> None:
+def _template_size(text: str) -> int:
     try:
-        size = len(text.encode("utf-8"))
+        return len(text.encode("utf-8"))
     except UnicodeEncodeError as exc:
         raise TemplateError(
             "This isn't template text. Paste a whole exported template."
         ) from exc
-    if size > MAX_TEMPLATE_BYTES:
+
+
+def _check_size(text: str) -> None:
+    if _template_size(text) > MAX_TEMPLATE_BYTES:
         raise TemplateError(TOO_LARGE)
 
 
