@@ -84,6 +84,40 @@ describe("player announcements", () => {
     expect(polite()).toBe("A later line.");
   });
 
+  it("holds spoken text in its live region long enough for a screen reader to read it", () => {
+    const app = setup();
+    const region = (kind: string) => document.querySelector(`#chgrid-speech-${kind}`)?.textContent ?? "";
+
+    app.feedback("Rules, 2 of 9");
+    vi.advanceTimersByTime(1_000);
+    // Two frames later the text must still be there; screen readers read it after the key echo.
+    expect(region("assertive")).toBe("Rules, 2 of 9");
+    app.feedback("Delete, 3 of 9");
+    expect(region("assertive")).toBe("Delete, 3 of 9");
+
+    app.announce("You turn on PA microphone.");
+    vi.advanceTimersByTime(1_000);
+    expect(region("polite")).toBe("You turn on PA microphone.");
+    vi.advanceTimersByTime(4_000);
+    expect(region("polite")).toBe("");
+  });
+
+  it("rewrites a repeated line so it is spoken again", () => {
+    const app = setup();
+    const region = () => document.querySelector("#chgrid-speech-assertive")!;
+    app.feedback("10, 20");
+    const observer = new MutationObserver(() => {});
+    observer.observe(region(), { childList: true, characterData: true, subtree: true });
+
+    app.feedback("10, 20");
+    vi.advanceTimersByTime(50);
+
+    const writes = observer.takeRecords().flatMap(record => Array.from(record.addedNodes, node => node.textContent));
+    observer.disconnect();
+    expect(writes).toEqual(["10, 20"]);
+    expect(region().textContent).toBe("10, 20");
+  });
+
   it("puts a polite question in speech order without adding it to history", () => {
     const app = setup();
     app.announce("Welcome to Rock, Paper, Scissors.");

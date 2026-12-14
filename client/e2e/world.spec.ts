@@ -6,8 +6,10 @@ async function square(page: Page, app: Watched) {
   const heard = (await app.spoken()).length;
   await page.keyboard.press('c');
   let text = '';
-  await expect.poll(async () => (text = (await app.spoken()).slice(heard).find(entry => /^-?\d+, -?\d+, -?\d+, /.test(entry)) ?? ''))
-    .toMatch(/Ground floor[.]$/);
+  // Speech groups lines that arrive together, such as reconnect messages, so find the readout within one.
+  const readout = /-?\d+, -?\d+, -?\d+, .*Ground floor[.]$/;
+  await expect.poll(async () => (text = (await app.spoken()).slice(heard).map(entry => readout.exec(entry)?.[0]).find(Boolean) ?? ''))
+    .toMatch(readout);
   return text;
 }
 
